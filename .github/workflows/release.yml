@@ -1,0 +1,125 @@
+# Tag a release and three artifacts ship from one commit:
+#   git tag v0.1.0 && git push origin v0.1.0
+#     -> npm: masp and opencode-masp (with provenance)
+#     -> ghcr.io/kfhfardin/masp:<version>, :latest
+#     -> a GitHub Release with the changelog section and the two .tgz tarballs
+#
+# Required once in the repository settings:
+#   secrets.NPM_TOKEN  : an npm "Automation" token for the kfhfardin account (or configure npm Trusted Publishing
+#                        for both packages and delete the NODE_AUTH_TOKEN line below).
+# GHCR uses the built-in GITHUB_TOKEN; no secret needed.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - name: tag must match package versions
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          for p in packages/mainspace packages/opencode-masp; do
+            V=$(node -p "require('./$p/package.json').version")
+            [ "$V" = "$TAG" ] || { echo "$p is $V but tag is $TAG"; exit 1; }
+          done
+      - run: npx vitest run --project integration test-integration/I1-*.test.ts test-integration/I2-*.test.ts test-integration/I3-*.test.ts test-integration/I4-*.test.ts test-integration/I5-*.test.ts test-integration/I6-*.test.ts test-integration/I7-*.test.ts test-integration/I8-*.test.ts
+
+  npm:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build
+      - run: npm publish -w packages/mainspace --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: npm publish -w packages/opencode-masp --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: |
+          mkdir -p tarballs
+          npm pack -w packages/mainspace --pack-destination tarballs
+          npm pack -w packages/opencode-masp --pack-destination tarballs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarballs
+          path: tarballs/*.tgz
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/masp
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  github-release:
+    runs-on: ubuntu-latest
+    needs: [npm, docker]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarballs
+          path: tarballs
+      - id: v
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: tarballs/*.tgz
+          body: |
+            ```bash
+            npx masp@${{ steps.v.outputs.version }} serve
+            ```
+            ```jsonc
+            { "plugins": ["opencode-masp@${{ steps.v.outputs.version }}"] }   // ~/.config/opencode/opencode.jsonc
+            ```
+            ```bash
+            docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/${{ github.repository_owner }}/masp:${{ steps.v.outputs.version }}
+            ```
