@@ -1,0 +1,58 @@
+// The slice of OpenCode's plugin surface this plugin depends on, confirmed against @opencode/plugin 2.2.0.
+// Keeping it here (instead of importing the full Context) lets unit tests pass a small fake.
+
+export interface SessionInfo {
+  id: string
+  parentID?: string | undefined
+  projectID: string
+  model?: { providerID: string; id: string; variant?: string | undefined } | undefined
+  title?: string | undefined
+  time: { created: number; updated: number }
+  location: { directory: string }
+}
+
+export interface SessionCreatedEvent {
+  type: "session.created"
+  data: {
+    sessionID: string
+    parentID?: string | undefined
+    location: { directory: string }
+  }
+}
+
+export interface SessionListInput {
+  limit?: number | undefined
+  cursor?: string | undefined
+  archived?: boolean | undefined
+}
+
+export interface SessionListOutput {
+  data: SessionInfo[]
+  cursor: { next?: string | null | undefined }
+}
+
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
+
+export interface StorageLike {
+  get(key: string): Promise<Json | undefined>
+  set(key: string, value: Json): Promise<void>
+  remove(key: string): Promise<void>
+  scan(options: { prefix: string; after?: string | undefined; limit?: number | undefined }): Promise<{
+    entries: readonly { key: string; value: Json }[]
+    next?: string | undefined
+  }>
+}
+
+export interface PluginHost {
+  app: { version: string }
+  location: { directory: string }
+  options: Record<string, unknown>
+  storage: StorageLike
+  session: {
+    get(input: { sessionID: string }): Promise<SessionInfo>
+    list(input?: SessionListInput): Promise<SessionListOutput>
+  }
+  event: {
+    subscribe(options: { types: ["session.created"]; signal?: AbortSignal }): AsyncIterable<SessionCreatedEvent>
+  }
+}

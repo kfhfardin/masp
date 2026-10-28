@@ -1,0 +1,22 @@
+{
+  "name": "opencode-masp",
+  "version": "0.1.0",
+  "description": "OpenCode plugin: registers every session, subagents included, with a MASP MainSpace the moment it is created.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@masp/shared": "0.1.0",
+    "@opencode/plugin": "latest",
+    "zod": "^3.24.0"
+  }
+}
