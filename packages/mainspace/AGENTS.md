@@ -1,0 +1,37 @@
+# masp (MainSpace server)
+
+## Purpose
+The registry. Receives registrations from plugins over HTTP, stores Agents in SQLite with an append-only ledger, and shows them on `GET /` and `GET /v1/agents`. Box 1 scope only (LLD §1): registration, no auth, loopback only.
+
+## Layout
+- `src/cli.ts` — `masp serve`; env parsing, bind guard, wiring. Not core.
+- `src/server.ts` — `createApp(deps)`: Hono app factory. Not core.
+- `src/config.ts` — `MASP_*` environment. Not core.
+- `src/crypto.ts` — `mintKey()`, `sha256hex()`. Standard library calls. Not core.
+- `src/routes/` — thin HTTP handlers; see its AGENTS.md.
+- `src/services/` — business rules; see its AGENTS.md. **Core functions live here.**
+- `src/db/` — schema, Repository interface, SQLite implementation; see its AGENTS.md.
+
+## Core functions (the only unit-test targets)
+- `RegistryService.register` → `test/register.test.ts`
+- `RegistryService.list` → `test/list.test.ts`
+- `SqliteRepository.linkWaitingChildren` → `test/linkWaitingChildren.test.ts`
+
+## Boundaries
+- Depends on `@masp/shared`, `hono`, `@hono/node-server`, `better-sqlite3`, `zod`. Nothing else at runtime.
+- Never imports from `packages/opencode-masp`.
+- No `DELETE` statement anywhere. The only `UPDATE` is `linkWaitingChildren`.
+- Every state change and its ledger event commit in one transaction.
+- The agent key is returned once from `register` and exists nowhere else: not in events, logs, or list output.
+- Binds `127.0.0.1` unless `MASP_ALLOW_REMOTE=1`.
+
+## Testing
+- Unit tests in `test/`, one file per core function above, against a temp SQLite file (`:memory:` is fine). No approval needed; list each in `TESTING.md`.
+- Routes, CLI, UI, and migrations are covered by approved integration tests only (`TESTING.md` coverage matrix).
+
+## Run
+`npm run -w packages/mainspace dev` → http://127.0.0.1:8787, data in `~/.masp/masp.db`.
+
+## Do not
+- Add fixtures or test helpers under `src/`.
+- Add routes, columns, or events from later boxes.

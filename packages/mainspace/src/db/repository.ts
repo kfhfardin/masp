@@ -1,0 +1,94 @@
+import type { AgentKind, Origin, Platform, Presence } from "@masp/shared"
+
+export interface AgentRow {
+  id: string
+  principal_id: string
+  parent_agent_id: string | null
+  kind: AgentKind
+  platform: Platform
+  host_session_id: string
+  host_parent_session_id: string | null
+  handle: string
+  title: string | null
+  directory: string
+  project_id: string | null
+  model_provider: string | null
+  model_id: string | null
+  host_version: string
+  agent_key_hash: string
+  origin: Origin
+  presence: Presence
+  created_at: number
+  host_created_at: number
+  host_updated_at: number
+  last_seen: number
+  first_online_at: number | null
+}
+
+export interface NewEvent {
+  id: string
+  type: string
+  actor: string
+  subject_kind: string
+  subject_id: string
+  payload: Record<string, unknown>
+  payload_hash: string
+  created_at: number
+}
+
+export interface EventRow extends NewEvent {
+  seq: number
+}
+
+export interface ListAgentsOptions {
+  limit: number
+  cursor?: string | undefined
+  directory?: string | undefined
+  kind?: AgentKind | undefined
+  origin?: Origin | undefined
+  presence?: Presence | undefined
+  parent_agent_id?: string | undefined
+}
+
+export interface ListEventsOptions {
+  since: number
+  limit: number
+  type?: string | undefined
+  subject_id?: string | undefined
+}
+
+export class UniqueViolation extends Error {
+  override readonly name = "UniqueViolation"
+}
+
+// Keyset cursor over (host_created_at DESC, id DESC). Opaque to clients.
+export function encodeCursor(row: Pick<AgentRow, "host_created_at" | "id">): string {
+  return Buffer.from(`${row.host_created_at}:${row.id}`, "utf8").toString("base64url")
+}
+
+export function decodeCursor(cursor: string): [number, string] {
+  const text = Buffer.from(cursor, "base64url").toString("utf8")
+  const i = text.indexOf(":")
+  const createdAt = Number(text.slice(0, i))
+  const id = text.slice(i + 1)
+  if (i < 0 || !Number.isFinite(createdAt) || !id) throw new InvalidCursor()
+  return [createdAt, id]
+}
+
+export class InvalidCursor extends Error {
+  override readonly name = "InvalidCursor"
+}
+
+export interface Repository {
+  transaction<T>(fn: () => T): T
+  ensurePrincipal(id: string, displayName: string, now: number): void
+  findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined
+  insertAgent(row: AgentRow): void
+  linkWaitingChildren(platform: Platform, hostSessionID: string, parentAgentID: string): AgentRow[]
+  getAgent(id: string): AgentRow | undefined
+  listAgents(opts: ListAgentsOptions): AgentRow[]
+  appendEvent(e: NewEvent): EventRow
+  listEvents(opts: ListEventsOptions): EventRow[]
+  health(): boolean
+  close(): void
+}

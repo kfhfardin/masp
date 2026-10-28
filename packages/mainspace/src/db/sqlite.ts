@@ -1,0 +1,141 @@
+import Database from "better-sqlite3"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import type { Platform } from "@masp/shared"
+import {
+  UniqueViolation,
+  decodeCursor,
+  type AgentRow,
+  type EventRow,
+  type ListAgentsOptions,
+  type ListEventsOptions,
+  type NewEvent,
+  type Repository,
+} from "./repository.js"
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+type EventDbRow = Omit<EventRow, "payload"> & { payload: string }
+
+export class SqliteRepository implements Repository {
+  private constructor(private readonly db: Database.Database) {}
+
+  static open(path: string): SqliteRepository {
+    const db = new Database(path, { timeout: 5_000 })
+    db.pragma("journal_mode = WAL")
+    db.pragma("foreign_keys = ON")
+    return new SqliteRepository(db)
+  }
+
+  migrate(): void {
+    this.db.exec(readFileSync(join(here, "schema.sql"), "utf8"))
+  }
+
+  transaction<T>(fn: () => T): T {
+    return this.db.transaction(fn)()
+  }
+
+  ensurePrincipal(id: string, displayName: string, now: number): void {
+    this.db
+      .prepare("INSERT OR IGNORE INTO principal (id, display_name, created_at) VALUES (?, ?, ?)")
+      .run(id, displayName, now)
+  }
+
+  findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM agent WHERE platform = ? AND host_session_id = ?")
+      .get(platform, hostSessionID) as AgentRow | undefined
+  }
+
+  insertAgent(row: AgentRow): void {
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO agent (
+            id, principal_id, parent_agent_id, kind, platform, host_session_id, host_parent_session_id,
+            handle, title, directory, project_id, model_provider, model_id, host_version, agent_key_hash,
+            origin, presence, created_at, host_created_at, host_updated_at, last_seen, first_online_at
+          ) VALUES (
+            @id, @principal_id, @parent_agent_id, @kind, @platform, @host_session_id, @host_parent_session_id,
+            @handle, @title, @directory, @project_id, @model_provider, @model_id, @host_version, @agent_key_hash,
+            @origin, @presence, @created_at, @host_created_at, @host_updated_at, @last_seen, @first_online_at
+          )`,
+        )
+        .run(row)
+    } catch (e) {
+      if (e instanceof Error && /UNIQUE constraint failed/.test(e.message)) throw new UniqueViolation(e.message)
+      throw e
+    }
+  }
+
+  linkWaitingChildren(platform: Platform, hostSessionID: string, parentAgentID: string): AgentRow[] {
+    const waiting = this.db
+      .prepare(
+        `SELECT * FROM agent
+         WHERE platform = ? AND host_parent_session_id = ? AND parent_agent_id IS NULL`,
+      )
+      .all(platform, hostSessionID) as AgentRow[]
+    if (waiting.length === 0) return []
+    this.db
+      .prepare(
+        `UPDATE agent SET parent_agent_id = ?
+         WHERE platform = ? AND host_parent_session_id = ? AND parent_agent_id IS NULL`,
+      )
+      .run(parentAgentID, platform, hostSessionID)
+    return waiting.map((r) => ({ ...r, parent_agent_id: parentAgentID }))
+  }
+
+  getAgent(id: string): AgentRow | undefined {
+    return this.db.prepare("SELECT * FROM agent WHERE id = ?").get(id) as AgentRow | undefined
+  }
+
+  listAgents(opts: ListAgentsOptions): AgentRow[] {
+    const where: string[] = []
+    const params: unknown[] = []
+    if (opts.directory !== undefined) { where.push("directory = ?"); params.push(opts.directory) }
+    if (opts.kind !== undefined) { where.push("kind = ?"); params.push(opts.kind) }
+    if (opts.origin !== undefined) { where.push("origin = ?"); params.push(opts.origin) }
+    if (opts.presence !== undefined) { where.push("presence = ?"); params.push(opts.presence) }
+    if (opts.parent_agent_id !== undefined) { where.push("parent_agent_id = ?"); params.push(opts.parent_agent_id) }
+    if (opts.cursor !== undefined) {
+      const [createdAt, id] = decodeCursor(opts.cursor)
+      where.push("(host_created_at < ? OR (host_created_at = ? AND id < ?))")
+      params.push(createdAt, createdAt, id)
+    }
+    const sql = `SELECT * FROM agent${where.length ? " WHERE " + where.join(" AND ") : ""}
+                 ORDER BY host_created_at DESC, id DESC LIMIT ?`
+    params.push(opts.limit)
+    return this.db.prepare(sql).all(...params) as AgentRow[]
+  }
+
+  appendEvent(e: NewEvent): EventRow {
+    const info = this.db
+      .prepare(
+        `INSERT INTO event (id, type, actor, subject_kind, subject_id, payload, payload_hash, created_at)
+         VALUES (@id, @type, @actor, @subject_kind, @subject_id, @payload, @payload_hash, @created_at)`,
+      )
+      .run({ ...e, payload: JSON.stringify(e.payload) })
+    return { ...e, seq: Number(info.lastInsertRowid) }
+  }
+
+  listEvents(opts: ListEventsOptions): EventRow[] {
+    const where = ["seq > ?"]
+    const params: unknown[] = [opts.since]
+    if (opts.type !== undefined) { where.push("type = ?"); params.push(opts.type) }
+    if (opts.subject_id !== undefined) { where.push("subject_id = ?"); params.push(opts.subject_id) }
+    params.push(opts.limit)
+    const rows = this.db
+      .prepare(`SELECT * FROM event WHERE ${where.join(" AND ")} ORDER BY seq ASC LIMIT ?`)
+      .all(...params) as EventDbRow[]
+    return rows.map((r) => ({ ...r, payload: JSON.parse(r.payload) as Record<string, unknown> }))
+  }
+
+  health(): boolean {
+    return this.db.prepare("SELECT 1 AS ok").get() !== undefined
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}
