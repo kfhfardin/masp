@@ -50,7 +50,8 @@ export interface PluginHost {
   storage: StorageLike
   session: {
     get(input: { sessionID: string }): Promise<SessionInfo>
-    list(input?: SessionListInput): Promise<SessionListOutput>
+    // Present from OpenCode 2.2.0; absent on older runtimes (the desktop-bundled 2.0.28 CLI). Backfill checks.
+    list?: ((input?: SessionListInput) => Promise<SessionListOutput>) | undefined
   }
   event: {
     subscribe(options: { types: ["session.created"]; signal?: AbortSignal }): AsyncIterable<SessionCreatedEvent>

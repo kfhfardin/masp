@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { Backfill } from "./backfill.js"
+import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { MainSpaceClient } from "./client.js"
 import { SessionFilter } from "./filter.js"
@@ -39,7 +39,8 @@ export default Plugin.define({
       const count = await new Backfill({ host, store, builder, queue, log }).run()
       if (count > 0) log.info(`backfill enqueued ${count} session(s)`)
     } catch (e) {
-      log.warn("backfill incomplete; will retry on next start", e)
+      if (e instanceof BackfillUnsupported) log.warn(`${e.message}; only sessions created from now on will be registered`)
+      else log.warn("backfill incomplete; will retry on next start", e)
     }
 
     // 3. live: every new session from now on, subagents included (REG-7)
