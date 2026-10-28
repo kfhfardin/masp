@@ -11,6 +11,7 @@ import {
   type ListAgentsOptions,
   type ListEventsOptions,
   type NewEvent,
+  type PrincipalRow,
   type Repository,
 } from "./repository.js"
 
@@ -40,6 +41,23 @@ export class SqliteRepository implements Repository {
     this.db
       .prepare("INSERT OR IGNORE INTO principal (id, display_name, created_at) VALUES (?, ?, ?)")
       .run(id, displayName, now)
+  }
+
+  getPrincipal(id: string): PrincipalRow | undefined {
+    return this.db.prepare("SELECT * FROM principal WHERE id = ?").get(id) as PrincipalRow | undefined
+  }
+
+  countAgents(principalID: string): { total: number; online: number; threads: number; subagents: number; backfill: number } {
+    return this.db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                SUM(presence = 'online') AS online,
+                SUM(kind = 'thread') AS threads,
+                SUM(kind = 'subagent') AS subagents,
+                SUM(origin = 'backfill') AS backfill
+         FROM agent WHERE principal_id = ?`,
+      )
+      .get(principalID) as { total: number; online: number; threads: number; subagents: number; backfill: number }
   }
 
   findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined {

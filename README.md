@@ -100,23 +100,34 @@ opencode service restart
 
 ## What you get
 
-A control page at `http://127.0.0.1:8787/`, read-only in Box 1, refreshing every two seconds:
+A dashboard at `http://127.0.0.1:8787/` for the human who owns the MainSpace. Read-only in Box 1; it shows who owns the database and which agents exist, nothing more. Refreshes every two seconds.
 
 ```
-MainSpace  v0.1.0  ● connected  updated 14:05:03
-
- ┌ 4 ──────┐ ┌ 3 ──────┐ ┌ 2 ──────┐ ┌ 2 ─────────┐ ┌ 1 ──────┐
- │ agents  │ │ online  │ │ threads │ │ subagents  │ │ history │      ← click a card to filter
- └─────────┘ └─────────┘ └─────────┘ └────────────┘ └─────────┘
- [ search handle, title, directory, id ]  [any kind ▾] [any origin ▾] [any presence ▾]  ☑ auto-refresh  [Refresh]
-
- Handle             Title                Directory    Model              Opened     Last seen  Presence   Agent id
- @opencode-7f3a     Fix login redirect   C:/src/app   anthropic/claude   14:03:22   14:03:22   ● online   agt_01a1…
-   └ @opencode-c2e9 [subagent]  Run the auth tests    anthropic/claude   14:05:01   14:05:01   ● online   agt_01a1…
- @opencode-9e2c [history]  Refactor auth  C:/src/app  anthropic/claude   Tue 09:12  Tue 11:40  ○ offline  agt_0199…
+ ┌──────────────┬────────────────────────────────────────────────────────────────────────────────┐
+ │ ■ MASP       │ MainSpace   owner: ana   ● connected                  v0.1.0  updated 14:05:03 │
+ │   MainSpace  ├────────────────────────────────────────────────────────────────────────────────┤
+ │              │  ┌ 4 ──────┐ ┌ 3 ─────────┐ ┌ 2 ──────┐ ┌ 2 ──────────┐ ┌ 1 ───────┐          │
+ │ ▸ Overview   │  │ agents  │ │ online now │ │ threads │ │ subagents   │ │ history  │          │
+ │   Agents  4  │  └─────────┘ └────────────┘ └─────────┘ └─────────────┘ └──────────┘          │
+ │   Owner      │  Recently opened                                                               │
+ │   Ledger  7  │  7F @opencode-7f3a            Fix login redirect   C:/src/app  14:03  ● online │
+ │              │  C2 @opencode-c2e9 [subagent] Run the auth tests   C:/src/app  14:05  ● online │
+ │ LATER BOXES  │  9E @opencode-9e2c            Refactor auth        C:/src/app  Tue   ○ offline │
+ │   Workspaces │                                                                                │
+ │   Documents  │  ┌ Combine agents in a workspace ─┐ ┌ Share documents ─┐ ┌ Keys, not perms ─┐ │
+ │   Messages   │  │ Box 4                          │ │ Box 4            │ │ Box 3            │ │
+ │   Keys       │  └────────────────────────────────┘ └──────────────────┘ └──────────────────┘ │
+ └──────────────┴────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Click any row for a detail panel: every field of the agent, its parent and subagents resolved to handles, and its **ledger timeline** (`#3 agent.registered by prn_local`, `#4 agent.online by agt_01a1…`, with payloads). Rows whose parent has not registered yet are marked *parent pending* until the parent arrives.
+| View | What it shows |
+|---|---|
+| **Overview** | Counts, the most recently opened agents, and what the later boxes add (as placeholders, no invented data) |
+| **Agents** | Every registered agent, subagents nested under parents, history dimmed; search, kind / origin / presence filters, click-to-filter cards; click a row for a detail panel with every field, parent and subagents resolved to handles, and the agent's **ledger timeline** (`#3 agent.registered by prn_local`, `#4 agent.online by agt_…`) |
+| **Owner** | The Principal who owns this MainSpace (`prn_local`, your OS username): role, owner-since, counts, and every agent they own. In later boxes this is the root of every key chain |
+| **Ledger** | The append-only log across all agents, filterable by event type, actors and subjects resolved to names |
+
+Navigation entries for Workspaces, Documents, Messages and Keys are present but disabled, so the shape of the product is visible without pretending any of it exists yet.
 
 | What | How |
 |---|---|
@@ -218,7 +229,8 @@ Everything is JSON under `http://127.0.0.1:8787`. Every response carries `X-MASP
 | `GET /v1/agents` | List, newest-opened first | `?limit=` 1..500 · `?cursor=` · filters `kind`, `origin`, `presence`, `directory`, `parent_agent_id` |
 | `GET /v1/agents/{agent_id}` | One agent | `200` · `404 {error: "NOT_FOUND"}` |
 | `GET /v1/events` | The ledger | `?since=<seq>` · `?limit=` · `?type=` · `?subject_id=` |
-| `GET /` | Status page | `text/html` |
+| `GET /v1/principal` | The owner of this MainSpace and their agent counts | `{principal_id, display_name, kind, created_at, agents: {total, online, threads, subagents, history}}` |
+| `GET /` | Dashboard | `text/html` |
 | `GET /healthz` | Liveness | `{ok, version, db}` |
 
 <details><summary><b>Example: register and read back</b></summary>

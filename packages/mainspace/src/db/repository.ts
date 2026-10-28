@@ -79,9 +79,17 @@ export class InvalidCursor extends Error {
   override readonly name = "InvalidCursor"
 }
 
+export interface PrincipalRow {
+  id: string
+  display_name: string
+  created_at: number
+}
+
 export interface Repository {
   transaction<T>(fn: () => T): T
   ensurePrincipal(id: string, displayName: string, now: number): void
+  getPrincipal(id: string): PrincipalRow | undefined
+  countAgents(principalID: string): { total: number; online: number; threads: number; subagents: number; backfill: number }
   findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined
   insertAgent(row: AgentRow): void
   linkWaitingChildren(platform: Platform, hostSessionID: string, parentAgentID: string): AgentRow[]

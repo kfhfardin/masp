@@ -6,8 +6,10 @@ export function uiRoutes(): Hono {
   return r
 }
 
-// A single static page, no build step. Reads only /v1/agents, /v1/events and /healthz. Every field is escaped
-// before it reaches the DOM: titles and directories are user-controlled strings.
+// A single static dashboard, no build step. Read-only: it only calls /healthz, /v1/principal, /v1/agents and
+// /v1/events. Every field is escaped before it reaches the DOM; titles and directories are user-controlled strings.
+// Views: overview, agents, owner (the Principal), ledger. Later boxes add workspaces, documents and messages; their
+// navigation entries are present but disabled so the shape of the product is visible without inventing data.
 const PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -15,89 +17,190 @@ const PAGE = `<!doctype html>
 <title>MainSpace</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, sans-serif; --line: rgba(127,127,127,.3); --muted: rgba(127,127,127,.85); }
+  :root { color-scheme: light dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; --line: rgba(127,127,127,.25); --muted: rgba(127,127,127,.9); --accent: #6e56cf; --bg-side: rgba(127,127,127,.07); --bg-card: rgba(127,127,127,.06); }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 1.25rem 1.5rem; }
-  header { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin-bottom: .75rem; }
-  h1 { font-size: 1.25rem; margin: 0; }
-  .ver { color: var(--muted); font-size: .85rem; }
-  .conn { font-size: .8rem; padding: .1rem .5rem; border-radius: .6rem; border: 1px solid var(--line); }
-  .conn.ok::before { content: "●"; color: #2ea043; margin-right: .3rem; }
-  .conn.bad::before { content: "●"; color: #d1242f; margin-right: .3rem; }
-  .cards { display: flex; gap: .6rem; flex-wrap: wrap; margin: .5rem 0 1rem; }
-  .card { border: 1px solid var(--line); border-radius: .5rem; padding: .4rem .8rem; min-width: 6.5rem; cursor: pointer; }
-  .card.active { outline: 2px solid rgba(110,86,207,.7); }
-  .card b { display: block; font-size: 1.3rem; }
+  body { margin: 0; display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+  nav { background: var(--bg-side); border-right: 1px solid var(--line); padding: 1rem .9rem; display: flex; flex-direction: column; gap: .2rem; }
+  .brand { display: flex; align-items: center; gap: .55rem; font-weight: 700; margin: .2rem .3rem 1.2rem; }
+  .brand i { width: 1.6rem; height: 1.6rem; border-radius: .5rem; background: var(--accent); display: inline-block; }
+  .brand small { display: block; font-weight: 400; font-size: .72rem; color: var(--muted); }
+  nav a { display: flex; align-items: center; gap: .55rem; padding: .5rem .7rem; border-radius: .5rem; text-decoration: none; color: inherit; font-size: .9rem; }
+  nav a:hover { background: rgba(127,127,127,.12); }
+  nav a.active { background: var(--accent); color: #fff; }
+  nav a.soon { opacity: .45; cursor: default; }
+  nav a.soon:hover { background: none; }
+  nav a .n { margin-left: auto; font-size: .72rem; opacity: .8; }
+  nav .group { font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 1rem .7rem .3rem; }
+  nav .foot { margin-top: auto; font-size: .75rem; color: var(--muted); padding: .5rem .7rem; }
+  main { padding: 1.2rem 1.6rem; min-width: 0; }
+  header { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  header h1 { font-size: 1.2rem; margin: 0; }
+  .chip { font-size: .78rem; padding: .15rem .6rem; border-radius: 1rem; border: 1px solid var(--line); }
+  .chip.ok::before { content: "●"; color: #2ea043; margin-right: .3rem; }
+  .chip.bad::before { content: "●"; color: #d1242f; margin-right: .3rem; }
+  .spacer { flex: 1; }
+  .muted { color: var(--muted); font-size: .8rem; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .7rem; margin-bottom: 1.2rem; }
+  .card { background: var(--bg-card); border: 1px solid var(--line); border-radius: .7rem; padding: .7rem .9rem; }
+  .card.click { cursor: pointer; }
+  .card.active { outline: 2px solid var(--accent); }
+  .card b { display: block; font-size: 1.5rem; }
   .card span { font-size: .75rem; color: var(--muted); }
-  .controls { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .75rem; }
-  .controls input[type=search] { flex: 1 1 14rem; padding: .35rem .5rem; }
-  .controls select, .controls button { padding: .35rem .5rem; }
+  .section { background: var(--bg-card); border: 1px solid var(--line); border-radius: .7rem; padding: .9rem 1rem; margin-bottom: 1rem; }
+  .section h2 { font-size: .95rem; margin: 0 0 .6rem; display: flex; align-items: center; gap: .6rem; }
+  .section h2 .muted { font-weight: 400; }
+  .controls { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .7rem; }
+  .controls input[type=search] { flex: 1 1 14rem; padding: .4rem .6rem; border-radius: .5rem; border: 1px solid var(--line); background: transparent; color: inherit; }
+  .controls select, .controls button { padding: .35rem .5rem; border-radius: .5rem; border: 1px solid var(--line); background: transparent; color: inherit; }
   .controls label { font-size: .85rem; color: var(--muted); }
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-  @media (min-width: 1100px) { .layout.open { grid-template-columns: minmax(0, 1fr) 30rem; } }
-  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
-  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
-  td.wrap { white-space: normal; min-width: 16rem; }
-  td.id code { display: inline-block; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-  th { font-weight: 600; color: var(--muted); font-size: .8rem; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover { background: rgba(127,127,127,.08); }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+  td.wrap { white-space: normal; min-width: 14rem; }
+  td.id code { display: inline-block; max-width: 10rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  th { font-weight: 600; color: var(--muted); font-size: .76rem; }
+  tbody tr.link { cursor: pointer; }
+  tbody tr.link:hover { background: rgba(127,127,127,.08); }
   tr.selected { background: rgba(110,86,207,.15); }
   tr.history { opacity: .6; }
   tr.child td:first-child { padding-left: 1.8rem; }
-  .badge { display: inline-block; padding: 0 .4rem; border-radius: .6rem; font-size: .72rem; border: 1px solid var(--line); margin-left: .3rem; }
+  .avatar { display: inline-flex; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--accent); color: #fff; font-size: .7rem; align-items: center; justify-content: center; margin-right: .45rem; vertical-align: middle; }
+  .avatar.sub { background: #8b8b8b; }
+  .avatar.owner { width: 3rem; height: 3rem; font-size: 1.2rem; margin: 0; }
+  .badge { display: inline-block; padding: 0 .45rem; border-radius: .6rem; font-size: .7rem; border: 1px solid var(--line); margin-left: .35rem; vertical-align: middle; }
   .online::before { content: "●"; color: #2ea043; margin-right: .3rem; }
   .offline::before { content: "○"; margin-right: .3rem; }
   code { font-size: .8rem; color: var(--muted); }
-  .empty { padding: 2rem; color: var(--muted); }
-  aside { border: 1px solid var(--line); border-radius: .5rem; padding: .75rem 1rem; align-self: start; position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
+  .empty { padding: 1.5rem; color: var(--muted); }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  @media (min-width: 1150px) { .split.open { grid-template-columns: minmax(0, 1fr) 28rem; } }
+  aside { background: var(--bg-card); border: 1px solid var(--line); border-radius: .7rem; padding: .8rem 1rem; align-self: start; position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
   aside h2 { font-size: 1rem; margin: 0 0 .5rem; display: flex; justify-content: space-between; align-items: center; }
-  aside h3 { font-size: .85rem; margin: 1rem 0 .4rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-  dl { display: grid; grid-template-columns: 9rem 1fr; gap: .2rem .6rem; margin: 0; font-size: .85rem; }
+  aside h3, .owner h3 { font-size: .78rem; margin: 1rem 0 .4rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  dl { display: grid; grid-template-columns: 9rem 1fr; gap: .25rem .6rem; margin: 0; font-size: .85rem; }
   dt { color: var(--muted); }
   dd { margin: 0; word-break: break-all; }
   .ev { border-left: 2px solid var(--line); padding: .2rem 0 .2rem .6rem; margin-bottom: .5rem; font-size: .82rem; }
   .ev b { font-family: ui-monospace, monospace; }
-  .ev pre { margin: .2rem 0 0; font-size: .75rem; white-space: pre-wrap; word-break: break-all; color: var(--muted); }
-  .close { background: none; border: 1px solid var(--line); border-radius: .4rem; cursor: pointer; padding: .1rem .5rem; }
-  footer { margin-top: 1.5rem; font-size: .8rem; color: var(--muted); }
-  footer a { color: inherit; }
+  .ev pre { margin: .2rem 0 0; font-size: .74rem; white-space: pre-wrap; word-break: break-all; color: var(--muted); }
+  .close { background: none; border: 1px solid var(--line); border-radius: .4rem; cursor: pointer; padding: .1rem .5rem; color: inherit; }
+  .owner { display: flex; gap: 1.2rem; align-items: flex-start; flex-wrap: wrap; }
+  .owner .who { min-width: 16rem; }
+  .owner .who b { font-size: 1.1rem; }
+  .promos { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .8rem; }
+  .promo { border: 1px dashed var(--line); border-radius: .7rem; padding: .9rem 1rem; color: var(--muted); }
+  .promo b { display: block; color: inherit; margin-bottom: .2rem; }
+  .promo .tag { font-size: .7rem; border: 1px solid var(--line); border-radius: .6rem; padding: 0 .4rem; }
+  .view { display: none; } .view.show { display: block; }
+  @media (max-width: 800px) { body { grid-template-columns: 1fr; } nav { flex-direction: row; flex-wrap: wrap; } nav .group, nav .foot { display: none; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>MainSpace</h1>
-  <span class="ver" id="version"></span>
-  <span class="conn" id="conn">connecting</span>
-  <span class="ver" id="updated"></span>
-</header>
-<div class="cards" id="cards"></div>
-<div class="controls">
-  <input type="search" id="q" placeholder="Search handle, title, directory, id">
-  <select id="kind"><option value="">any kind</option><option value="thread">thread</option><option value="subagent">subagent</option></select>
-  <select id="origin"><option value="">any origin</option><option value="live">live</option><option value="backfill">history</option></select>
-  <select id="presence"><option value="">any presence</option><option value="online">online</option><option value="offline">offline</option></select>
-  <label><input type="checkbox" id="auto" checked> auto-refresh</label>
-  <button id="refresh">Refresh</button>
-</div>
-<div class="layout" id="layout">
-  <div>
-    <table>
-      <thead><tr><th>Handle</th><th>Title</th><th>Directory</th><th>Model</th><th>Opened</th><th>Last seen</th><th>Presence</th><th>Agent id</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
-    <div id="empty" class="empty" hidden>No agents yet. Open a thread in OpenCode.</div>
-  </div>
-  <aside id="detail" hidden></aside>
-</div>
-<footer>Read-only in Box 1. API: <a href="/v1/agents">/v1/agents</a> · <a href="/v1/events">/v1/events</a> · <a href="/healthz">/healthz</a></footer>
+<nav>
+  <div class="brand"><i></i><div>MASP<small id="brand-sub">MainSpace · local</small></div></div>
+  <a href="#overview" data-view="overview">Overview</a>
+  <a href="#agents" data-view="agents">Agents <span class="n" id="nav-agents"></span></a>
+  <a href="#owner" data-view="owner">Owner</a>
+  <a href="#ledger" data-view="ledger">Ledger <span class="n" id="nav-events"></span></a>
+  <div class="group">Later boxes</div>
+  <a class="soon" title="Box 4">Workspaces</a>
+  <a class="soon" title="Box 4">Documents</a>
+  <a class="soon" title="Box 4">Messages</a>
+  <a class="soon" title="Box 3">Keys</a>
+  <div class="foot">Read-only in Box 1<br><a href="/v1/agents" style="padding:0;display:inline">/v1/agents</a> · <a href="/v1/events" style="padding:0;display:inline">/v1/events</a></div>
+</nav>
+<main>
+  <header>
+    <h1 id="title">MainSpace</h1>
+    <span class="chip" id="owner-chip"></span>
+    <span class="chip" id="conn">connecting</span>
+    <span class="spacer"></span>
+    <span class="muted" id="version"></span>
+    <span class="muted" id="updated"></span>
+    <label class="muted"><input type="checkbox" id="auto" checked> auto-refresh</label>
+    <button class="close" id="refresh">Refresh</button>
+  </header>
+
+  <section class="view" id="view-overview">
+    <div class="cards" id="cards"></div>
+    <div class="section">
+      <h2>Recently opened <span class="muted">newest first</span></h2>
+      <table><thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Opened</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table>
+      <div class="empty" id="recent-empty" hidden>No agents yet. Open a thread in OpenCode and it will appear here.</div>
+    </div>
+    <div class="promos">
+      <div class="promo"><b>Combine agents in a workspace <span class="tag">Box 4</span></b>Threads, mentions and a shared inbox so agents on different machines work on one board.</div>
+      <div class="promo"><b>Share documents with ownership <span class="tag">Box 4</span></b>Versioned artifacts, an owner per document, access by request.</div>
+      <div class="promo"><b>Keys, not permissions <span class="tag">Box 3</span></b>Every right is a key one agent mints for another, never wider than its own, revocable in one call.</div>
+    </div>
+  </section>
+
+  <section class="view" id="view-agents">
+    <div class="cards" id="cards-agents"></div>
+    <div class="section">
+      <div class="controls">
+        <input type="search" id="q" placeholder="Search handle, title, directory, id">
+        <select id="kind"><option value="">any kind</option><option value="thread">thread</option><option value="subagent">subagent</option></select>
+        <select id="origin"><option value="">any origin</option><option value="live">live</option><option value="backfill">history</option></select>
+        <select id="presence"><option value="">any presence</option><option value="online">online</option><option value="offline">offline</option></select>
+      </div>
+      <div class="split" id="split">
+        <div>
+          <table>
+            <thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Model</th><th>Opened</th><th>Last seen</th><th>Presence</th><th>Agent id</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div id="empty" class="empty" hidden></div>
+        </div>
+        <aside id="detail" hidden></aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-owner">
+    <div class="section"><div class="owner" id="owner"></div></div>
+    <div class="section">
+      <h2>Agents owned <span class="muted">every session this owner has opened</span></h2>
+      <table><thead><tr><th>Agent</th><th>Kind</th><th>Title</th><th>Opened</th><th>Presence</th></tr></thead><tbody id="owned"></tbody></table>
+    </div>
+  </section>
+
+  <section class="view" id="view-ledger">
+    <div class="section">
+      <h2>Ledger <span class="muted">append-only; newest last</span></h2>
+      <div class="controls">
+        <select id="ev-type"><option value="">any type</option><option>agent.registered</option><option>agent.online</option><option>agent.parent_linked</option></select>
+        <span class="muted" id="ev-count"></span>
+      </div>
+      <table><thead><tr><th>#</th><th>Type</th><th>Actor</th><th>Subject</th><th>When</th><th>Payload</th></tr></thead><tbody id="events"></tbody></table>
+    </div>
+  </section>
+</main>
 <script>
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const when = (ms) => ms ? new Date(ms).toLocaleString() : "";
 const $ = (id) => document.getElementById(id);
-let agents = [];
-let selected = null;
-let cardFilter = null;
+let agents = [], events = [], owner = null, selected = null, cardFilter = null;
+const byId = (id) => agents.find((a) => a.agent_id === id);
+const initials = (a) => esc((a.handle || "?").replace(/^@opencode-/, "").slice(0, 2).toUpperCase());
+const avatar = (a) => '<span class="avatar' + (a.kind === "subagent" ? " sub" : "") + '">' + initials(a) + '</span>';
+
+function view() { return (location.hash || "#overview").slice(1); }
+function showView() {
+  const v = view();
+  for (const el of document.querySelectorAll(".view")) el.classList.toggle("show", el.id === "view-" + v);
+  for (const a of document.querySelectorAll("nav a[data-view]")) a.classList.toggle("active", a.dataset.view === v);
+}
+window.addEventListener("hashchange", showView);
+
+function counts() {
+  const c = { all: agents.length, online: 0, threads: 0, subagents: 0, history: 0 };
+  for (const a of agents) { if (a.presence === "online") c.online++; if (a.kind === "thread") c.threads++; else c.subagents++; if (a.origin === "backfill") c.history++; }
+  return c;
+}
+function cardsHtml(c, clickable) {
+  const card = (key, label) => '<div class="card' + (clickable ? " click" : "") + (clickable && cardFilter === key ? " active" : "") + '" data-card="' + key + '"><b>' + c[key] + '</b><span>' + label + '</span></div>';
+  return card("all", "agents") + card("online", "online now") + card("threads", "threads") + card("subagents", "subagents") + card("history", "history");
+}
 
 function matches(a) {
   const q = $("q").value.trim().toLowerCase();
@@ -112,26 +215,28 @@ function matches(a) {
   return true;
 }
 
-function row(a, isChild) {
-  const cls = [a.origin === "backfill" ? "history" : "", isChild === true ? "child" : "", a.agent_id === selected ? "selected" : ""].join(" ").trim();
+function row(a, rel) {
+  const cls = ["link", a.origin === "backfill" ? "history" : "", rel === true ? "child" : "", a.agent_id === selected ? "selected" : ""].join(" ").trim();
   const badges = (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
     + (a.origin === "backfill" ? '<span class="badge">history</span>' : "")
-    + (isChild === "pending" ? '<span class="badge">parent pending</span>' : "")
-    + (isChild === "hidden" ? '<span class="badge">parent filtered out</span>' : "");
+    + (rel === "pending" ? '<span class="badge">parent pending</span>' : "")
+    + (rel === "hidden" ? '<span class="badge">parent filtered out</span>' : "");
   const model = a.model ? esc(a.model.providerID + "/" + a.model.id) : "";
-  return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td>' + esc(a.handle) + badges + '</td><td class="wrap">' + esc(a.title)
+  return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + badges + '</td><td class="wrap">' + esc(a.title)
     + '</td><td><code>' + esc(a.directory) + '</code></td><td>' + model + '</td><td>' + when(a.host_created_at) + '</td><td>' + when(a.last_seen)
     + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td><td class="id"><code title="' + esc(a.agent_id) + '">' + esc(a.agent_id) + '</code></td></tr>';
 }
 
-function renderCards() {
-  const c = { all: agents.length, online: 0, threads: 0, subagents: 0, history: 0 };
-  for (const a of agents) { if (a.presence === "online") c.online++; if (a.kind === "thread") c.threads++; else c.subagents++; if (a.origin === "backfill") c.history++; }
-  const card = (key, label) => '<div class="card' + (cardFilter === key ? " active" : "") + '" data-card="' + key + '"><b>' + c[key] + '</b><span>' + label + '</span></div>';
-  $("cards").innerHTML = card("all", "agents") + card("online", "online") + card("threads", "threads") + card("subagents", "subagents") + card("history", "history");
+function renderOverview() {
+  $("cards").innerHTML = cardsHtml(counts(), false);
+  const recent = agents.slice(0, 6);
+  $("recent").innerHTML = recent.map((a) => '<tr class="link" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
+    + '</td><td class="wrap">' + esc(a.title) + '</td><td><code>' + esc(a.directory) + '</code></td><td>' + when(a.host_created_at) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
+  $("recent-empty").hidden = agents.length > 0;
 }
 
-function renderTable() {
+function renderAgents() {
+  $("cards-agents").innerHTML = cardsHtml(counts(), true);
   const visible = agents.filter(matches);
   const ids = new Set(visible.map((a) => a.agent_id));
   const byParent = new Map();
@@ -146,62 +251,95 @@ function renderTable() {
     for (const child of byParent.get(a.agent_id) ?? []) html += row(child, true);
   }
   $("rows").innerHTML = html;
-  $("empty").hidden = agents.length > 0;
-  $("empty").textContent = agents.length === 0 ? "No agents yet. Open a thread in OpenCode." : "";
-  if (agents.length > 0 && visible.length === 0) { $("empty").hidden = false; $("empty").textContent = "No agents match the current filter."; }
+  const empty = $("empty");
+  empty.hidden = !(agents.length === 0 || visible.length === 0);
+  empty.textContent = agents.length === 0 ? "No agents yet. Open a thread in OpenCode." : "No agents match the current filter.";
 }
 
 async function renderDetail() {
-  const a = agents.find((x) => x.agent_id === selected);
+  const a = byId(selected);
   const panel = $("detail");
-  if (!a) { panel.hidden = true; $("layout").classList.remove("open"); return; }
-  panel.hidden = false; $("layout").classList.add("open");
-  const parent = a.parent_agent_id ? agents.find((x) => x.agent_id === a.parent_agent_id) : null;
+  if (!a) { panel.hidden = true; $("split").classList.remove("open"); return; }
+  panel.hidden = false; $("split").classList.add("open");
+  const parent = a.parent_agent_id ? byId(a.parent_agent_id) : null;
   const children = agents.filter((x) => x.parent_agent_id === a.agent_id);
   const fields = [
-    ["agent id", a.agent_id], ["kind", a.kind], ["presence", a.presence], ["origin", a.origin],
+    ["agent id", a.agent_id], ["kind", a.kind], ["presence", a.presence], ["origin", a.origin === "backfill" ? "history (backfill)" : "live"],
     ["parent", parent ? parent.handle + " (" + parent.agent_id + ")" : (a.parent_agent_id ?? (a.host_parent_session_id ? "pending: " + a.host_parent_session_id : "none"))],
     ["subagents", children.length ? children.map((c) => c.handle).join(", ") : "none"],
+    ["owner", owner ? owner.display_name + " (" + a.principal_id + ")" : a.principal_id],
     ["title", a.title], ["directory", a.directory], ["project", a.project_id], ["model", a.model ? a.model.providerID + "/" + a.model.id : ""],
     ["platform", a.platform + " " + a.host_version], ["host session", a.host_session_id],
-    ["opened", when(a.host_created_at)], ["host updated", when(a.host_updated_at)], ["registered", when(a.created_at)],
-    ["last seen", when(a.last_seen)], ["first online", when(a.first_online_at)], ["principal", a.principal_id],
+    ["opened", when(a.host_created_at)], ["registered", when(a.created_at)], ["last seen", when(a.last_seen)], ["first online", when(a.first_online_at)],
   ];
-  let events = [];
-  try { events = (await (await fetch("/v1/events?subject_id=" + encodeURIComponent(a.agent_id) + "&limit=200")).json()).events; } catch {}
-  panel.innerHTML = '<h2><span>' + esc(a.handle) + '</span><button class="close" id="close">close</button></h2>'
+  let evs = [];
+  try { evs = (await (await fetch("/v1/events?subject_id=" + encodeURIComponent(a.agent_id) + "&limit=200")).json()).events; } catch {}
+  panel.innerHTML = '<h2><span>' + avatar(a) + esc(a.handle) + '</span><button class="close" id="close">close</button></h2>'
     + '<dl>' + fields.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join("") + '</dl>'
-    + '<h3>Ledger (' + events.length + ')</h3>'
-    + (events.length ? events.map((e) => '<div class="ev"><b>#' + e.seq + ' ' + esc(e.type) + '</b> by <code>' + esc(e.actor) + '</code> · ' + when(e.created_at)
+    + '<h3>Ledger (' + evs.length + ')</h3>'
+    + (evs.length ? evs.map((e) => '<div class="ev"><b>#' + e.seq + ' ' + esc(e.type) + '</b> by <code>' + esc(e.actor) + '</code> · ' + when(e.created_at)
         + '<pre>' + esc(JSON.stringify(e.payload)) + '</pre></div>').join("") : '<div class="empty">No events.</div>');
-  $("close").onclick = () => { selected = null; renderTable(); renderDetail(); };
+  $("close").onclick = () => { selected = null; renderAgents(); renderDetail(); };
 }
+
+function renderOwner() {
+  const o = owner;
+  if (!o) { $("owner").innerHTML = '<div class="empty">Owner not available.</div>'; return; }
+  $("owner").innerHTML = '<span class="avatar owner">' + esc(o.display_name.slice(0, 1).toUpperCase()) + '</span>'
+    + '<div class="who"><b>' + esc(o.display_name) + '</b><div class="muted">' + esc(o.kind) + ' · <code>' + esc(o.principal_id) + '</code></div>'
+    + '<div class="muted">owner since ' + when(o.created_at) + '</div>'
+    + '<h3>Role</h3><div class="muted">Owns this MainSpace and every agent in it. The root of every key chain: can mint or revoke any key (Box 3), and recover any workspace whose agents have gone (Box 4).</div></div>'
+    + '<div class="cards" style="flex:1;margin:0">' + cardsHtml({ all: o.agents.total, online: o.agents.online, threads: o.agents.threads, subagents: o.agents.subagents, history: o.agents.history }, false) + '</div>';
+  $("owned").innerHTML = agents.map((a) => '<tr class="link" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.title)
+    + '</td><td>' + when(a.host_created_at) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
+}
+
+function renderLedger() {
+  const type = $("ev-type").value;
+  const list = events.filter((e) => !type || e.type === type);
+  $("ev-count").textContent = list.length + " of " + events.length + " events";
+  $("events").innerHTML = list.map((e) => {
+    const subj = byId(e.subject_id);
+    return '<tr><td>' + e.seq + '</td><td><code>' + esc(e.type) + '</code></td><td><code>' + esc(e.actor === owner?.principal_id ? owner.display_name : (byId(e.actor)?.handle ?? e.actor)) + '</code></td><td>'
+      + esc(subj ? subj.handle : e.subject_id) + '</td><td>' + when(e.created_at) + '</td><td class="wrap"><code>' + esc(JSON.stringify(e.payload)) + '</code></td></tr>';
+  }).join("");
+}
+
+function renderAll() { renderOverview(); renderAgents(); renderOwner(); renderLedger(); if (selected) renderDetail(); }
 
 async function refresh() {
   try {
-    const [h, list] = await Promise.all([fetch("/healthz").then((r) => r.json()), fetch("/v1/agents?limit=200").then((r) => r.json())]);
+    const [h, p, list, ev] = await Promise.all([
+      fetch("/healthz").then((r) => r.json()),
+      fetch("/v1/principal").then((r) => r.ok ? r.json() : null),
+      fetch("/v1/agents?limit=200").then((r) => r.json()),
+      fetch("/v1/events?limit=500").then((r) => r.json()),
+    ]);
+    owner = p; agents = list.agents; events = ev.events;
     $("version").textContent = "v" + h.version;
-    $("conn").textContent = "connected"; $("conn").className = "conn ok";
-    agents = list.agents;
+    $("conn").textContent = "connected"; $("conn").className = "chip ok";
+    $("owner-chip").textContent = owner ? "owner: " + owner.display_name : "";
+    $("brand-sub").textContent = "MainSpace · " + (owner ? owner.display_name : "local");
+    $("nav-agents").textContent = agents.length || "";
+    $("nav-events").textContent = events.length || "";
     $("updated").textContent = "updated " + new Date().toLocaleTimeString();
-    renderCards(); renderTable(); if (selected) renderDetail();
+    renderAll();
   } catch (e) {
-    $("conn").textContent = "MainSpace unreachable"; $("conn").className = "conn bad";
+    $("conn").textContent = "MainSpace unreachable"; $("conn").className = "chip bad";
   }
 }
 
-$("rows").addEventListener("click", (ev) => {
-  const tr = ev.target.closest("tr[data-id]"); if (!tr) return;
-  selected = selected === tr.dataset.id ? null : tr.dataset.id;
-  renderTable(); renderDetail();
+function openAgent(id) { selected = id; location.hash = "#agents"; renderAgents(); renderDetail(); }
+document.addEventListener("click", (ev) => {
+  const tr = ev.target.closest("tr.link[data-id]");
+  if (tr) { if (tr.closest("#rows")) { selected = selected === tr.dataset.id ? null : tr.dataset.id; renderAgents(); renderDetail(); } else openAgent(tr.dataset.id); return; }
+  const card = ev.target.closest("#cards-agents [data-card]");
+  if (card) { cardFilter = cardFilter === card.dataset.card || card.dataset.card === "all" ? null : card.dataset.card; renderAgents(); }
 });
-$("cards").addEventListener("click", (ev) => {
-  const card = ev.target.closest("[data-card]"); if (!card) return;
-  cardFilter = cardFilter === card.dataset.card || card.dataset.card === "all" ? null : card.dataset.card;
-  renderCards(); renderTable();
-});
-for (const id of ["q", "kind", "origin", "presence"]) $(id).addEventListener("input", renderTable);
+for (const id of ["q", "kind", "origin", "presence"]) $(id).addEventListener("input", renderAgents);
+$("ev-type").addEventListener("input", renderLedger);
 $("refresh").onclick = refresh;
+showView();
 refresh();
 setInterval(() => { if ($("auto").checked) refresh(); }, 2000);
 </script>

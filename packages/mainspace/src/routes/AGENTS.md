@@ -1,10 +1,10 @@
 # routes
 
 ## Purpose
-HTTP surface. Each file is one group of thin Hono handlers: parse and validate input with the `@masp/shared` schemas, call one `RegistryService` method, map the result to a status and JSON body (codes in LLD §5). `ui.ts` serves the one static HTML page.
+HTTP surface. Each file is one group of thin Hono handlers: parse and validate input with the `@masp/shared` schemas, call one `RegistryService` method, map the result to a status and JSON body (codes in LLD §5). `ui.ts` serves the dashboard: one static HTML page with four views (overview, agents, owner, ledger) that reads only `/healthz`, `/v1/principal`, `/v1/agents` and `/v1/events`. `principal.ts` serves the owner of this MainSpace.
 
 ## Core functions (the only unit-test targets)
-None. Handlers delegate; the logic they call is tested in `services/`. Routes are covered by approved integration tests only (`TESTING.md` coverage matrix: I1 covers `POST /v1/agents` 201, `GET /v1/agents` default, `GET /`; I4–I6 are deferred for the remaining paths).
+None. Handlers delegate; the logic they call is tested in `services/`. Routes are covered by approved integration tests only; see the `TESTING.md` coverage matrix for which test owns each path. A new route here means a new coverage-matrix row and a proposed integration test, before the route ships.
 
 ## Boundaries
 - Import only `hono`, `@masp/shared`, and `../services`. Never `../db`.

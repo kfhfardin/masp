@@ -162,6 +162,34 @@ export class RegistryService {
       return false
     }
   }
+
+  // The local Principal: who owns this MainSpace and everything in it. Box 1 has exactly one.
+  principal(): PrincipalPublic | undefined {
+    const row = this.repo.getPrincipal(LOCAL_PRINCIPAL_ID)
+    if (!row) return undefined
+    const counts = this.repo.countAgents(row.id)
+    return {
+      principal_id: row.id,
+      display_name: row.display_name,
+      kind: "human",
+      created_at: row.created_at,
+      agents: {
+        total: counts.total ?? 0,
+        online: counts.online ?? 0,
+        threads: counts.threads ?? 0,
+        subagents: counts.subagents ?? 0,
+        history: counts.backfill ?? 0,
+      },
+    }
+  }
+}
+
+export interface PrincipalPublic {
+  principal_id: string
+  display_name: string
+  kind: "human"
+  created_at: number
+  agents: { total: number; online: number; threads: number; subagents: number; history: number }
 }
 
 function toExisting(row: AgentRow): RegisterResponse {
