@@ -1,0 +1,47 @@
+# MASP team deployment: MainSpace behind Caddy, which terminates TLS and is the only thing reachable from outside.
+#
+#   MASP_DOMAIN=masp.team.example docker compose up -d        # Caddy obtains a Let's Encrypt certificate
+#   docker compose up -d                                       # no domain: plain http on localhost:8080 for trying it out
+#
+# MainSpace itself is never published; it listens only on the compose network. Box 1 has no authentication, so
+# restrict who can reach Caddy (firewall, VPN, or Caddy basic_auth in the Caddyfile) until Box 2's bearer token lands.
+
+services:
+  masp:
+    image: ghcr.io/kfhfardin/masp:latest
+    build: .
+    restart: unless-stopped
+    environment:
+      MASP_LOG_LEVEL: info
+    volumes:
+      - masp-data:/data
+    expose:
+      - "8787"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      masp:
+        condition: service_healthy
+    environment:
+      # A real domain gives automatic HTTPS; the default serves plain http on localhost:8080 for trying it out.
+      MASP_DOMAIN: ${MASP_DOMAIN:-http://localhost:8080}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  masp-data:
+  caddy-data:
+  caddy-config:

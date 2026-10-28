@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+docs
+test-integration
+scripts
+*.db
+*.db-wal
+*.db-shm
+.masp
