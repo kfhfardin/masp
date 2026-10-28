@@ -100,17 +100,23 @@ opencode service restart
 
 ## What you get
 
-The status page refreshes every two seconds:
+A control page at `http://127.0.0.1:8787/`, read-only in Box 1, refreshing every two seconds:
 
 ```
-MainSpace                                                     3 agents
-Every OpenCode session is an Agent the moment it opens.
+MainSpace  v0.1.0  ● connected  updated 14:05:03
 
-Handle            Title                Directory      Model              Opened        Last seen     Presence   Agent id
-@opencode-7f3a    Fix login redirect   C:/src/app     anthropic/claude   14:03:22      14:03:22      ● online   agt_01a1…
-  └ @opencode-c2e9  Run the auth tests  [subagent]    anthropic/claude   14:05:01      14:05:01      ● online   agt_01a1…
-@opencode-9e2c    Refactor auth        C:/src/app     anthropic/claude   Tue 09:12     Tue 11:40     ○ offline  agt_0199…   [history]
+ ┌ 4 ──────┐ ┌ 3 ──────┐ ┌ 2 ──────┐ ┌ 2 ─────────┐ ┌ 1 ──────┐
+ │ agents  │ │ online  │ │ threads │ │ subagents  │ │ history │      ← click a card to filter
+ └─────────┘ └─────────┘ └─────────┘ └────────────┘ └─────────┘
+ [ search handle, title, directory, id ]  [any kind ▾] [any origin ▾] [any presence ▾]  ☑ auto-refresh  [Refresh]
+
+ Handle             Title                Directory    Model              Opened     Last seen  Presence   Agent id
+ @opencode-7f3a     Fix login redirect   C:/src/app   anthropic/claude   14:03:22   14:03:22   ● online   agt_01a1…
+   └ @opencode-c2e9 [subagent]  Run the auth tests    anthropic/claude   14:05:01   14:05:01   ● online   agt_01a1…
+ @opencode-9e2c [history]  Refactor auth  C:/src/app  anthropic/claude   Tue 09:12  Tue 11:40  ○ offline  agt_0199…
 ```
+
+Click any row for a detail panel: every field of the agent, its parent and subagents resolved to handles, and its **ledger timeline** (`#3 agent.registered by prn_local`, `#4 agent.online by agt_01a1…`, with payloads). Rows whose parent has not registered yet are marked *parent pending* until the parent arrives.
 
 | What | How |
 |---|---|
