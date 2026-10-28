@@ -47,14 +47,24 @@ for (const pkg of readdirSync(join(root, "packages"))) {
   }
 }
 
-// T6: every integration test file has an approved row
+// T6: every integration test file has a well-formed, approved row in the integration table.
+// A row is: | id | file | exercises | why | proves | status | approved by / date |  (7 cells, one per line)
+const lines = registry.split("\n")
+const intHeader = lines.findIndex((l) => l.startsWith("| id | file | exercises |"))
+if (intHeader < 0) failures.push("T6: integration table header not found in TESTING.md")
+const intRows = intHeader < 0 ? [] : lines.slice(intHeader + 2).filter((l) => l.startsWith("| I"))
+for (const row of intRows) {
+  const cells = row.split("|").slice(1, -1).map((c) => c.trim())
+  if (cells.length !== 7) failures.push(`T6: malformed integration row (${cells.length} cells): ${row.slice(0, 80)}`)
+}
 for (const f of walk(join(root, "test-integration"))) {
   const r = rel(f)
   if (!/\.test\.ts$/.test(r)) continue
-  const row = registry.split("\n").find((line) => line.includes(`| ${r} |`))
-  if (!row) failures.push(`T6: integration test not in TESTING.md: ${r}`)
-  else if (!/\|\s*approved\s*\|/.test(row)) failures.push(`T6: integration test not approved: ${r}`)
+  const row = intRows.find((line) => line.split("|")[2]?.trim() === r)
+  if (!row) failures.push(`T6: integration test not in the TESTING.md integration table: ${r}`)
+  else if (row.split("|")[6]?.trim() !== "approved") failures.push(`T6: integration test not approved: ${r}`)
 }
+if (lines[0] !== "# MASP test registry") failures.push("T7: TESTING.md must start with its title (file looks corrupted)")
 
 // T8: every package and every src/ subdirectory has an AGENTS.md
 for (const pkg of readdirSync(join(root, "packages"))) {

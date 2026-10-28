@@ -1,4 +1,4 @@
-| I14 | test-integration/I14-plugin-multi-location.test.ts | Two activated locations; one session in A -> exactly one POST (counted by a proxy); remove the plugin from config -> a new session produces no POST | Proves the per-location filter stops duplicate registrations across plugin instances and that unload stops the watcher | - | approved | owner / 2026-10-28 || I13 | test-integration/I13-plugin-backfill-projects.test.ts | Seed a parent+child in project A and a session in project B before install; install; activate A only; all three backfilled, child linked, directories correct | Proves ctx.session.list without directory spans projects and that oldest-first ordering registers a parent before its child | A5b A9 | approved | owner / 2026-10-28 || I12 | test-integration/I12-plugin-subagent.test.ts | Create a session, then a child session with parentID; second row kind=subagent linked to the first | Proves the session.created event really carries parentID for OpenCode subagents and the plugin forwards it | A5 | approved | owner / 2026-10-28 || I11 | test-integration/I11-plugin-retry.test.ts | Plugin configured against a port with no server; create a session; start masp serve on that port; row within 30 s with no user action | Proves a real ECONNREFUSED is classified retryable by the real fetch, the request persists in real ctx.storage, and the backoff timer fires inside OpenCode | A4 | approved | owner / 2026-10-28 || I10 | undefined| approved | owner / 2026-10-28 || I8 | undefined| approved | owner / 2026-10-28 || I7 | undefined| approved | owner / 2026-10-28 || I6 | undefined| approved | owner / 2026-10-28 || I5 | undefined| approved | owner / 2026-10-28 || I4 | undefined| approved | owner / 2026-10-28 || I3 | undefined| approved | owner / 2026-10-28 || I2 | undefined| approved | owner / 2026-10-28 || I1 | undefined| approved | owner / 2026-10-28 |# MASP test registry
+# MASP test registry
 
 Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks this file against the test files on disk; `npm run test:ratio` fills the line counts.
 
@@ -26,7 +26,7 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 
 ## Integration tests (T5, T6) — each requires owner approval before the file is created
 
-Each test is one path or one operation. S-tests start a real `masp serve` on a temp data dir and talk HTTP; they need no OpenCode. P-tests load the plugin into a real OpenCode service as well.
+Each test is one path or one operation. S-tests (I1–I8) start a real `masp serve` on a temp data dir and talk HTTP; they need no OpenCode. P-tests (I9–I14) load the plugin into a real, isolated OpenCode service from the pinned `@opencode/cli` dev dependency.
 
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
@@ -40,10 +40,10 @@ Each test is one path or one operation. S-tests start a real `masp serve` on a t
 | I8 | test-integration/I8-events-and-page.test.ts | `GET /v1/events` default, `since`, `type`, `subject_id`; `GET /` → HTML containing both handles | Covers the ledger read path and the page, the two things a human looks at | A2 A7 | approved | owner / 2026-10-28 |
 | I9 | test-integration/I9-plugin-live-session.test.ts | Plugin loaded into a real OpenCode service pointed at a running `masp serve`; create one session through the OpenCode API; row with `origin: live` within 2 s | The only test that proves the OpenCode event name, the `Session.Info` shape, and the plugin's HTTP call line up. Unit tests fake all three | A1 A2 | approved | owner / 2026-10-28 |
 | I10 | test-integration/I10-plugin-backfill.test.ts | Seed 5 sessions in one project before installing the plugin; install; 5 rows `origin: backfill`, `presence: offline`, oldest first | "All previous sessions visible" rests on `ctx.session.list` behaviour the docs do not state | A9 | approved | owner / 2026-10-28 |
-| I11 | (next round) | Plugin: server down, create session, server up → row within 30 s | — | A4 | deferred | — |
-| I12 | (next round) | Plugin: spawn a subagent → second row linked to the first | — | A5 | deferred | — |
-| I13 | (next round) | Plugin: backfill across two projects, child-before-parent pair linked | — | A5b A9 | deferred | — |
-| I14 | (next round) | Plugin: two open locations, one session → exactly one `POST`; unload stops timers and stream | — | — | deferred | — |
+| I11 | test-integration/I11-plugin-retry.test.ts | Plugin configured against a port with no server; create a session; start `masp serve` on that port; row within 30 s with no user action | Proves a real `ECONNREFUSED` is classified retryable by the real `fetch`, the request persists in real `ctx.storage`, and the backoff timer fires inside OpenCode | A4 | approved | owner / 2026-10-28 |
+| I12 | test-integration/I12-plugin-subagent.test.ts | Create a session, then a child session with `parentID`; second row `kind: subagent` linked to the first | Proves the `session.created` event really carries `parentID` for OpenCode subagents and the plugin forwards it | A5 | approved | owner / 2026-10-28 |
+| I13 | test-integration/I13-plugin-backfill-projects.test.ts | Seed a parent+child in project A and a session in project B before install; install; activate A only; all three backfilled, child linked, directories correct | Proves `ctx.session.list` without `directory` spans projects and that oldest-first ordering registers a parent before its child | A5b A9 | approved | owner / 2026-10-28 |
+| I14 | test-integration/I14-plugin-multi-location.test.ts | Two activated locations; one session in A → exactly one `POST` (counted by a proxy); remove the plugin from config → a new session produces no `POST` | Proves the per-location filter stops duplicate registrations across plugin instances and that unload stops the watcher | — | approved | owner / 2026-10-28 |
 
 ## Coverage matrix (T5): every unique API path and operation
 
@@ -64,8 +64,10 @@ Each test is one path or one operation. S-tests start a real `masp serve` on a t
 | `GET /` | I8 | passing |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
-| plugin: retry after outage, `pending/` survives reload |  | passing |
-| plugin: subagent registered with parent present |  | passing |
-| plugin: backfill across projects, child-before-parent linked |  | passing |
-| plugin: live event for another location ignored |  | passing |
-| plugin: unload stops timers and stream |  | passing |
+| plugin: retry after outage, `pending/` survives | I11 | passing |
+| plugin: subagent registered with parent present | I12 | passing |
+| plugin: backfill across projects, child linked to parent | I13 | passing |
+| plugin: live event for another location ignored | I14 | passing |
+| plugin: unload stops the watcher | I14 | passing |
+
+Every unique API path and operation in Box 1 is covered by an approved, passing integration test. Nothing is deferred.
