@@ -4,31 +4,55 @@ Three ways to run MainSpace without cloning the repository, and how you (or an a
 
 | | Install | Best for | UI at |
 |---|---|---|---|
-| **npm** | `npx masp serve` | One developer, one machine | `http://127.0.0.1:8787/` |
-| **Docker** | `docker run … ghcr.io/kfhfardin/masp` | A VM, a NAS, a homelab, anyone without Node | `http://127.0.0.1:8787/` on the host, or via SSH tunnel |
+| **npm (GitHub Packages)** | `npx @kfhfardin/masp serve` | One developer, one machine | `http://127.0.0.1:8787/` |
+| **Docker (GHCR)** | `docker run … ghcr.io/kfhfardin/masp` | A VM, a NAS, a homelab, anyone without Node | `http://127.0.0.1:8787/` on the host, or via SSH tunnel |
 | **Docker Compose + Caddy** | `docker compose up -d` | A team: TLS, one shared MainSpace | `https://masp.team.example/` |
 
 Box 1 has **no authentication**. Every option below keeps MainSpace off the public internet; the Box 2 bearer token is what will make a bare exposed port acceptable.
 
 ---
 
+## 0. Private distribution: one-time setup per machine
+
+MASP is currently distributed **privately**. Nothing is on the public npm registry. The packages live on GitHub Packages and the image on GHCR, both tied to this private repository, so a consumer needs two things:
+
+1. **Read access to the repository** `kfhfardin/masp` (the owner adds you as a collaborator or your team).
+2. **A GitHub personal access token** with the `read:packages` scope: GitHub → Settings → Developer settings → Personal access tokens → **Tokens (classic)** → Generate, tick `read:packages`. (Fine-grained tokens do not work with GitHub Packages for npm.)
+
+Then, on each machine that will install the packages:
+
+```bash
+# ~/.npmrc  (npm, npx, and OpenCode's plugin installer all read this)
+@kfhfardin:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=ghp_your_token_here
+```
+
+```bash
+# for the Docker image
+echo ghp_your_token_here | docker login ghcr.io -u <your-github-username> --password-stdin
+```
+
+That is the only difference from a public install: scoped names (`@kfhfardin/masp`, `@kfhfardin/opencode-masp`) and the token. When MASP goes public the scope is dropped and this section disappears.
+
+---
+
 ## 1. npm (single developer)
 
 ```bash
-npx masp serve
+npx @kfhfardin/masp serve
 # MainSpace 0.1.0 listening on http://127.0.0.1:8787  (data: ~/.masp/masp.db)
 ```
 
 ```jsonc
 // ~/.config/opencode/opencode.jsonc
-{ "plugins": ["opencode-masp"] }
+{ "plugins": ["@kfhfardin/opencode-masp"] }
 ```
 
 ```bash
 opencode service restart
 ```
 
-Pin a version with `npx masp@0.1.0 serve` and `"opencode-masp@0.1.0"`. Run it in the background with your OS's service manager, or just leave a terminal open; the plugin retries until it is up, so order does not matter.
+Pin a version with `npx @kfhfardin/masp@0.1.0 serve` and `"@kfhfardin/opencode-masp@0.1.0"`. Run it in the background with your OS's service manager, or just leave a terminal open; the plugin retries until it is up, so order does not matter. If OpenCode logs that it cannot install the plugin, the `~/.npmrc` from section 0 is missing or its token has expired.
 
 **See the UI:** open <http://127.0.0.1:8787/>.
 
@@ -51,6 +75,7 @@ docker run -d --name masp \
   ghcr.io/kfhfardin/masp:latest
 ```
 
+- The image is private (it inherits the repository's visibility); `docker login ghcr.io` from section 0 first.
 - Runs as the unprivileged `node` user; data lives on the `masp-data` volume at `/data/masp.db`.
 - The container binds `0.0.0.0` *inside* its network namespace so Docker can map the port. The `-p 127.0.0.1:8787:8787` above publishes it on the host's loopback only. **Do not write `-p 8787:8787`** on a machine with a public address.
 - Image tags: `latest`, `0.1`, `0.1.0`. `linux/amd64` and `linux/arm64`.
@@ -84,7 +109,7 @@ What you get:
 Each developer's plugin then points at the team URL:
 
 ```jsonc
-{ "plugins": [{ "package": "opencode-masp", "options": { "server": "https://masp.team.example" } }] }
+{ "plugins": [{ "package": "@kfhfardin/opencode-masp", "options": { "server": "https://masp.team.example" } }] }
 ```
 
 **Restrict access until Box 2.** Caddy is reachable by anyone who can reach the host. Pick one:
@@ -138,6 +163,8 @@ Rules that hold at every surface: the response never contains an agent key or it
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-`.github/workflows/release.yml` verifies the tag matches both `package.json` versions, runs the gates and the server integration tests, then publishes `masp` and `opencode-masp` to npm with provenance, pushes `ghcr.io/kfhfardin/masp:{version,major.minor,latest}` for amd64 and arm64, and creates a GitHub Release with the tarballs. One secret is needed once: `NPM_TOKEN` (an npm Automation token), or configure npm Trusted Publishing for both packages and drop the token.
+`.github/workflows/release.yml` verifies the tag matches both `package.json` versions, runs the gates and the server integration tests, then publishes `@kfhfardin/masp` and `@kfhfardin/opencode-masp` to **GitHub Packages**, pushes `ghcr.io/kfhfardin/masp:{version,major.minor,latest}` for amd64 and arm64, and creates a GitHub Release with the tarballs. All three stay private with the repository. No secrets to configure; everything uses the built-in `GITHUB_TOKEN`.
+
+**Going public later** is a small change: drop the `@kfhfardin/` scope and `publishConfig` from both `package.json` files, point the `packages` job at `https://registry.npmjs.org` with an `NPM_TOKEN` secret and `--provenance --access public`, make the repository public, and delete section 0 above.
 
 `.github/workflows/ci.yml` runs on every push and pull request: typecheck, unit tests, the registry and ratio gates, the server integration tests, the plugin integration tests inside a real OpenCode, and a Docker build that must answer `/healthz`.

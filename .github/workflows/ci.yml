@@ -34,7 +34,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx vitest run --project integration test-integration/I1-*.test.ts test-integration/I2-*.test.ts test-integration/I3-*.test.ts test-integration/I4-*.test.ts test-integration/I5-*.test.ts test-integration/I6-*.test.ts test-integration/I7-*.test.ts test-integration/I8-*.test.ts
+      - run: npx vitest run --project integration I1- I2- I3- I4- I5- I6- I7- I8-
 
   integration-plugin:
     name: integration I9-I14 (plugin inside a real OpenCode)
@@ -50,7 +50,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx vitest run --project integration test-integration/I9-*.test.ts test-integration/I1[0-4]-*.test.ts
+      - run: npx vitest run --project integration I9- I10- I11- I12- I13- I14-
 
   docker:
     name: docker image builds and answers /healthz

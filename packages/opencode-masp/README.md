@@ -1,14 +1,16 @@
-# opencode-masp
+# @kfhfardin/opencode-masp
 
 OpenCode plugin for [MASP](https://github.com/kfhfardin/masp). Registers every OpenCode session, subagents included, with a MainSpace the moment it is created, and backfills your existing sessions on first start.
 
 ## Install
 
-Run a MainSpace (`npx masp serve`, or Docker; see the [main README](https://github.com/kfhfardin/masp#readme)), then:
+Distributed privately on GitHub Packages: you need read access to the repository and `@kfhfardin:registry=https://npm.pkg.github.com` plus a `read:packages` token in `~/.npmrc` (see [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md)); OpenCode's plugin installer reads the same file.
+
+Run a MainSpace (`npx @kfhfardin/masp serve`, or the Docker image; see the [main README](https://github.com/kfhfardin/masp#readme)), then:
 
 ```jsonc
 // ~/.config/opencode/opencode.jsonc
-{ "plugins": ["opencode-masp"] }
+{ "plugins": ["@kfhfardin/opencode-masp"] }
 ```
 
 ```bash
@@ -20,7 +22,7 @@ Open http://127.0.0.1:8787/.
 ## Options
 
 ```jsonc
-{ "plugins": [{ "package": "opencode-masp", "options": { "server": "http://127.0.0.1:8787", "requestTimeoutMs": 5000 } }] }
+{ "plugins": [{ "package": "@kfhfardin/opencode-masp", "options": { "server": "http://127.0.0.1:8787", "requestTimeoutMs": 5000 } }] }
 ```
 
 | Option | Default | Meaning |

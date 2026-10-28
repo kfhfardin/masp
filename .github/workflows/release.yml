@@ -1,13 +1,13 @@
-# Tag a release and three artifacts ship from one commit:
+# Tag a release and three PRIVATE artifacts ship from one commit, all tied to this repository's visibility:
 #   git tag v0.1.0 && git push origin v0.1.0
-#     -> npm: masp and opencode-masp (with provenance)
-#     -> ghcr.io/kfhfardin/masp:<version>, :latest
-#     -> a GitHub Release with the changelog section and the two .tgz tarballs
+#     -> GitHub Packages (npm): @kfhfardin/masp and @kfhfardin/opencode-masp
+#     -> GHCR: ghcr.io/kfhfardin/masp:<version>, :<major.minor>, :latest
+#     -> a GitHub Release with the two .tgz tarballs
 #
-# Required once in the repository settings:
-#   secrets.NPM_TOKEN  : an npm "Automation" token for the kfhfardin account (or configure npm Trusted Publishing
-#                        for both packages and delete the NODE_AUTH_TOKEN line below).
-# GHCR uses the built-in GITHUB_TOKEN; no secret needed.
+# No secrets to configure: everything uses the built-in GITHUB_TOKEN. Nothing is published to the public npm
+# registry. Consumers need read access to this repository and a token with read:packages (see DEPLOY.md).
+# To go public later: drop the @kfhfardin scope and publishConfig in both package.json files, switch registry-url
+# below to https://registry.npmjs.org with an NPM_TOKEN, and add --provenance --access public.
 
 name: release
 
@@ -39,9 +39,10 @@ jobs:
             V=$(node -p "require('./$p/package.json').version")
             [ "$V" = "$TAG" ] || { echo "$p is $V but tag is $TAG"; exit 1; }
           done
-      - run: npx vitest run --project integration test-integration/I1-*.test.ts test-integration/I2-*.test.ts test-integration/I3-*.test.ts test-integration/I4-*.test.ts test-integration/I5-*.test.ts test-integration/I6-*.test.ts test-integration/I7-*.test.ts test-integration/I8-*.test.ts
+      - run: npx vitest run --project integration I1- I2- I3- I4- I5- I6- I7- I8-
 
-  npm:
+  packages:
+    name: publish to GitHub Packages (private)
     runs-on: ubuntu-latest
     needs: verify
     steps:
@@ -50,15 +51,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          registry-url: https://registry.npmjs.org
+          registry-url: https://npm.pkg.github.com
+          scope: "@kfhfardin"
       - run: npm ci
       - run: npm run build
-      - run: npm publish -w packages/mainspace --provenance --access public
+      - run: npm publish -w packages/mainspace
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: npm publish -w packages/opencode-masp --provenance --access public
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm publish -w packages/opencode-masp
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: |
           mkdir -p tarballs
           npm pack -w packages/mainspace --pack-destination tarballs
@@ -100,7 +102,7 @@ jobs:
 
   github-release:
     runs-on: ubuntu-latest
-    needs: [npm, docker]
+    needs: [packages, docker]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -114,11 +116,13 @@ jobs:
           generate_release_notes: true
           files: tarballs/*.tgz
           body: |
+            Private release. You need read access to this repository and a GitHub token with `read:packages`; see DEPLOY.md.
+
             ```bash
-            npx masp@${{ steps.v.outputs.version }} serve
+            npx @kfhfardin/masp@${{ steps.v.outputs.version }} serve
             ```
             ```jsonc
-            { "plugins": ["opencode-masp@${{ steps.v.outputs.version }}"] }   // ~/.config/opencode/opencode.jsonc
+            { "plugins": ["@kfhfardin/opencode-masp@${{ steps.v.outputs.version }}"] }   // ~/.config/opencode/opencode.jsonc
             ```
             ```bash
             docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/${{ github.repository_owner }}/masp:${{ steps.v.outputs.version }}

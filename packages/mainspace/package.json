@@ -1,8 +1,10 @@
 {
-  "name": "masp",
+  "name": "@kfhfardin/masp",
   "version": "0.1.0",
   "description": "MASP MainSpace: the self-hosted registry where every agent session is visible the moment it opens.",
   "license": "Apache-2.0",
+  "private": false,
+  "publishConfig": { "registry": "https://npm.pkg.github.com" },
   "repository": { "type": "git", "url": "git+https://github.com/kfhfardin/masp.git", "directory": "packages/mainspace" },
   "homepage": "https://github.com/kfhfardin/masp#readme",
   "keywords": ["masp", "agents", "opencode", "registry", "self-hosted", "multi-agent"],

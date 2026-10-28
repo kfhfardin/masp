@@ -8,8 +8,8 @@ One repository, two programs, one contract:
 
 | Package | Published as | Runs where | Purpose |
 |---|---|---|---|
-| `packages/mainspace` | `masp` (bin `masp`) | Its own process: `masp serve` | MainSpace: registry, ledger, HTTP API, UI |
-| `packages/opencode-masp` | `opencode-masp` | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent the moment it is created |
+| `packages/mainspace` | `@kfhfardin/masp` (bin `masp`) | Its own process: `masp serve` | MainSpace: registry, ledger, HTTP API, UI |
+| `packages/opencode-masp` | `@kfhfardin/opencode-masp` | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent the moment it is created |
 | `packages/shared` | `@masp/shared` (internal, bundled) | Imported by both | The wire contract (Zod schemas) and id helpers |
 
 The plugin and the server share **only** `@masp/shared` and talk **only** over HTTP (`POST /v1/agents`). Never import one into the other.
@@ -60,7 +60,8 @@ Run the server locally: `npm run -w packages/mainspace dev` (listens on http://1
 - Both published packages are **single-file esbuild bundles**: `packages/mainspace/dist/cli.js` (runtime dependency: `better-sqlite3` only) and `packages/opencode-masp/dist/index.js` (runtime dependency: `@opencode/plugin` only). `@masp/shared`, `hono`, `zod` are inlined. Never add a runtime `dependencies` entry that is not on npm; `@masp/shared` is private.
 - `npm run build` builds `shared` first, on purpose; the workspaces order would build `mainspace` before its dependency.
 - `Dockerfile` builds the server image (`node:22-bookworm-slim`, non-root, `/data` volume, binds `0.0.0.0` inside the container only). `docker-compose.yml` + `Caddyfile` are the team topology. `DEPLOY.md` documents all three paths and how a human or an agent views the registry in each.
-- Releases: tag `v<version>` with both `package.json` versions equal to it; `.github/workflows/release.yml` publishes npm (provenance), GHCR (amd64, arm64) and a GitHub Release. `ci.yml` runs gates, server and plugin integration tests, and a Docker health check on every push.
+- Distribution is **private** for now: scoped `@kfhfardin/*` packages on GitHub Packages (`publishConfig.registry`), the image on GHCR, both inheriting the repository's visibility. Nothing goes to the public npm registry. Do not drop the scope or change the registry without the owner deciding to go public.
+- Releases: tag `v<version>` with both `package.json` versions equal to it; `.github/workflows/release.yml` publishes to GitHub Packages, GHCR (amd64, arm64) and a GitHub Release using only `GITHUB_TOKEN`. `ci.yml` runs gates, server and plugin integration tests, and a Docker health check on every push.
 
 ## Conventions
 

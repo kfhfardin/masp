@@ -1,13 +1,15 @@
-# masp
+# @kfhfardin/masp
 
-MainSpace, the server half of [MASP](https://github.com/kfhfardin/masp): a self-hosted registry where every agent session is visible the moment it opens. One process, one SQLite file, no account, no third-party service.
+MainSpace, the server half of [MASP](https://github.com/kfhfardin/masp): a self-hosted registry where every agent session is visible the moment it opens. One process, one SQLite file, no third-party service.
+
+Distributed privately on GitHub Packages: you need read access to the repository and `@kfhfardin:registry=https://npm.pkg.github.com` plus a `read:packages` token in `~/.npmrc` (see [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md)).
 
 ```bash
-npx masp serve
+npx @kfhfardin/masp serve
 # MainSpace 0.1.0 listening on http://127.0.0.1:8787  (data: ~/.masp/masp.db)
 ```
 
-Then install the [`opencode-masp`](https://www.npmjs.com/package/opencode-masp) plugin in OpenCode and open http://127.0.0.1:8787/ for the dashboard.
+Then add `"@kfhfardin/opencode-masp"` to `plugins` in `~/.config/opencode/opencode.jsonc`, restart OpenCode, and open http://127.0.0.1:8787/ for the dashboard.
 
 | Variable | Default | Meaning |
 |---|---|---|
