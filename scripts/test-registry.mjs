@@ -1,0 +1,77 @@
+// Gates T1, T4, T6, T8 (HLD §17.1) against TESTING.md and the files on disk.
+import { readFileSync, readdirSync, statSync, existsSync } from "node:fs"
+import { join, relative, sep } from "node:path"
+
+const root = process.cwd()
+const registry = readFileSync(join(root, "TESTING.md"), "utf8")
+/** @type {string[]} */
+const failures = []
+
+/**
+ * @param {string} dir
+ * @param {string[]} [out]
+ * @returns {string[]}
+ */
+function walk(dir, out = []) {
+  if (!existsSync(dir)) return out
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === "dist") continue
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) walk(p, out)
+    else out.push(p)
+  }
+  return out
+}
+
+/** @param {string} p */
+const rel = (p) => relative(root, p).split(sep).join("/")
+
+// T1: nothing test-related under any src/
+for (const pkg of readdirSync(join(root, "packages"))) {
+  const src = join(root, "packages", pkg, "src")
+  for (const f of walk(src)) {
+    const r = rel(f)
+    if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(r)) failures.push(`T1: test file under src: ${r}`)
+    if (/\.[cm]?[jt]sx?$/.test(r) && /from\s+["']vitest["']/.test(readFileSync(f, "utf8"))) {
+      failures.push(`T1: test framework import under src: ${r}`)
+    }
+  }
+}
+
+// T4: every unit test file is registered
+for (const pkg of readdirSync(join(root, "packages"))) {
+  for (const f of walk(join(root, "packages", pkg, "test"))) {
+    const r = rel(f)
+    if (!/\.test\.ts$/.test(r)) continue
+    if (!registry.includes(`| ${r} |`)) failures.push(`T4: unit test not in TESTING.md: ${r}`)
+  }
+}
+
+// T6: every integration test file has an approved row
+for (const f of walk(join(root, "test-integration"))) {
+  const r = rel(f)
+  if (!/\.test\.ts$/.test(r)) continue
+  const row = registry.split("\n").find((line) => line.includes(`| ${r} |`))
+  if (!row) failures.push(`T6: integration test not in TESTING.md: ${r}`)
+  else if (!/\|\s*approved\s*\|/.test(row)) failures.push(`T6: integration test not approved: ${r}`)
+}
+
+// T8: every package and every src/ subdirectory has an AGENTS.md
+for (const pkg of readdirSync(join(root, "packages"))) {
+  const base = join(root, "packages", pkg)
+  if (!existsSync(join(base, "AGENTS.md"))) failures.push(`T8: missing ${rel(join(base, "AGENTS.md"))}`)
+  const src = join(base, "src")
+  if (!existsSync(src)) continue
+  for (const name of readdirSync(src)) {
+    const d = join(src, name)
+    if (statSync(d).isDirectory() && !existsSync(join(d, "AGENTS.md"))) {
+      failures.push(`T8: missing ${rel(join(d, "AGENTS.md"))}`)
+    }
+  }
+}
+
+if (failures.length) {
+  console.error(failures.join("\n"))
+  process.exit(1)
+}
+console.log("test:registry ok")

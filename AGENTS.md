@@ -1,0 +1,64 @@
+# MASP repository
+
+Read this before changing anything. The design lives in `docs/`; this file is the working rules.
+
+## What this repository is
+
+One repository, two programs, one contract:
+
+| Package | Published as | Runs where | Purpose |
+|---|---|---|---|
+| `packages/mainspace` | `masp` (bin `masp`) | Its own process: `masp serve` | MainSpace: registry, ledger, HTTP API, UI |
+| `packages/opencode-masp` | `opencode-masp` | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent the moment it is created |
+| `packages/shared` | `@masp/shared` (internal, bundled) | Imported by both | The wire contract (Zod schemas) and id helpers |
+
+The plugin and the server share **only** `@masp/shared` and talk **only** over HTTP (`POST /v1/agents`). Never import one into the other.
+
+Current scope is **Box 1** (`docs/04-lld-box1-registration.md`): registration only. No MCP, no workspaces, no messaging, no keys beyond the agent key, no auth, loopback only, SQLite only. Do not add features from later boxes.
+
+## Non-negotiable design rules
+
+- An Agent is a session with exclusive context (F-01). Every OpenCode session, **including subagent child sessions**, is an Agent (REG-7). Children carry `parent_agent_id`.
+- Nothing is ever deleted. There is no `DELETE` statement in this codebase. The only `UPDATE` is `linkWaitingChildren`.
+- Every state change writes its ledger event in the same transaction. `agent.registered` = recorded; `agent.online` = alive now (actor is the Agent). A backfilled Agent gets no `agent.online`.
+- The agent key is returned once and stored only as a SHA-256 hash. It never appears in logs, events, or list responses.
+- Self-hosted first (F-22): no feature may depend on a third-party service. Box 1 depends on nothing but Node and a local file.
+- TypeScript end to end (HLD §18). `strict` on. No `any` except at the one OpenCode event-shape boundary in `watcher.ts`.
+
+## Testing rules (HLD §17.1, binding)
+
+| # | Rule |
+|---|---|
+| T1 | Tests never live in core code. All tests are under `packages/*/test/` or `test-integration/`. Nothing test-related under any `src/`. |
+| T2 | One unit test file targets one core function and is named after it (`register.test.ts` → `RegistryService.register`). |
+| T3 | Unit tests are minimal: about one file per 200 lines of real code. Prune after building. |
+| T4 | Unit tests need no approval, but every file must be listed in `TESTING.md` with its target function. |
+| T5 | Integration tests are minimized but complete: one approved test per unique API path and per unique operation. The coverage matrix in `TESTING.md` lists every path and operation as covered or `deferred`. |
+| T6 | **Every integration test requires the owner's approval before it is written.** Propose it in `TESTING.md` (id, exercises, why it must exist, proves, status `pending`). Create the file only after the row says `approved`. |
+| T7 | `TESTING.md` is updated in the same change as any change to `src/**` or tests. |
+| T8 | Every package and every `src/` subdirectory has an `AGENTS.md` naming its purpose, core functions, boundaries, and how to test. |
+
+Core functions (the only unit-test targets) are listed in each directory's `AGENTS.md`. If you add a core function, add it there and to `TESTING.md` in the same change.
+
+## Commands
+
+```sh
+npm install                 # once
+npm run typecheck           # tsc -b across all packages
+npm test                    # unit tests only (packages/*/test)
+npm run test:integration    # approved integration tests only (test-integration/)
+npm run test:registry       # fails if a test file is missing from TESTING.md or unapproved
+npm run test:ratio          # prints real-code lines and unit-test count per package
+npm run check               # all of the above
+npm run build               # emits dist/ for each package
+```
+
+Run the server locally: `npm run -w packages/mainspace dev` (listens on http://127.0.0.1:8787, data in `~/.masp`).
+
+## Conventions
+
+- Identifiers: `prn_`, `agt_`, `evt_` + UUIDv7; key tokens `mk_` + base64url.
+- Timestamps: unix milliseconds, integers.
+- Errors over HTTP: `{ "error": "CODE", ... }` with the codes in LLD §5.
+- Logs: plugin lines are prefixed `[masp]`; server logs are JSON lines. Never log a key.
+- Match the surrounding style; no comments where the code is obvious.

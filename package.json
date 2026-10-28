@@ -1,0 +1,28 @@
+{
+  "name": "masp-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "description": "MASP: Multi-Agent WorkSpace. One repository, two programs: the MainSpace server and the OpenCode plugin.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "tsc -b",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:ratio": "node scripts/test-ratio.mjs",
+    "test:registry": "node scripts/test-registry.mjs",
+    "check": "npm run typecheck && npm run test && npm run test:registry && npm run test:ratio"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}
