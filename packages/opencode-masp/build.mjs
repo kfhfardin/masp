@@ -1,0 +1,16 @@
+// Bundles the plugin into one file so OpenCode can load it with no dependencies to install.
+// @masp/shared and zod are inlined; @opencode/plugin and node builtins stay external (OpenCode provides them).
+// tsc -b runs first and emits dist/*.d.ts; this replaces dist/index.js with the bundle.
+import { build } from "esbuild"
+
+await build({
+  entryPoints: ["src/index.ts"],
+  outfile: "dist/index.js",
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  target: "node22",
+  external: ["@opencode/plugin", "node:*"],
+  sourcemap: true,
+  logLevel: "info",
+})

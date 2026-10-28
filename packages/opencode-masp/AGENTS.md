@@ -25,11 +25,15 @@ Runs inside OpenCode. Registers every session, subagents included, with MainSpac
 ## Unique operations (for the TESTING.md coverage matrix)
 live registration on `session.created`; subagent registered with parent present; subagent before parent, later linked; retry after outage with `pending/` surviving reload; backfill of all sessions across projects, oldest first; live event for another location ignored; unload stops timers and stream.
 
-## OpenCode shapes confirmed against `@opencode/plugin` 2.2.0 (spike, LLD §12 step 0c)
+## OpenCode shapes confirmed against `@opencode/plugin` 2.2.0 and a live `@opencode/cli` 2.2.0 (spike, LLD §12 step 0c)
 - `session.created` event: `event.data.sessionID`, `event.data.parentID?`, `event.data.location.directory`.
-- `ctx.session.list({ limit, cursor, archived?, directory? })` → `{ data: SessionInfo[], cursor: { next?: string | null } }`. Omitting `directory` lists every project.
+- `ctx.session.list({ limit, cursor, archived?, directory? })` → `{ data: SessionInfo[], cursor: { next?: string | null } }`. Omitting `directory` lists every project. **Absent on OpenCode < 2.2.0** (the desktop-bundled 2.0.28 CLI has no `session.list`); `Backfill.supported()` checks and `setup()` logs a clear warning and continues with live registration only.
 - `SessionInfo`: `id`, `parentID?`, `projectID`, `model?`, `title?`, `time.{created,updated}`, `location.directory`.
 - `ctx.storage`: `get`, `set`, `remove`, `scan({ prefix, after?, limit? })` → `{ entries, next? }`.
+- A location's plugin runtime loads when the location is activated (opening a project in the TUI or desktop, or `GET /api/plugin?location[directory]=…`). Creating a session over the HTTP API alone does not activate it.
+
+## Build
+`npm run build` runs `tsc -b` (types) then `build.mjs` (esbuild). `dist/index.js` is a single bundle with `@masp/shared` and `zod` inlined; only `@opencode/plugin` and `node:*` stay external. This matters: OpenCode resolves a local plugin's dependencies when loading it, and `@masp/shared` is not on npm, so an unbundled build silently fails to load and takes the location's whole plugin runtime with it.
 
 ## Boundaries
 - Depends on `@opencode/plugin`, `@masp/shared`, `zod`. Nothing else. Never imports from `packages/mainspace`.

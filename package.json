@@ -15,13 +15,16 @@
     "build": "npm run build --workspaces --if-present",
     "typecheck": "tsc -b",
     "test": "vitest run --project unit",
+    "pretest:integration": "npm run build",
     "test:integration": "vitest run --project integration",
     "test:ratio": "node scripts/test-ratio.mjs",
     "test:registry": "node scripts/test-registry.mjs",
     "check": "npm run typecheck && npm run test && npm run test:registry && npm run test:ratio"
   },
   "devDependencies": {
+    "@opencode/cli": "^2.2.0",
     "@types/node": "^22.10.0",
+    "esbuild": "^0.25.12",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
   }
