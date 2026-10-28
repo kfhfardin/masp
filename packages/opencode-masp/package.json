@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "OpenCode plugin: registers every session, subagents included, with a MASP MainSpace the moment it is created.",
   "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/kfhfardin/masp.git", "directory": "packages/opencode-masp" },
+  "homepage": "https://github.com/kfhfardin/masp#readme",
+  "keywords": ["opencode", "opencode-plugin", "masp", "agents", "registry"],
   "type": "module",
   "exports": {
     ".": {
@@ -10,9 +13,11 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": ["dist/index.js", "dist/index.js.map", "dist/index.d.ts", "README.md"],
+  "engines": { "node": ">=22" },
   "scripts": {
-    "build": "tsc -b && node build.mjs"
+    "build": "tsc -b && node build.mjs",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
     "@opencode/plugin": "^2.2.0"

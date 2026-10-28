@@ -1,5 +1,5 @@
 import Database from "better-sqlite3"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
@@ -29,8 +29,12 @@ export class SqliteRepository implements Repository {
     return new SqliteRepository(db)
   }
 
+  // schema.sql sits next to this file in src/ and in the tsc output, and next to the bundle in dist/.
   migrate(): void {
-    this.db.exec(readFileSync(join(here, "schema.sql"), "utf8"))
+    const candidates = [join(here, "schema.sql"), join(here, "db", "schema.sql")]
+    const path = candidates.find((p) => existsSync(p))
+    if (!path) throw new Error(`schema.sql not found; looked in ${candidates.join(", ")}`)
+    this.db.exec(readFileSync(path, "utf8"))
   }
 
   transaction<T>(fn: () => T): T {

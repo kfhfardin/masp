@@ -7,7 +7,7 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
 | packages/shared | 121 | 0 (schemas only, no core functions) | n/a |
-| packages/mainspace | 1000 | 3 | 333 (most of the growth is the inline dashboard HTML in `routes/ui.ts`, which has no core functions) |
+| packages/mainspace | 1003 | 3 | 334 (most of the growth is the inline dashboard HTML in `routes/ui.ts`, which has no core functions) |
 | packages/opencode-masp | 430 | 4 | 108 |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.

@@ -12,7 +12,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build -w packages/shared && npm run build -w packages/mainspace && npm run build -w packages/opencode-masp",
     "typecheck": "tsc -b",
     "test": "vitest run --project unit",
     "pretest:integration": "npm run build",

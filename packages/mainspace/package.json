@@ -3,26 +3,29 @@
   "version": "0.1.0",
   "description": "MASP MainSpace: the self-hosted registry where every agent session is visible the moment it opens.",
   "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/kfhfardin/masp.git", "directory": "packages/mainspace" },
+  "homepage": "https://github.com/kfhfardin/masp#readme",
+  "keywords": ["masp", "agents", "opencode", "registry", "self-hosted", "multi-agent"],
   "type": "module",
   "bin": {
     "masp": "./dist/cli.js"
   },
-  "main": "./dist/server.js",
-  "types": "./dist/server.d.ts",
-  "files": ["dist", "src/db/schema.sql"],
+  "files": ["dist/cli.js", "dist/cli.js.map", "dist/schema.sql", "README.md"],
+  "engines": { "node": ">=22" },
   "scripts": {
-    "build": "tsc -b && node -e \"require('fs').copyFileSync('src/db/schema.sql','dist/db/schema.sql')\"",
-    "dev": "tsx src/cli.ts serve"
+    "build": "tsc -b && node build.mjs",
+    "dev": "tsx src/cli.ts serve",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.0",
-    "@masp/shared": "0.1.0",
-    "better-sqlite3": "^11.7.0",
-    "hono": "^4.6.0",
-    "zod": "^3.24.0"
+    "better-sqlite3": "^11.7.0"
   },
   "devDependencies": {
+    "@hono/node-server": "^1.13.0",
+    "@masp/shared": "0.1.0",
     "@types/better-sqlite3": "^7.6.12",
-    "tsx": "^4.19.0"
+    "hono": "^4.6.0",
+    "tsx": "^4.19.0",
+    "zod": "^3.24.0"
   }
 }
