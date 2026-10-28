@@ -1,0 +1,25 @@
+# services
+
+## Purpose
+Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the Repository.
+
+## Core functions (the only unit-test targets)
+- `RegistryService.register` → `test/register.test.ts`. Idempotency by `(platform, host_session_id)`; mints the agent key (returned once, stored hashed); resolves `parent_agent_id` from `host_parent_session_id`; sets `presence`, `last_seen`, `first_online_at` from `origin`; writes `agent.registered` always and `agent.online` for live; links children waiting for this parent and writes `agent.parent_linked` for each.
+- `RegistryService.list` → `test/list.test.ts`. Ordering `host_created_at DESC, id DESC`, filters, cursor, never exposes `agent_key_hash`.
+
+`Ledger.append` is not core (one INSERT plus a hash; exercised by every register test).
+
+## Boundaries
+- Import only from `../db` (the `Repository` interface, never `sqlite.ts`), `../crypto`, `@masp/shared`.
+- Never import `hono`, `better-sqlite3`, or anything from `../routes`.
+- Every state change writes its ledger event inside the same `repo.transaction`.
+- No `DELETE`. The only `UPDATE` is `repo.linkWaitingChildren`, called from `register`.
+- Event payloads never contain the key or its hash.
+
+## Testing
+- Unit tests in `../../test/`, one file per core function, against a migrated `SqliteRepository` on `:memory:`. No approval needed; list each in `TESTING.md`.
+- Anything needing a real process, file on disk, or network is an integration test: propose in `TESTING.md`, wait for approval.
+
+## Do not
+- Add test helpers or fixtures here.
+- Add a core function without adding it to this list and to `TESTING.md`.
