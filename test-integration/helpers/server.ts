@@ -1,0 +1,91 @@
+// Starts the real built `masp serve` (packages/mainspace/dist/cli.js) on a temp data dir and a free port.
+// Test-only; nothing under src/ may import this.
+import { spawn, type ChildProcess } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { RegisterRequest } from "@masp/shared"
+
+export interface RunningServer {
+  baseUrl: string
+  dataDir: string
+  proc: ChildProcess
+  stop(): Promise<void>
+}
+
+const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
+
+export async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer()
+    s.listen(0, "127.0.0.1", () => {
+      const addr = s.address()
+      const port = typeof addr === "object" && addr ? addr.port : 0
+      s.close(() => (port ? resolve(port) : reject(new Error("no port"))))
+    })
+  })
+}
+
+export async function startServer(opts: { dataDir?: string; port?: number } = {}): Promise<RunningServer> {
+  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), "masp-it-"))
+  const port = opts.port ?? (await freePort())
+  const proc = spawn(process.execPath, [CLI, "serve"], {
+    env: { ...process.env, MASP_DATA_DIR: dataDir, MASP_PORT: String(port), MASP_LOG_LEVEL: "warn" },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  const baseUrl = `http://127.0.0.1:${port}`
+  await waitFor(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), 10_000, "server to start")
+  return {
+    baseUrl,
+    dataDir,
+    proc,
+    async stop() {
+      proc.kill()
+      await new Promise((r) => proc.once("exit", r))
+      if (!opts.dataDir) rmSync(dataDir, { recursive: true, force: true })
+    },
+  }
+}
+
+export async function waitFor(cond: () => Promise<boolean>, timeoutMs: number, what: string): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await cond()) return
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  throw new Error(`timed out waiting for ${what}`)
+}
+
+export function registerBody(over: Partial<RegisterRequest> = {}): RegisterRequest {
+  const id = over.host_session_id ?? "ses_" + Math.random().toString(36).slice(2, 10)
+  return {
+    platform: "opencode",
+    host_session_id: id,
+    handle: "@opencode-" + id.slice(-4).padStart(4, "0").replace(/[^a-z0-9]/g, "0"),
+    title: "Test session",
+    directory: "C:/src/app",
+    project_id: "prj_test",
+    model: { providerID: "anthropic", id: "claude" },
+    host_version: "2.2.0",
+    host_created_at: 1_700_000_000_000,
+    host_updated_at: 1_700_000_001_000,
+    origin: "live",
+    idempotency_key: id,
+    ...over,
+  }
+}
+
+export async function post(baseUrl: string, body: unknown): Promise<{ status: number; json: any }> {
+  const res = await fetch(`${baseUrl}/v1/agents`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return { status: res.status, json: await res.json() }
+}
+
+export async function get(baseUrl: string, path: string): Promise<{ status: number; json: any; headers: Headers }> {
+  const res = await fetch(`${baseUrl}${path}`)
+  return { status: res.status, json: await res.json().catch(() => null), headers: res.headers }
+}
