@@ -26,34 +26,46 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 
 ## Integration tests (T5, T6) — each requires owner approval before the file is created
 
+Each test is one path or one operation. S-tests start a real `masp serve` on a temp data dir and talk HTTP; they need no OpenCode. P-tests load the plugin into a real OpenCode service as well.
+
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
-| I1 | test-integration/I1-register-live.test.ts | Real `masp serve` + plugin in a real OpenCode service; create a session; spawn a subagent; two rows within 2 s, child linked, both online; `GET /` shows both | The only test that proves the OpenCode event name, the `Session.Info` shape, the HTTP contract, and the SQLite write line up. Unit tests fake every one of those boundaries | A1 A2 A5 A7 | pending | — |
-| I2 | test-integration/I2-retry-when-down.test.ts | Stop server; create session; start server; row within 30 s with no user action | Proves a real `ECONNREFUSED` is classified retryable and `pending/` survives in real `ctx.storage` across a plugin reload | A4 | pending | — |
-| I3 | test-integration/I3-backfill-history.test.ts | Seed 50 sessions across 2 projects (with subagents, one child-before-parent pair) before install; install; 50 rows `backfill`/`offline`, parents linked, oldest first | "All previous sessions visible" rests on `ctx.session.list` without `directory` spanning all projects, which the OpenCode docs do not state | A9 A5b | pending | — |
-| I4 | (not yet proposed) | `POST /v1/agents` 400 validation mapping | — | — | deferred | — |
-| I5 | (not yet proposed) | `GET /v1/agents` filters and cursor; `GET /v1/agents/{id}` 200 and 404 | — | — | deferred | — |
-| I6 | (not yet proposed) | `GET /v1/events` default/`since`/`type`/`subject_id`; `GET /healthz` | — | — | deferred | — |
-| I7 | (not yet proposed) | Two open locations, one session created, exactly one `POST`; plugin unload stops timers and stream | — | — | deferred | — |
+| I1 | test-integration/I1-serve-health.test.ts | `masp serve` on a temp dir; `GET /healthz` → 200 `{ok:true, db:"ok"}`; `X-MASP-Version` present | Proves the built CLI boots, finds `schema.sql` in `dist/`, migrates a fresh file, and binds loopback. Nothing else runs the real binary | A8 | pending | — |
+| I2 | test-integration/I2-register-live.test.ts | `POST /v1/agents` (live) → 201 with `agent_key`; `GET /v1/agents/{id}` → 200, `presence: online` | The one write path, through the real HTTP stack and real file-backed SQLite (unit tests use `:memory:`) | A1 A6 | pending | — |
+| I3 | test-integration/I3-register-replay.test.ts | Same body twice → second response 200, `created:false`, no `agent_key` | Proves the UNIQUE index and the 200 mapping hold on disk, not only in memory | A3 A6 | pending | — |
+| I4 | test-integration/I4-register-invalid.test.ts | Body missing `handle` → 400 `{error:"VALIDATION", issues}` | The only test of the route's 400 mapping; the service test never sees an invalid body | — | pending | — |
+| I5 | test-integration/I5-register-backfill.test.ts | `POST` with `origin:"backfill"` → row `presence: offline`, `last_seen = host_updated_at`; `GET /v1/events?subject_id=` shows `agent.registered` only | Proves "recorded but not alive" end to end, including that no `agent.online` leaks through the real stack | A7 A9 | pending | — |
+| I6 | test-integration/I6-subagent-link.test.ts | Parent then child → child `parent_agent_id` set; child then parent → `GET /v1/agents/{child}` updated and `agent.parent_linked` in events | The only `UPDATE` in the system, exercised on a real file with real transaction boundaries | A5 A5b | pending | — |
+| I7 | test-integration/I7-agents-list.test.ts | Three agents; `GET /v1/agents` default order; `kind`, `origin`, `presence`, `directory`, `parent_agent_id` filters; cursor page 2; `GET /v1/agents/agt_missing` → 404 | Covers every read path of the agents resource through real query-string parsing | A2 | pending | — |
+| I8 | test-integration/I8-events-and-page.test.ts | `GET /v1/events` default, `since`, `type`, `subject_id`; `GET /` → HTML containing both handles | Covers the ledger read path and the page, the two things a human looks at | A2 A7 | pending | — |
+| I9 | test-integration/I9-plugin-live-session.test.ts | Plugin loaded into a real OpenCode service pointed at a running `masp serve`; create one session through the OpenCode API; row with `origin: live` within 2 s | The only test that proves the OpenCode event name, the `Session.Info` shape, and the plugin's HTTP call line up. Unit tests fake all three | A1 A2 | pending | — |
+| I10 | test-integration/I10-plugin-backfill.test.ts | Seed 5 sessions in one project before installing the plugin; install; 5 rows `origin: backfill`, `presence: offline`, oldest first | "All previous sessions visible" rests on `ctx.session.list` behaviour the docs do not state | A9 | pending | — |
+| I11 | (next round) | Plugin: server down, create session, server up → row within 30 s | — | A4 | deferred | — |
+| I12 | (next round) | Plugin: spawn a subagent → second row linked to the first | — | A5 | deferred | — |
+| I13 | (next round) | Plugin: backfill across two projects, child-before-parent pair linked | — | A5b A9 | deferred | — |
+| I14 | (next round) | Plugin: two open locations, one session → exactly one `POST`; unload stops timers and stream | — | — | deferred | — |
 
 ## Coverage matrix (T5): every unique API path and operation
 
 | path or operation | covered by | status |
 |---|---|---|
-| `POST /v1/agents` live → 201 | I1 | pending |
-| `POST /v1/agents` replay → 200 | I2 | pending |
-| `POST /v1/agents` backfill origin → offline | I3 | pending |
-| `POST /v1/agents` invalid → 400 | I4 | deferred |
-| `GET /v1/agents` default list and order | I1 | pending |
-| `GET /v1/agents` filters (`kind`, `origin`, `parent_agent_id`, `presence`, `directory`) and cursor | I5 | deferred |
-| `GET /v1/agents/{agent_id}` 200 and 404 | I5 | deferred |
-| `GET /v1/events` default, `since`, `type`, `subject_id` | I6 | deferred |
-| `GET /` | I1 | pending |
-| `GET /healthz` | I6 | deferred |
-| plugin: live registration on `session.created` | I1 | pending |
-| plugin: subagent registered with parent present | I1 | pending |
-| plugin: subagent before parent, later linked | I3 | pending |
-| plugin: retry after outage, `pending/` survives reload | I2 | pending |
-| plugin: backfill all sessions, all projects, oldest first | I3 | pending |
-| plugin: live event for another location ignored | I7 | deferred |
-| plugin: unload stops timers and stream | I7 | deferred |
+| `GET /healthz` | I1 | pending |
+| `POST /v1/agents` live → 201 | I2 | pending |
+| `GET /v1/agents/{agent_id}` 200 | I2 | pending |
+| `POST /v1/agents` replay → 200 | I3 | pending |
+| `POST /v1/agents` invalid → 400 | I4 | pending |
+| `POST /v1/agents` backfill origin → offline | I5 | pending |
+| server: subagent with parent present → linked | I6 | pending |
+| server: subagent before parent → `agent.parent_linked` | I6 | pending |
+| `GET /v1/agents` default order | I7 | pending |
+| `GET /v1/agents` filters and cursor | I7 | pending |
+| `GET /v1/agents/{agent_id}` 404 | I7 | pending |
+| `GET /v1/events` default, `since`, `type`, `subject_id` | I8 | pending |
+| `GET /` | I8 | pending |
+| plugin: live registration on `session.created` | I9 | pending |
+| plugin: backfill existing sessions, oldest first | I10 | pending |
+| plugin: retry after outage, `pending/` survives reload | I11 | deferred |
+| plugin: subagent registered with parent present | I12 | deferred |
+| plugin: backfill across projects, child-before-parent linked | I13 | deferred |
+| plugin: live event for another location ignored | I14 | deferred |
+| plugin: unload stops timers and stream | I14 | deferred |

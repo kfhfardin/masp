@@ -1,8 +1,8 @@
 # MASP Box 1: Low-Level Design, OpenCode Registration
 
-**Document 4 of 4** | Status: Draft v0.4 | Date: 2026-10-28
+**Document 4 of 4** | Status: Draft v0.5 | Date: 2026-10-28
 Companion documents: [01-viability-and-upgrade.md](01-viability-and-upgrade.md) (F-01, F-21, F-22, REG-7, OPS-8), [02-design-architecture.md](02-design-architecture.md), [03-high-level-design.md](03-high-level-design.md) (§17.1 testing rules). Where this document is more specific than the HLD, this document wins for Box 1.
-Changes: v0.2 subagent sessions are registered as Agents with `parent_agent_id`; v0.3 all pre-existing sessions are backfilled on first start, and the ledger separates `agent.registered` (recorded) from `agent.online` (alive); v0.4 test plan rewritten to the project testing rules (seven unit tests on named core functions, three integration tests pending approval, `TESTING.md` registry, `AGENTS.md` per code path) and a coverage matrix requiring one approved integration test per unique API path and operation, with I4–I7 deferred.
+Changes: v0.2 subagent sessions are registered as Agents with `parent_agent_id`; v0.3 all pre-existing sessions are backfilled on first start, and the ledger separates `agent.registered` (recorded) from `agent.online` (alive); v0.4 test plan rewritten to the project testing rules (seven unit tests on named core functions, three integration tests pending approval, `TESTING.md` registry, `AGENTS.md` per code path) and a coverage matrix requiring one approved integration test per unique API path and operation; v0.5 integration tests split into ten single-purpose tests (I1–I8 server-only, I9–I10 with OpenCode), I11–I14 deferred to the next round; measured code/test ratios recorded.
 
 ---
 
@@ -1240,52 +1240,54 @@ Not core, therefore not unit-tested: routes (thin delegation, covered by I1), `c
 | `opencode-masp/test/attempt.test.ts` | `RegistrationQueue.attempt` | ok → `agents/` set, `pending/` removed; retryable → backoff sequence 1,2,4,8,16,30,30 s with jitter bounds; 400 → `pending/` removed, no retry; `stop()` clears timers |
 | `opencode-masp/test/backfillRun.test.ts` | `Backfill.run` | three pages across two projects all enqueued oldest first; known sessions skipped; listing failure → `backfillDone` not written |
 
-Ratio check (estimate, to be replaced by the measured numbers in `TESTING.md`): real code ≈ 1,100 lines in `mainspace` and ≈ 550 in `opencode-masp` → 1,650 lines → yardstick ≈ 8 unit tests; planned 7. If the implementation grows past ~1,800 lines, revisit before adding an eighth; do not add tests to reach the number.
+Measured (`npm run test:ratio`, v0.5): `mainspace` 688 lines / 3 tests = 229; `opencode-masp` 419 lines / 4 tests = 105; `shared` 121 lines, no core functions. Both within the T3 bounds. Do not add tests to change the number.
 
-### 11.3 Integration tests (3, each requires owner approval before it is written)
+### 11.3 Integration tests (this round: 10 small ones, each requires owner approval before it is written)
 
-Each entry below is a request for approval. Status is recorded in `TESTING.md`; a file may be created in `test-integration/` only after the entry is marked `approved`.
+Each test is **one path or one operation**, so it is short to read, short to approve, and fails for one reason. **S-tests** (I1–I8) start a real `masp serve` on a temp data dir and speak HTTP; they need no OpenCode and run in seconds. **P-tests** (I9–I10) also load the plugin into a real OpenCode service. Status is recorded in `TESTING.md`; a file may be created in `test-integration/` only after its row is marked `approved`.
 
-| Id | What it exercises | Why it must exist (what breaks without it) | Proves | Status |
-|---|---|---|---|---|
-| **I1** `register-live` | Real `masp serve` on a temp data dir + the plugin loaded into a real OpenCode service; create a session through the OpenCode API; spawn a subagent in it; assert two rows within 2 s, child linked to parent, both `online`; assert `GET /` renders both | This is the product. It is the only test that proves the OpenCode event name, the `Session.Info` shape, the HTTP contract, and the SQLite write all line up. Unit tests fake every one of those boundaries, so a wrong event field name or a changed `parentID` shape would pass every unit test and ship broken | A1, A2, A5, A7 | pending approval |
-| **I2** `retry-when-down` | Stop the server; create a session; start the server; assert the row appears within 30 s with no user action | The retry path crosses plugin storage, the queue timers, and the real network error from a closed port. A unit test with a fake client cannot prove that a real `ECONNREFUSED` is classified as retryable or that `pending/` survives in real `ctx.storage` across the plugin restart that happens when OpenCode reloads | A4 | pending approval |
-| **I3** `backfill-history` | Seed an OpenCode data dir with 50 sessions across 2 projects including subagents **before** installing the plugin; install; assert 50 rows, all `origin = backfill`, `presence = offline`, parents linked, oldest first | "All previous sessions become visible" is a stated requirement and depends on `ctx.session.list` without a `directory` returning every project, which the OpenCode docs do not state and the unit test fakes. Without this test the requirement rests on an unverified assumption | A9, A5b | pending approval |
+| Id | Exercises | Why it must exist | Proves |
+|---|---|---|---|
+| **I1** `serve-health` | `masp serve` on a temp dir; `GET /healthz` → 200 `{ok, db:"ok"}`; `X-MASP-Version` header | Proves the built CLI boots, finds `schema.sql` in `dist/`, migrates a fresh file, and binds loopback. Nothing else runs the real binary | A8 |
+| **I2** `register-live` | `POST /v1/agents` (live) → 201 with `agent_key`; `GET /v1/agents/{id}` → 200 `presence: online` | The one write path through the real HTTP stack and file-backed SQLite (unit tests use `:memory:`) | A1, A6 |
+| **I3** `register-replay` | Same body twice → 200, `created: false`, no `agent_key` | The UNIQUE index and the 200 mapping on disk, not only in memory | A3, A6 |
+| **I4** `register-invalid` | Body missing `handle` → 400 `{error: "VALIDATION", issues}` | The only test of the route's 400 mapping; the service test never sees an invalid body | — |
+| **I5** `register-backfill` | `origin: "backfill"` → `presence: offline`, `last_seen = host_updated_at`; `GET /v1/events?subject_id=` shows `agent.registered` only | "Recorded but not alive" end to end, including that no `agent.online` leaks through the real stack | A7, A9 |
+| **I6** `subagent-link` | Parent then child → child linked; child then parent → child updated and `agent.parent_linked` in events | The only `UPDATE` in the system, on a real file with real transaction boundaries | A5, A5b |
+| **I7** `agents-list` | Three agents; default order; each filter; cursor page 2; `GET /v1/agents/agt_missing` → 404 | Every read path of the agents resource through real query-string parsing | A2 |
+| **I8** `events-and-page` | `GET /v1/events` default, `since`, `type`, `subject_id`; `GET /` HTML contains both handles | The ledger read path and the page: the two things a human looks at | A2, A7 |
+| **I9** `plugin-live-session` | Plugin in a real OpenCode service pointed at a running `masp serve`; create one session via the OpenCode API; row `origin: live` within 2 s | The only test that proves the OpenCode event name, the `Session.Info` shape, and the plugin's HTTP call line up; unit tests fake all three | A1, A2 |
+| **I10** `plugin-backfill` | Seed 5 sessions in one project before installing the plugin; install; 5 rows `backfill`/`offline`, oldest first | "All previous sessions visible" rests on `ctx.session.list` behaviour the docs do not state | A9 |
 
-Not proposed now, and why: a SQLite migration test (`migrate()` runs in every I-test and every `register` unit test on a fresh file); a UI rendering test beyond what I1 asserts (I1 fetches `GET /` and checks for both handles, which is all the page does).
+Next round (deferred, each to be proposed with its own reason): **I11** `plugin-retry` (server down → up → row within 30 s; A4), **I12** `plugin-subagent` (spawned subagent → linked row; A5), **I13** `plugin-backfill-projects` (two projects, child-before-parent pair; A5b, A9), **I14** `plugin-multi-location` (one `POST` across two open locations; unload stops timers).
 
 ### 11.3a Coverage matrix: every unique API path and operation (T5)
 
-The completeness bar is one approved integration test per unique path or operation. The three tests above do not reach it; the remaining rows are **deferred** and will be proposed for approval later, not folded silently into I1–I3. CI fails if a path exists in code and is missing from this matrix (as mirrored in `TESTING.md`).
+One approved integration test per unique path or operation. CI fails if a path exists in code and is missing here (as mirrored in `TESTING.md`).
 
-**API paths (server)**
-
-| Path | Covered by | Status | Note |
-|---|---|---|---|
-| `POST /v1/agents` (live, 201) | I1 | pending approval | asserts status, `agent_id`, `kind`, `parent_agent_id`, `created: true` |
-| `POST /v1/agents` (replay, 200) | I2 | pending approval | the retried request lands after a duplicate from the backfill pass on restart; asserts `created: false` |
-| `POST /v1/agents` (backfill origin) | I3 | pending approval | asserts `presence: offline` in the resulting rows |
-| `POST /v1/agents` (400 validation) | — | **deferred (I4)** | needs a hand-built invalid body; unit test `register.test.ts` covers the service, not the route's 400 mapping |
-| `GET /v1/agents` (list, default) | I1 | pending approval | asserts both rows present and ordered |
-| `GET /v1/agents` (filters: `kind`, `origin`, `parent_agent_id`, `presence`, `directory`, cursor) | — | **deferred (I5)** | one test walking each filter and one cursor page |
-| `GET /v1/agents/{agent_id}` (200 and 404) | — | **deferred (I5)** | folded with I5: fetch one id from the list, then a missing id |
-| `GET /v1/events` (default, `since`, `type`, `subject_id`) | — | **deferred (I6)** | asserts the `agent.registered` → `agent.online` pair for one live agent and the single event for one backfilled agent |
-| `GET /` | I1 | pending approval | asserts both handles appear in the HTML |
-| `GET /healthz` | — | **deferred (I6)** | folded with I6: one request, `ok: true` |
-
-**Unique operations (plugin)**
-
-| Operation | Covered by | Status |
+| Path or operation | Covered by | Status |
 |---|---|---|
-| Live registration on `session.created` | I1 | pending approval |
-| Subagent registration with parent present | I1 | pending approval |
-| Subagent registered before parent, later linked (`agent.parent_linked`) | I3 | pending approval (I3 seeds child-before-parent ordering in at least one pair) |
-| Retry after server outage, `pending/` survives plugin reload | I2 | pending approval |
-| Backfill of all existing sessions across projects, oldest first | I3 | pending approval |
-| Live event for another location is ignored (one plugin instance sends) | — | **deferred (I7)**: two project directories open at once, one session created, exactly one `POST` observed |
-| Plugin unload stops timers and the event stream | — | **deferred (I7)**: folded with I7 |
+| `GET /healthz` | I1 | pending |
+| `POST /v1/agents` live → 201 | I2 | pending |
+| `GET /v1/agents/{agent_id}` 200 | I2 | pending |
+| `POST /v1/agents` replay → 200 | I3 | pending |
+| `POST /v1/agents` invalid → 400 | I4 | pending |
+| `POST /v1/agents` backfill → offline | I5 | pending |
+| server: subagent with parent present → linked | I6 | pending |
+| server: subagent before parent → `agent.parent_linked` | I6 | pending |
+| `GET /v1/agents` default order, filters, cursor | I7 | pending |
+| `GET /v1/agents/{agent_id}` 404 | I7 | pending |
+| `GET /v1/events` default, `since`, `type`, `subject_id` | I8 | pending |
+| `GET /` | I8 | pending |
+| plugin: live registration on `session.created` | I9 | pending |
+| plugin: backfill existing sessions, oldest first | I10 | pending |
+| plugin: retry after outage, `pending/` survives reload | I11 | deferred |
+| plugin: subagent registered with parent present | I12 | deferred |
+| plugin: backfill across projects, child-before-parent linked | I13 | deferred |
+| plugin: live event for another location ignored | I14 | deferred |
+| plugin: unload stops timers and stream | I14 | deferred |
 
-Planned later proposals, each to be submitted for approval with its own "why it must exist": **I4** `register-400`, **I5** `agents-read-paths`, **I6** `events-and-health`, **I7** `multi-location-plugin`. Target: before Box 1 is published (step 5), every row above is either covered by an approved test or explicitly accepted by the owner as uncovered.
+After this round every server path is covered; the four deferred rows are all plugin behaviours that need a second OpenCode scenario each.
 
 ### 11.4 CI gates
 
@@ -1339,14 +1341,14 @@ Updated with every code change (HLD §17.1, T7).
 
 | Step | Output | Done when |
 |---|---|---|
-| 0a. Approvals | Owner approves or rejects I1, I2, I3 (§11.3) in `TESTING.md` | Each row marked `approved` or removed |
+| 0a. Approvals | Owner approves or rejects I1–I10 (§11.3) in `TESTING.md` | Each row marked `approved` or removed |
 | 0b. Scaffold | Repo-level `AGENTS.md`, `TESTING.md`, `test-integration/AGENTS.md`, package `AGENTS.md` files, CI gates (§11.4) | CI runs green on an empty workspace |
 | 0c. Spike (half a day) | Confirm the `session.created` payload field, the `ctx.session.list` paging shape, and that `session.list` without `directory` spans all projects, against the installed `@opencode/plugin` types; record all three in §7.4 | Types compile, one manual registration logged, a cross-project listing observed |
 | 1. `@masp/shared` | Zod contracts, ids | Builds; no unit tests (schemas only, per its `AGENTS.md`) |
 | 2. `masp` server | Schema, repository, registry, ledger, routes, UI, CLI; `AGENTS.md` per `src/` subdirectory | The 3 server unit tests green; `masp serve` runs; page renders; `TESTING.md` updated with measured line counts |
 | 3. `opencode-masp` plugin | Store, watcher, filter, builder, queue, client, entry | The 4 plugin unit tests green; `TESTING.md` updated |
 | 4. Integration | Only the approved I-tests, in `test-integration/` | Approved I-tests green; A1 to A9 green; ratio gate within bounds |
-| 4b. Coverage close-out | Propose I4–I7 (§11.3a) for approval; implement the approved ones | Every row of the coverage matrix is covered by an approved test or marked accepted-uncovered by the owner |
+| 4b. Coverage close-out | Propose I11–I14 (§11.3) for approval; implement the approved ones | Every row of the coverage matrix is covered by an approved test or marked accepted-uncovered by the owner |
 | 5. Publish | `masp` and `opencode-masp` on npm; README with the three-line install | A machine with existing OpenCode history completes §2 and sees **all its previous threads** plus the first new one on `GET /` |
 
 Estimated effort: one engineer, one week.
