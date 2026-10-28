@@ -76,6 +76,33 @@ export function registerBody(over: Partial<RegisterRequest> = {}): RegisterReque
   }
 }
 
+// A transparent proxy in front of MainSpace that counts registration calls, so a test can observe how many
+// times the plugin actually sent a request (the server's idempotency would otherwise hide duplicates).
+export async function startCountingProxy(target: string): Promise<{ url: string; posts: () => number; stop(): Promise<void> }> {
+  const { createServer: createHttpServer } = await import("node:http")
+  let count = 0
+  const proxy = createHttpServer(async (req, res) => {
+    if (req.method === "POST" && req.url?.startsWith("/v1/agents")) count++
+    const chunks: Buffer[] = []
+    for await (const c of req) chunks.push(c as Buffer)
+    const upstream = await fetch(target + (req.url ?? "/"), {
+      method: req.method,
+      headers: { "content-type": req.headers["content-type"] ?? "application/json" },
+      body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks),
+    })
+    res.statusCode = upstream.status
+    res.setHeader("content-type", upstream.headers.get("content-type") ?? "application/json")
+    res.end(Buffer.from(await upstream.arrayBuffer()))
+  })
+  const port = await freePort()
+  await new Promise<void>((r) => proxy.listen(port, "127.0.0.1", r))
+  return {
+    url: `http://127.0.0.1:${port}`,
+    posts: () => count,
+    stop: () => new Promise((r) => proxy.close(() => r())),
+  }
+}
+
 export async function post(baseUrl: string, body: unknown): Promise<{ status: number; json: any }> {
   const res = await fetch(`${baseUrl}/v1/agents`, {
     method: "POST",

@@ -1,4 +1,4 @@
-| I10 | undefined| approved | owner / 2026-10-28 || I8 | undefined| approved | owner / 2026-10-28 || I7 | undefined| approved | owner / 2026-10-28 || I6 | undefined| approved | owner / 2026-10-28 || I5 | undefined| approved | owner / 2026-10-28 || I4 | undefined| approved | owner / 2026-10-28 || I3 | undefined| approved | owner / 2026-10-28 || I2 | undefined| approved | owner / 2026-10-28 || I1 | undefined| approved | owner / 2026-10-28 |# MASP test registry
+| I14 | test-integration/I14-plugin-multi-location.test.ts | Two activated locations; one session in A -> exactly one POST (counted by a proxy); remove the plugin from config -> a new session produces no POST | Proves the per-location filter stops duplicate registrations across plugin instances and that unload stops the watcher | - | approved | owner / 2026-10-28 || I13 | test-integration/I13-plugin-backfill-projects.test.ts | Seed a parent+child in project A and a session in project B before install; install; activate A only; all three backfilled, child linked, directories correct | Proves ctx.session.list without directory spans projects and that oldest-first ordering registers a parent before its child | A5b A9 | approved | owner / 2026-10-28 || I12 | test-integration/I12-plugin-subagent.test.ts | Create a session, then a child session with parentID; second row kind=subagent linked to the first | Proves the session.created event really carries parentID for OpenCode subagents and the plugin forwards it | A5 | approved | owner / 2026-10-28 || I11 | test-integration/I11-plugin-retry.test.ts | Plugin configured against a port with no server; create a session; start masp serve on that port; row within 30 s with no user action | Proves a real ECONNREFUSED is classified retryable by the real fetch, the request persists in real ctx.storage, and the backoff timer fires inside OpenCode | A4 | approved | owner / 2026-10-28 || I10 | undefined| approved | owner / 2026-10-28 || I8 | undefined| approved | owner / 2026-10-28 || I7 | undefined| approved | owner / 2026-10-28 || I6 | undefined| approved | owner / 2026-10-28 || I5 | undefined| approved | owner / 2026-10-28 || I4 | undefined| approved | owner / 2026-10-28 || I3 | undefined| approved | owner / 2026-10-28 || I2 | undefined| approved | owner / 2026-10-28 || I1 | undefined| approved | owner / 2026-10-28 |# MASP test registry
 
 Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks this file against the test files on disk; `npm run test:ratio` fills the line counts.
 
@@ -64,8 +64,8 @@ Each test is one path or one operation. S-tests start a real `masp serve` on a t
 | `GET /` | I8 | passing |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
-| plugin: retry after outage, `pending/` survives reload | I11 | deferred |
-| plugin: subagent registered with parent present | I12 | deferred |
-| plugin: backfill across projects, child-before-parent linked | I13 | deferred |
-| plugin: live event for another location ignored | I14 | deferred |
-| plugin: unload stops timers and stream | I14 | deferred |
+| plugin: retry after outage, `pending/` survives reload |  | passing |
+| plugin: subagent registered with parent present |  | passing |
+| plugin: backfill across projects, child-before-parent linked |  | passing |
+| plugin: live event for another location ignored |  | passing |
+| plugin: unload stops timers and stream |  | passing |

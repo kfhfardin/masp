@@ -23,28 +23,35 @@ export function findOpenCode(): string | undefined {
 export interface OpenCodeHome {
   home: string
   project: string
+  project2: string
   configDir: string
   writePluginConfig(maspServer: string): void
+  writeEmptyConfig(): void
 }
 
 // One isolated home can be reused across several service starts (I10 seeds, stops, reconfigures, restarts).
 export function makeHome(): OpenCodeHome {
   const home = mkdtempSync(join(tmpdir(), "masp-oc-"))
   const project = join(home, "proj")
+  const project2 = join(home, "proj2")
   const configDir = join(home, ".config", "opencode")
-  mkdirSync(project, { recursive: true })
+  for (const p of [project, project2]) {
+    mkdirSync(p, { recursive: true })
+    writeFileSync(join(p, "README.md"), "integration test project\n")
+  }
   mkdirSync(configDir, { recursive: true })
-  writeFileSync(join(project, "README.md"), "integration test project\n")
+  const configFile = join(configDir, "opencode.jsonc")
   return {
     home,
     project,
+    project2,
     configDir,
     writePluginConfig(maspServer) {
       const pluginDir = join(process.cwd(), "packages", "opencode-masp").replace(/\\/g, "/")
-      writeFileSync(
-        join(configDir, "opencode.jsonc"),
-        JSON.stringify({ plugins: [{ package: pluginDir, options: { server: maspServer } }] }, null, 2),
-      )
+      writeFileSync(configFile, JSON.stringify({ plugins: [{ package: pluginDir, options: { server: maspServer } }] }, null, 2))
+    },
+    writeEmptyConfig() {
+      writeFileSync(configFile, JSON.stringify({ plugins: [] }, null, 2))
     },
   }
 }
@@ -53,10 +60,11 @@ export interface RunningOpenCode {
   baseUrl: string
   headers: Record<string, string>
   proc: ChildProcess
-  createSession(title: string, parentID?: string): Promise<{ id: string; time: { created: number } }>
-  listSessions(): Promise<{ id: string }[]>
-  activateLocation(): Promise<void>
-  pluginState(): Promise<{ data: { id: string; source: unknown; state: unknown }[] }>
+  createSession(title: string, parentID?: string, directory?: string): Promise<{ id: string; time: { created: number } }>
+  listSessions(directory?: string): Promise<{ id: string }[]>
+  activateLocation(directory?: string): Promise<void>
+  waitForPluginGone(directory?: string): Promise<void>
+  pluginState(directory?: string): Promise<{ data: { id: string; source: unknown; state: unknown }[] }>
   stop(): Promise<void>
   logText(): string
 }
@@ -86,39 +94,46 @@ export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenC
     "content-type": "application/json",
   }
   await waitFor(() => fetch(`${baseUrl}/api/info`, { headers }).then((r) => r.ok).catch(() => false), 30_000, "opencode to start")
-  const loc = `location[directory]=${encodeURIComponent(homeDir.project)}`
+  const loc = (directory: string) => `location[directory]=${encodeURIComponent(directory)}`
+  const plugins = async (directory: string) => {
+    const res = await fetch(`${baseUrl}/api/plugin?${loc(directory)}`, { headers })
+    if (!res.ok) return undefined
+    return (await res.json()) as { data: { id: string; source: unknown; state: { status?: string } }[] }
+  }
 
   return {
     baseUrl,
     headers,
     proc,
-    async createSession(title, parentID) {
+    async createSession(title, parentID, directory = homeDir.project) {
       const res = await fetch(`${baseUrl}/api/session`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ location: { directory: homeDir.project }, title, ...(parentID ? { parentID } : {}) }),
+        body: JSON.stringify({ location: { directory }, title, ...(parentID ? { parentID } : {}) }),
       })
       if (!res.ok) throw new Error(`create session: ${res.status} ${await res.text()}`)
       return ((await res.json()) as { data: { id: string; time: { created: number } } }).data
     },
-    async listSessions() {
-      const res = await fetch(`${baseUrl}/api/session?${loc}&limit=100`, { headers })
+    async listSessions(directory = homeDir.project) {
+      const res = await fetch(`${baseUrl}/api/session?${loc(directory)}&limit=100`, { headers })
       const body = (await res.json()) as { data: { id: string }[] }
       return body.data
     },
     // Loads the location's plugin runtime. Creating a session over the API does not do this by itself.
-    async activateLocation() {
+    async activateLocation(directory = homeDir.project) {
       await waitFor(async () => {
-        const res = await fetch(`${baseUrl}/api/plugin?${loc}`, { headers })
-        if (!res.ok) return false
-        const body = (await res.json()) as { data: { id: string; state?: { status?: string } }[] }
-        const masp = body.data.find((p) => p.id === "masp")
-        return masp?.state?.status === "active"
+        const body = await plugins(directory)
+        return body?.data.find((p) => p.id === "masp")?.state?.status === "active"
       }, 60_000, "the masp plugin to become active")
     },
-    async pluginState() {
-      const res = await fetch(`${baseUrl}/api/plugin?${loc}`, { headers })
-      return (await res.json()) as { data: { id: string; source: unknown; state: unknown }[] }
+    async waitForPluginGone(directory = homeDir.project) {
+      await waitFor(async () => {
+        const body = await plugins(directory)
+        return body !== undefined && !body.data.some((p) => p.id === "masp" && p.state?.status === "active")
+      }, 60_000, "the masp plugin to unload")
+    },
+    async pluginState(directory = homeDir.project) {
+      return (await plugins(directory)) ?? { data: [] }
     },
     async stop() {
       const exited = new Promise((r) => proc.once("exit", r))
