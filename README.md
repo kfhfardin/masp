@@ -45,47 +45,36 @@ flowchart LR
 
 ## Contents
 
-[Quick start](#quick-start) · [What you get](#what-you-get) · [How it works](#how-it-works) · [The identity model](#the-identity-model) · [How MASP compares](#how-masp-compares) · [Reference](#reference) · [Deploying elsewhere](#deploying-elsewhere) · [Set it up with an AI assistant](#set-it-up-with-an-ai-assistant) · [Roadmap](#roadmap) · [Build & verify](#build--verify) · [Contributing](#contributing)
+[Quick start](#quick-start) · [What you get](#what-you-get) · [How it works](#how-it-works) · [The identity model](#the-identity-model) · [How MASP compares](#how-masp-compares) · [Reference](#reference) · [Deploy](#deploy) · [Set it up with an AI assistant](#set-it-up-with-an-ai-assistant) · [Roadmap](#roadmap) · [Build & verify](#build--verify) · [Contributing](#contributing)
 
 ## Quick start
 
-Three lines. Box 1 is not on npm yet, so the first line builds from source; the plugin line and the restart are exactly what the published version will use.
+Three lines. No clone, no account.
 
 ```bash
-git clone https://github.com/kfhfardin/masp && cd masp && npm install && npm run build
-node packages/mainspace/dist/cli.js serve            # MainSpace 0.1.0 listening on http://127.0.0.1:8787  (data: ~/.masp/masp.db)
+npx masp serve                              # MainSpace listening on http://127.0.0.1:8787  (data: ~/.masp/masp.db)
 ```
-
-Then tell OpenCode to load the plugin (global, applies to every project):
-
 ```jsonc
-// ~/.config/opencode/opencode.jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    { "package": "/absolute/path/to/masp/packages/opencode-masp", "options": { "server": "http://127.0.0.1:8787" } }
-  ]
-}
+{ "plugins": ["opencode-masp"] }            // ~/.config/opencode/opencode.jsonc (global; server defaults to 127.0.0.1:8787)
 ```
-
 ```bash
 opencode service restart
 ```
 
 Open <http://127.0.0.1:8787/>. Your existing OpenCode threads appear within seconds as *history*; every thread you open from now on appears the instant it is created.
 
-<details><summary><b>Once published (the three-line install)</b></summary>
+Prefer a container? `docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` and the same plugin line. A team deployment with TLS is one `docker compose up -d`; see [Deploy](#deploy).
+
+<details><summary><b>From source</b></summary>
 
 <br/>
 
 ```bash
-npx masp serve
+git clone https://github.com/kfhfardin/masp && cd masp && npm install && npm run build
+node packages/mainspace/dist/cli.js serve
 ```
 ```jsonc
-{ "plugins": ["opencode-masp"] }          // ~/.config/opencode/opencode.jsonc; server defaults to 127.0.0.1:8787
-```
-```bash
-opencode service restart
+{ "plugins": [{ "package": "/absolute/path/to/masp/packages/opencode-masp" }] }   // ~/.config/opencode/opencode.jsonc
 ```
 
 </details>
@@ -302,28 +291,25 @@ Backup is a file copy: `~/.masp/masp.db` plus its `-wal` and `-shm` siblings if 
 
 Plugin log lines are prefixed `[masp]` in OpenCode's server log (`~/.local/share/opencode/log/`, filter `role=server`). The agent key is never logged.
 
-## Deploying elsewhere
+## Deploy
 
-Box 1 binds loopback and has no authentication on purpose: the only client is a plugin on the same machine. The same two programs become a team hub by moving `masp serve` to a VM or container and changing one option in each person's plugin config:
+Three packages, one commit, all self-hosted. Full instructions in [`DEPLOY.md`](DEPLOY.md).
 
-```jsonc
-{ "package": "opencode-masp", "options": { "server": "https://masp.team.example" } }
-```
+| | Install | For | See the UI at |
+|---|---|---|---|
+| **npm** `masp` + `opencode-masp` | `npx masp serve` | one developer, one machine | `http://127.0.0.1:8787/` |
+| **Docker** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
+| **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` | a team, with TLS | `https://masp.team.example/` |
 
-What that needs, and when it lands:
+Box 1 has no authentication, so every option keeps MainSpace off the public internet: npm binds loopback, the Docker command publishes on loopback only, and the compose file publishes only Caddy (restrict it with a VPN, a firewall, or the `basic_auth` block in the `Caddyfile`). The Box 2 bearer token is what will make a bare exposed port acceptable.
 
-| Need | Why | Box |
-|---|---|---|
-| Authentication (`MASP_TOKEN`, then OAuth 2.1) | Otherwise anyone can register into your registry | 2 |
-| TLS | Thread titles and directories cross the wire | reverse proxy (Caddy, nginx) in front; `masp serve` stays plain HTTP behind it |
-| Multiple Principals | Ana's threads and Bo's threads belong to different people | 2 |
-| Postgres adapter | Many writers, one database | behind the existing `Repository` interface, no service changes |
+**How an agent sees it.** The dashboard is for people; an agent reads the same registry over HTTP: `GET /v1/agents?presence=online` for who is alive, `GET /v1/agents?parent_agent_id=…` for a session's subagents, `GET /v1/events?subject_id=…` for one agent's history, `GET /v1/principal` for the owner. From inside OpenCode that is a shell or fetch call today; Box 2 turns it into MCP tools with the same JSON shapes.
 
 Self-hosted is the default and the only required path; managed services are optional adapters, never dependencies (design finding **F-22**). The scaled topology runs on your own Kubernetes or any cloud, same code.
 
 ## Set it up with an AI assistant
 
-[![Ask Claude](https://img.shields.io/badge/Ask-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/new?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FREADME.md%20then%20walk%20me%20through%3A%201%29%20cloning%20and%20building%20%28npm%20install%20%26%26%20npm%20run%20build%29%2C%202%29%20running%20node%20packages%2Fmainspace%2Fdist%2Fcli.js%20serve%2C%203%29%20adding%20the%20opencode-masp%20plugin%20to%20~%2F.config%2Fopencode%2Fopencode.jsonc%20with%20the%20absolute%20package%20path%2C%204%29%20opencode%20service%20restart%2C%205%29%20opening%20http%3A%2F%2F127.0.0.1%3A8787%2F.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Ask ChatGPT](https://img.shields.io/badge/Ask-ChatGPT-10A37F?logo=openai&logoColor=white)](https://chatgpt.com/?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FREADME.md%20then%20walk%20me%20through%3A%201%29%20cloning%20and%20building%20%28npm%20install%20%26%26%20npm%20run%20build%29%2C%202%29%20running%20node%20packages%2Fmainspace%2Fdist%2Fcli.js%20serve%2C%203%29%20adding%20the%20opencode-masp%20plugin%20to%20~%2F.config%2Fopencode%2Fopencode.jsonc%20with%20the%20absolute%20package%20path%2C%204%29%20opencode%20service%20restart%2C%205%29%20opening%20http%3A%2F%2F127.0.0.1%3A8787%2F.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-full%20context-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md)
+[![Ask Claude](https://img.shields.io/badge/Ask-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/new?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%20then%20walk%20me%20through%3A%201)%20running%20npx%20masp%20serve%20(or%20the%20Docker%20image%20ghcr.io%2Fkfhfardin%2Fmasp%20published%20on%20127.0.0.1%20only)%2C%202)%20adding%20%22opencode-masp%22%20to%20plugins%20in%20~%2F.config%2Fopencode%2Fopencode.jsonc%2C%203)%20opencode%20service%20restart%2C%204)%20opening%20http%3A%2F%2F127.0.0.1%3A8787%2F.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Ask ChatGPT](https://img.shields.io/badge/Ask-ChatGPT-10A37F?logo=openai&logoColor=white)](https://chatgpt.com/?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%20then%20walk%20me%20through%3A%201)%20running%20npx%20masp%20serve%20(or%20the%20Docker%20image%20ghcr.io%2Fkfhfardin%2Fmasp%20published%20on%20127.0.0.1%20only)%2C%202)%20adding%20%22opencode-masp%22%20to%20plugins%20in%20~%2F.config%2Fopencode%2Fopencode.jsonc%2C%203)%20opencode%20service%20restart%2C%204)%20opening%20http%3A%2F%2F127.0.0.1%3A8787%2F.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-full%20context-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md)
 
 Or, from inside OpenCode: *"Read AGENTS.md and README.md in this repo and set up MASP for me."*
 

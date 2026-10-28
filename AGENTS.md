@@ -55,6 +55,13 @@ npm run build               # emits dist/ for each package
 
 Run the server locally: `npm run -w packages/mainspace dev` (listens on http://127.0.0.1:8787, data in `~/.masp`).
 
+## Packaging and release
+
+- Both published packages are **single-file esbuild bundles**: `packages/mainspace/dist/cli.js` (runtime dependency: `better-sqlite3` only) and `packages/opencode-masp/dist/index.js` (runtime dependency: `@opencode/plugin` only). `@masp/shared`, `hono`, `zod` are inlined. Never add a runtime `dependencies` entry that is not on npm; `@masp/shared` is private.
+- `npm run build` builds `shared` first, on purpose; the workspaces order would build `mainspace` before its dependency.
+- `Dockerfile` builds the server image (`node:22-bookworm-slim`, non-root, `/data` volume, binds `0.0.0.0` inside the container only). `docker-compose.yml` + `Caddyfile` are the team topology. `DEPLOY.md` documents all three paths and how a human or an agent views the registry in each.
+- Releases: tag `v<version>` with both `package.json` versions equal to it; `.github/workflows/release.yml` publishes npm (provenance), GHCR (amd64, arm64) and a GitHub Release. `ci.yml` runs gates, server and plugin integration tests, and a Docker health check on every push.
+
 ## Conventions
 
 - Identifiers: `prn_`, `agt_`, `evt_` + UUIDv7; key tokens `mk_` + base64url.
