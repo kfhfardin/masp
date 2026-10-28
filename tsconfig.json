@@ -10,5 +10,5 @@
     "types": ["node"]
   },
   "include": ["scripts/**/*.mjs", "vitest.config.ts"],
-  "references": []
+  "references": [{ "path": "packages/shared" }]
 }

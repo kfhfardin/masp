@@ -1,0 +1,58 @@
+import { z } from "zod"
+
+export const Platform = z.literal("opencode")
+export type Platform = z.infer<typeof Platform>
+
+export const Origin = z.enum(["live", "backfill"])
+export type Origin = z.infer<typeof Origin>
+
+export const AgentKind = z.enum(["thread", "subagent"])
+export type AgentKind = z.infer<typeof AgentKind>
+
+export const Presence = z.enum(["online", "offline"])
+export type Presence = z.infer<typeof Presence>
+
+export const ModelRef = z.object({
+  providerID: z.string().min(1),
+  id: z.string().min(1),
+})
+export type ModelRef = z.infer<typeof ModelRef>
+
+export const HANDLE_PATTERN = /^@[a-z0-9][a-z0-9-]{2,31}$/
+
+export const RegisterRequest = z.object({
+  platform: Platform,
+  host_session_id: z.string().min(1).max(128),
+  host_parent_session_id: z.string().min(1).max(128).optional(),
+  handle: z.string().regex(HANDLE_PATTERN),
+  title: z.string().max(256).optional(),
+  directory: z.string().min(1).max(1024),
+  project_id: z.string().max(128).optional(),
+  model: ModelRef.optional(),
+  host_version: z.string().min(1).max(64),
+  host_created_at: z.number().int().nonnegative(),
+  host_updated_at: z.number().int().nonnegative(),
+  origin: Origin,
+  idempotency_key: z.string().min(1).max(128),
+})
+export type RegisterRequest = z.infer<typeof RegisterRequest>
+
+export const RegisterCreated = z.object({
+  agent_id: z.string().startsWith("agt_"),
+  agent_key: z.string().startsWith("mk_"),
+  kind: AgentKind,
+  parent_agent_id: z.string().startsWith("agt_").nullable(),
+  created: z.literal(true),
+})
+export type RegisterCreated = z.infer<typeof RegisterCreated>
+
+export const RegisterExisting = z.object({
+  agent_id: z.string().startsWith("agt_"),
+  kind: AgentKind,
+  parent_agent_id: z.string().startsWith("agt_").nullable(),
+  created: z.literal(false),
+})
+export type RegisterExisting = z.infer<typeof RegisterExisting>
+
+export const RegisterResponse = z.union([RegisterCreated, RegisterExisting])
+export type RegisterResponse = z.infer<typeof RegisterResponse>

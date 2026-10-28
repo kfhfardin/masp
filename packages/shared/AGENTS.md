@@ -1,0 +1,19 @@
+# @masp/shared
+
+## Purpose
+The wire contract between the MainSpace server and every plugin or shim, plus id helpers. Zod schemas are the single definition of every request and response; both sides validate against the same object.
+
+## Core functions (the only unit-test targets)
+None. This package is schemas and three-line helpers. It is exercised by every server and plugin test that parses a request or response.
+
+## Boundaries
+- Runtime dependency: `zod` only. Nothing from Node beyond `node:crypto` in `ids.ts`.
+- No I/O, no logging, no environment reads.
+- Never import from `packages/mainspace` or `packages/opencode-masp`.
+- A change here is a contract change: update LLD §5 and `TESTING.md` in the same commit.
+
+## Testing
+No unit tests here (T3: no core functions). If a helper grows past a few lines, name it core in this file first.
+
+## Do not
+- Add server- or plugin-specific logic. If only one side needs it, it does not belong here.
