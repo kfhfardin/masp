@@ -26,15 +26,18 @@ export class ActivityReporter {
     this.throttleMs = deps.throttleMs ?? DEFAULT_THROTTLE_MS
   }
 
-  // Returns true when a report was sent. `force` bypasses the throttle for one-off signals (a session ending).
-  async report(hostSessionID: string, title?: string, opts: { force?: boolean } = {}): Promise<boolean> {
+  // Returns true when a report was sent. `force` bypasses the throttle for one-off signals (a session ending);
+  // a title or a new `workingOn` line (the work the agent was just given) is never throttled either.
+  async report(hostSessionID: string, title?: string, opts: { force?: boolean; workingOn?: string | undefined } = {}): Promise<boolean> {
     const at = this.now()
-    const last = await this.deps.store.getLastReported(hostSessionID)
-    if (title === undefined && !opts.force && last !== undefined && at - last < this.throttleMs) return false
     const agent = await this.deps.store.getAgent(hostSessionID)
     if (!agent) return false
+    const workingOn = opts.workingOn !== undefined && opts.workingOn !== agent.meta?.workingOn ? opts.workingOn : undefined
+    const last = await this.deps.store.getLastReported(hostSessionID)
+    if (title === undefined && workingOn === undefined && !opts.force && last !== undefined && at - last < this.throttleMs) return false
     await this.deps.store.setLastReported(hostSessionID, at)
-    const ok = await this.deps.client.activity(agent.agentID, at, title)
+    const ok = await this.deps.client.activity(agent.agentID, at, title, workingOn)
+    if (ok && workingOn !== undefined) await this.deps.store.setAgent(hostSessionID, { ...agent, meta: { ...agent.meta, workingOn } })
     if (!ok) {
       await this.deps.store.setLastReported(hostSessionID, undefined)
       this.deps.log.debug(`activity report for ${hostSessionID} not delivered; will retry on the next event`)

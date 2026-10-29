@@ -7,10 +7,10 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
 | packages/shared | 223 | 0 (schemas only, no core functions) | n/a |
-| packages/adapter-core | 313 | 2 | 157 (shared by every adapter: tested once) |
-| packages/adapters/opencode | 358 | 3 | 119 |
-| packages/adapters/claude-code | 443 | 2 | 222 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 2183 | 8 | 273 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/adapter-core | 481 | 3 | 160 (shared by every adapter: tested once) |
+| packages/adapters/opencode | 503 | 4 | 126 |
+| packages/adapters/claude-code | 439 | 2 | 220 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
+| packages/mainspace | 2208 | 8 | 276 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -27,10 +27,12 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/describe.test.ts | DiscoveryService.describe |
 | packages/mainspace/test/active.test.ts | DiscoveryService.active (and directory, whoami) |
 | packages/adapter-core/test/attempt.test.ts | RegistrationQueue.attempt (timer and next-drain retry modes) |
-| packages/adapter-core/test/report.test.ts | ActivityReporter.report |
+| packages/adapter-core/test/report.test.ts | ActivityReporter.report (titles and work lines unthrottled) |
+| packages/adapter-core/test/renderContext.test.ts | renderContext (and excerpt) |
 | packages/adapters/opencode/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
 | packages/adapters/opencode/test/build.test.ts | RegistrationBuilder.build |
 | packages/adapters/opencode/test/backfillRun.test.ts | Backfill.run (native list and HTTP fallback) |
+| packages/adapters/opencode/test/buildSystemPart.test.ts | buildSystemPart |
 | packages/adapters/claude-code/test/handle.test.ts | HookDispatcher.handle |
 | packages/adapters/claude-code/test/summarize.test.ts | transcript.summarize (and titleFrom, transcriptID) |
 

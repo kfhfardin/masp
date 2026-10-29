@@ -6,6 +6,18 @@ const Schema = z
   .object({
     server: z.string().url().default(DEFAULT_SERVER),
     requestTimeoutMs: z.number().int().min(100).max(60_000).default(5_000),
+    // Box 2: the active table in every primary request's system prompt, and the live work line.
+    roster: z
+      .object({
+        enabled: z.boolean().default(true),
+        refreshMs: z.number().int().min(1_000).max(600_000).default(30_000),
+        maxLines: z.number().int().min(1).max(200).default(25),
+        shareWork: z.boolean().default(true),
+      })
+      .strict()
+      .default({}),
+    // Box 2: masp_whoami / masp_agents / masp_describe as in-process tools.
+    tools: z.object({ enabled: z.boolean().default(true) }).strict().default({}),
   })
   .strict()
 

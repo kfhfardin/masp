@@ -11,10 +11,12 @@ What every platform adapter shares, so a duty is implemented once (LLD §1.2, §
 - `src/client.ts` — `MainSpaceClient.register` / `.activity`: one `fetch` each. Not core.
 - `src/handle.ts` — `handleFor(platform, hostSessionID)`: `@<prefix>-` + four hex chars of a hash. Not core.
 - `src/log.ts` — `Logger` interface, `consoleLogger(prefix)`, `silentLogger`. Not core.
+- `src/roster.ts` — Box 2 (LLD 05): `renderContext(view, selfID)` renders the identity line, the active table (`now:` / `says:` / `seen`), the counts, the tools and the provenance rule, identically for every platform (**core**); `excerpt(text)` turns the work an agent was given into one bounded, secret-masked line (**core**, tested with `renderContext`); `RosterClient` fetches `GET /v1/roster` with an etag and a short cache and never throws. `MainSpaceClient` gains `describe`, `agents` (`GET /v1/directory`) and `whoami` for adapters that serve the tools in process.
 
 ## Core functions (the only unit-test targets)
 - `RegistrationQueue.attempt` → `test/attempt.test.ts` (both retry modes)
-- `ActivityReporter.report` → `test/report.test.ts`
+- `ActivityReporter.report` → `test/report.test.ts` (titles and new work lines bypass the throttle; the last work line is remembered in the record's `meta`)
+- `renderContext` (with `excerpt`) → `test/renderContext.test.ts`
 
 ## Boundaries
 - Depends on `@masp/shared` only (and `node:crypto`, `node:fs`, `node:path`). Never imports a platform SDK or anything from `packages/mainspace` or `packages/adapters/*`.

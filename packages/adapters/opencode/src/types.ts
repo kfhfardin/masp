@@ -58,6 +58,44 @@ export interface StorageLike {
   }>
 }
 
+// Box 2: the per-request context hook (system prompt and messages) and the in-process tool editor, confirmed
+// against @opencode/plugin 2.2.0 (`dist/promise/session.d.ts`, `dist/promise/tool.d.ts`).
+export interface SystemPartLike {
+  type: "text"
+  text: string
+}
+
+export interface MessageLike {
+  role: "system" | "user" | "assistant" | "tool"
+  content: ReadonlyArray<{ type: string; text?: string | undefined }>
+}
+
+export interface SessionContextLike {
+  readonly sessionID: string
+  system: SystemPartLike[]
+  messages: MessageLike[]
+  tools: Record<string, unknown>
+}
+
+export interface Registration {
+  dispose(): Promise<void>
+}
+
+export interface ToolCallContext {
+  readonly sessionID: string
+}
+
+export interface ToolInfoLike {
+  name: string
+  description: string
+  input: unknown
+  execute(input: unknown, context: ToolCallContext): Promise<{ output?: unknown; content?: string }>
+}
+
+export interface ToolEditorLike {
+  add(tool: ToolInfoLike): void
+}
+
 export interface PluginHost {
   app: { version: string }
   location: { directory: string }
@@ -67,8 +105,10 @@ export interface PluginHost {
     get(input: { sessionID: string }): Promise<SessionInfo>
     // Present from OpenCode 2.2.0; absent on older runtimes (the desktop-bundled 2.0.28 CLI). Backfill checks.
     list?: ((input?: SessionListInput) => Promise<SessionListOutput>) | undefined
+    hook?: ((name: "context", cb: (c: SessionContextLike) => Promise<void> | void) => Promise<Registration>) | undefined
   }
   event: {
     subscribe(options: { types: string[]; signal?: AbortSignal }): AsyncIterable<SessionEvent>
   }
+  tool?: { transform(cb: (editor: ToolEditorLike) => void): Promise<Registration> } | undefined
 }

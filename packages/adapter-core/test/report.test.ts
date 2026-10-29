@@ -25,8 +25,8 @@ describe("ActivityReporter.report", () => {
   it("reports once per session per throttle window, only for registered sessions, and retries after a failed delivery", async () => {
     let now = 1_000_000
     let ok = true
-    const sent: [string, number, string?][] = []
-    const client: ActivityClient = { activity: async (id, at, title) => { sent.push(title === undefined ? [id, at] : [id, at, title]); return ok } }
+    const sent: (string | number | undefined)[][] = []
+    const client: ActivityClient = { activity: async (id, at, title, workingOn) => { sent.push(workingOn !== undefined ? [id, at, title, workingOn] : title === undefined ? [id, at] : [id, at, title]); return ok } }
     const store = memoryStore()
     await store.setAgent("ses_a", { agentID: "agt_a", registeredAt: 1 })
     const reporter = new ActivityReporter({ client, store, log: silent, now: () => now, throttleMs: 30_000 })
@@ -52,5 +52,11 @@ describe("ActivityReporter.report", () => {
     expect(sent.at(-1)).toEqual(["agt_a", now, "Greeting exchange"])
     expect(await reporter.report("ses_a")).toBe(false)                      // still inside the window...
     expect(await reporter.report("ses_a", undefined, { force: true })).toBe(true)   // ...unless forced (a session ending)
+
+    // A new work line is never throttled and is remembered; the same line again is ordinary (throttled) activity.
+    expect(await reporter.report("ses_a", undefined, { workingOn: "draft the test cases" })).toBe(true)
+    expect(sent.at(-1)).toEqual(["agt_a", now, undefined, "draft the test cases"])
+    expect((await store.getAgent("ses_a"))!.meta).toEqual({ workingOn: "draft the test cases" })
+    expect(await reporter.report("ses_a", undefined, { workingOn: "draft the test cases" })).toBe(false)
   })
 })

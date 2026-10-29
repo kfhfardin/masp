@@ -3,7 +3,7 @@ import { agentsRoutes } from "./routes/agents.js"
 import { eventsRoutes } from "./routes/events.js"
 import { healthRoutes } from "./routes/health.js"
 import { principalRoutes } from "./routes/principal.js"
-import { rosterRoutes } from "./routes/roster.js"
+import { directoryRoutes, rosterRoutes } from "./routes/roster.js"
 import { uiRoutes } from "./routes/ui.js"
 import type { DiscoveryService } from "./services/discovery.js"
 import type { RegistryService } from "./services/registry.js"
@@ -33,6 +33,7 @@ export function createApp({ registry, discovery, version, log, mcp }: AppDeps): 
 
   app.route("/v1/agents", agentsRoutes(registry, discovery))
   app.route("/v1/roster", rosterRoutes(discovery))
+  app.route("/v1/directory", directoryRoutes(discovery))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
   app.route("/healthz", healthRoutes(registry, version))

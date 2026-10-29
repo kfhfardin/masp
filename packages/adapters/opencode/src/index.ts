@@ -1,14 +1,17 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, MainSpaceClient, RegistrationQueue, consoleLogger } from "@masp/adapter-core"
+import { ActivityReporter, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
+import { buildSystemPart } from "./context.js"
 import { SessionFilter } from "./filter.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
 import { PluginStore } from "./store.js"
+import { discoveryTools, registerTools } from "./tools.js"
+
 
 const log = consoleLogger("[masp]")
-import type { PluginHost } from "./types.js"
+import type { PluginHost, Registration } from "./types.js"
 import { SessionWatcher } from "./watcher.js"
 
 export default Plugin.define({
@@ -57,10 +60,33 @@ export default Plugin.define({
       onActivity: (sessionID) => void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e)),
     })
 
+    // 4. Box 2, D6: the identity line and the active table in every primary request's system prompt, and the
+    //    work line from the latest user message (LLD 05 §7.1). Older runtimes without session.hook get neither.
+    const registrations: Registration[] = []
+    if (options.roster.enabled && typeof host.session.hook === "function") {
+      const roster = new RosterClient({ base: options.server, timeoutMs: options.requestTimeoutMs, log, cacheMs: options.roster.refreshMs })
+      registrations.push(
+        await host.session.hook("context", async (c) => {
+          const rec = await store.getAgent(c.sessionID)
+          if (!rec) return
+          const view = await roster.get()
+          const decision = buildSystemPart(c, rec.agentID, view, rec.meta?.workingOn as string | undefined, { maxLines: options.roster.maxLines, shareWork: options.roster.shareWork })
+          if (decision.workingOn !== undefined) void activity.report(c.sessionID, undefined, { workingOn: decision.workingOn }).catch(() => {})
+          if (decision.part) c.system.push(decision.part)
+        }),
+      )
+    } else if (options.roster.enabled) log.warn("this OpenCode has no session.hook; the active table is not injected (OpenCode 2.2.0+ needed)")
+
+    // 5. Box 2, D7: the discovery tools in process; the calling session is the agent (LLD 05 §7.2).
+    if (options.tools.enabled && host.tool) {
+      registrations.push(await host.tool.transform((editor) => registerTools(editor, discoveryTools({ client, store, log }))))
+    } else if (options.tools.enabled) log.warn("this OpenCode has no tool.transform; masp tools are not available in process (OpenCode 2.2.0+ needed)")
+
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
     return () => {
       watcher.stop()
       queue.stop()
+      for (const r of registrations) void r.dispose().catch(() => {})
     }
   },
 })

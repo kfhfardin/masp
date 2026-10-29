@@ -13,11 +13,14 @@ The OpenCode adapter (LLD Part B). Runs inside OpenCode. Registers every session
 - `src/backfill.ts` — `Backfill.run`. **Core.** Uses `ctx.session.list` when the runtime has it, else the fallback lister.
 - `src/lister.ts` — `httpSessionLister`: lists sessions through the service's own `GET /api/session` with the credentials from `~/.local/state/opencode/service.json`, for runtimes older than 2.2.0. Not core on its own; it is the fallback path of `Backfill.run` and is tested there with a fake fetch.
 - `src/store.ts` — `PluginStore`: the `AdapterStore` over `ctx.storage` (throttle state in memory, the process is long-lived). Not core.
+- `src/context.ts` — Box 2 D6: `buildSystemPart` decides, per request, whether to append the active table (primary requests only: those with tools) and which work line to report (the latest user message through `excerpt`, when changed). **Core.** Wired through `ctx.session.hook("context")`.
+- `src/tools.ts` — Box 2 D7: `masp_whoami`, `masp_agents`, `masp_describe` as in-process tools from the shared definitions; the calling `sessionID` is the agent, so `agent_id` is never needed. Not core (thin HTTP forwarding; I23).
 
 ## Core functions (the only unit-test targets)
 - `SessionFilter.acceptsLive` → `test/acceptsLive.test.ts`
 - `RegistrationBuilder.build` → `test/build.test.ts`
 - `Backfill.run` → `test/backfillRun.test.ts` (including the HTTP fallback for runtimes without `session.list`)
+- `buildSystemPart` → `test/buildSystemPart.test.ts`
 
 `RegistrationQueue.attempt` and `ActivityReporter.report` are core in `@masp/adapter-core` and tested there, once, for every adapter.
 
@@ -31,6 +34,7 @@ Adapter duties D1–D5 (tested once per harness in `test-integration/adapters/`)
 - `ctx.storage`: `get`, `set`, `remove`, `scan({ prefix, after?, limit? })` → `{ entries, next? }`.
 - A location's plugin runtime loads when the location is activated (opening a project in the TUI or desktop, or `GET /api/plugin?location[directory]=…`). Creating a session over the HTTP API alone does not activate it.
 - OpenCode reloads the plugin when its entry file changes; a `masp setup` upgrade needs no restart.
+- `ctx.session.hook("context", cb)` fires per model request with `{ sessionID, system: SystemPart[], messages, tools }`; `SystemPart` is `{ type: "text", text }`; auxiliary requests (title, compaction) carry no `tools`. `ctx.tool.transform(editor => editor.add({ name, description, input, execute(input, { sessionID }) }))` registers in-process tools. Both confirmed working on the desktop-bundled 2.0.28 (2026-10-29): the first `working_on` reported from a live thread came through this hook.
 
 ## Build
 `npm run build` runs `tsc -b` (types) then `build.mjs` (esbuild). `dist/index.js` is a single bundle with `@masp/adapter-core`, `@masp/shared` and `zod` inlined; only `@opencode/plugin` and `node:*` stay external. This matters: OpenCode resolves a local plugin's dependencies when loading it, and the `@masp/*` packages are not on npm, so an unbundled build silently fails to load and takes the location's whole plugin runtime with it. `packages/mainspace` copies the bundle to `dist/adapters/opencode/`; `masp setup` installs it at `~/.masp/opencode/`.

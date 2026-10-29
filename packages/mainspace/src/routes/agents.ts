@@ -53,6 +53,12 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 
+  // Box 2: masp_whoami over plain HTTP, for adapters that serve the tools in process.
+  r.get("/:id/whoami", (c) => {
+    const me = discovery.whoami(c.req.param("id"))
+    return me ? c.json(me) : c.json({ error: "NOT_FOUND" }, 404)
+  })
+
   // Box 2: the agent's own handle and summary.
   r.post("/:id/describe", async (c) => {
     const parsed = DescribeRequest.safeParse(await c.req.json().catch(() => null))
