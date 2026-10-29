@@ -67,5 +67,17 @@ export type RegisterResponse = z.infer<typeof RegisterResponse>
 export const ActivityRequest = z.object({
   at: z.number().int().nonnegative().optional(),
   title: z.string().max(256).optional(),
+  // One line of the work the agent was just given (Box 2): host metadata, mirrored like the title.
+  working_on: z.string().max(200).optional(),
 })
 export type ActivityRequest = z.infer<typeof ActivityRequest>
+
+export const SUMMARY_MAX = 280
+export const WORKING_ON_MAX = 200
+
+// POST /v1/agents/{id}/describe: what an agent says about itself. An empty summary clears it.
+export const DescribeRequest = z.object({
+  handle: z.string().regex(HANDLE_PATTERN).optional(),
+  summary: z.string().max(SUMMARY_MAX).optional(),
+})
+export type DescribeRequest = z.infer<typeof DescribeRequest>

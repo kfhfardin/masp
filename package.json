@@ -25,6 +25,7 @@
     "check": "npm run typecheck && npm run test && npm run test:registry && npm run test:ratio"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@opencode/cli": "^2.2.0",
     "@types/node": "^22.10.0",
     "esbuild": "^0.25.12",

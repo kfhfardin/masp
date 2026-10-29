@@ -1,0 +1,66 @@
+import { afterAll, beforeAll, expect, it } from "vitest"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
+
+let server: RunningServer
+let client: Client
+let a: string, b: string, old: string
+
+type Entry = { agent_id: string; handle: string; presence: string; self?: boolean; summary: string | null }
+
+beforeAll(async () => {
+  server = await startServer({ env: { MASP_ACTIVE_WINDOW_MIN: "0.05" } })
+  old = (await post(server.baseUrl, registerBody({ host_session_id: "ses_old", handle: "@opencode-old0", origin: "backfill", host_updated_at: 1_700_000_000_000 }))).json.agent_id
+  a = (await post(server.baseUrl, registerBody({ host_session_id: "ses_a", handle: "@opencode-aaa0", title: "Fix login redirect" }))).json.agent_id
+  b = (await post(server.baseUrl, registerBody({ platform: "claude-code", host_session_id: "6f1e0c2a-0000-4000-8000-00000000000b", handle: "@claude-bbb0" }))).json.agent_id
+  client = new Client({ name: "masp-it", version: "0" })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${server.baseUrl}/mcp`)))
+})
+afterAll(async () => {
+  await client?.close()
+  await server.stop()
+})
+
+const call = async (name: string, args: Record<string, unknown>) => {
+  const r = await client.callTool({ name, arguments: args })
+  return r as { isError?: boolean; structuredContent?: Record<string, unknown>; content: { type: string; text: string }[] }
+}
+
+it("I20a: the MCP server lists the three discovery tools and answers whoami and agents (all, and active only)", async () => {
+  const tools = await client.listTools()
+  expect(tools.tools.map((t) => t.name).sort()).toEqual(["masp_agents", "masp_describe", "masp_whoami"])
+
+  const me = await call("masp_whoami", { agent_id: a })
+  expect(me.isError).toBeFalsy()
+  expect(me.structuredContent).toMatchObject({ agent_id: a, handle: "@opencode-aaa0", title: "Fix login redirect", self: true, origin: "live", presence: "online" })
+  expect((await call("masp_whoami", { agent_id: "agt_missing" })).isError).toBe(true)
+
+  const all = await call("masp_agents", { agent_id: a })
+  const out = all.structuredContent as { agents: Entry[]; total: number; total_active: number }
+  expect(out.agents.map((e) => e.agent_id).sort()).toEqual([a, b, old].sort())          // every agent
+  expect(out.agents.find((e) => e.agent_id === old)!.presence).toBe("offline")
+  expect(out.agents.find((e) => e.agent_id === a)!.self).toBe(true)
+  expect(out.total).toBe(3)
+  expect(out.total_active).toBe(2)
+  const active = (await call("masp_agents", { active_only: true })).structuredContent as { agents: Entry[] }
+  expect(active.agents.map((e) => e.agent_id).sort()).toEqual([a, b].sort())
+  expect(JSON.stringify(all)).not.toContain("agent_key")
+})
+
+it("I20b: masp_describe sets handle and summary, refuses a handle held by another active agent, and is in the ledger", async () => {
+  const ok = await call("masp_describe", { agent_id: b, handle: "@reviewer", summary: "reviewing the adjudicator spec" })
+  expect(ok.isError).toBeFalsy()
+  expect(ok.structuredContent).toMatchObject({ agent_id: b, handle: "@reviewer", summary: "reviewing the adjudicator spec" })
+
+  const taken = await call("masp_describe", { agent_id: a, handle: "@reviewer" })
+  expect(taken.isError).toBe(true)
+  expect(JSON.parse(taken.content[0]!.text)).toEqual({ error: "HANDLE_TAKEN", by: b })
+
+  const seen = (await call("masp_agents", { active_only: true })).structuredContent as { agents: Entry[] }
+  expect(seen.agents.find((e) => e.agent_id === b)).toMatchObject({ handle: "@reviewer", summary: "reviewing the adjudicator spec" })
+
+  const events = (await get(server.baseUrl, "/v1/events?type=agent.described")).json.events
+  expect(events).toHaveLength(1)
+  expect(events[0].actor).toBe(b)
+})

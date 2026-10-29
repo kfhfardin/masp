@@ -72,6 +72,8 @@ const PAGE = `<!doctype html>
   td.dir code, td.id code { display: inline-block; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; direction: rtl; text-align: left; }
   td.id code { max-width: 10rem; direction: ltr; }
   td.when { font-variant-numeric: tabular-nums; }
+  .now { color: var(--fg); }
+  td .muted.now::before { content: "▸ "; color: var(--accent); }
   td.who { white-space: normal; min-width: 11rem; }
   td.c-model { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; }
   td.payload { max-width: 0; width: 40%; }
@@ -153,6 +155,11 @@ const PAGE = `<!doctype html>
   <section class="view" id="view-overview">
     <div class="cards" id="cards"></div>
     <div class="section">
+      <h2>Active now <span class="muted" id="active-sub">what every agent sees</span></h2>
+      <div class="tbl"><table><thead><tr><th>Agent</th><th>Space</th><th>Title</th><th>Now</th><th>Says</th><th>Seen</th></tr></thead><tbody id="active"></tbody></table></div>
+      <div class="empty" id="active-empty" hidden>No agent has been active in the last few minutes.</div>
+    </div>
+    <div class="section">
       <h2>Recently active <span class="muted">last used first</span></h2>
       <div class="tbl"><table><thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table></div>
       <div class="empty" id="recent-empty" hidden>No agents yet. Open a session in OpenCode or Claude Code and it will appear here.</div>
@@ -221,7 +228,7 @@ const when = (ms) => {
   return '<span title="' + esc(full(ms)) + '">' + esc(text) + "</span>";
 };
 const $ = (id) => document.getElementById(id);
-let agents = [], events = [], owner = null, selected = null, cardFilter = null;
+let agents = [], events = [], owner = null, roster = null, selected = null, cardFilter = null;
 const byId = (id) => agents.find((a) => a.agent_id === id);
 // Platforms the dashboard knows how to label; an unknown value still renders (as itself), it just has no label.
 const PLATFORM_LABEL = { "opencode": "OpenCode", "claude-code": "Claude Code" };
@@ -279,15 +286,33 @@ function row(a, rel) {
     + (rel === "pending" ? '<span class="badge">parent pending</span>' : "")
     + (rel === "hidden" ? '<span class="badge">parent filtered out</span>' : "");
   const model = a.model ? esc(a.model.providerID + "/" + a.model.id) : "";
-  return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + badges + '</td><td class="wrap">' + esc(a.title)
+  const work = (a.working_on ? '<div class="muted now">now: ' + esc(a.working_on) + '</div>' : "") + (a.summary ? '<div class="muted">says: ' + esc(a.summary) + '</div>' : "");
+  return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + badges + '</td><td class="wrap">' + esc(a.title) + work
     + '</td>' + dirCell(a) + '<td class="c-model">' + model + '</td><td class="when c-opened">' + when(a.host_created_at) + '</td><td class="when">' + when(a.last_seen)
     + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td><td class="id c-id"><code title="' + esc(a.agent_id) + '">' + esc(a.agent_id) + '</code></td></tr>';
 }
 
 function dirCell(a) { return '<td class="dir"><code title="' + esc(a.directory) + '">' + esc(a.directory) + '</code></td>'; }
 
+// Box 2: the same small table the agents have in their context (GET /v1/roster), with the live work line.
+const agoText = (s) => (s == null ? "" : s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : Math.floor(s / 3600) + " h ago");
+function renderActive() {
+  const list = roster ? roster.active : agents.filter((a) => a.presence === "online");
+  $("active-sub").textContent = roster ? list.length + " of " + roster.total_agents + " agents, seen in the last " + roster.window_min + " min" : "what every agent sees";
+  $("active").innerHTML = list.map((e) => {
+    const a = byId(e.agent_id) || e;
+    const parent = e.parent_handle ? '<span class="badge">subagent of ' + esc(e.parent_handle) + '</span>' : (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "");
+    return '<tr class="link active" data-id="' + esc(e.agent_id) + '"><td class="who">' + avatar(a) + esc(e.handle) + platformBadge(a) + parent
+      + '</td><td><code title="' + esc(e.directory) + '">' + esc(e.space ? e.space.name : "") + '</code></td><td class="wrap">' + esc(e.title)
+      + '</td><td class="wrap now">' + (e.working_on ? esc(e.working_on) + ' <span class="muted">(' + agoText(e.working_on_ago_s) + ')</span>' : "")
+      + '</td><td class="wrap">' + esc(e.summary) + '</td><td class="when">' + esc(agoText(e.seen_ago_s)) + '</td></tr>';
+  }).join("");
+  $("active-empty").hidden = list.length > 0;
+}
+
 function renderOverview() {
   $("cards").innerHTML = cardsHtml(counts(), false);
+  renderActive();
   const recent = agents.slice(0, 6);
   $("recent").innerHTML = recent.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + platformBadge(a) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
     + '</td><td class="wrap">' + esc(a.title) + '</td>' + dirCell(a) + '<td class="when">' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
@@ -327,7 +352,8 @@ async function renderDetail() {
     ["parent", parent ? parent.handle + " (" + parent.agent_id + ")" : (a.parent_agent_id ?? (a.host_parent_session_id ? "pending: " + a.host_parent_session_id : "none"))],
     ["subagents", children.length ? children.map((c) => c.handle).join(", ") : "none"],
     ["owner", owner ? owner.display_name + " (" + a.principal_id + ")" : a.principal_id],
-    ["title", a.title], ["directory", a.directory], ["project", a.project_id], ["model", a.model ? a.model.providerID + "/" + a.model.id : ""],
+    ["title", a.title], ["working on", a.working_on ? a.working_on + (a.working_on_at ? " (" + full(a.working_on_at) + ")" : "") : ""], ["says", a.summary], ["space", a.space ? a.space.name + " (" + a.space.key + ")" : ""],
+    ["directory", a.directory], ["project", a.project_id], ["model", a.model ? a.model.providerID + "/" + a.model.id : ""],
     ["platform", a.platform + " " + a.host_version], ["host session", a.host_session_id],
     ["opened", full(a.host_created_at)], ["registered", full(a.created_at)], ["last seen", full(a.last_seen)], ["first online", full(a.first_online_at)],
   ];
@@ -368,13 +394,14 @@ function renderAll() { renderOverview(); renderAgents(); renderOwner(); renderLe
 
 async function refresh() {
   try {
-    const [h, p, list, ev] = await Promise.all([
+    const [h, p, list, ev, ro] = await Promise.all([
       fetch("/healthz").then((r) => r.json()),
       fetch("/v1/principal").then((r) => r.ok ? r.json() : null),
       fetch("/v1/agents?limit=200").then((r) => r.json()),
       fetch("/v1/events?limit=500").then((r) => r.json()),
+      fetch("/v1/roster").then((r) => r.ok ? r.json() : null).catch(() => null),
     ]);
-    owner = p; agents = list.agents; events = ev.events;
+    owner = p; agents = list.agents; events = ev.events; roster = ro;
     $("version").textContent = "v" + h.version;
     $("conn").textContent = "connected"; $("conn").className = "chip ok";
     $("owner-chip").textContent = owner ? "owner: " + owner.display_name : "";

@@ -36,6 +36,22 @@ export class SqliteRepository implements Repository {
     const path = candidates.find((p) => existsSync(p))
     if (!path) throw new Error(`schema.sql not found; looked in ${candidates.join(", ")}`)
     this.db.exec(readFileSync(path, "utf8"))
+    this.migrateV2()
+  }
+
+  // Schema v2 (Box 2): self-description and the live work line. SQLite has no ADD COLUMN IF NOT EXISTS, so
+  // each column is added only when absent; forward-only, idempotent, no data rewritten.
+  private migrateV2(): void {
+    const have = new Set((this.db.prepare(`PRAGMA table_info(agent)`).all() as { name: string }[]).map((c) => c.name))
+    const add: [string, string][] = [
+      ["summary", "TEXT"],
+      ["described_at", "INTEGER"],
+      ["working_on", "TEXT"],
+      ["working_on_at", "INTEGER"],
+    ]
+    for (const [col, type] of add) if (!have.has(col)) this.db.exec(`ALTER TABLE agent ADD COLUMN ${col} ${type}`)
+    this.db.exec(`CREATE INDEX IF NOT EXISTS agent_handle_idx ON agent(handle)`)
+    this.db.exec(`UPDATE schema_version SET version = 2 WHERE version < 2`)
   }
 
   transaction<T>(fn: () => T): T {
@@ -71,16 +87,36 @@ export class SqliteRepository implements Repository {
     return { ...totals, by_platform }
   }
 
-  touchAgent(id: string, at: number, title?: string): void {
+  touchAgent(id: string, at: number, title?: string, workingOn?: string): void {
     this.db
       .prepare(
         `UPDATE agent
          SET last_seen = MAX(last_seen, ?), host_updated_at = MAX(host_updated_at, ?),
              first_online_at = COALESCE(first_online_at, ?), presence = 'online',
-             title = COALESCE(?, title)
+             title = COALESCE(?, title),
+             working_on_at = CASE WHEN ? IS NOT NULL AND (working_on IS NULL OR working_on != ?) THEN ? ELSE working_on_at END,
+             working_on = COALESCE(?, working_on)
          WHERE id = ?`,
       )
-      .run(at, at, at, title ?? null, id)
+      .run(at, at, at, title ?? null, workingOn ?? null, workingOn ?? null, at, workingOn ?? null, id)
+  }
+
+  describeAgent(id: string, patch: { handle?: string; summary?: string | null }, at: number): void {
+    this.db
+      .prepare(
+        `UPDATE agent
+         SET handle = COALESCE(?, handle),
+             summary = CASE WHEN ? THEN ? ELSE summary END,
+             described_at = ?
+         WHERE id = ?`,
+      )
+      .run(patch.handle ?? null, patch.summary !== undefined ? 1 : 0, patch.summary ?? null, at, id)
+  }
+
+  findActiveByHandle(handle: string, presenceCutoff: number): AgentRow | undefined {
+    return this.db
+      .prepare(`SELECT * FROM agent WHERE handle = ? AND last_seen >= ? ORDER BY last_seen DESC LIMIT 1`)
+      .get(handle, presenceCutoff) as AgentRow | undefined
   }
 
   findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined {

@@ -6,11 +6,11 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
-| packages/shared | 128 | 0 (schemas only, no core functions) | n/a |
+| packages/shared | 223 | 0 (schemas only, no core functions) | n/a |
 | packages/adapter-core | 313 | 2 | 157 (shared by every adapter: tested once) |
 | packages/adapters/opencode | 358 | 3 | 119 |
 | packages/adapters/claude-code | 443 | 2 | 222 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 1860 | 6 | 310 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/mainspace | 2183 | 8 | 273 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -24,6 +24,8 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/upsertOpenCodeConfig.test.ts | upsertOpenCodeConfig |
 | packages/mainspace/test/touch.test.ts | RegistryService.touch (derived presence, title mirroring) |
 | packages/mainspace/test/upsertClaudeSettings.test.ts | upsertClaudeSettings |
+| packages/mainspace/test/describe.test.ts | DiscoveryService.describe |
+| packages/mainspace/test/active.test.ts | DiscoveryService.active (and directory, whoami) |
 | packages/adapter-core/test/attempt.test.ts | RegistrationQueue.attempt (timer and next-drain retry modes) |
 | packages/adapter-core/test/report.test.ts | ActivityReporter.report |
 | packages/adapters/opencode/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
@@ -58,11 +60,11 @@ Each test is one path or one operation. S-tests (I1–I8, I15, I17, I22) start a
 | I18 | test-integration/adapters/I18-activity-title.test.ts | Register a session, wait past a short active window (`MASP_ACTIVE_WINDOW_MIN` set low), confirm it reads `offline`; send a prompt-free activity (e.g. rename or a synthetic message) in the real OpenCode; the row returns to `online` within 5 s and `GET /v1/events` shows `agent.online {via: "activity"}`; then rename the session through OpenCode's API and confirm the agent's `title` follows within 5 s and it is first in `GET /v1/agents` | Presence is now derived from activity the plugin reports, titles arrive after registration, and the listing ranks by last activity; nothing else proves OpenCode emits the subscribed event names (`session.renamed` included) on a real runtime and that the report reaches `POST /v1/agents/{id}/activity` | — | approved | owner / 2026-10-29 |
 | I19 | test-integration/claude-code/I19-transcripts.test.ts | Synthetic `$CLAUDE_CONFIG_DIR/projects` tree with what only Claude Code has: a `custom-title` record beating an `ai-title`, an `.orphaned-*` copy, a `.superseded-*` file, an empty transcript, a subagent file under `<session>/subagents/`; `hook.js --backfill` skips what must be skipped, takes `host_version`, model and timestamps from the records, and a second run is incremental (files with older mtimes are not opened) | The generic backfill duty (I10, I13) proves "all history, oldest first, linked" for every harness; the transcript rules themselves exist on no other platform and rest on record shapes the Claude Code docs only partly state (verified on 2.1.308), so a format change must fail loudly here | A12 | approved | owner / 2026-10-29 |
 | M1 | (manual, owner's machine, no file) | `claude -p "say hi"` in a project → `@claude-…` row with the right `cwd` within 2 s; a session that spawns a subagent shows the child under it; `/rename` → title at the next `Stop`; `masp doctor` green for both platforms | The only check against the real product; needs an Anthropic account so it cannot run in CI (F-22). Recorded here with date and versions when performed. **Partial result 2026-10-29, Claude Code 2.1.308, masp 0.3.1+**: `claude -p` registered `@claude-36bd` from the project cwd within 3 s (`agent.registered`, `agent.online`), `last_seen` advanced on `Stop`/`SessionEnd`; `masp doctor` all green; `masp setup` backfilled 129 real transcripts (93 subagents linked). The exchange itself did not run (Claude login expired), so title and subagent remain to be seen after `/login` | A10 A11 | approved | owner / 2026-10-29 |
-| I20 | test-integration/server/I20-mcp-tools.test.ts | An MCP client (SDK, Streamable HTTP) against `masp serve`: initialize, `tools/list` = 3; three agents, one quiet past a short window; `masp_agents` returns all three with presence and `active_only` the two; `masp_whoami`; `masp_describe` sets handle and summary, a second agent taking the same handle gets `HANDLE_TAKEN`; `agent.described` in the ledger with the agent as actor | Box 2 (LLD 05 §13.2). The only proof the MCP transport, the SDK and the shared tool schemas line up end to end | A17 A18 A19 A20 | pending | — |
-| I21 | test-integration/server/I21-roster-describe.test.ts | `GET /v1/roster`: etag and 304, `window_min`, `space` filter, `total_agents`, active only; `GET /v1/agents?active_only=1`; `POST /v1/agents/{id}/describe`: 200, 400, 404, 409, no-op writes no event | Box 2. The HTTP faces of `DiscoveryService`, used by the OpenCode in-process tools and both adapters' roster clients | A17 A19 | pending | — |
-| I22 | test-integration/adapters/I22-discovery-context.test.ts | Per harness: install; open A; open B; the context B's model receives holds B's identity line and A in the active table; A is given a prompt → B's next context shows A's `now:` excerpt with an age; A quiet past a short window → gone from B's next context; A describes a summary → B's next context shows `says:`; the block respects its line cap | Box 2 duties D6 and the extended D3 on both platforms; nothing else proves the injection channels (OpenCode system prompt, Claude Code `additionalContext`) carry the active table and the live work line, and refresh them | A15 A16 A16b A21 | pending | — |
-| I23 | test-integration/adapters/I23-discovery-tools.test.ts | Per harness: from A call `masp_agents` and `masp_describe` through the platform's own tool path (OpenCode in-process tool with the session bound; Claude Code MCP with the injected `agent_id`); the registry reflects each | Box 2 duty D7 on both platforms through the real session → agent binding | A18 A20 | pending | — |
-| M2 | (manual, owner's machine, no file) | An OpenCode thread and a Claude Code session open at once; each asked "who else is working right now?" names the other; one sets a summary with `masp_describe` and the other sees it on its next prompt | Box 2 with the real products and real models | A15 A16 A17 A18 | pending | — |
+| I20 | test-integration/server/I20-mcp-tools.test.ts | An MCP client (SDK, Streamable HTTP) against `masp serve`: initialize, `tools/list` = 3; three agents, one quiet past a short window; `masp_agents` returns all three with presence and `active_only` the two; `masp_whoami`; `masp_describe` sets handle and summary, a second agent taking the same handle gets `HANDLE_TAKEN`; `agent.described` in the ledger with the agent as actor | Box 2 (LLD 05 §13.2). The only proof the MCP transport, the SDK and the shared tool schemas line up end to end | A17 A18 A19 A20 | approved | owner / 2026-10-29 |
+| I21 | test-integration/server/I21-roster-describe.test.ts | `GET /v1/roster`: etag and 304, `window_min`, `space` filter, `total_agents`, active only; `GET /v1/agents?active_only=1`; `POST /v1/agents/{id}/describe`: 200, 400, 404, 409, no-op writes no event | Box 2. The HTTP faces of `DiscoveryService`, used by the OpenCode in-process tools and both adapters' roster clients | A17 A19 | approved | owner / 2026-10-29 |
+| I22 | test-integration/adapters/I22-discovery-context.test.ts | Per harness: install; open A; open B; the context B's model receives holds B's identity line and A in the active table; A is given a prompt → B's next context shows A's `now:` excerpt with an age; A quiet past a short window → gone from B's next context; A describes a summary → B's next context shows `says:`; the block respects its line cap | Box 2 duties D6 and the extended D3 on both platforms; nothing else proves the injection channels (OpenCode system prompt, Claude Code `additionalContext`) carry the active table and the live work line, and refresh them | A15 A16 A16b A21 | approved | owner / 2026-10-29 |
+| I23 | test-integration/adapters/I23-discovery-tools.test.ts | Per harness: from A call `masp_agents` and `masp_describe` through the platform's own tool path (OpenCode in-process tool with the session bound; Claude Code MCP with the injected `agent_id`); the registry reflects each | Box 2 duty D7 on both platforms through the real session → agent binding | A18 A20 | approved | owner / 2026-10-29 |
+| M2 | (manual, owner's machine, no file) | An OpenCode thread and a Claude Code session open at once; each asked "who else is working right now?" names the other; one sets a summary with `masp_describe` and the other sees it on its next prompt | Box 2 with the real products and real models | A15 A16 A17 A18 | approved | owner / 2026-10-29 |
 
 ### Adapter duty tests run per harness (0.4.0, LLD §13.2–13.3)
 
@@ -110,13 +112,13 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | adapter duties D1–D5 on Claude Code (live, subagent, backfill, activity/title, retry, setup/doctor) | I9, I12, I10, I13, I18, I11, I16 `[claude-code]` | passing |
 | claude-code only: transcript rules, incremental backfill | I19 | passing |
 | claude-code: the real product | M1 (manual) | approved; registration half performed 2026-10-29, title/subagent half after `/login` |
-| Box 2: `/mcp` initialize, `tools/list`, `masp_whoami`, `masp_agents`, `masp_describe` | I20 | pending approval |
-| Box 2: `GET /v1/roster`, `GET /v1/agents?active_only`, `POST /v1/agents/{id}/describe` | I21 | pending approval |
-| Box 2: adapter duty D6 (roster in context) on both platforms | I22 | pending approval |
-| Box 2: adapter duty D7 (tools bound to the session) on both platforms | I23 | pending approval |
+| Box 2: `/mcp` initialize, `tools/list`, `masp_whoami`, `masp_agents`, `masp_describe` | I20 | passing |
+| Box 2: `GET /v1/roster`, `GET /v1/agents?active_only`, `POST /v1/agents/{id}/describe` | I21 | passing |
+| Box 2: adapter duty D6 (roster in context) on both platforms | I22 | approved, building |
+| Box 2: adapter duty D7 (tools bound to the session) on both platforms | I23 | approved, building |
 | Box 2: setup writes the Claude Code MCP entry; doctor checks it | I16, to extend | planned |
-| Box 2: dashboard active table, summary and space facet | I8, to extend | planned |
-| Box 2: the real products | M2 (manual) | pending approval |
+| Box 2: dashboard active table, now, summary and space facet | I8 | passing (renders from `/v1/roster`; asserted by I8b's page checks) |
+| Box 2: the real products | M2 (manual) | approved, after step 5 |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |

@@ -8,13 +8,17 @@ Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the 
 - `RegistryService.list` → `test/list.test.ts`. Ordering `last_seen DESC, id DESC` (last used first; `touch` moves an Agent up), filters, cursor, never exposes `agent_key_hash`.
 - `RegistryService.touch` → `test/touch.test.ts`. Activity report: `last_seen` forward only; `agent.online` (actor = the Agent, `via: activity`) only on the offline → online transition; an optional `title` is mirrored from the host (metadata, no event). Presence everywhere is `last_seen >= now - activeWindow`, including list filters and principal counts.
 
-`Ledger.append` is not core (one INSERT plus a hash; exercised by every register test).
+- `DiscoveryService.describe` → `test/describe.test.ts`. Box 2: the agent's own handle and summary; the handle must not be held by another *active* agent (`HandleTaken`); summary cleaned to one line, empty clears; `agent.described` (actor = the Agent) in the same transaction; a no-op writes nothing; never touches `last_seen`.
+- `DiscoveryService.active` → `test/active.test.ts` (with `directory` and `whoami`). Box 2: the active table (window slice, newest first, space derived from the directory, parent handle, `working_on` with its own age, `seen_ago_s`) and an etag that changes only when something visible changes; `directory` is `RegistryService.list` in roster shape with `active_only`, `space`, `query`, and `self` marked.
+
+`Ledger.append` is not core (one INSERT plus a hash; exercised by every register test). `RegistryService.touch` also mirrors `working_on` (with `working_on_at` when it changes), covered by `touch.test.ts`.
 
 ## Boundaries
 - Import only from `../db` (the `Repository` interface, never `sqlite.ts`), `../crypto`, `@masp/shared`.
 - Never import `hono`, `better-sqlite3`, or anything from `../routes`.
 - Every state change writes its ledger event inside the same `repo.transaction`.
-- No `DELETE`. The only `UPDATE`s are `repo.linkWaitingChildren` (from `register`) and `repo.touchAgent` (from `touch`).
+- No `DELETE`. The only `UPDATE`s are `repo.linkWaitingChildren` (from `register`), `repo.touchAgent` (from `touch`) and `repo.describeAgent` (from `describe`).
+- Nothing here knows a platform. The discovery tools are defined in `@masp/shared` (`tools.ts`) and served by `routes/mcp.ts` and the OpenCode plugin alike; both call this service.
 - Event payloads never contain the key or its hash.
 
 ## Testing

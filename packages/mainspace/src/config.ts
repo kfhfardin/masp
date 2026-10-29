@@ -11,6 +11,9 @@ export interface Config {
   logLevel: LogLevel
   // An Agent is online if it did anything within this many minutes.
   activeWindowMin: number
+  // Box 2: cap on the active table; whether /mcp is served.
+  rosterMax: number
+  mcp: boolean
 }
 
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"]
@@ -35,6 +38,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     allowRemote: env.MASP_ALLOW_REMOTE === "1",
     logLevel: level,
     activeWindowMin,
+    rosterMax: Math.min(1000, Math.max(1, Number(env.MASP_ROSTER_MAX ?? 200) || 200)),
+    mcp: env.MASP_MCP !== "0",
   }
 }
 

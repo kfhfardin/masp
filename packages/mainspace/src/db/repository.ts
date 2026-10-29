@@ -23,6 +23,11 @@ export interface AgentRow {
   host_updated_at: number
   last_seen: number
   first_online_at: number | null
+  // Box 2 (schema v2)
+  summary: string | null
+  described_at: number | null
+  working_on: string | null
+  working_on_at: number | null
 }
 
 export interface NewEvent {
@@ -106,8 +111,11 @@ export interface Repository {
   insertAgent(row: AgentRow): void
   linkWaitingChildren(platform: Platform, hostSessionID: string, parentAgentID: string): AgentRow[]
   // Records activity: last_seen and host_updated_at move forward (never back), first_online_at is set if null,
-  // title mirrors the host's when given.
-  touchAgent(id: string, at: number, title?: string): void
+  // title and working_on mirror the host's when given (working_on_at = at when it changes).
+  touchAgent(id: string, at: number, title?: string, workingOn?: string): void
+  // Box 2: the agent's own handle and summary (the third allowed UPDATE).
+  describeAgent(id: string, patch: { handle?: string; summary?: string | null }, at: number): void
+  findActiveByHandle(handle: string, presenceCutoff: number): AgentRow | undefined
   getAgent(id: string): AgentRow | undefined
   listAgents(opts: ListAgentsOptions): AgentRow[]
   appendEvent(e: NewEvent): EventRow

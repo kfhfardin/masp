@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url"
 import { LOCAL_PRINCIPAL_ID, PLATFORMS, Platform } from "@masp/shared"
 import { configFromEnv, isLoopback, type LogLevel } from "./config.js"
 import { SqliteRepository } from "./db/sqlite.js"
+import { mcpRoutes } from "./routes/mcp.js"
 import { createApp } from "./server.js"
+import { DiscoveryService } from "./services/discovery.js"
 import { Ledger } from "./services/ledger.js"
 import { RegistryService } from "./services/registry.js"
 import { doctor } from "./setup/doctor.js"
@@ -112,8 +114,10 @@ function serveForever(): number {
   repo.migrate()
   repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, safeUsername(), Date.now())
 
-  const registry = new RegistryService(repo, new Ledger(repo), Date.now, config.activeWindowMin * 60_000)
-  const app = createApp({ registry, version: VERSION, log })
+  const ledger = new Ledger(repo)
+  const registry = new RegistryService(repo, ledger, Date.now, config.activeWindowMin * 60_000)
+  const discovery = new DiscoveryService(repo, ledger, registry, Date.now, config.activeWindowMin * 60_000, config.rosterMax)
+  const app = createApp({ registry, discovery, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, VERSION) : undefined })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

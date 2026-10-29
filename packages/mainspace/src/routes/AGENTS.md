@@ -1,13 +1,13 @@
 # routes
 
 ## Purpose
-HTTP surface. Each file is one group of thin Hono handlers: parse and validate input with the `@masp/shared` schemas, call one `RegistryService` method, map the result to a status and JSON body (codes in LLD §5). `ui.ts` serves the dashboard: one static HTML page with four views (overview, agents, owner, ledger) that reads only `/healthz`, `/v1/principal`, `/v1/agents` and `/v1/events`. `principal.ts` serves the owner of this MainSpace.
+HTTP surface. Each file is one group of thin Hono handlers: parse and validate input with the `@masp/shared` schemas, call one service method, map the result to a status and JSON body (codes in LLD 04 §5, LLD 05 §5). `ui.ts` serves the dashboard: one static HTML page with four views (overview with the *Active now* table, agents, owner, ledger) that reads only `/healthz`, `/v1/principal`, `/v1/agents`, `/v1/roster` and `/v1/events`. `principal.ts` serves the owner. Box 2: `roster.ts` serves the active table with an ETag; `agents.ts` gains `POST /:id/describe` and `?active_only`; `mcp.ts` serves the three discovery tools over MCP (Streamable HTTP, stateless, one `McpServer` per request) from the definitions in `@masp/shared`, so the OpenCode in-process tools are the same tools.
 
 ## Core functions (the only unit-test targets)
 None. Handlers delegate; the logic they call is tested in `services/`. Routes are covered by approved integration tests only; see the `TESTING.md` coverage matrix for which test owns each path. A new route here means a new coverage-matrix row and a proposed integration test, before the route ships.
 
 ## Boundaries
-- Import only `hono`, `@masp/shared`, and `../services`. Never `../db`.
+- Import only `hono`, `@masp/shared`, `@modelcontextprotocol/sdk` (in `mcp.ts` only) and `../services`. Never `../db`.
 - No business rules here. If a handler needs an `if` about domain state, that logic belongs in a service.
 - Every response carries `X-MASP-Version` (set in `server.ts`).
 - Never put a key, a key hash, or a request body in a log line.

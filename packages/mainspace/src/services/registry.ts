@@ -6,6 +6,7 @@ import {
   type Platform,
   type RegisterRequest,
   type RegisterResponse,
+  spaceOf,
 } from "@masp/shared"
 import { mintKey, sha256hex } from "../crypto.js"
 import {
@@ -83,6 +84,10 @@ export class RegistryService {
         host_updated_at: req.host_updated_at,
         last_seen: lastSeen,
         first_online_at: live ? now : null,
+        summary: null,
+        described_at: null,
+        working_on: null,
+        working_on_at: null,
       }
 
       try {
@@ -159,15 +164,16 @@ export class RegistryService {
     return row ? toPublic(row, this.cutoff()) : undefined
   }
 
-  // Activity seen for an Agent (the plugin reports OpenCode session events). Moves last_seen forward and, when
-  // this takes the Agent from offline to online, writes agent.online with the Agent as actor. A title, when
-  // given, mirrors the host's current one: host metadata, not an Agent state change, so no ledger event.
-  touch(id: string, at: number = this.clock(), title?: string): AgentPublic | undefined {
+  // Activity seen for an Agent (the adapter reports host session events). Moves last_seen forward and, when
+  // this takes the Agent from offline to online, writes agent.online with the Agent as actor. A title or a
+  // working_on line, when given, mirrors the host's current one: host metadata, not an Agent state change, so
+  // no ledger event.
+  touch(id: string, at: number = this.clock(), title?: string, workingOn?: string): AgentPublic | undefined {
     return this.repo.transaction(() => {
       const before = this.repo.getAgent(id)
       if (!before) return undefined
       const wasOnline = before.last_seen >= this.cutoff()
-      this.repo.touchAgent(id, at, title)
+      this.repo.touchAgent(id, at, title, workingOn)
       if (!wasOnline) {
         this.ledger.append({
           type: "agent.online",
@@ -237,7 +243,7 @@ function toExisting(row: AgentRow): RegisterResponse {
   return { agent_id: row.id, kind: row.kind, parent_agent_id: row.parent_agent_id, created: false }
 }
 
-function toPublic(row: AgentRow, presenceCutoff: number): AgentPublic {
+export function toPublic(row: AgentRow, presenceCutoff: number): AgentPublic {
   return {
     agent_id: row.id,
     principal_id: row.principal_id,
@@ -259,5 +265,10 @@ function toPublic(row: AgentRow, presenceCutoff: number): AgentPublic {
     host_updated_at: row.host_updated_at,
     last_seen: row.last_seen,
     first_online_at: row.first_online_at,
+    summary: row.summary ?? null,
+    described_at: row.described_at ?? null,
+    working_on: row.working_on ?? null,
+    working_on_at: row.working_on_at ?? null,
+    space: spaceOf(row.directory),
   }
 }

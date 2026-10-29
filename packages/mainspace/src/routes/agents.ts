@@ -1,9 +1,10 @@
 import { Hono } from "hono"
-import { ActivityRequest, AgentKind, Origin, Platform, Presence, RegisterRequest } from "@masp/shared"
+import { ActivityRequest, AgentKind, DescribeRequest, Origin, Platform, Presence, RegisterRequest } from "@masp/shared"
 import { InvalidCursor } from "../db/repository.js"
+import { HandleTaken, type DiscoveryService } from "../services/discovery.js"
 import type { RegistryService } from "../services/registry.js"
 
-export function agentsRoutes(registry: RegistryService): Hono {
+export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService): Hono {
   const r = new Hono()
 
   r.post("/", async (c) => {
@@ -18,7 +19,7 @@ export function agentsRoutes(registry: RegistryService): Hono {
     const limit = clamp(Number(q.limit ?? 100), 1, 500)
     const kind = AgentKind.safeParse(q.kind)
     const origin = Origin.safeParse(q.origin)
-    const presence = Presence.safeParse(q.presence)
+    const presence = Presence.safeParse(q.active_only === "1" || q.active_only === "true" ? "online" : q.presence)
     const platform = Platform.safeParse(q.platform)
     try {
       const { agents, next_cursor } = registry.list({
@@ -43,12 +44,26 @@ export function agentsRoutes(registry: RegistryService): Hono {
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 
-  // The plugin reports that the session behind this Agent just did something (and, if it changed, its title).
+  // The adapter reports that the session behind this Agent just did something (and, if changed, its title and
+  // the work it was given).
   r.post("/:id/activity", async (c) => {
     const parsed = ActivityRequest.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
-    const agent = registry.touch(c.req.param("id"), parsed.data.at ?? Date.now(), parsed.data.title)
+    const agent = registry.touch(c.req.param("id"), parsed.data.at ?? Date.now(), parsed.data.title, parsed.data.working_on)
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
+  })
+
+  // Box 2: the agent's own handle and summary.
+  r.post("/:id/describe", async (c) => {
+    const parsed = DescribeRequest.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
+    try {
+      const entry = discovery.describe(c.req.param("id"), parsed.data)
+      return entry ? c.json(entry) : c.json({ error: "NOT_FOUND" }, 404)
+    } catch (e) {
+      if (e instanceof HandleTaken) return c.json({ error: "HANDLE_TAKEN", by: e.by }, 409)
+      throw e
+    }
   })
 
   return r
