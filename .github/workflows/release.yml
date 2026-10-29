@@ -35,7 +35,7 @@ jobs:
       - name: tag must match package versions
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          for p in packages/mainspace packages/opencode-masp; do
+          for p in packages/mainspace packages/adapters/opencode; do
             V=$(node -p "require('./$p/package.json').version")
             [ "$V" = "$TAG" ] || { echo "$p is $V but tag is $TAG"; exit 1; }
           done
@@ -58,13 +58,13 @@ jobs:
       - run: npm publish -w packages/mainspace
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: npm publish -w packages/opencode-masp
+      - run: npm publish -w packages/adapters/opencode
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: |
           mkdir -p tarballs
           npm pack -w packages/mainspace --pack-destination tarballs
-          npm pack -w packages/opencode-masp --pack-destination tarballs
+          npm pack -w packages/adapters/opencode --pack-destination tarballs
       - uses: actions/upload-artifact@v4
         with:
           name: tarballs

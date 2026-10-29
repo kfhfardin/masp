@@ -45,7 +45,8 @@ export interface SessionListOutput {
   cursor: { next?: string | null | undefined }
 }
 
-export type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
+import type { Json } from "@masp/adapter-core"
+export type { Json }
 
 export interface StorageLike {
   get(key: string): Promise<Json | undefined>

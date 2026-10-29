@@ -1,7 +1,7 @@
 // Bundles the server into dist/cli.js so the published package has one runtime dependency: better-sqlite3
 // (native, cannot be bundled). @masp/shared, hono, @hono/node-server, zod and jsonc-parser are inlined. tsc -b
 // runs first for type checking and .d.ts output; this replaces dist/cli.js with the bundle, copies schema.sql
-// next to it, and ships the OpenCode plugin inside dist/plugin so `masp setup` needs no second package.
+// next to it, and ships every adapter inside dist/adapters/ so `masp setup` needs no second package.
 import { build } from "esbuild"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -25,15 +25,16 @@ await build({
 mkdirSync("dist", { recursive: true })
 copyFileSync("src/db/schema.sql", "dist/schema.sql")
 
-const pluginSrc = join("..", "opencode-masp", "dist")
+// Every adapter ships inside this package under dist/adapters/<platform>/ so one tarball installs everything.
+const pluginSrc = join("..", "adapters", "opencode", "dist")
 if (!existsSync(join(pluginSrc, "index.js"))) {
-  throw new Error("packages/opencode-masp must be built before packages/mainspace (npm run build at the root does this)")
+  throw new Error("packages/adapters/opencode must be built before packages/mainspace (npm run build at the root does this)")
 }
-const pluginVersion = JSON.parse(readFileSync(join("..", "opencode-masp", "package.json"), "utf8")).version
-mkdirSync("dist/plugin", { recursive: true })
-for (const f of ["index.js", "index.js.map", "index.d.ts"]) copyFileSync(join(pluginSrc, f), join("dist/plugin", f))
+const pluginVersion = JSON.parse(readFileSync(join("..", "adapters", "opencode", "package.json"), "utf8")).version
+mkdirSync("dist/adapters/opencode", { recursive: true })
+for (const f of ["index.js", "index.js.map", "index.d.ts"]) copyFileSync(join(pluginSrc, f), join("dist/adapters/opencode", f))
 writeFileSync(
-  "dist/plugin/package.json",
+  "dist/adapters/opencode/package.json",
   JSON.stringify(
     {
       name: "opencode-masp",

@@ -1,6 +1,6 @@
 // Gate T3: about one unit test file per 200 lines of real code. Fails above 1/100, warns below 1/400.
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs"
-import { join } from "node:path"
+import { join, relative, sep } from "node:path"
 
 const root = process.cwd()
 let failed = false
@@ -30,11 +30,28 @@ function realLines(file) {
     }).length
 }
 
+// A package is any directory under packages/ (one level or packages/adapters/<platform>) holding a package.json.
+function packageDirs() {
+  /** @type {string[]} */
+  const out = []
+  const visit = (/** @type {string} */ dir) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name)
+      if (!statSync(p).isDirectory() || name === "node_modules") continue
+      if (existsSync(join(p, "package.json"))) out.push(p)
+      else visit(p)
+    }
+  }
+  visit(join(root, "packages"))
+  return out
+}
+
 console.log("package              lines  tests  lines/test")
-for (const pkg of readdirSync(join(root, "packages"))) {
-  const src = walk(join(root, "packages", pkg, "src")).filter((f) => /\.ts$/.test(f) && !/\.d\.ts$/.test(f))
+for (const dir of packageDirs()) {
+  const pkg = relative(join(root, "packages"), dir).split(sep).join("/")
+  const src = walk(join(dir, "src")).filter((f) => /\.ts$/.test(f) && !/\.d\.ts$/.test(f))
   const lines = src.reduce((n, f) => n + realLines(f), 0)
-  const tests = walk(join(root, "packages", pkg, "test")).filter((f) => /\.test\.ts$/.test(f)).length
+  const tests = walk(join(dir, "test")).filter((f) => /\.test\.ts$/.test(f)).length
   const ratio = tests === 0 ? Infinity : lines / tests
   let note = ""
   if (tests > 0 && ratio < 100) {

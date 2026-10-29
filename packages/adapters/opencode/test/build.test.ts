@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { RegisterRequest } from "@masp/shared"
+import { handleFor } from "@masp/adapter-core"
 import { RegistrationBuilder } from "../src/builder.js"
 import type { SessionInfo } from "../src/types.js"
 
@@ -21,7 +22,7 @@ describe("RegistrationBuilder.build", () => {
     expect(req).toMatchObject({
       platform: "opencode",
       host_session_id: "ses_parent",
-      handle: builder.handleFor("ses_parent"),
+      handle: handleFor("opencode", "ses_parent"),
       title: "Fix login",
       directory: "C:/src/app",
       project_id: "prj_1",

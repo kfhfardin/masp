@@ -47,7 +47,7 @@ export function makeHome(): OpenCodeHome {
     project2,
     configDir,
     writePluginConfig(maspServer) {
-      const pluginDir = join(process.cwd(), "packages", "opencode-masp").replace(/\\/g, "/")
+      const pluginDir = join(process.cwd(), "packages", "adapters", "opencode").replace(/\\/g, "/")
       writeFileSync(configFile, JSON.stringify({ plugins: [{ package: pluginDir, options: { server: maspServer } }] }, null, 2))
     },
     writeEmptyConfig() {

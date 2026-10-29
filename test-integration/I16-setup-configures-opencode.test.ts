@@ -48,15 +48,15 @@ it.skipIf(skip)("I16a: setup installs the bundled plugin and adds exactly one en
   const r = masp("setup", "--port", String(port), "--no-service", "--no-restart", "--no-open")
   expect(r.code).toBe(0)
   expect(r.out).toContain("plugin installed")
-  expect(existsSync(join(home.home, ".masp", "plugin", "index.js"))).toBe(true)
-  expect(existsSync(join(home.home, ".masp", "plugin", "package.json"))).toBe(true)
+  expect(existsSync(join(home.home, ".masp", "opencode", "index.js"))).toBe(true)
+  expect(existsSync(join(home.home, ".masp", "opencode", "package.json"))).toBe(true)
 
   const text = readFileSync(join(home.configDir, "opencode.jsonc"), "utf8")
   expect(text).toContain("// keep me")
   const cfg = parse(text, [], { allowTrailingComma: true }) as { mcp: unknown; plugins: { package: string; options: { server: string } }[] }
   expect(cfg.mcp).toEqual({ servers: { other: { type: "remote", url: "https://example.invalid/mcp" } } })
   expect(cfg.plugins).toHaveLength(1)
-  expect(cfg.plugins[0]!.package.replace(/\\/g, "/").toLowerCase()).toBe(join(home.home, ".masp", "plugin").replace(/\\/g, "/").toLowerCase())
+  expect(cfg.plugins[0]!.package.replace(/\\/g, "/").toLowerCase()).toBe(join(home.home, ".masp", "opencode").replace(/\\/g, "/").toLowerCase())
   expect(cfg.plugins[0]!.options.server).toBe(`http://127.0.0.1:${port}`)
 })
 
@@ -73,7 +73,7 @@ it.skipIf(skip)("I16c: OpenCode loads the plugin from the path setup wrote and r
   await oc.activateLocation()
   const masp = (await oc.pluginState()).data.find((p) => p.id === "masp") as { source: { type: string; path: string }; state: { status: string } }
   expect(masp.source.type).toBe("local")
-  expect(masp.source.path.replace(/\\/g, "/").toLowerCase()).toBe(join(home.home, ".masp", "plugin").replace(/\\/g, "/").toLowerCase())
+  expect(masp.source.path.replace(/\\/g, "/").toLowerCase()).toBe(join(home.home, ".masp", "opencode").replace(/\\/g, "/").toLowerCase())
   expect(masp.state.status).toBe("active")
 
   const s = await oc.createSession("after masp setup")

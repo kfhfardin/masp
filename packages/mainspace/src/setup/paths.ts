@@ -1,6 +1,7 @@
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import type { Platform } from "@masp/shared"
 
 export function home(env: NodeJS.ProcessEnv = process.env): string {
   return env.HOME ?? env.USERPROFILE ?? homedir()
@@ -19,14 +20,23 @@ export function openCodeConfigFile(env: NodeJS.ProcessEnv = process.env): string
   return join(openCodeConfigDir(env), "opencode.jsonc")
 }
 
-// Where setup installs the plugin so the path in opencode.jsonc survives npx cache cleanups and package upgrades.
-export function pluginInstallDir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(dataDir(env), "plugin")
+// Where setup installs each adapter so the path in the platform's config survives npx cache cleanups and
+// package upgrades: ~/.masp/<platform>/.
+export function adapterInstallDir(platform: Platform, env: NodeJS.ProcessEnv = process.env): string {
+  return join(dataDir(env), platform)
 }
 
-// The plugin bundle shipped inside this package: dist/plugin next to dist/cli.js.
+export function pluginInstallDir(env: NodeJS.ProcessEnv = process.env): string {
+  return adapterInstallDir("opencode", env)
+}
+
+// The adapter bundles shipped inside this package: dist/adapters/<platform> next to dist/cli.js.
+export function bundledAdapterDir(platform: Platform): string {
+  return join(dirname(fileURLToPath(import.meta.url)), "adapters", platform)
+}
+
 export function bundledPluginDir(): string {
-  return join(dirname(fileURLToPath(import.meta.url)), "plugin")
+  return bundledAdapterDir("opencode")
 }
 
 export function cliPath(): string {

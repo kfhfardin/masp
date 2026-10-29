@@ -6,9 +6,10 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
-| packages/shared | 121 | 0 (schemas only, no core functions) | n/a |
-| packages/mainspace | 1542 | 5 | 308 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
-| packages/opencode-masp | 560 | 5 | 112 |
+| packages/shared | 128 | 0 (schemas only, no core functions) | n/a |
+| packages/adapter-core | 313 | 2 | 157 (shared by every adapter: tested once) |
+| packages/adapters/opencode | 358 | 3 | 119 |
+| packages/mainspace | 1621 | 5 | 324 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -21,11 +22,11 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/linkWaitingChildren.test.ts | SqliteRepository.linkWaitingChildren |
 | packages/mainspace/test/upsertOpenCodeConfig.test.ts | upsertOpenCodeConfig |
 | packages/mainspace/test/touch.test.ts | RegistryService.touch (derived presence, title mirroring) |
-| packages/opencode-masp/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
-| packages/opencode-masp/test/build.test.ts | RegistrationBuilder.build |
-| packages/opencode-masp/test/attempt.test.ts | RegistrationQueue.attempt |
-| packages/opencode-masp/test/backfillRun.test.ts | Backfill.run (native list and HTTP fallback) |
-| packages/opencode-masp/test/report.test.ts | ActivityReporter.report |
+| packages/adapter-core/test/attempt.test.ts | RegistrationQueue.attempt (timer and next-drain retry modes) |
+| packages/adapter-core/test/report.test.ts | ActivityReporter.report |
+| packages/adapters/opencode/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
+| packages/adapters/opencode/test/build.test.ts | RegistrationBuilder.build |
+| packages/adapters/opencode/test/backfillRun.test.ts | Backfill.run (native list and HTTP fallback) |
 
 ## Integration tests (T5, T6) — each requires owner approval before the file is created
 

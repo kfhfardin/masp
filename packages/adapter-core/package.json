@@ -1,0 +1,21 @@
+{
+  "name": "@masp/adapter-core",
+  "version": "0.1.0",
+  "description": "What every MASP platform adapter shares: the durable registration queue, the activity reporter, the MainSpace client, handles, and the adapter store (interface plus a file-backed implementation). Internal; bundled into each adapter.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@masp/shared": "0.1.0"
+  }
+}

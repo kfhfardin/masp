@@ -1,4 +1,4 @@
-import type { Logger } from "./log.js"
+import type { Logger } from "@masp/adapter-core"
 import type { PluginHost, SessionCreatedEvent, SessionRenamedEvent } from "./types.js"
 
 const RESUBSCRIBE_DELAY_MS = 5_000

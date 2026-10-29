@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 import { parse } from "jsonc-parser"
 import { findMaspEntry, upsertOpenCodeConfig } from "../src/setup/config.js"
 
-const opts = { pluginPath: "C:\\Users\\ana\\.masp\\plugin", server: "http://127.0.0.1:8787" }
-const expected = { package: "C:/Users/ana/.masp/plugin", options: { server: "http://127.0.0.1:8787" } }
+const opts = { pluginPath: "C:\\Users\\ana\\.masp\\opencode", server: "http://127.0.0.1:8787" }
+const expected = { package: "C:/Users/ana/.masp/opencode", options: { server: "http://127.0.0.1:8787" } }
 const read = (text: string) => parse(text, [], { allowTrailingComma: true }) as { plugins?: unknown[]; mcp?: unknown }
 
 describe("upsertOpenCodeConfig", () => {
@@ -39,7 +39,12 @@ describe("upsertOpenCodeConfig", () => {
     const twice = upsertOpenCodeConfig(once, { ...opts, server: "https://masp.team.example" })
     expect(read(twice).plugins).toEqual(["some-other-plugin", { ...expected, options: { server: "https://masp.team.example" } }, { package: "@kfhfardin/opencode-masp@0.1.0" }])
     expect(upsertOpenCodeConfig(twice, { ...opts, server: "https://masp.team.example" })).toBe(twice)
-    expect(findMaspEntry(twice)).toEqual({ package: "C:/Users/ana/.masp/plugin", server: "https://masp.team.example" })
+    expect(findMaspEntry(twice)).toEqual({ package: "C:/Users/ana/.masp/opencode", server: "https://masp.team.example" })
+  })
+
+  it("replaces the 0.1–0.3 install path (~/.masp/plugin) in place on upgrade", () => {
+    const input = `{ "plugins": [{ "package": "C:/Users/ana/.masp/plugin", "options": { "server": "http://127.0.0.1:8787" } }, "other"] }`
+    expect(read(upsertOpenCodeConfig(input, opts)).plugins).toEqual([expected, "other"])
   })
 
   it("refuses to touch a file it cannot parse", () => {

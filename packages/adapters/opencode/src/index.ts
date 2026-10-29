@@ -1,14 +1,13 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter } from "./activity.js"
+import { ActivityReporter, MainSpaceClient, RegistrationQueue, consoleLogger } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
-import { MainSpaceClient } from "./client.js"
 import { SessionFilter } from "./filter.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
-import { log } from "./log.js"
 import { parseOptions } from "./options.js"
-import { RegistrationQueue } from "./queue.js"
 import { PluginStore } from "./store.js"
+
+const log = consoleLogger("[masp]")
 import type { PluginHost } from "./types.js"
 import { SessionWatcher } from "./watcher.js"
 

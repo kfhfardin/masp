@@ -14,7 +14,8 @@ function isMaspEntry(entry: PluginEntry, pluginPath: string): boolean {
   const pkg = typeof entry === "string" ? entry : entry.package ?? ""
   const base = pkg.replace(/@[\d.^~*xX-]+$/, "")
   if (MASP_PACKAGE_NAMES.has(base)) return true
-  return normalizePath(base) === normalizePath(pluginPath) || /[\\/]\.masp[\\/]plugin\/?$/.test(base.replace(/\\/g, "/"))
+  // Ours by path: the current install dir (~/.masp/opencode) or the 0.1–0.3 one (~/.masp/plugin), so an upgrade replaces in place.
+  return normalizePath(base) === normalizePath(pluginPath) || /[\\/]\.masp[\\/](opencode|plugin)\/?$/.test(base.replace(/\\/g, "/"))
 }
 
 function normalizePath(p: string): string {

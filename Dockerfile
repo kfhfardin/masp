@@ -9,10 +9,12 @@ WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY packages/shared/package.json packages/shared/
 COPY packages/mainspace/package.json packages/mainspace/
-COPY packages/opencode-masp/package.json packages/opencode-masp/
+COPY packages/adapter-core/package.json packages/adapter-core/
+COPY packages/adapters/opencode/package.json packages/adapters/opencode/
 RUN npm ci --ignore-scripts
 COPY packages/shared packages/shared
-COPY packages/opencode-masp packages/opencode-masp
+COPY packages/adapter-core packages/adapter-core
+COPY packages/adapters packages/adapters
 COPY packages/mainspace packages/mainspace
 RUN npm run build
 

@@ -29,7 +29,7 @@
     "dist/cli.js",
     "dist/cli.js.map",
     "dist/schema.sql",
-    "dist/plugin/",
+    "dist/adapters/",
     "README.md"
   ],
   "engines": {

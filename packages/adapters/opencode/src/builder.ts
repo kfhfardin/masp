@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto"
 import type { Origin, RegisterRequest } from "@masp/shared"
+import { handleFor } from "@masp/adapter-core"
 import type { SessionInfo } from "./types.js"
 
 export class RegistrationBuilder {
@@ -9,7 +9,7 @@ export class RegistrationBuilder {
     const req: RegisterRequest = {
       platform: "opencode",
       host_session_id: s.id,
-      handle: this.handleFor(s.id),
+      handle: handleFor("opencode", s.id),
       directory: s.location.directory,
       host_version: this.hostVersion,
       host_created_at: Math.trunc(s.time.created),
@@ -22,9 +22,5 @@ export class RegistrationBuilder {
     if (s.projectID) req.project_id = s.projectID
     if (s.model) req.model = { providerID: s.model.providerID, id: s.model.id }
     return req
-  }
-
-  handleFor(sessionID: string): string {
-    return "@opencode-" + createHash("sha256").update(sessionID).digest("hex").slice(-4)
   }
 }

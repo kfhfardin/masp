@@ -1,20 +1,25 @@
 import { describe, expect, it } from "vitest"
+import type { RegisterRequest } from "@masp/shared"
 import { ActivityReporter } from "../src/activity.js"
 import type { ActivityClient } from "../src/client.js"
-import type { Logger } from "../src/log.js"
-import { PluginStore } from "../src/store.js"
-import type { Json, StorageLike } from "../src/types.js"
+import { silentLogger as silent } from "../src/log.js"
+import type { AdapterStore, AgentRecord } from "../src/store.js"
 
-function memoryStorage(): StorageLike {
-  const m = new Map<string, Json>()
+function memoryStore(): AdapterStore {
+  const agents = new Map<string, AgentRecord>()
+  const pending = new Map<string, RegisterRequest>()
+  const reported = new Map<string, number>()
   return {
-    get: async (k) => m.get(k),
-    set: async (k, v) => void m.set(k, v),
-    remove: async (k) => void m.delete(k),
-    scan: async ({ prefix }) => ({ entries: [...m].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value })) }),
+    getAgent: async (id) => agents.get(id),
+    setAgent: async (id, rec) => void agents.set(id, rec),
+    getPending: async (id) => pending.get(id),
+    setPending: async (id, req) => void pending.set(id, req),
+    removePending: async (id) => void pending.delete(id),
+    scanPending: async () => [...pending.values()],
+    getLastReported: async (id) => reported.get(id),
+    setLastReported: async (id, at) => void (at === undefined ? reported.delete(id) : reported.set(id, at)),
   }
 }
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {} }
 
 describe("ActivityReporter.report", () => {
   it("reports once per session per throttle window, only for registered sessions, and retries after a failed delivery", async () => {
@@ -22,7 +27,7 @@ describe("ActivityReporter.report", () => {
     let ok = true
     const sent: [string, number, string?][] = []
     const client: ActivityClient = { activity: async (id, at, title) => { sent.push(title === undefined ? [id, at] : [id, at, title]); return ok } }
-    const store = new PluginStore(memoryStorage())
+    const store = memoryStore()
     await store.setAgent("ses_a", { agentID: "agt_a", registeredAt: 1 })
     const reporter = new ActivityReporter({ client, store, log: silent, now: () => now, throttleMs: 30_000 })
 
@@ -34,10 +39,12 @@ describe("ActivityReporter.report", () => {
     now += 2_000
     expect(await reporter.report("ses_a")).toBe(true)            // window elapsed
     expect(sent).toEqual([["agt_a", 1_000_000], ["agt_a", 1_031_000]])
+    expect(await store.getLastReported("ses_a")).toBe(1_031_000)   // throttle state lives in the store
 
     now += 60_000
     ok = false
     expect(await reporter.report("ses_a")).toBe(false)           // delivery failed...
+    expect(await store.getLastReported("ses_a")).toBeUndefined()
     ok = true
     expect(await reporter.report("ses_a")).toBe(true)            // ...so the next event is not throttled
 

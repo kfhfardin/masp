@@ -1,48 +1,50 @@
 import { describe, expect, it } from "vitest"
 import type { RegisterRequest } from "@masp/shared"
 import type { RegisterClient, RegisterOutcome } from "../src/client.js"
-import type { Logger } from "../src/log.js"
-import { RegistrationQueue } from "../src/queue.js"
-import { PluginStore } from "../src/store.js"
-import type { Json, StorageLike } from "../src/types.js"
+import { silentLogger as silent } from "../src/log.js"
+import { RegistrationQueue, type RetryMode } from "../src/queue.js"
+import type { AdapterStore, AgentRecord } from "../src/store.js"
 
-function memoryStorage(): StorageLike {
-  const m = new Map<string, Json>()
+function memoryStore(): AdapterStore {
+  const agents = new Map<string, AgentRecord>()
+  const pending = new Map<string, RegisterRequest>()
+  const reported = new Map<string, number>()
   return {
-    get: async (k) => m.get(k),
-    set: async (k, v) => void m.set(k, v),
-    remove: async (k) => void m.delete(k),
-    scan: async ({ prefix }) => ({ entries: [...m].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value })) }),
+    getAgent: async (id) => agents.get(id),
+    setAgent: async (id, rec) => void agents.set(id, rec),
+    getPending: async (id) => pending.get(id),
+    setPending: async (id, req) => void pending.set(id, req),
+    removePending: async (id) => void pending.delete(id),
+    scanPending: async () => [...pending.values()],
+    getLastReported: async (id) => reported.get(id),
+    setLastReported: async (id, at) => void (at === undefined ? reported.delete(id) : reported.set(id, at)),
   }
 }
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {} }
 
 const req: RegisterRequest = {
   platform: "opencode", host_session_id: "ses_1", handle: "@opencode-0001", directory: "C:/a",
   host_version: "2", host_created_at: 1, host_updated_at: 1, origin: "live", idempotency_key: "ses_1",
 }
 
-function setup(outcomes: RegisterOutcome[]) {
-  const storage = memoryStorage()
-  const store = new PluginStore(storage)
-  const calls: number[] = []
+function setup(outcomes: RegisterOutcome[], retry: RetryMode = "timers") {
+  const store = memoryStore()
   const timers: { fn: () => void; ms: number }[] = []
   const client: RegisterClient = { register: async () => outcomes.shift() ?? { kind: "retryable", reason: "exhausted" } }
   const queue = new RegistrationQueue({
-    client, store, log: silent, now: () => 999, random: () => 0.5,
-    setTimer: (fn, ms) => { timers.push({ fn, ms }); calls.push(ms); return timers.length },
+    client, store, log: silent, retry, now: () => 999, random: () => 0.5,
+    setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length },
     clearTimer: () => {},
   })
-  return { store, queue, timers, calls }
+  return { store, queue, timers }
 }
 
 describe("RegistrationQueue.attempt", () => {
-  it("on success records agents/ and removes pending/", async () => {
+  it("on success records agents/ (keeping any meta) and removes pending/", async () => {
     const { store, queue } = setup([{ kind: "ok", value: { agent_id: "agt_1", agent_key: "mk_x", kind: "thread", parent_agent_id: null, created: true } }])
     await store.setPending("ses_1", req)
+    await store.setAgent("ses_1", { agentID: "stale", registeredAt: 1, meta: { titled: true } })
     await queue.attempt(req, 0)
-    expect(await store.getAgent("ses_1")).toEqual({ agentID: "agt_1", registeredAt: 999 })
+    expect(await store.getAgent("ses_1")).toEqual({ agentID: "agt_1", registeredAt: 999, meta: { titled: true } })
     expect(await store.getPending("ses_1")).toBeUndefined()
   })
 
@@ -50,6 +52,14 @@ describe("RegistrationQueue.attempt", () => {
     const { queue, timers } = setup([])
     for (let n = 0; n < 7; n++) await queue.attempt(req, n)
     expect(timers.map((t) => t.ms)).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000])
+  })
+
+  it("in next-drain mode leaves a retryable request pending and schedules nothing", async () => {
+    const { store, queue, timers } = setup([], "next-drain")
+    await store.setPending("ses_1", req)
+    await queue.attempt(req, 0)
+    expect(timers).toHaveLength(0)
+    expect(await store.getPending("ses_1")).toEqual(req)
   })
 
   it("applies ±20 % jitter around the base delay", () => {
@@ -71,7 +81,7 @@ describe("RegistrationQueue.attempt", () => {
   it("after stop() does nothing", async () => {
     let called = 0
     const client: RegisterClient = { register: async () => { called++; return { kind: "retryable", reason: "x" } } }
-    const queue = new RegistrationQueue({ client, store: new PluginStore(memoryStorage()), log: silent })
+    const queue = new RegistrationQueue({ client, store: memoryStore(), log: silent })
     queue.stop()
     await queue.attempt(req, 0)
     expect(called).toBe(0)
@@ -79,5 +89,5 @@ describe("RegistrationQueue.attempt", () => {
 })
 
 function setupDeps() {
-  return { client: { register: async (): Promise<RegisterOutcome> => ({ kind: "retryable", reason: "" }) }, store: new PluginStore(memoryStorage()), log: silent }
+  return { client: { register: async (): Promise<RegisterOutcome> => ({ kind: "retryable", reason: "" }) }, store: memoryStore(), log: silent }
 }

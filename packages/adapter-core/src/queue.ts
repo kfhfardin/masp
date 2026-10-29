@@ -1,12 +1,17 @@
 import type { RegisterRequest } from "@masp/shared"
 import type { RegisterClient } from "./client.js"
 import type { Logger } from "./log.js"
-import type { PluginStore } from "./store.js"
+import type { AdapterStore } from "./store.js"
+
+// "timers": a long-lived adapter retries on its own with exponential backoff.
+// "next-drain": a per-event adapter leaves the request pending; drain() at its next invocation retries it.
+export type RetryMode = "timers" | "next-drain"
 
 export interface QueueDeps {
   client: RegisterClient
-  store: PluginStore
+  store: AdapterStore
   log: Logger
+  retry?: RetryMode | undefined
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
@@ -15,8 +20,8 @@ export interface QueueDeps {
 
 const MAX_DELAY_MS = 30_000
 
-// Durable, sequential registration with retry. A request is persisted under pending/<sessionID> before the
-// first attempt and removed only on success or on a permanent (400) rejection; nothing is ever abandoned.
+// Durable, sequential registration with retry. A request is persisted under pending/<id> before the first
+// attempt and removed only on success or on a permanent (400) rejection; nothing is ever abandoned.
 interface Item {
   req: RegisterRequest
   n: number
@@ -27,12 +32,14 @@ export class RegistrationQueue {
   private readonly queue: Item[] = []
   private sending = false
   private stopped = false
+  private readonly retry: RetryMode
   private readonly now: () => number
   private readonly setTimer: (fn: () => void, ms: number) => unknown
   private readonly clearTimer: (handle: unknown) => void
   private readonly random: () => number
 
   constructor(private readonly deps: QueueDeps) {
+    this.retry = deps.retry ?? "timers"
     this.now = deps.now ?? Date.now
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>))
@@ -44,9 +51,12 @@ export class RegistrationQueue {
     this.push(req, 0)
   }
 
-  async drain(): Promise<number> {
+  // Re-attempts everything pending. With a budget, resolves when the budget elapses even if items remain
+  // (they stay pending for the next drain); without one, resolves once the pending items have been pushed.
+  async drain(budgetMs?: number): Promise<number> {
     const pending = await this.deps.store.scanPending()
     for (const req of pending) this.push(req, 0)
+    if (budgetMs !== undefined) await this.idle(budgetMs)
     return pending.length
   }
 
@@ -62,7 +72,12 @@ export class RegistrationQueue {
     if (this.stopped) return
     const out = await this.deps.client.register(req)
     if (out.kind === "ok") {
-      await this.deps.store.setAgent(req.host_session_id, { agentID: out.value.agent_id, registeredAt: this.now() })
+      const existing = await this.deps.store.getAgent(req.host_session_id)
+      await this.deps.store.setAgent(req.host_session_id, {
+        agentID: out.value.agent_id,
+        registeredAt: this.now(),
+        ...(existing?.meta ? { meta: existing.meta } : {}),
+      })
       await this.deps.store.removePending(req.host_session_id)
       if (n > 0) this.deps.log.info(`registered ${req.host_session_id} as ${out.value.agent_id} after ${n} retries`)
       else this.deps.log.debug(`registered ${req.host_session_id} as ${out.value.agent_id}`)
@@ -74,6 +89,7 @@ export class RegistrationQueue {
       return
     }
     if (n === 0) this.deps.log.info(`MainSpace unreachable (${out.reason}); will retry ${req.host_session_id}`)
+    if (this.retry === "next-drain") return   // stays in pending/; the next drain() picks it up
     const handle = this.setTimer(() => {
       this.timers.delete(req.host_session_id)
       this.push(req, n + 1)
@@ -110,8 +126,10 @@ export class RegistrationQueue {
     }
   }
 
-  // Resolves when nothing is queued or in flight (timers waiting to retry do not count). Used by setup and tests.
-  async idle(): Promise<void> {
-    while (this.sending || this.queue.length > 0) await new Promise((r) => setTimeout(r, 5))
+  // Resolves when nothing is queued or in flight (timers waiting to retry do not count), or when the budget
+  // elapses. Used by setup, per-event adapters and tests.
+  async idle(budgetMs?: number): Promise<void> {
+    const deadline = budgetMs === undefined ? Infinity : Date.now() + budgetMs
+    while ((this.sending || this.queue.length > 0) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5))
   }
 }

@@ -1,16 +1,16 @@
 import { RegisterRequest } from "@masp/shared"
-import type { Json, StorageLike } from "./types.js"
-
-export interface AgentRecord {
-  agentID: string
-  registeredAt: number
-}
+import { isAgentRecord, type AdapterStore, type AgentRecord, type Json } from "@masp/adapter-core"
+import type { StorageLike } from "./types.js"
 
 const AGENTS = "agents/"
 const PENDING = "pending/"
 const BACKFILL_DONE = "backfillDone"
 
-export class PluginStore {
+// AdapterStore over OpenCode's per-plugin ctx.storage. The plugin is long-lived, so the activity throttle
+// state can stay in memory.
+export class PluginStore implements AdapterStore {
+  private readonly lastReported = new Map<string, number>()
+
   constructor(private readonly storage: StorageLike) {}
 
   async getAgent(sessionID: string): Promise<AgentRecord | undefined> {
@@ -19,7 +19,7 @@ export class PluginStore {
   }
 
   setAgent(sessionID: string, rec: AgentRecord): Promise<void> {
-    return this.storage.set(AGENTS + sessionID, { agentID: rec.agentID, registeredAt: rec.registeredAt })
+    return this.storage.set(AGENTS + sessionID, { agentID: rec.agentID, registeredAt: rec.registeredAt, ...(rec.meta ? { meta: rec.meta } : {}) })
   }
 
   async getPending(sessionID: string): Promise<RegisterRequest | undefined> {
@@ -50,16 +50,16 @@ export class PluginStore {
     return out
   }
 
+  async getLastReported(sessionID: string): Promise<number | undefined> {
+    return this.lastReported.get(sessionID)
+  }
+
+  async setLastReported(sessionID: string, at: number | undefined): Promise<void> {
+    if (at === undefined) this.lastReported.delete(sessionID)
+    else this.lastReported.set(sessionID, at)
+  }
+
   setBackfillDone(at: number, count: number): Promise<void> {
     return this.storage.set(BACKFILL_DONE, { at, count })
   }
-}
-
-function isAgentRecord(v: unknown): v is AgentRecord {
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    typeof (v as AgentRecord).agentID === "string" &&
-    typeof (v as AgentRecord).registeredAt === "number"
-  )
 }

@@ -26,9 +26,26 @@ function walk(dir, out = []) {
 /** @param {string} p */
 const rel = (p) => relative(root, p).split(sep).join("/")
 
+// A package is any directory under packages/ (one level or packages/adapters/<platform>) holding a package.json.
+function packageDirs() {
+  /** @type {string[]} */
+  const out = []
+  const visit = (/** @type {string} */ dir) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name)
+      if (!statSync(p).isDirectory() || name === "node_modules") continue
+      if (existsSync(join(p, "package.json"))) out.push(p)
+      else visit(p)
+    }
+  }
+  visit(join(root, "packages"))
+  return out
+}
+const packages = packageDirs()
+
 // T1: nothing test-related under any src/
-for (const pkg of readdirSync(join(root, "packages"))) {
-  const src = join(root, "packages", pkg, "src")
+for (const pkg of packages) {
+  const src = join(pkg, "src")
   for (const f of walk(src)) {
     const r = rel(f)
     if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(r)) failures.push(`T1: test file under src: ${r}`)
@@ -39,8 +56,8 @@ for (const pkg of readdirSync(join(root, "packages"))) {
 }
 
 // T4: every unit test file is registered
-for (const pkg of readdirSync(join(root, "packages"))) {
-  for (const f of walk(join(root, "packages", pkg, "test"))) {
+for (const pkg of packages) {
+  for (const f of walk(join(pkg, "test"))) {
     const r = rel(f)
     if (!/\.test\.ts$/.test(r)) continue
     if (!registry.includes(`| ${r} |`)) failures.push(`T4: unit test not in TESTING.md: ${r}`)
@@ -67,8 +84,7 @@ for (const f of walk(join(root, "test-integration"))) {
 if (lines[0] !== "# MASP test registry") failures.push("T7: TESTING.md must start with its title (file looks corrupted)")
 
 // T8: every package and every src/ subdirectory has an AGENTS.md
-for (const pkg of readdirSync(join(root, "packages"))) {
-  const base = join(root, "packages", pkg)
+for (const base of packages) {
   if (!existsSync(join(base, "AGENTS.md"))) failures.push(`T8: missing ${rel(join(base, "AGENTS.md"))}`)
   const src = join(base, "src")
   if (!existsSync(src)) continue

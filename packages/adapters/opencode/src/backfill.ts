@@ -1,7 +1,6 @@
 import type { RegistrationBuilder } from "./builder.js"
 import type { SessionLister } from "./lister.js"
-import type { Logger } from "./log.js"
-import type { RegistrationQueue } from "./queue.js"
+import type { Logger, RegistrationQueue } from "@masp/adapter-core"
 import type { PluginStore } from "./store.js"
 import type { PluginHost, SessionInfo } from "./types.js"
 

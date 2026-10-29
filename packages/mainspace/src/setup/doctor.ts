@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { findMaspEntry } from "./config.js"
 import { findOpenCode, openCodeVersion, supportsBackfill } from "./opencode.js"
-import { dataDir, openCodeConfigFile } from "./paths.js"
+import { dataDir, openCodeConfigFile, pluginInstallDir } from "./paths.js"
 import { pluginInstalled } from "./plugin.js"
 import { serviceStatus } from "./service.js"
 
@@ -32,7 +32,7 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
   svc === "not installed" ? note(`login service not installed (masp service install)`) : ok(`login service ${svc}`)
   note(`data directory ${dataDir(env)}`)
 
-  pluginInstalled(env) ? ok(`plugin files present in ${dataDir(env)}/plugin`) : bad(`plugin files missing; run masp setup`)
+  pluginInstalled(env) ? ok(`OpenCode plugin files present in ${pluginInstallDir(env)}`) : bad(`OpenCode plugin files missing; run masp setup`)
 
   const file = openCodeConfigFile(env)
   if (!existsSync(file)) bad(`OpenCode config missing at ${file}; run masp setup`)
