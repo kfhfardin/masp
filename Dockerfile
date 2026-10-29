@@ -12,8 +12,9 @@ COPY packages/mainspace/package.json packages/mainspace/
 COPY packages/opencode-masp/package.json packages/opencode-masp/
 RUN npm ci --ignore-scripts
 COPY packages/shared packages/shared
+COPY packages/opencode-masp packages/opencode-masp
 COPY packages/mainspace packages/mainspace
-RUN npm run build -w packages/shared && npm run build -w packages/mainspace
+RUN npm run build
 
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app
