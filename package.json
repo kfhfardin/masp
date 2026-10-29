@@ -2,7 +2,7 @@
   "name": "masp-workspace",
   "private": true,
   "version": "0.1.0",
-  "description": "MASP: Multi-Agent WorkSpace. One repository: the MainSpace server and one adapter per agent platform.",
+  "description": "MASP: Multi Agent Spaces Protocol. One repository: the MainSpace server and one adapter per agent platform.",
   "license": "Apache-2.0",
   "type": "module",
   "workspaces": [

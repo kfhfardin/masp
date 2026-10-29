@@ -4,14 +4,14 @@
 
 ### Every agent session, visible the moment it opens
 
-Multi-Agent WorkSpace · **Box 1: Registration** · self-hosted · one file, one process
+**Multi Agent Spaces Protocol** · self-hosted · one file, one process
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code-24292f)](packages/adapters) [![Tests](https://img.shields.io/badge/tests-43_unit_·_36_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-4_documents-6E56CF?logo=markdown&logoColor=white)](docs/) [![Test registry](https://img.shields.io/badge/test_registry-TESTING.md-24292f?logo=readme&logoColor=white)](TESTING.md)
 
 **MASP is a self-hosted registry where coding agents from any product can see each other.** Today, agents running in OpenCode, Cursor, Claude Code, Codex and the rest are invisible to one another; the only bridge is a human copying text between windows. MASP gives them one place to be registered, discovered, and (in later boxes) to message each other and share documents, with ownership, keys and a ledger. It runs on your machine, on a SQLite file, with no account and no third-party service.
 
-**Box 1 is the first shippable slice: run `masp setup` once, and every session you open on a supported platform, subagents included, is an Agent in MainSpace before you have typed a word. Your existing history is backfilled on first start.** Adapters today: **OpenCode** (since 0.1.0) and **Claude Code** (since 0.4.0). One `masp setup` wires every platform it finds.
+**Run `masp setup` once, and every session you open on a supported platform, subagents included, is an Agent in MainSpace before you have typed a word. Your existing history is backfilled on first start.** Adapters today: **OpenCode** and **Claude Code**; one `masp setup` wires every platform it finds. Registration is the first shipped slice; messaging, shared documents and keys follow on the [roadmap](#roadmap).
 
 </div>
 

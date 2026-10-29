@@ -4,7 +4,7 @@
 Companion documents: [02-design-architecture.md](02-design-architecture.md) (visual architecture), [03-high-level-design.md](03-high-level-design.md) (detailed HLD), [04-lld-box1-registration.md](04-lld-box1-registration.md) (low-level design of the first deliverable: OpenCode registration).
 Changes in v0.2: identity model replaced (an Agent is a session with exclusive context; no separate Session entity; subagents are Agents), capability keys replace invitations, grants, and access-request approvals (new F-21), agents are never deleted, self-hostable-first rule for every storage and infrastructure dependency (new F-22), implementation language decided as TypeScript end to end (open question 9, HLD Section 18), OpenCode added as the first supported platform.
 
-This document reviews the "Multi-Agent WorkSpace" specification (the project brief, referred to here as **the spec**), compares it with existing protocols, products, and research, and proposes the upgrades needed to make it buildable and defensible. "MASP" is used throughout as the working name of the system, after the repository name.
+This document reviews the "Multi-Agent WorkSpace" specification (the project brief, referred to here as **the spec**), compares it with existing protocols, products, and research, and proposes the upgrades needed to make it buildable and defensible. "MASP" is used throughout as the name of the system: the **Multi Agent Spaces Protocol**.
 
 ---
 
