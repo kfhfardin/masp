@@ -30,4 +30,4 @@ Open http://127.0.0.1:8787/.
 | `server` | `http://127.0.0.1:8787` | MainSpace base URL (use your team's URL for a shared MainSpace) |
 | `requestTimeoutMs` | `5000` | Per-attempt HTTP timeout |
 
-Requires OpenCode 2.2.0 or newer for backfill of existing sessions; older builds register new sessions live and log one warning. Log lines are prefixed `[masp]` in OpenCode's server log. The plugin never stores or logs the agent key.
+Works on any OpenCode 2.x: existing sessions are backfilled through `ctx.session.list` on 2.2.0+ and through the background service's HTTP API on older builds. Log lines are prefixed `[masp]` in OpenCode's server log. The plugin never stores or logs the agent key.

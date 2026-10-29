@@ -64,8 +64,8 @@ export async function setup(opts: SetupOptions): Promise<number> {
     say(`! OpenCode CLI not found; restart OpenCode yourself so it loads the plugin`)
   } else {
     const version = openCodeVersion(bin)
-    if (!supportsBackfill(version)) {
-      say(`• OpenCode ${version ?? "?"} registers new threads live; backfill of existing history needs OpenCode 2.2.0 or newer`)
+    if (!supportsBackfill(version, env)) {
+      say(`• OpenCode ${version ?? "?"} registers new threads live; existing history is backfilled once its background service is running (or on OpenCode 2.2.0+)`)
     }
     if (opts.restart) {
       const r = restartOpenCode(bin)

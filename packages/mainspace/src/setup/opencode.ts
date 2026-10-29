@@ -46,8 +46,17 @@ export function restartOpenCode(bin: string): { ok: boolean; output: string } {
   }
 }
 
-export function supportsBackfill(version: string | undefined): boolean {
-  if (!version) return false
-  const [maj = 0, min = 0] = version.split(".").map(Number)
-  return maj > 2 || (maj === 2 && min >= 2)
+// Backfill of existing sessions works with ctx.session.list (OpenCode 2.2.0+) or, on older runtimes, through the
+// background service's HTTP API, which needs the service registration file to exist.
+export function supportsBackfill(version: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (version) {
+    const [maj = 0, min = 0] = version.split(".").map(Number)
+    if (maj > 2 || (maj === 2 && min >= 2)) return true
+  }
+  return existsSync(serviceRegistrationPath(env))
+}
+
+export function serviceRegistrationPath(env: NodeJS.ProcessEnv = process.env): string {
+  const state = env.XDG_STATE_HOME ?? join(env.HOME ?? env.USERPROFILE ?? "", ".local", "state")
+  return join(state, "opencode", "service.json")
 }

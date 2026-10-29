@@ -3,6 +3,7 @@ import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { MainSpaceClient } from "./client.js"
 import { SessionFilter } from "./filter.js"
+import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { log } from "./log.js"
 import { parseOptions } from "./options.js"
 import { RegistrationQueue } from "./queue.js"
@@ -34,9 +35,13 @@ export default Plugin.define({
     const leftover = await queue.drain()
     if (leftover > 0) log.info(`retrying ${leftover} pending registration(s)`)
 
-    // 2. backfill: every session OpenCode already has, all projects, subagents included (A9)
+    // 2. backfill: every session OpenCode already has, all projects, subagents included (A9).
+    //    Runtimes without ctx.session.list (< 2.2.0) are listed through the service's own HTTP API instead.
     try {
-      const count = await new Backfill({ host, store, builder, queue, log }).run()
+      const reg = typeof host.session.list === "function" ? undefined : readServiceRegistration()
+      if (reg) log.info(`runtime has no session.list; backfilling through ${reg.url}/api/session`)
+      const fallbackLister = reg ? httpSessionLister(reg) : undefined
+      const count = await new Backfill({ host, store, builder, queue, log, fallbackLister }).run()
       if (count > 0) log.info(`backfill enqueued ${count} session(s)`)
     } catch (e) {
       if (e instanceof BackfillUnsupported) log.warn(`${e.message}; only sessions created from now on will be registered`)

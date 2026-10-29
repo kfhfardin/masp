@@ -48,7 +48,7 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
   else {
     const v = openCodeVersion(bin)
     ok(`OpenCode ${v ?? "?"} at ${bin}`)
-    supportsBackfill(v) ? ok(`backfill of existing sessions supported`) : note(`backfill needs OpenCode 2.2.0+; new sessions register live`)
+    supportsBackfill(v, env) ? ok(`backfill of existing sessions supported`) : note(`backfill needs OpenCode 2.2.0+ or a running background service; new sessions register live`)
   }
 
   try {

@@ -10,7 +10,8 @@ Runs inside OpenCode. Registers every session, subagents included, with MainSpac
 - `src/watcher.ts` — `SessionWatcher`: `ctx.event.subscribe({ types: ["session.created"] })`. Not core; one `for await`.
 - `src/filter.ts` — `SessionFilter.acceptsLive`. **Core.**
 - `src/builder.ts` — `RegistrationBuilder.build` + `handleFor`. **Core.**
-- `src/backfill.ts` — `Backfill.run`. **Core.**
+- `src/backfill.ts` — `Backfill.run`. **Core.** Uses `ctx.session.list` when the runtime has it, else the fallback lister.
+- `src/lister.ts` — `httpSessionLister`: lists sessions through the service's own `GET /api/session` with the credentials from `~/.local/state/opencode/service.json`, for runtimes older than 2.2.0. Not core on its own; it is the fallback path of `Backfill.run` and is tested there with a fake fetch.
 - `src/queue.ts` — `RegistrationQueue.attempt` (+ `enqueue`, `drain`, `stop`). **Core.**
 - `src/client.ts` — `MainSpaceClient.register`: one `fetch`. Not core.
 - `src/store.ts` — `PluginStore` over `ctx.storage`. Not core.
@@ -20,14 +21,14 @@ Runs inside OpenCode. Registers every session, subagents included, with MainSpac
 - `SessionFilter.acceptsLive` → `test/acceptsLive.test.ts`
 - `RegistrationBuilder.build` → `test/build.test.ts`
 - `RegistrationQueue.attempt` → `test/attempt.test.ts`
-- `Backfill.run` → `test/backfillRun.test.ts`
+- `Backfill.run` → `test/backfillRun.test.ts` (including the HTTP fallback for runtimes without `session.list`)
 
 ## Unique operations (for the TESTING.md coverage matrix)
 live registration on `session.created`; subagent registered with parent present; subagent before parent, later linked; retry after outage with `pending/` surviving reload; backfill of all sessions across projects, oldest first; live event for another location ignored; unload stops timers and stream.
 
 ## OpenCode shapes confirmed against `@opencode/plugin` 2.2.0 and a live `@opencode/cli` 2.2.0 (spike, LLD §12 step 0c)
 - `session.created` event: `event.data.sessionID`, `event.data.parentID?`, `event.data.location.directory`.
-- `ctx.session.list({ limit, cursor, archived?, directory? })` → `{ data: SessionInfo[], cursor: { next?: string | null } }`. Omitting `directory` lists every project. **Absent on OpenCode < 2.2.0** (the desktop-bundled 2.0.28 CLI has no `session.list`); `Backfill.supported()` checks and `setup()` logs a clear warning and continues with live registration only.
+- `ctx.session.list({ limit, cursor, archived?, directory? })` → `{ data: SessionInfo[], cursor: { next?: string | null } }`. Omitting `directory` lists every project. **Absent on OpenCode < 2.2.0** (the desktop-bundled 2.0.28 CLI has no `session.list`). On those runtimes the plugin lists through the background service's HTTP API instead: `GET /api/session?limit&cursor&archived` with Basic `opencode:<password>`, both read from `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`), same response shape. Verified on 2.0.28: all projects, subagents with `parentID`, paginated.
 - `SessionInfo`: `id`, `parentID?`, `projectID`, `model?`, `title?`, `time.{created,updated}`, `location.directory`.
 - `ctx.storage`: `get`, `set`, `remove`, `scan({ prefix, after?, limit? })` → `{ entries, next? }`.
 - A location's plugin runtime loads when the location is activated (opening a project in the TUI or desktop, or `GET /api/plugin?location[directory]=…`). Creating a session over the HTTP API alone does not activate it.

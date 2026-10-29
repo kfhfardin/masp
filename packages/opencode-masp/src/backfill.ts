@@ -1,4 +1,5 @@
 import type { RegistrationBuilder } from "./builder.js"
+import type { SessionLister } from "./lister.js"
 import type { Logger } from "./log.js"
 import type { RegistrationQueue } from "./queue.js"
 import type { PluginStore } from "./store.js"
@@ -11,12 +12,14 @@ export interface BackfillDeps {
   queue: RegistrationQueue
   log: Logger
   now?: () => number
+  // Fallback when the runtime has no ctx.session.list (OpenCode < 2.2.0): the service's HTTP API (lister.ts).
+  fallbackLister?: SessionLister | undefined
 }
 
 export class BackfillUnsupported extends Error {
   override readonly name = "BackfillUnsupported"
   constructor() {
-    super("this OpenCode runtime has no session.list; backfill needs OpenCode 2.2.0 or newer")
+    super("this OpenCode runtime has no session.list and no service registration to query; backfill needs OpenCode 2.2.0 or a running background service")
   }
 }
 
@@ -25,8 +28,14 @@ export class BackfillUnsupported extends Error {
 export class Backfill {
   constructor(private readonly deps: BackfillDeps) {}
 
+  private lister(): SessionLister | undefined {
+    const native = this.deps.host.session.list
+    if (typeof native === "function") return (input) => native(input)
+    return this.deps.fallbackLister
+  }
+
   supported(): boolean {
-    return typeof this.deps.host.session.list === "function"
+    return this.lister() !== undefined
   }
 
   async run(): Promise<number> {
@@ -47,11 +56,12 @@ export class Backfill {
 
   // No directory filter: every project. Two passes because the default listing may exclude archived sessions.
   private async listAll(): Promise<SessionInfo[]> {
+    const list = this.lister()!
     const seen = new Map<string, SessionInfo>()
     for (const archived of [undefined, true] as const) {
       let cursor: string | undefined
       do {
-        const page = await this.deps.host.session.list!({ limit: 100, cursor, archived })
+        const page = await list({ limit: 100, cursor, archived })
         for (const s of page.data) seen.set(s.id, s)
         cursor = page.cursor?.next ?? undefined
       } while (cursor)

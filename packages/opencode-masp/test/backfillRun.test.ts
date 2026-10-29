@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { RegisterRequest } from "@masp/shared"
 import { Backfill } from "../src/backfill.js"
 import { RegistrationBuilder } from "../src/builder.js"
+import { httpSessionLister } from "../src/lister.js"
 import type { Logger } from "../src/log.js"
 import type { RegistrationQueue } from "../src/queue.js"
 import { PluginStore } from "../src/store.js"
@@ -67,6 +68,29 @@ describe("Backfill.run", () => {
     await store.setPending("s2", { platform: "opencode", host_session_id: "s2", handle: "@opencode-0002", directory: "C:/a", host_version: "2", host_created_at: 1, host_updated_at: 1, origin: "live", idempotency_key: "s2" })
     expect(await backfill.run()).toBe(3)
     expect(enqueued.map((r) => r.host_session_id)).toEqual(["old", "c1", "s3"])
+  })
+
+  it("without session.list, lists through the service HTTP API with Basic auth and the same paging", async () => {
+    const calls: { url: string; auth: string | undefined }[] = []
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), auth: (init?.headers as Record<string, string>)?.authorization })
+      const u = new URL(String(url))
+      const page = u.searchParams.get("archived") === "true" ? { data: [], cursor: {} } : listPages({ cursor: u.searchParams.get("cursor") ?? undefined })
+      return new Response(JSON.stringify(page), { status: 200 })
+    }) as typeof fetch
+    const store = new PluginStore(memoryStorage())
+    const enqueued: RegisterRequest[] = []
+    const queue = { enqueue: async (r: RegisterRequest) => void enqueued.push(r) } as unknown as RegistrationQueue
+    const host = { session: { get: async () => { throw new Error("unused") } } }   // no list: OpenCode < 2.2.0
+    const backfill = new Backfill({ host, store, builder: new RegistrationBuilder("2"), queue, log: silent, fallbackLister: httpSessionLister({ url: "http://127.0.0.1:49374/", password: "pw" }, fetchImpl) })
+
+    expect(backfill.supported()).toBe(true)
+    expect(await backfill.run()).toBe(4)
+    expect(enqueued.map((r) => r.host_session_id)).toEqual(["s1", "s2", "c1", "s3"])
+    expect(calls[0]!.url).toBe("http://127.0.0.1:49374/api/session?limit=100")
+    expect(calls[0]!.auth).toBe("Basic " + Buffer.from("opencode:pw").toString("base64"))
+    expect(calls.some((c) => c.url.includes("cursor=1"))).toBe(true)
+    expect(new Backfill({ host, store, builder: new RegistrationBuilder("2"), queue, log: silent }).supported()).toBe(false)
   })
 
   it("propagates a listing failure and does not write backfillDone", async () => {

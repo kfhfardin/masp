@@ -52,8 +52,8 @@ flowchart LR
 Two lines, no clone, no tokens. MASP is distributed **privately** for now, so the only prerequisite is read access to this repository and the GitHub CLI (`gh auth login` once).
 
 ```bash
-gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm i -g ./kfhfardin-masp-0.2.0.tgz
+gh release download v0.2.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.2.1.tgz
 masp setup
 ```
 
@@ -68,7 +68,7 @@ Same three lines in PowerShell, bash or zsh (no `&&`, so Windows PowerShell 5.1 
 ✓ opening http://127.0.0.1:8787/
 ```
 
-Open a thread in OpenCode; it appears on the dashboard within a second. Your existing threads appear as *history* on OpenCode 2.2.0 or newer. `masp doctor` checks every piece; `masp setup` is safe to run again.
+Open a thread in OpenCode; it appears on the dashboard within a second. Your existing threads, across every project and including their subagents, appear as *history* within a few seconds. `masp doctor` checks every piece; `masp setup` is safe to run again.
 
 Prefer a container? `docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service`. A team deployment with TLS is one `docker compose up -d` and `masp setup --server https://…` on each laptop; see [Deploy](#deploy).
 
@@ -91,7 +91,7 @@ node packages/mainspace/dist/cli.js setup
 | | |
 |---|---|
 | **Node.js** | 22 LTS or newer |
-| **OpenCode** | 2.2.0 or newer for backfill of existing sessions (`ctx.session.list`). Older builds, including the desktop-bundled 2.0.28 CLI, register new sessions live and log one warning that backfill is unavailable |
+| **OpenCode** | Any 2.x. Backfill of existing sessions uses `ctx.session.list` on 2.2.0+ and the background service's own HTTP API on older builds (such as the desktop-bundled 2.0.28), so history appears either way |
 | **Anything else** | No. No Docker, no database server, no account, no network beyond `127.0.0.1` |
 
 ## What you get
@@ -304,7 +304,7 @@ One package, one command, all self-hosted, all **private** (tied to this reposit
 
 | | Install | For | See the UI at |
 |---|---|---|---|
-| **Your machine** | `gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.2.0.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
+| **Your machine** | `gh release download v0.2.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.2.1.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
 | **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
 | **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` on the server, `masp setup --server https://masp.team.example` on each laptop | a team, with TLS | `https://masp.team.example/` |
 
