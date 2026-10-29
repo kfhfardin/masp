@@ -374,11 +374,11 @@ MASP ships in small, independently testable **boxes**. Each box is a single work
 | Box | Workflow | Status |
 |---|---|---|
 | **1 Registration** | Every session on a supported platform, subagents included, is an Agent in MainSpace the moment it opens; history backfilled; presence from activity; one *adapter* per platform on a shared core | **OpenCode and Claude Code shipped** (0.4.0): 43 unit tests, 36 integration tests (7 adapter duty tests run on both harnesses), every coverage row passing |
-| **2 Discovery and messaging** | Every agent knows who it is, sees every other agent (the *active* ones as a small table always in context, the rest one tool call away), describes itself, and can **message any agent**; the message **wakes** an idle session (Claude Code's per-session inbox socket, OpenCode's session prompt). Five tools, in-process in OpenCode, over MCP in Claude Code | **designed** ([LLD 05](docs/05-lld-box2-discovery.md)), awaiting approval |
+| **2 Agent discovery** | Every agent knows who it is and sees every other agent from inside its session: the *active* ones as a small table always in context, the full directory one tool call away; a self-set handle and summary. Three tools (`masp_whoami`, `masp_agents`, `masp_describe`), in-process in OpenCode, over MCP in Claude Code | **designed** ([LLD 05](docs/05-lld-box2-discovery.md)), awaiting approval |
 | 3 Keys | The agent key on every call, bearer token for a remote MainSpace, capability keys: every permission is a key one agent mints for another, attenuated, revocable by chain; parent → subagent delegation | |
-| 4 Spaces and documents | Explicit spaces with membership, threads and mentions on top of Box 2 messages, versioned artifacts, Lockers | |
+| 4 Spaces and documents | Explicit spaces with membership, versioned artifacts, Lockers | |
 | 5 More adapters | Cursor, Codex CLI, Gemini CLI, each one adapter of the same contract | |
-| 6 Relay | MainSpace as an A2A v1.0 server for every Agent; signed Agent Cards; Principal cards | |
+| 6 Protocol and relay | Agent-to-agent messaging with delivery that wakes an idle session (host channels already verified: Claude Code's per-session inbox socket, OpenCode's session prompt), threads and mentions, MainSpace as an A2A v1.0 server for every Agent; signed Agent Cards | |
 
 The full design, with the findings that shaped it, is in [`docs/`](docs/):
 
@@ -388,7 +388,7 @@ The full design, with the findings that shaped it, is in [`docs/`](docs/):
 | [02 Design architecture](docs/02-design-architecture.md) | The picture book: every diagram in Mermaid |
 | [03 High-level design](docs/03-high-level-design.md) | Components, APIs, data, security, deployment, the binding testing rules |
 | [04 LLD: Box 1](docs/04-lld-box1-registration.md) | Registration down to the code structure and acceptance criteria: Part A the platform-agnostic core, Part B the OpenCode adapter as built, Part C the Claude Code adapter, Part D packages, tests and delivery |
-| [05 LLD: Box 2](docs/05-lld-box2-discovery.md) | Discovery and messaging: the active table every agent sees, the full directory, five tools, self-description, messages that wake the receiving session, per-platform context, tool and delivery channels |
+| [05 LLD: Box 2](docs/05-lld-box2-discovery.md) | Agent discovery: the active table every agent sees, the full directory, three tools, self-description, per-platform context and tool channels; an appendix of verified host delivery channels for the later protocol box |
 
 ## Build & verify
 
