@@ -123,6 +123,8 @@ flowchart TB
         act["ActivityReporter<br/>30 s throttle per session; titles unthrottled"]
         client["MainSpaceClient<br/>register, activity"]
         store["AdapterStore (interface)<br/>agents/, pending/, throttle state"]
+        fstore["FileStore<br/>AdapterStore over a directory of JSON files<br/>for any adapter that runs per event"]
+        fstore -.implements.-> store
         queue --> client
         act --> client
         queue <--> store
@@ -136,8 +138,8 @@ flowchart TB
     subgraph cc["adapters/claude-code"]
         ccdispatch["HookDispatcher<br/>stdin JSON -> actions"] --> ccbuild["ClaudeRequestBuilder"] --> queue
         ccscan["TranscriptScanner<br/>projects/**/*.jsonl"] --> ccbuild
-        ccstore["FileStore over ~/.masp/claude-code/"] -.implements.-> store
         ccdispatch --> act
+        ccdispatch -. "new FileStore(~/.masp/claude-code)" .-> fstore
     end
     subgraph ms["masp serve"]
         router["Hono router"] --> reg["RegistryService<br/>register, list, get, touch, principal"] --> repo["SqliteRepository"]
@@ -155,6 +157,7 @@ flowchart TB
 | **adapter-core** `ActivityReporter` | At most one `POST /v1/agents/{id}/activity` per session per 30 s, only for sessions already in `agents/`; a report with a title is never throttled; a failed delivery clears the throttle so the next event retries. Throttle state is in memory or in the store, per adapter | Presence (the server derives it) |
 | **adapter-core** `MainSpaceClient` | `register(req)` → `ok | permanent | retryable`; `activity(agentID, at, title?)` → boolean | Retry policy |
 | **adapter-core** `handleFor` | `@<prefix>-` + last four hex chars of `sha256(host_session_id)`; prefix per platform: `opencode`, `claude` | Uniqueness (display only) |
+| **adapter-core** `FileStore` | The `AdapterStore` for any adapter that runs as a short-lived process: `agents.json`, `pending/<id>.json`, `activity.json` under one directory, atomic writes (temp file + rename), tolerant of a concurrent sibling process. Knows nothing about any platform; the adapter passes the directory | Which directory (the adapter decides) |
 | **adapters/opencode** | D1–D4 through the plugin runtime; Part B | Anything about Claude Code |
 | **adapters/claude-code** | D1–D4 through hooks and transcripts; Part C | Anything about OpenCode |
 | `masp setup` / `doctor` | D5 for every detected platform; §9.5 | Running either platform |
@@ -224,10 +227,10 @@ Adding a platform is one enum value and one prefix here, plus an adapter. `Regis
 
 | Adapter | Where | Keys |
 |---|---|---|
-| OpenCode | `ctx.storage` (OpenCode's own per-plugin JSON store) | `agents/<sessionID>` `{agentID, registeredAt}`; `pending/<sessionID>` `RegisterRequest`; `backfillDone` |
-| Claude Code | `~/.masp/claude-code/` (files; the hook process is short-lived) | `agents.json` `{ "<id>": {agentID, registeredAt, titled?} }`; `pending/<id>.json`; `activity.json` `{ "<id>": lastReportedAt }`; `meta.json` `{ server, hostVersion, hookPath }` written by setup; `backfill.json` `{ at, scanned, enqueued }`; `hook.log` (errors only, capped at 256 KB) |
+| OpenCode | `PluginStore` over `ctx.storage` (OpenCode's own per-plugin JSON store) | `agents/<sessionID>` `{agentID, registeredAt}`; `pending/<sessionID>` `RegisterRequest`; `backfillDone` |
+| Claude Code | `FileStore` from `adapter-core` over `~/.masp/claude-code/` (the hook process is short-lived) | the generic `FileStore` keys: `agents.json` `{ "<id>": {agentID, registeredAt, …} }`, `pending/<id>.json`, `activity.json` `{ "<id>": lastReportedAt }`; plus the adapter's own files beside them: `meta.json` `{ server, hostVersion, hookPath }` written by setup, `backfill.json` `{ at, scanned, enqueued }`, `hook.log` (errors only, capped at 256 KB) |
 
-Neither store ever holds the agent key (Box 2 adds `~/.masp/agents.json`, mode 0600).
+`FileStore` is platform-agnostic: a future hook-based adapter (Cursor's stop hook, for instance) uses the same class with its own directory. Per-adapter extras such as a `titled` flag go into the record's free `meta` field, not into the store's schema. Neither store ever holds the agent key (Box 2 adds `~/.masp/agents.json`, mode 0600).
 
 ---
 
@@ -515,21 +518,26 @@ masp/
 ├── scripts/test-registry.mjs  test-ratio.mjs          # gates; registry gate walks test-integration/** recursively
 ├── test-integration/
 │   ├── AGENTS.md
-│   ├── helpers/server.ts  opencode.ts  claude-code.ts  # claude-code.ts: run hook.js with a payload; build a synthetic ~/.claude tree
-│   ├── server/        I1–I8, I15, I17                  # platform-agnostic HTTP, CLI, service
-│   ├── opencode/      I9–I14, I16, I18                 # need a real OpenCode (pinned @opencode/cli)
-│   └── claude-code/   I19–I22                          # need only node and a masp serve (no Anthropic account)
+│   ├── helpers/server.ts                               # masp serve on a temp dir, HTTP helpers, waitFor
+│   ├── harness/
+│   │   ├── harness.ts                                  # AdapterHarness interface (§13.2) and the list of harnesses
+│   │   ├── opencode.ts                                 # drives a real OpenCode (pinned @opencode/cli)
+│   │   └── claude-code.ts                              # drives hook.js with the documented payloads and synthetic transcripts
+│   ├── server/        I1–I8, I15, I17                  # platform-agnostic HTTP, CLI, service: written once, run once
+│   ├── adapters/      I9–I13, I16, I18                 # one file per adapter duty: written once, run once per harness
+│   ├── opencode/      I14                              # what only OpenCode has
+│   └── claude-code/   I19                              # what only Claude Code has
 └── packages/
     ├── shared/              @masp/shared          contract: Platform enum, HANDLE_PREFIX, RegisterRequest, ActivityRequest, AgentPublic
-    ├── adapter-core/        @masp/adapter-core    (private, bundled) client.ts, queue.ts, activity.ts, handle.ts, store.ts (interface), log.ts
+    ├── adapter-core/        @masp/adapter-core    (private, bundled) client.ts, queue.ts, activity.ts, handle.ts, store.ts (AdapterStore interface), file-store.ts (FileStore), log.ts
     ├── adapters/
-    │   ├── opencode/        @kfhfardin/opencode-masp   index.ts, options.ts, watcher.ts, filter.ts, builder.ts, backfill.ts, lister.ts, store.ts (ctx.storage), types.ts
-    │   └── claude-code/     @kfhfardin/claude-code-masp hook.ts (entry), dispatch.ts, builder.ts, scanner.ts, transcript.ts (pure parsers), store.ts (files), types.ts
+    │   ├── opencode/        @kfhfardin/opencode-masp   index.ts, options.ts, watcher.ts, filter.ts, builder.ts, backfill.ts, lister.ts, store.ts (PluginStore over ctx.storage), types.ts
+    │   └── claude-code/     @kfhfardin/claude-code-masp hook.ts (entry), dispatch.ts, builder.ts, scanner.ts, transcript.ts (pure parsers), types.ts   # no store of its own
     └── mainspace/           @kfhfardin/masp       server + CLI; dist/adapters/opencode/plugin.js and dist/adapters/claude-code/hook.js bundled in
         └── src/setup/       paths.ts  config.ts (upsertOpenCodeConfig)  claude.ts (upsertClaudeSettings, findClaude)  opencode.ts  plugin.ts  service.ts  setup.ts  doctor.ts
 ```
 
-Rules unchanged (HLD §17.1): no tests under `src/`; one unit test file per core function; integration tests only under `test-integration/`, one file per approved `TESTING.md` row, now grouped by what they need to run; every package and every `src/` subdirectory has an `AGENTS.md`. The I-numbering is global and permanent (I1–I18 keep their ids and approvals; the move into subdirectories is a path change recorded in `TESTING.md`).
+Rules unchanged (HLD §17.1): no tests under `src/`; one unit test file per core function; integration tests only under `test-integration/`, one file per approved `TESTING.md` row; every package and every `src/` subdirectory has an `AGENTS.md`. The I-numbering is global and permanent (I1–I18 keep their ids and approvals; the move into subdirectories is a path change recorded in `TESTING.md`). The one new rule: **an adapter duty is tested once, not once per platform.** A duty test is written against the `AdapterHarness` interface and runs for every harness; a platform directory holds only tests of behaviour that no other platform has (§13.2).
 
 ### 9.2 Shared contracts (`packages/shared/src/register.ts`, delta)
 
@@ -573,13 +581,19 @@ classDiagram
       +register(req) Promise~RegisterOutcome~
       +activity(agentID, at, title?) Promise~boolean~
     }
+    class FileStore {
+      -dir: string
+      +AdapterStore methods
+      -writeAtomic(file, json) void
+    }
     RegistrationQueue --> MainSpaceClient
     RegistrationQueue --> AdapterStore
     ActivityReporter --> MainSpaceClient
     ActivityReporter --> AdapterStore
+    AdapterStore <|.. FileStore
 ```
 
-`handleFor(platform, hostSessionID)` lives here. This package is what today's `queue.ts`, `client.ts`, `activity.ts` and the handle part of `builder.ts` become; their unit tests move with them (`attempt.test.ts`, `report.test.ts`).
+`handleFor(platform, hostSessionID)` lives here. This package is what today's `queue.ts`, `client.ts`, `activity.ts` and the handle part of `builder.ts` become; their unit tests move with them (`attempt.test.ts`, `report.test.ts`). `FileStore` is new and generic: the `AdapterStore` for every adapter that runs as a process per event, parameterised by a directory only. It is exercised through the Claude Code harness in every adapter duty test (real files, real processes), so it is not a unit-test target.
 
 ### 9.4 Claude Code adapter (`packages/adapters/claude-code`)
 
@@ -588,7 +602,7 @@ classDiagram
     class HookDispatcher {
       -queue: RegistrationQueue
       -reporter: ActivityReporter
-      -store: FileStore
+      -store: AdapterStore
       -builder: ClaudeRequestBuilder
       -titles: TranscriptTitles
       +handle(input: HookInput) Promise~void~
@@ -608,17 +622,13 @@ classDiagram
       +summarize(head: string[], tail: string[], stat) TranscriptSummary|undefined
       +titleFrom(head: string[]) string|undefined
     }
-    class FileStore {
-      -dir: string
-      +AdapterStore methods, atomic writes
-    }
     HookDispatcher --> ClaudeRequestBuilder
-    HookDispatcher --> FileStore
+    HookDispatcher ..> AdapterStore : from adapter-core (a FileStore)
     TranscriptScanner --> transcript_ts
     TranscriptScanner --> ClaudeRequestBuilder
 ```
 
-Entry `hook.ts`: read `meta.json`, construct the above with `retry: "next-drain"`, `await queue.drain(2_000)`, then `argv.includes("--backfill") ? scanner → enqueue : dispatcher.handle(JSON.parse(stdin))`, exit 0. Nothing is ever written to stdout.
+The dispatcher depends on the `AdapterStore` interface, never on `FileStore`: its unit test runs with an in-memory store, and the entry wires the real one. Entry `hook.ts`: read `meta.json`, `const store = new FileStore(join(dataDir, "claude-code"))`, construct the above with `retry: "next-drain"`, `await queue.drain(2_000)`, then `argv.includes("--backfill") ? scanner → enqueue : dispatcher.handle(JSON.parse(stdin))`, exit 0. Nothing is ever written to stdout.
 
 ### 9.5 Setup and doctor per platform (`packages/mainspace/src/setup`)
 
@@ -660,7 +670,12 @@ Unchanged from v0.7, plus: the Claude Code hook reads only the head and tail of 
 
 ## 13. Test plan
 
-Governed by HLD §17.1 (T1–T8). Claude Code cannot run in CI (it needs an Anthropic account: F-22 forbids depending on it), so the Claude Code adapter is tested at its two boundaries that need no account: the **hook input contract** (documented JSON on stdin, verified shapes) and the **transcript format** (verified record shapes). One manual check on the owner's machine with the real `claude` closes the loop and is recorded, not automated.
+Governed by HLD §17.1 (T1–T8), plus one rule for a multi-platform Box 1: **shared behaviour is tested once; only unique behaviour is tested per platform.** This holds at both levels:
+
+- **Unit tests** target core functions, and the shared ones now live in `adapter-core` (queue, activity reporter): one `attempt.test.ts`, one `report.test.ts`, for every adapter. A platform package unit-tests only its own mapping and parsing (`build`, `acceptsLive`, `Backfill.run` for OpenCode; `handle`, `summarize` for Claude Code).
+- **Integration tests** of the five adapter duties (§1.2) are written once against an `AdapterHarness` interface and executed once per harness. There is no "live registration for OpenCode" and a second "live registration for Claude Code"; there is one I9 that runs twice. A platform directory holds only what that platform alone does.
+
+Claude Code cannot run in CI (it needs an Anthropic account; F-22 forbids depending on it), so its harness drives the real built `hook.js` with the documented stdin payloads and synthetic transcripts in the verified shapes. One manual check on the owner's machine with the real `claude` closes the loop and is recorded, not automated.
 
 ### 13.1 Core functions (the only unit-test targets)
 
@@ -673,34 +688,88 @@ Governed by HLD §17.1 (T1–T8). Claude Code cannot run in CI (it needs an Anth
 | `adapters/claude-code` | **`HookDispatcher.handle`** | Every event → the right register/activity with the right fields, unknown-session rule, title discovery, idempotence; fake client, in-memory store |
 | `adapters/claude-code` | **`transcript.summarize`** | Pure parse of head/tail lines → `TranscriptSummary`; title precedence; empty session → undefined; orphaned name rule |
 
-### 13.2 Integration tests
+### 13.2 The adapter harness
 
-Existing I1–I18 keep their ids, approvals and content; they move into `server/` and `opencode/`. New, each requiring the owner's approval before the file exists:
+Every adapter duty test is written against this interface and nothing else. Each harness turns the abstract step into the platform's real mechanism, so the test body is identical for every platform and the harness is the only place platform knowledge lives in `test-integration/`.
 
-| Id | Group | Exercises | Why it must exist | Proves |
-|---|---|---|---|---|
-| **I19** `claude-hook-session` | claude-code | Run `hook.js` against a running `masp serve` with a `SessionStart` payload → row `platform: claude-code`, `@claude-…`, `origin: live`, model mapped; `SubagentStart` → subagent linked, title = agent type; write a synthetic transcript with an `ai-title` record at `transcript_path`, send `Stop` → title mirrored, `last_seen` advanced | The only proof that the documented hook input shapes, the file store and the HTTP calls line up, through the real built script | A1, A5, A10, A11 |
-| **I20** `claude-hook-retry` | claude-code | Server down, `SessionStart` → `pending/<id>.json`, exit 0 within 3 s; server up, `Stop` → pending drained, row exists, then the activity lands | D4 in the short-lived mode is a different code path from the timer mode | A4 |
-| **I21** `claude-backfill` | claude-code | Synthetic `$CLAUDE_CONFIG_DIR/projects` with two projects, five sessions, one subagent transcript, one `custom-title`, one `ai-title`, one orphaned copy, one empty file; `hook.js --backfill` → rows oldest first, parent linked, titles right, orphaned and empty skipped; run again → nothing new | A12 rests on file layout and record shapes the docs only partly state; verified shapes are encoded here | A9, A12 |
-| **I22** `setup-claude-code` | server | Temp `HOME` with a fake `claude` shim on `PATH` and an existing `settings.json` carrying a foreign hook; `masp setup --platform claude-code --no-open` → hook file copied, six entries added, foreign hook intact, `meta.json` written; run again → identical file; `masp doctor` reports Claude Code ok | D5 for the second platform; the settings merge is the one thing that can damage a user's config | A14 |
-| **M1** `claude-real` | manual | On the owner's machine: `claude -p "say hi"` in a project; within 2 s a `@claude-…` row with the right `cwd`; a session with a subagent shows the child; a rename via `/rename` shows the new title at the next `Stop` | The only check against the real product; cannot run in CI | A10, A11 |
+```ts
+// test-integration/harness/harness.ts
+export interface HostSession { id: string }                  // the platform's native id (ses_…, a UUID, an agent_id)
 
-### 13.3 Coverage matrix additions
+export interface AdapterHarness {
+  readonly platform: Platform
+  available(): boolean                                        // false => the harness's tests are skipped on this machine
+  // lifecycle
+  start(server: { baseUrl: string }): Promise<void>           // isolated HOME; platform running, adapter NOT yet installed
+  install(): Promise<void>                                    // D5: masp setup for this platform (plugin + opencode.jsonc + restart; hooks + settings.json + backfill)
+  stop(): Promise<void>
+  // what the user or the platform does
+  seedHistory(sessions: Seed[]): Promise<HostSession[]>       // sessions that exist before install (API-created; transcript files)
+  openSession(title?: string): Promise<HostSession>           // D1 signal (session.created; SessionStart)
+  spawnSubagent(parent: HostSession): Promise<HostSession>    // D1 signal with a parent (child session; SubagentStart)
+  act(s: HostSession): Promise<void>                          // D3 signal (an execution event; Stop)
+  rename(s: HostSession, title: string): Promise<void>        // title path (session.renamed; a custom-title record then Stop)
+  // for the setup duty
+  foreignConfig(): string                                     // a config entry that is not ours and must survive setup
+  configText(): string                                        // the platform config file after setup
+}
+export const harnesses: AdapterHarness[] = [opencode, claudeCode]
+```
+
+| Step | `harness/opencode.ts` (real OpenCode, pinned `@opencode/cli`) | `harness/claude-code.ts` (real built `hook.js`, no account) |
+|---|---|---|
+| `start` | start an isolated OpenCode service | create `$CLAUDE_CONFIG_DIR` and a `claude` shim on `PATH` that prints a version |
+| `install` | `masp setup --platform opencode`, activate the location | `masp setup --platform claude-code` (writes hooks, runs `--backfill`) |
+| `seedHistory` | `POST /api/session` for each seed, then restart without the plugin | write `projects/<proj>/<id>.jsonl` (and `<id>/subagents/agent-<aid>.jsonl`) in the verified record shapes |
+| `openSession` | `POST /api/session` | spawn `node hook.js` with a `SessionStart` payload (`startup`) |
+| `spawnSubagent` | `POST /api/session` with `parentID` | spawn with a `SubagentStart` payload (`session_id` = parent) |
+| `act` | send a synthetic message / rename | spawn with a `Stop` payload |
+| `rename` | `PATCH /api/session/{id}` | append a `custom-title` record to the transcript, then a `Stop` payload |
+| `foreignConfig` | an unrelated `mcp` entry in `opencode.jsonc` | an unrelated `PreToolUse` hook in `settings.json` |
+
+Duty tests iterate `for (const h of harnesses) describe(h.platform, …)` and `skipIf(!h.available())`, so one file produces `I9 [opencode]` and `I9 [claude-code]`.
+
+### 13.3 Integration tests
+
+**Server tests** (`server/`, unchanged, run once): I1–I8, I15, I17.
+
+**Adapter duty tests** (`adapters/`, written once, run per harness). The existing OpenCode-only files become the harness-driven files; their ids, approvals and assertions are kept and the `harnesses` column is added in `TESTING.md`. Re-approval is for the new harness column only.
+
+| Id | Duty | Exercises (same body for every harness) | Proves |
+|---|---|---|---|
+| **I9** `live-session` | D1 | `install`; `openSession` → row `platform`, prefix handle, `origin: live`, `directory`, model within 2 s | A1, A2, A10 |
+| **I12** `subagent` | D1 | `openSession` then `spawnSubagent` → child `kind: subagent`, linked, own key | A5, A11 |
+| **I10** `backfill` | D2 | `seedHistory(5)` before `install`; after `install` 5 rows `origin: backfill`, oldest first, `agent.registered` only | A9, A12 |
+| **I13** `backfill-projects` | D2 | seeds across two projects with a child-before-parent pair → all rows, child linked, `agent.parent_linked` | A5b, A9 |
+| **I18** `activity-title` | D3 | short active window; `openSession`; quiet → `offline`; `act` → `online`, `agent.online {via: activity}`; `rename` → title; first in the listing | A7 |
+| **I11** `retry` | D4 | server stopped; `openSession`; adapter persists pending; server started; row appears without user action (OpenCode: within 30 s by timer; Claude Code: at the next `act`) | A4 |
+| **I16** `setup-doctor` | D5 | `foreignConfig` present; `install` → adapter file in place, config entry correct, foreign entry intact; second `install` → `configText` identical; `doctor` green for this platform | A14 |
+
+**Platform-unique tests** (one directory per platform; only behaviour the other platform does not have):
+
+| Id | Dir | Exercises | Why it is unique |
+|---|---|---|---|
+| **I14** `multi-location-unload` (existing) | opencode | one `session.created` across two open locations registers once; unload stops timers and the stream | Only OpenCode loads one plugin per location |
+| **I19** `transcripts` (new) | claude-code | synthetic tree with a `custom-title` beating an `ai-title`, an `.orphaned-*` copy, a `.superseded-*` file, an empty transcript, a subagent file; `hook.js --backfill` skips what must be skipped, takes `host_version`/model/timestamps from the records, and a second run is incremental (older mtimes not opened) | Only Claude Code has transcript files and title records |
+| **M1** `real-claude` (manual) | — | On the owner's machine with the real `claude`: `claude -p "say hi"` → row within 2 s; a subagent shows under its parent; `/rename` → title at the next `Stop`; `doctor` green for both platforms | The real product needs an Anthropic account; cannot run in CI (F-22). Recorded with date and versions |
+
+I20–I22 from the first draft of this plan are **dropped**: hook retry is I11 under the Claude Code harness, hook session and subagent are I9 and I12, backfill is I10 and I13, setup is I16. Nothing is tested twice.
+
+### 13.4 Coverage matrix additions
 
 | Path or operation | Covered by |
 |---|---|
 | `GET /v1/agents?platform=` | I7 (extended) |
-| `GET /v1/principal` `by_platform` | I8 (extended) |
-| dashboard platform facet | I8 (extended) |
-| claude-code: live session, subagent, title on `Stop` | I19 |
-| claude-code: pending drained at the next hook | I20 |
-| claude-code: backfill from transcripts, incremental | I21 |
-| cli: `masp setup` / `doctor` for Claude Code | I22 |
-| claude-code: real product | M1 (manual, owner's machine) |
+| `GET /v1/principal` `by_platform`; dashboard platform facet | I8 (extended) |
+| adapter duties D1–D5 on OpenCode | I9, I12, I10, I13, I18, I11, I16 `[opencode]` |
+| adapter duties D1–D5 on Claude Code | the same files `[claude-code]` |
+| OpenCode only: one registration per event across locations; unload | I14 |
+| Claude Code only: transcript rules, incremental backfill | I19 |
+| Claude Code, the real product | M1 (manual, owner's machine) |
 
-### 13.4 CI
+### 13.5 CI
 
-`ci.yml` runs three groups: `server/` and `claude-code/` on every push (they need only node); `opencode/` with the pinned `@opencode/cli`. The registry gate walks `test-integration/**` and requires `approved` for every file; `manual` rows have no file.
+`ci.yml` runs `server/`, `adapters/` with the Claude Code harness and `claude-code/` on every push (node only), and `adapters/` with the OpenCode harness plus `opencode/` in the job that installs the pinned `@opencode/cli` (`MASP_HARNESSES=opencode` selects harnesses per job). The registry gate walks `test-integration/**`, requires `approved` for every file, and for `adapters/` files checks that the row lists every harness; `manual` rows have no file.
 
 ## 14. Delivery plan (0.4.0)
 
@@ -710,11 +779,11 @@ Each step is one commit that compiles and passes; the order keeps `main` releasa
 |---|---|---|
 | 0 | This LLD v1.0; `TESTING.md` rows I19–I22 and M1 proposed; docs 01–03, README, `AGENTS.md` aligned | Owner approves the rows |
 | 1 | `@masp/shared`: `Platform` enum, `HANDLE_PREFIX`; server: `platform` filter, `by_platform` counts, index; dashboard platform facet; I7/I8 extended | `npm run check` green; existing rows unaffected |
-| 2 | `@masp/adapter-core` extracted from the OpenCode plugin (`queue`, `client`, `activity`, `handle`, `AdapterStore`); `packages/opencode-masp` → `packages/adapters/opencode` importing it; bundle paths `dist/adapters/opencode/` | All 18 integration tests green; plugin bundle byte-equivalent in behaviour |
-| 3 | Tests regrouped into `server/`, `opencode/`; gate walks recursively; CI filters by directory | CI green |
-| 4 | `adapters/claude-code`: `transcript.ts`, `scanner.ts`, `builder.ts`, `dispatch.ts`, `store.ts`, `hook.ts`; unit tests for `summarize` and `handle`; bundle `dist/adapters/claude-code/hook.js` | Unit tests green; `node hook.js` with a sample payload registers against a local serve |
-| 5 | `setup`/`doctor`: Claude Code detection, `upsertClaudeSettings` (+ unit test), hook install, `meta.json`, detached backfill, doctor section | I22 approved and green |
-| 6 | I19–I21 approved and green; M1 performed on the owner's machine and recorded | Coverage matrix complete |
+| 2 | `@masp/adapter-core` extracted from the OpenCode plugin (`queue`, `client`, `activity`, `handle`, `AdapterStore`) plus the generic `FileStore`; `packages/opencode-masp` → `packages/adapters/opencode` importing it; bundle paths `dist/adapters/opencode/` | All 18 integration tests green; plugin behaviour unchanged |
+| 3 | Tests regrouped: `server/`; `adapters/` with the `AdapterHarness` interface and the OpenCode harness (I9–I13, I16, I18 rewritten against the harness, same assertions); `opencode/I14`; gate walks recursively and checks the harness column; CI selects harnesses per job | CI green with one harness |
+| 4 | `adapters/claude-code`: `transcript.ts`, `scanner.ts`, `builder.ts`, `dispatch.ts`, `hook.ts` (using `FileStore`); unit tests for `summarize` and `handle`; bundle `dist/adapters/claude-code/hook.js` | Unit tests green; `node hook.js` with a sample payload registers against a local serve |
+| 5 | `setup`/`doctor`: Claude Code detection, `upsertClaudeSettings` (+ unit test), hook install, `meta.json`, detached backfill, doctor section | I16 `[claude-code]` green |
+| 6 | Claude Code harness added; every adapter duty test green for both harnesses; I19 approved and green; M1 performed on the owner's machine and recorded | Coverage matrix complete |
 | 7 | Release 0.4.0: both adapters in one tarball, README/DEPLOY updated, `v0.4.0` tag | Owner's machine shows OpenCode and Claude Code history side by side |
 
 ## 15. What Box 2 adds (orientation only)
