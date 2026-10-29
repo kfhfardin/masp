@@ -20,6 +20,14 @@ const PAGE = `<!doctype html>
   :root { color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; --bg: #000; --fg: #f4f4f5; --line: rgba(255,255,255,.12); --muted: #a1a1aa; --accent: #8b7cf6; --accent-soft: rgba(139,124,246,.18); --bg-side: #0b0b0e; --bg-card: #111115; --hover: rgba(255,255,255,.06); --ok: #3fb950; --bad: #f85149; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+  @media (max-width: 900px) {
+    body { grid-template-columns: minmax(0, 1fr); }
+    nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); padding: .6rem .8rem; }
+    nav .brand { margin: 0 .5rem 0 0; }
+    nav .group, nav .foot { display: none; }
+    nav a .n { margin-left: .3rem; }
+    main { padding: .9rem 1rem; }
+  }
   a { color: var(--accent); }
   nav { background: var(--bg-side); border-right: 1px solid var(--line); padding: 1rem .9rem; display: flex; flex-direction: column; gap: .2rem; }
   .brand { display: flex; align-items: center; gap: .55rem; font-weight: 700; margin: .2rem .3rem 1.2rem; }
@@ -56,10 +64,22 @@ const PAGE = `<!doctype html>
   .controls select, .controls button { padding: .35rem .5rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
   .controls input:focus, .controls select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   .controls label { font-size: .85rem; color: var(--muted); }
+  /* Every table sits in its own scrolling frame: wide rows scroll inside the section instead of spilling out of it. */
+  .tbl { overflow-x: auto; max-width: 100%; }
   table { border-collapse: collapse; width: 100%; font-size: .88rem; }
   th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
-  td.wrap { white-space: normal; min-width: 14rem; }
-  td.id code { display: inline-block; max-width: 10rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  td.wrap { white-space: normal; min-width: 10rem; max-width: 28rem; overflow-wrap: anywhere; }
+  td.dir code, td.id code { display: inline-block; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; direction: rtl; text-align: left; }
+  td.id code { max-width: 10rem; direction: ltr; }
+  td.when { font-variant-numeric: tabular-nums; }
+  td.who { white-space: normal; min-width: 11rem; }
+  td.c-model { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; }
+  td.payload { max-width: 0; width: 40%; }
+  td.payload code { display: block; overflow: hidden; text-overflow: ellipsis; }
+  /* Secondary columns leave as the viewport narrows (the detail panel still shows every field); the frame scrolls only as a last resort. */
+  @media (max-width: 1600px) { .c-id { display: none; } }
+  @media (max-width: 1300px) { .c-model { display: none; } }
+  @media (max-width: 1150px) { .c-opened { display: none; } td.dir code { max-width: 8rem; } td.wrap { min-width: 8rem; } }
   th { font-weight: 600; color: var(--muted); font-size: .76rem; }
   tbody tr.link { cursor: pointer; }
   tbody tr.link:hover { background: var(--hover); }
@@ -131,7 +151,7 @@ const PAGE = `<!doctype html>
     <div class="cards" id="cards"></div>
     <div class="section">
       <h2>Recently active <span class="muted">last used first</span></h2>
-      <table><thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table>
+      <div class="tbl"><table><thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table></div>
       <div class="empty" id="recent-empty" hidden>No agents yet. Open a thread in OpenCode and it will appear here.</div>
     </div>
     <div class="promos">
@@ -151,11 +171,11 @@ const PAGE = `<!doctype html>
         <select id="presence"><option value="">any presence</option><option value="online">online</option><option value="offline">offline</option></select>
       </div>
       <div class="split" id="split">
-        <div>
-          <table>
-            <thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Model</th><th>Opened</th><th>Last seen</th><th>Presence</th><th>Agent id</th></tr></thead>
+        <div style="min-width:0">
+          <div class="tbl"><table>
+            <thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th class="c-model">Model</th><th class="c-opened">Opened</th><th>Last seen</th><th>Presence</th><th class="c-id">Agent id</th></tr></thead>
             <tbody id="rows"></tbody>
-          </table>
+          </table></div>
           <div id="empty" class="empty" hidden></div>
         </div>
         <aside id="detail" hidden></aside>
@@ -167,7 +187,7 @@ const PAGE = `<!doctype html>
     <div class="section"><div class="owner" id="owner"></div></div>
     <div class="section">
       <h2>Agents owned <span class="muted">every session this owner has opened, last used first</span></h2>
-      <table><thead><tr><th>Agent</th><th>Kind</th><th>Title</th><th>Opened</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="owned"></tbody></table>
+      <div class="tbl"><table><thead><tr><th>Agent</th><th>Kind</th><th>Title</th><th class="c-opened">Opened</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="owned"></tbody></table></div>
     </div>
   </section>
 
@@ -178,13 +198,24 @@ const PAGE = `<!doctype html>
         <select id="ev-type"><option value="">any type</option><option>agent.registered</option><option>agent.online</option><option>agent.parent_linked</option></select>
         <span class="muted" id="ev-count"></span>
       </div>
-      <table><thead><tr><th>#</th><th>Type</th><th>Actor</th><th>Subject</th><th>When</th><th>Payload</th></tr></thead><tbody id="events"></tbody></table>
+      <div class="tbl"><table><thead><tr><th>#</th><th>Type</th><th>Actor</th><th>Subject</th><th>When</th><th>Payload</th></tr></thead><tbody id="events"></tbody></table></div>
     </div>
   </section>
 </main>
 <script>
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
-const when = (ms) => ms ? new Date(ms).toLocaleString() : "";
+const full = (ms) => ms ? new Date(ms).toLocaleString() : "";
+// Compact in tables: "just now", "4 min ago", "today 14:02", else "Oct 28 14:02"; the exact time is on hover.
+const when = (ms) => {
+  if (!ms) return "";
+  const d = new Date(ms), diff = Date.now() - ms, hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  let text;
+  if (diff >= 0 && diff < 60e3) text = "just now";
+  else if (diff >= 0 && diff < 3600e3) text = Math.floor(diff / 60e3) + " min ago";
+  else if (d.toDateString() === new Date().toDateString()) text = "today " + hm;
+  else text = d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + hm;
+  return '<span title="' + esc(full(ms)) + '">' + esc(text) + "</span>";
+};
 const $ = (id) => document.getElementById(id);
 let agents = [], events = [], owner = null, selected = null, cardFilter = null;
 const byId = (id) => agents.find((a) => a.agent_id === id);
@@ -232,16 +263,18 @@ function row(a, rel) {
     + (rel === "pending" ? '<span class="badge">parent pending</span>' : "")
     + (rel === "hidden" ? '<span class="badge">parent filtered out</span>' : "");
   const model = a.model ? esc(a.model.providerID + "/" + a.model.id) : "";
-  return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + badges + '</td><td class="wrap">' + esc(a.title)
-    + '</td><td><code>' + esc(a.directory) + '</code></td><td>' + model + '</td><td>' + when(a.host_created_at) + '</td><td>' + when(a.last_seen)
-    + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td><td class="id"><code title="' + esc(a.agent_id) + '">' + esc(a.agent_id) + '</code></td></tr>';
+  return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + badges + '</td><td class="wrap">' + esc(a.title)
+    + '</td>' + dirCell(a) + '<td class="c-model">' + model + '</td><td class="when c-opened">' + when(a.host_created_at) + '</td><td class="when">' + when(a.last_seen)
+    + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td><td class="id c-id"><code title="' + esc(a.agent_id) + '">' + esc(a.agent_id) + '</code></td></tr>';
 }
+
+function dirCell(a) { return '<td class="dir"><code title="' + esc(a.directory) + '">' + esc(a.directory) + '</code></td>'; }
 
 function renderOverview() {
   $("cards").innerHTML = cardsHtml(counts(), false);
   const recent = agents.slice(0, 6);
-  $("recent").innerHTML = recent.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
-    + '</td><td class="wrap">' + esc(a.title) + '</td><td><code>' + esc(a.directory) + '</code></td><td>' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
+  $("recent").innerHTML = recent.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
+    + '</td><td class="wrap">' + esc(a.title) + '</td>' + dirCell(a) + '<td class="when">' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
   $("recent-empty").hidden = agents.length > 0;
 }
 
@@ -280,7 +313,7 @@ async function renderDetail() {
     ["owner", owner ? owner.display_name + " (" + a.principal_id + ")" : a.principal_id],
     ["title", a.title], ["directory", a.directory], ["project", a.project_id], ["model", a.model ? a.model.providerID + "/" + a.model.id : ""],
     ["platform", a.platform + " " + a.host_version], ["host session", a.host_session_id],
-    ["opened", when(a.host_created_at)], ["registered", when(a.created_at)], ["last seen", when(a.last_seen)], ["first online", when(a.first_online_at)],
+    ["opened", full(a.host_created_at)], ["registered", full(a.created_at)], ["last seen", full(a.last_seen)], ["first online", full(a.first_online_at)],
   ];
   let evs = [];
   try { evs = (await (await fetch("/v1/events?subject_id=" + encodeURIComponent(a.agent_id) + "&limit=200")).json()).events; } catch {}
@@ -297,11 +330,11 @@ function renderOwner() {
   if (!o) { $("owner").innerHTML = '<div class="empty">Owner not available.</div>'; return; }
   $("owner").innerHTML = '<span class="avatar owner">' + esc(o.display_name.slice(0, 1).toUpperCase()) + '</span>'
     + '<div class="who"><b>' + esc(o.display_name) + '</b><div class="muted">' + esc(o.kind) + ' · <code>' + esc(o.principal_id) + '</code></div>'
-    + '<div class="muted">owner since ' + when(o.created_at) + '</div>'
+    + '<div class="muted">owner since ' + esc(full(o.created_at)) + '</div>'
     + '<h3>Role</h3><div class="muted">Owns this MainSpace and every agent in it. The root of every key chain: can mint or revoke any key (Box 3), and recover any workspace whose agents have gone (Box 4).</div></div>'
     + '<div class="cards" style="flex:1;margin:0">' + cardsHtml({ all: o.agents.total, online: o.agents.online, threads: o.agents.threads, subagents: o.agents.subagents, history: o.agents.history }, false) + '</div>';
-  $("owned").innerHTML = agents.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.title)
-    + '</td><td>' + when(a.host_created_at) + '</td><td>' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
+  $("owned").innerHTML = agents.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.title)
+    + '</td><td class="when c-opened">' + when(a.host_created_at) + '</td><td class="when">' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
 }
 
 function renderLedger() {
@@ -311,7 +344,7 @@ function renderLedger() {
   $("events").innerHTML = list.map((e) => {
     const subj = byId(e.subject_id);
     return '<tr><td>' + e.seq + '</td><td><code>' + esc(e.type) + '</code></td><td><code>' + esc(e.actor === owner?.principal_id ? owner.display_name : (byId(e.actor)?.handle ?? e.actor)) + '</code></td><td>'
-      + esc(subj ? subj.handle : e.subject_id) + '</td><td>' + when(e.created_at) + '</td><td class="wrap"><code>' + esc(JSON.stringify(e.payload)) + '</code></td></tr>';
+      + esc(subj ? subj.handle : e.subject_id) + '</td><td class="when">' + when(e.created_at) + '</td><td class="payload"><code title="' + esc(JSON.stringify(e.payload)) + '">' + esc(JSON.stringify(e.payload)) + '</code></td></tr>';
   }).join("");
 }
 
