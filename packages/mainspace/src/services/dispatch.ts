@@ -1,0 +1,210 @@
+import { createHash } from "node:crypto"
+import {
+  LOCAL_PRINCIPAL_ID,
+  dispatchID,
+  dispatchState,
+  type CreateDispatchRequest,
+  type DeliveredVia,
+  type Dispatch,
+  type DispatchState,
+  type Platform,
+} from "@masp/shared"
+import type { DispatchRow, Repository } from "../db/repository.js"
+import type { Ledger } from "./ledger.js"
+
+export class DispatchNotYours extends Error {
+  override readonly name = "DispatchNotYours"
+}
+export class AlreadyDelivered extends Error {
+  override readonly name = "AlreadyDelivered"
+  constructor(readonly via: string | null, readonly at: number | null) {
+    super("already delivered")
+  }
+}
+export class AlreadyAcknowledged extends Error {
+  override readonly name = "AlreadyAcknowledged"
+  constructor(readonly at: number | null) {
+    super("already acknowledged")
+  }
+}
+
+export interface PendingFilter {
+  agent_id?: string | undefined
+  platform?: Platform | undefined
+}
+
+export interface ListFilter extends PendingFilter {
+  state?: DispatchState | undefined
+  since?: number | undefined
+  cursor?: string | undefined
+  limit: number
+}
+
+// Box 6 Part 1 (LLD 06): one message from the Principal to one Agent. Create is idempotent; delivered and
+// acknowledged happen once, enforced by the repository's conditional UPDATEs; every write has its ledger
+// event in the same transaction. Nothing here knows a platform: `platform` is a filter on the agent row.
+export class DispatchService {
+  private waiters = new Set<(row: DispatchRow) => void>()
+
+  constructor(
+    private readonly repo: Repository,
+    private readonly ledger: Ledger,
+    private readonly clock: () => number = Date.now,
+    private readonly principalName: () => string = () => "owner",
+  ) {}
+
+  create(agentID: string, req: CreateDispatchRequest, sender: string = LOCAL_PRINCIPAL_ID): { dispatch: Dispatch; created: boolean } | undefined {
+    const agent = this.repo.getAgent(agentID)
+    if (!agent) return undefined
+    const now = this.clock()
+    const row = this.repo.transaction(() => {
+      if (req.idempotency_key) {
+        const existing = this.repo.findDispatchByIdempotency(sender, req.idempotency_key)
+        if (existing) return { row: existing, created: false }
+      }
+      const r: DispatchRow = {
+        id: dispatchID(),
+        agent_id: agentID,
+        sender,
+        text: req.text,
+        mode: req.mode,
+        idempotency_key: req.idempotency_key ?? null,
+        created_seq: this.repo.nextDispatchSeq(),
+        created_at: now,
+        delivered_at: null,
+        delivered_via: null,
+        acknowledged_at: null,
+        ack_note: null,
+      }
+      this.repo.insertDispatch(r)
+      this.ledger.append({
+        type: "dispatch.created",
+        actor: sender,
+        subject_kind: "dispatch",
+        subject_id: r.id,
+        now,
+        payload: { agent_id: agentID, mode: req.mode, text_hash: "sha256:" + createHash("sha256").update(req.text).digest("hex"), length: req.text.length },
+      })
+      return { row: r, created: true }
+    })
+    if (row.created) for (const w of [...this.waiters]) w(row.row)
+    return { dispatch: this.toPublic(row.row), created: row.created }
+  }
+
+  get(id: string): Dispatch | undefined {
+    const row = this.repo.getDispatch(id)
+    return row ? this.toPublic(row) : undefined
+  }
+
+  list(f: ListFilter): { dispatches: Dispatch[]; next_cursor: string | null; seq: number } {
+    const before = f.cursor ? Number(Buffer.from(f.cursor, "base64url").toString("utf8")) : undefined
+    const rows = this.repo.listDispatches({
+      limit: f.limit + 1,
+      agent_id: f.agent_id,
+      platform: f.platform,
+      state: f.state,
+      since: f.since,
+      before_seq: Number.isFinite(before) ? before : undefined,
+      order: f.since !== undefined ? "asc" : "desc",
+    })
+    const page = rows.slice(0, f.limit)
+    const last = page[page.length - 1]
+    const next = rows.length > f.limit && last ? Buffer.from(String(last.created_seq), "utf8").toString("base64url") : null
+    return { dispatches: page.map((r) => this.toPublic(r)), next_cursor: next, seq: this.repo.nextDispatchSeq() - 1 }
+  }
+
+  pending(f: PendingFilter & { limit?: number }): Dispatch[] {
+    return this.repo.listDispatches({ limit: f.limit ?? 50, agent_id: f.agent_id, platform: f.platform, state: "pending", order: "asc" }).map((r) => this.toPublic(r))
+  }
+
+  // Long-poll: whatever is pending now, or the first matching dispatch created within `waitMs`, or [].
+  async waitForPending(f: PendingFilter, waitMs: number, signal?: AbortSignal): Promise<Dispatch[]> {
+    const now = this.pending(f)
+    if (now.length > 0 || waitMs <= 0) return now
+    return new Promise<Dispatch[]>((resolve) => {
+      const done = (rows: Dispatch[]) => {
+        this.waiters.delete(waiter)
+        clearTimeout(timer)
+        signal?.removeEventListener("abort", onAbort)
+        resolve(rows)
+      }
+      const waiter = (row: DispatchRow) => {
+        if (f.agent_id && row.agent_id !== f.agent_id) return
+        if (f.platform && this.repo.getAgent(row.agent_id)?.platform !== f.platform) return
+        done(this.pending(f))
+      }
+      const onAbort = () => done([])
+      const timer = setTimeout(() => done([]), waitMs)
+      this.waiters.add(waiter)
+      signal?.addEventListener("abort", onAbort, { once: true })
+    })
+  }
+
+  // Once only. The repository's conditional UPDATE is the guarantee; the event is written only when it changed.
+  markDelivered(id: string, agentID: string, via: DeliveredVia): Dispatch | undefined {
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      const row = this.repo.getDispatch(id)
+      if (!row) return undefined
+      if (row.agent_id !== agentID) throw new DispatchNotYours()
+      if (!this.repo.markDelivered(id, now, via)) throw new AlreadyDelivered(row.delivered_via, row.delivered_at)
+      this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via } })
+      return this.toPublic(this.repo.getDispatch(id)!)
+    })
+  }
+
+  // Acknowledging a pending dispatch delivers it first (the agent evidently saw it).
+  acknowledge(id: string, agentID: string, note?: string): Dispatch | undefined {
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      const row = this.repo.getDispatch(id)
+      if (!row) return undefined
+      if (row.agent_id !== agentID) throw new DispatchNotYours()
+      if (row.acknowledged_at) throw new AlreadyAcknowledged(row.acknowledged_at)
+      if (this.repo.markDelivered(id, now, "tool.ack")) {
+        this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via: "tool.ack" } })
+      }
+      const clean = note === undefined ? null : note.replace(/\s+/g, " ").trim() || null
+      this.repo.acknowledgeDispatch(id, now, clean)
+      this.ledger.append({ type: "dispatch.acknowledged", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { note: clean } })
+      return this.toPublic(this.repo.getDispatch(id)!)
+    })
+  }
+
+  // masp_inbox: the agent's own view; reading pending ones delivers them.
+  inbox(agentID: string, state: "pending" | "all", limit: number): { dispatches: Dispatch[]; pending: number } | undefined {
+    if (!this.repo.getAgent(agentID)) return undefined
+    const rows = this.repo.listDispatches({ limit, agent_id: agentID, state: state === "pending" ? "pending" : undefined, order: "desc" })
+    const now = this.clock()
+    const out = this.repo.transaction(() =>
+      rows.map((r) => {
+        if (r.delivered_at === null && this.repo.markDelivered(r.id, now, "tool.inbox")) {
+          this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: r.id, now, payload: { via: "tool.inbox" } })
+          return this.repo.getDispatch(r.id)!
+        }
+        return r
+      }),
+    )
+    const pending = this.repo.listDispatches({ limit: 1000, agent_id: agentID, state: "pending" }).length
+    return { dispatches: out.map((r) => this.toPublic(r)), pending }
+  }
+
+  private toPublic(r: DispatchRow): Dispatch {
+    const agent = this.repo.getAgent(r.agent_id)
+    return {
+      dispatch_id: r.id,
+      agent_id: r.agent_id,
+      agent_handle: agent?.handle ?? r.agent_id,
+      sender: r.sender,
+      sender_name: r.sender === LOCAL_PRINCIPAL_ID ? this.principalName() : r.sender,
+      text: r.text,
+      mode: r.mode,
+      state: dispatchState(r),
+      created_at: r.created_at,
+      delivered_at: r.delivered_at,
+      delivered_via: r.delivered_via,
+      acknowledged_at: r.acknowledged_at,
+      ack_note: r.ack_note,
+    }
+  }
+}

@@ -1,10 +1,11 @@
 import { Hono } from "hono"
-import { ActivityRequest, AgentKind, DescribeRequest, Origin, Platform, Presence, RegisterRequest } from "@masp/shared"
+import { ActivityRequest, AgentKind, CreateDispatchRequest, DescribeRequest, DispatchState, Origin, Platform, Presence, RegisterRequest } from "@masp/shared"
 import { InvalidCursor } from "../db/repository.js"
 import { HandleTaken, type DiscoveryService } from "../services/discovery.js"
+import type { DispatchService } from "../services/dispatch.js"
 import type { RegistryService } from "../services/registry.js"
 
-export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService): Hono {
+export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService, dispatch: DispatchService): Hono {
   const r = new Hono()
 
   r.post("/", async (c) => {
@@ -57,6 +58,21 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
   r.get("/:id/whoami", (c) => {
     const me = discovery.whoami(c.req.param("id"))
     return me ? c.json(me) : c.json({ error: "NOT_FOUND" }, 404)
+  })
+
+  // Box 6 Part 1: the Principal sends work to this agent; and the agent's own dispatch list.
+  r.post("/:id/dispatches", async (c) => {
+    const parsed = CreateDispatchRequest.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
+    const out = dispatch.create(c.req.param("id"), parsed.data)
+    return out ? c.json(out.dispatch, out.created ? 201 : 200) : c.json({ error: "NOT_FOUND" }, 404)
+  })
+
+  r.get("/:id/dispatches", (c) => {
+    if (!registry.get(c.req.param("id"))) return c.json({ error: "NOT_FOUND" }, 404)
+    const state = DispatchState.safeParse(c.req.query("state"))
+    const limit = Math.min(200, Math.max(1, Number(c.req.query("limit") ?? 50) || 50))
+    return c.json(dispatch.list({ agent_id: c.req.param("id"), state: state.success ? state.data : undefined, limit }))
   })
 
   // Box 2: the agent's own handle and summary.

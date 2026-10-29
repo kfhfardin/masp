@@ -6,11 +6,11 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
-| packages/shared | 223 | 0 (schemas only, no core functions) | n/a |
-| packages/adapter-core | 481 | 3 | 160 (shared by every adapter: tested once) |
-| packages/adapters/opencode | 503 | 4 | 126 |
+| packages/shared | 305 | 0 (schemas only, no core functions) | n/a |
+| packages/adapter-core | 482 | 3 | 161 (shared by every adapter: tested once) |
+| packages/adapters/opencode | 534 | 4 | 134 |
 | packages/adapters/claude-code | 481 | 2 | 241 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 2261 | 8 | 283 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/mainspace | 2641 | 10 | 264 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -26,6 +26,8 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/upsertClaudeSettings.test.ts | upsertClaudeSettings |
 | packages/mainspace/test/describe.test.ts | DiscoveryService.describe |
 | packages/mainspace/test/active.test.ts | DiscoveryService.active (and directory, whoami) |
+| packages/mainspace/test/dispatchCreate.test.ts | DispatchService.create (and list, pending, waitForPending) |
+| packages/mainspace/test/markDelivered.test.ts | DispatchService.markDelivered (and acknowledge, inbox) |
 | packages/adapter-core/test/attempt.test.ts | RegistrationQueue.attempt (timer and next-drain retry modes) |
 | packages/adapter-core/test/report.test.ts | ActivityReporter.report (titles and work lines unthrottled) |
 | packages/adapter-core/test/renderContext.test.ts | renderContext (and excerpt) |
@@ -126,12 +128,12 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | Box 2: setup writes the Claude Code MCP entry (`claude mcp add`); doctor checks it and `/v1/roster` | I16 | passing |
 | Box 2: dashboard active table, now, summary and space facet | I8 | passing (renders from `/v1/roster`; asserted by I8b's page checks) |
 | Box 2: the real products | M2 (manual) | performed 2026-10-29, both directions |
-| Box 6 Part 1: `POST /v1/agents/{id}/dispatches`, `GET /v1/dispatches` (+ `wait`), `POST /v1/dispatches/{id}/delivered`, `POST /v1/dispatches/{id}/ack`, `GET /v1/agents/{id}/dispatches` | I24 | pending approval |
-| Box 6 Part 1: `masp_inbox`, `masp_ack` over `/mcp` | I25 | pending approval |
-| Box 6 Part 1: adapter duty D8 (deliver) on both platforms | I26 | pending approval |
-| Box 6 Part 1: `masp send`, `masp dispatches` | I27 | pending approval |
+| Box 6 Part 1: `POST /v1/agents/{id}/dispatches`, `GET /v1/dispatches` (+ `wait`), `POST /v1/dispatches/{id}/delivered`, `POST /v1/dispatches/{id}/ack`, `GET /v1/agents/{id}/dispatches` | I24 | passing |
+| Box 6 Part 1: `masp_inbox`, `masp_ack` over `/mcp` | I25 | passing |
+| Box 6 Part 1: adapter duty D8 (deliver) on both platforms | I26 | approved, building |
+| Box 6 Part 1: `masp send`, `masp dispatches` | I27 | approved, building |
 | Box 6 Part 1: dashboard Send box and Dispatches view | I8, to extend | planned |
-| Box 6 Part 1: the real products | M3 (manual) | pending approval |
+| Box 6 Part 1: the real products | M3 (manual) | approved, after step 5 |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |

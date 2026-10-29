@@ -1,4 +1,4 @@
-import type { AgentKind, Origin, Platform, Presence } from "@masp/shared"
+import type { AgentKind, DispatchMode, DispatchState, Origin, Platform, Presence } from "@masp/shared"
 
 export interface AgentRow {
   id: string
@@ -120,6 +120,39 @@ export interface Repository {
   listAgents(opts: ListAgentsOptions): AgentRow[]
   appendEvent(e: NewEvent): EventRow
   listEvents(opts: ListEventsOptions): EventRow[]
+  // Box 6 Part 1: dispatches. The two UPDATEs are conditional on the timestamp being NULL (once only).
+  insertDispatch(row: DispatchRow): void
+  nextDispatchSeq(): number
+  getDispatch(id: string): DispatchRow | undefined
+  findDispatchByIdempotency(sender: string, key: string): DispatchRow | undefined
+  listDispatches(opts: ListDispatchesOptions): DispatchRow[]
+  markDelivered(id: string, at: number, via: string): boolean
+  acknowledgeDispatch(id: string, at: number, note: string | null): boolean
   health(): boolean
   close(): void
+}
+
+export interface DispatchRow {
+  id: string
+  agent_id: string
+  sender: string
+  text: string
+  mode: DispatchMode
+  idempotency_key: string | null
+  created_seq: number
+  created_at: number
+  delivered_at: number | null
+  delivered_via: string | null
+  acknowledged_at: number | null
+  ack_note: string | null
+}
+
+export interface ListDispatchesOptions {
+  limit: number
+  agent_id?: string | undefined
+  platform?: Platform | undefined
+  state?: DispatchState | undefined
+  since?: number | undefined        // created_seq > since
+  before_seq?: number | undefined   // created_seq < before (keyset, newest first)
+  order?: "asc" | "desc" | undefined
 }

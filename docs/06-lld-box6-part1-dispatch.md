@@ -42,7 +42,7 @@ Out of scope (later parts): agents as senders, replies, threads, mentions, broad
 | Delivered | An adapter put it in front of the model through a host channel (`delivered_via` says which), or the agent read it with `masp_inbox`. Happens once. |
 | Acknowledged | The agent called `masp_ack` with an optional note. The owner sees the outcome. |
 | Mode | `queue` (default): deliver at the next natural point (idle session: now; busy session: when the turn ends). `steer`: deliver between tool calls of a running turn where the host supports it. |
-| Wake | Delivery that starts a model turn without the user typing. OpenCode: `session.prompt` on an idle session. Claude Code, Part 1: `Stop` block only; a session idle at the prompt is not woken (Part 3). |
+| Wake | Delivery that starts a model turn without the user typing. OpenCode: `session.synthetic` on an idle session. Claude Code, Part 1: `Stop` block only; a session idle at the prompt is not woken (Part 3). |
 
 ### 1.2 The adapter contract, extended
 
@@ -102,7 +102,7 @@ owner ── dashboard / masp send / HTTP ──► POST /v1/agents/{id}/dispatc
 | `frameDispatch` | `@masp/adapter-core` `dispatch.ts` | Pure: dispatch → the text the model sees (§6.3). |
 | `DispatchClient` | `@masp/adapter-core` `client.ts` | `pending({ platform, wait })`, `delivered(id, agentID, via)`; never throws. |
 | `DispatchPoller` | `@masp/adapter-core` `dispatch.ts` | The long-poll loop with backoff and a `deliver(dispatch, sessionID)` callback; shared by any adapter with a long-lived process (OpenCode now; Cursor later). |
-| OpenCode `deliver.ts` | `packages/adapters/opencode/src/` | `decideDelivery` (pure: session status + mode → `prompt`/`steer`/`hold`), the `session.prompt` call. |
+| OpenCode `deliver.ts` | `packages/adapters/opencode/src/` | `decideDelivery` (pure: session status + mode → `synthetic`/`steer`/`hold`), the `session.synthetic` call. |
 | Claude Code `dispatch.ts` | `packages/adapters/claude-code/src/` | `stopDecision` (pure: pending + budget + `stop_hook_active` → block or not); fetch pending in `HookDispatcher`. |
 | CLI | `packages/mainspace/src/cli.ts` | `masp send <@handle|agent_id> <text> [--mode steer]`, `masp dispatches [--pending]`. |
 | Dashboard | `routes/ui.ts` | *Send* box in the agent detail panel; *Dispatches* view; pending count in the nav. |

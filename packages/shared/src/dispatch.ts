@@ -1,0 +1,65 @@
+import { z } from "zod"
+
+// Box 6 Part 1 (LLD 06): one message from MainSpace to one Agent, with a lifecycle derived from timestamps.
+
+export const DISPATCH_TEXT_MAX = 4000
+export const ACK_NOTE_MAX = 1000
+
+export const DispatchMode = z.enum(["queue", "steer"])
+export type DispatchMode = z.infer<typeof DispatchMode>
+
+export const DispatchState = z.enum(["pending", "delivered", "acknowledged"])
+export type DispatchState = z.infer<typeof DispatchState>
+
+// Which host channel put the dispatch in front of the model.
+export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "tool.inbox", "tool.ack"])
+export type DeliveredVia = z.infer<typeof DeliveredVia>
+
+export const Dispatch = z.object({
+  dispatch_id: z.string(),
+  agent_id: z.string(),
+  agent_handle: z.string(),
+  sender: z.string(),
+  sender_name: z.string(),
+  text: z.string(),
+  mode: DispatchMode,
+  state: DispatchState,
+  created_at: z.number().int(),
+  delivered_at: z.number().int().nullable(),
+  delivered_via: z.string().nullable(),
+  acknowledged_at: z.number().int().nullable(),
+  ack_note: z.string().nullable(),
+})
+export type Dispatch = z.infer<typeof Dispatch>
+
+export const CreateDispatchRequest = z.object({
+  text: z.string().min(1).max(DISPATCH_TEXT_MAX),
+  mode: DispatchMode.default("queue"),
+  idempotency_key: z.string().min(1).max(200).optional(),
+})
+export type CreateDispatchRequest = z.infer<typeof CreateDispatchRequest>
+
+export const DeliveredRequest = z.object({
+  agent_id: z.string().min(1),
+  via: DeliveredVia,
+})
+export type DeliveredRequest = z.infer<typeof DeliveredRequest>
+
+export const AckRequest = z.object({
+  agent_id: z.string().min(1),
+  note: z.string().max(ACK_NOTE_MAX).optional(),
+})
+export type AckRequest = z.infer<typeof AckRequest>
+
+export const DispatchListResponse = z.object({
+  dispatches: z.array(Dispatch),
+  next_cursor: z.string().nullable(),
+  seq: z.number().int(),
+})
+export type DispatchListResponse = z.infer<typeof DispatchListResponse>
+
+export function dispatchState(row: { delivered_at: number | null; acknowledged_at: number | null }): DispatchState {
+  if (row.acknowledged_at) return "acknowledged"
+  if (row.delivered_at) return "delivered"
+  return "pending"
+}

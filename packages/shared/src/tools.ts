@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { AgentKind, HANDLE_PATTERN, Platform, Presence, SUMMARY_MAX } from "./register.js"
+import { ACK_NOTE_MAX, Dispatch } from "./dispatch.js"
 
 // The discovery tools (LLD 05 §5.4): one definition, served over MCP by MainSpace and registered in-process by the
 // OpenCode plugin. `agent_id` identifies the caller; OpenCode fills it in from the session, Claude Code's model
@@ -65,6 +66,23 @@ export const DescribeInput = z.object({
 })
 export type DescribeInput = z.infer<typeof DescribeInput>
 
+// Box 6 Part 1: the agent's own dispatches and the loop closure.
+export const InboxInput = z.object({
+  agent_id: z.string().min(1).optional(),
+  state: z.enum(["pending", "all"]).default("pending"),
+  limit: z.number().int().min(1).max(100).default(20),
+})
+export type InboxInput = z.infer<typeof InboxInput>
+export const InboxOutput = z.object({ dispatches: z.array(Dispatch), pending: z.number().int() })
+export type InboxOutput = z.infer<typeof InboxOutput>
+
+export const AckInput = z.object({
+  agent_id: z.string().min(1).optional(),
+  dispatch_id: z.string().min(1),
+  note: z.string().max(ACK_NOTE_MAX).optional(),
+})
+export type AckInput = z.infer<typeof AckInput>
+
 export const DISCOVERY_TOOLS = {
   masp_whoami: {
     description: "Your own MASP identity: handle, agent_id, platform, space (project), title, what you are working on, your summary. Pass your agent_id from the [MASP] line in your context.",
@@ -80,6 +98,16 @@ export const DISCOVERY_TOOLS = {
     description: "Set your own handle (@name, lowercase letters, digits, dashes; must not be in use by another active agent) and/or a one-line summary of what you are doing (max 280 chars; empty string clears it). Other agents see it at once.",
     input: DescribeInput,
     output: RosterEntry,
+  },
+  masp_inbox: {
+    description: "Dispatches sent to you through MASP by the owner of this MainSpace. Pending ones are work you have not seen yet; reading them marks them delivered. Pass your agent_id from the [MASP] line in your context.",
+    input: InboxInput,
+    output: InboxOutput,
+  },
+  masp_ack: {
+    description: "Tell the owner you are done with a dispatch, with a one-line note of the outcome (or why you did not do it). Pass the dispatch_id from the dispatch and your agent_id from the [MASP] line.",
+    input: AckInput,
+    output: Dispatch,
   },
 } as const
 export type DiscoveryToolName = keyof typeof DISCOVERY_TOOLS

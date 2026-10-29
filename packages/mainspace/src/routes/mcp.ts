@@ -3,14 +3,15 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { DISCOVERY_TOOLS, type AgentsInput } from "@masp/shared"
 import { HandleTaken, type DiscoveryService } from "../services/discovery.js"
+import { AlreadyAcknowledged, DispatchNotYours, type DispatchService } from "../services/dispatch.js"
 
 // /mcp (LLD 05 §5.4): the discovery tools over the Model Context Protocol, Streamable HTTP, stateless. The tool
 // definitions come from @masp/shared so the OpenCode in-process tools are the same tools. One McpServer and one
 // transport per request keeps the route stateless (no session ids), which is what a loopback single-user box needs.
-export function mcpRoutes(discovery: DiscoveryService, version: string): Hono {
+export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService, version: string): Hono {
   const r = new Hono()
   const handle = async (req: Request): Promise<Response> => {
-    const server = buildServer(discovery, version)
+    const server = buildServer(discovery, dispatch, version)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
     await server.connect(transport)
     try {
@@ -34,7 +35,7 @@ interface ToolResult {
 const ok = (v: object): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 2) }], structuredContent: v as Record<string, unknown> })
 const fail = (v: Record<string, unknown>): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v) }], isError: true })
 
-export function buildServer(discovery: DiscoveryService, version: string): McpServer {
+export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, version: string): McpServer {
   const server = new McpServer({ name: "masp", version })
 
   server.registerTool(
@@ -67,6 +68,32 @@ export function buildServer(discovery: DiscoveryService, version: string): McpSe
         return entry ? ok(entry) : fail({ error: "NOT_FOUND", agent_id: input.agent_id })
       } catch (e) {
         if (e instanceof HandleTaken) return fail({ error: "HANDLE_TAKEN", by: e.by })
+        throw e
+      }
+    },
+  )
+
+  server.registerTool(
+    "masp_inbox",
+    { description: DISCOVERY_TOOLS.masp_inbox.description, inputSchema: DISCOVERY_TOOLS.masp_inbox.input.shape },
+    async (input) => {
+      if (!input.agent_id) return fail({ error: "VALIDATION", message: "agent_id is required (from your [MASP] line)" })
+      const out = dispatch.inbox(input.agent_id, input.state, input.limit)
+      return out ? ok(out) : fail({ error: "NOT_FOUND", agent_id: input.agent_id })
+    },
+  )
+
+  server.registerTool(
+    "masp_ack",
+    { description: DISCOVERY_TOOLS.masp_ack.description, inputSchema: DISCOVERY_TOOLS.masp_ack.input.shape },
+    async (input) => {
+      if (!input.agent_id) return fail({ error: "VALIDATION", message: "agent_id is required (from your [MASP] line)" })
+      try {
+        const d = dispatch.acknowledge(input.dispatch_id, input.agent_id, input.note)
+        return d ? ok(d) : fail({ error: "NOT_FOUND", dispatch_id: input.dispatch_id })
+      } catch (e) {
+        if (e instanceof DispatchNotYours) return fail({ error: "NOT_YOURS" })
+        if (e instanceof AlreadyAcknowledged) return fail({ error: "ALREADY_ACKNOWLEDGED", acknowledged_at: e.at })
         throw e
       }
     },

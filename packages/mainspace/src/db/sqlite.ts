@@ -8,8 +8,10 @@ import {
   decodeCursor,
   type AgentCounts,
   type AgentRow,
+  type DispatchRow,
   type EventRow,
   type ListAgentsOptions,
+  type ListDispatchesOptions,
   type ListEventsOptions,
   type NewEvent,
   type PrincipalRow,
@@ -52,6 +54,78 @@ export class SqliteRepository implements Repository {
     for (const [col, type] of add) if (!have.has(col)) this.db.exec(`ALTER TABLE agent ADD COLUMN ${col} ${type}`)
     this.db.exec(`CREATE INDEX IF NOT EXISTS agent_handle_idx ON agent(handle)`)
     this.db.exec(`UPDATE schema_version SET version = 2 WHERE version < 2`)
+    this.migrateV3()
+  }
+
+  // Schema v3 (Box 6 Part 1): dispatches. State is derived from the timestamps, never stored.
+  private migrateV3(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS dispatch (
+        id               TEXT PRIMARY KEY,
+        agent_id         TEXT NOT NULL REFERENCES agent(id),
+        sender           TEXT NOT NULL,
+        text             TEXT NOT NULL,
+        mode             TEXT NOT NULL DEFAULT 'queue',
+        idempotency_key  TEXT,
+        created_seq      INTEGER NOT NULL,
+        created_at       INTEGER NOT NULL,
+        delivered_at     INTEGER,
+        delivered_via    TEXT,
+        acknowledged_at  INTEGER,
+        ack_note         TEXT
+      );
+      CREATE INDEX IF NOT EXISTS dispatch_agent_idx ON dispatch(agent_id, created_seq);
+      CREATE INDEX IF NOT EXISTS dispatch_pending_idx ON dispatch(delivered_at, created_seq);
+      CREATE UNIQUE INDEX IF NOT EXISTS dispatch_idem_idx ON dispatch(sender, idempotency_key) WHERE idempotency_key IS NOT NULL;
+      UPDATE schema_version SET version = 3 WHERE version < 3;
+    `)
+  }
+
+  insertDispatch(row: DispatchRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO dispatch (id, agent_id, sender, text, mode, idempotency_key, created_seq, created_at, delivered_at, delivered_via, acknowledged_at, ack_note)
+         VALUES (@id, @agent_id, @sender, @text, @mode, @idempotency_key, @created_seq, @created_at, NULL, NULL, NULL, NULL)`,
+      )
+      .run(row)
+  }
+
+  nextDispatchSeq(): number {
+    const r = this.db.prepare(`SELECT COALESCE(MAX(created_seq), 0) + 1 AS n FROM dispatch`).get() as { n: number }
+    return r.n
+  }
+
+  getDispatch(id: string): DispatchRow | undefined {
+    return this.db.prepare(`SELECT * FROM dispatch WHERE id = ?`).get(id) as DispatchRow | undefined
+  }
+
+  findDispatchByIdempotency(sender: string, key: string): DispatchRow | undefined {
+    return this.db.prepare(`SELECT * FROM dispatch WHERE sender = ? AND idempotency_key = ?`).get(sender, key) as DispatchRow | undefined
+  }
+
+  listDispatches(opts: ListDispatchesOptions): DispatchRow[] {
+    const where: string[] = []
+    const params: unknown[] = []
+    if (opts.agent_id) { where.push(`d.agent_id = ?`); params.push(opts.agent_id) }
+    if (opts.platform) { where.push(`a.platform = ?`); params.push(opts.platform) }
+    if (opts.state === "pending") where.push(`d.delivered_at IS NULL`)
+    else if (opts.state === "delivered") where.push(`d.delivered_at IS NOT NULL AND d.acknowledged_at IS NULL`)
+    else if (opts.state === "acknowledged") where.push(`d.acknowledged_at IS NOT NULL`)
+    if (opts.since !== undefined) { where.push(`d.created_seq > ?`); params.push(opts.since) }
+    if (opts.before_seq !== undefined) { where.push(`d.created_seq < ?`); params.push(opts.before_seq) }
+    const order = opts.order === "asc" ? "ASC" : "DESC"
+    const sql = `SELECT d.* FROM dispatch d JOIN agent a ON a.id = d.agent_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY d.created_seq ${order} LIMIT ?`
+    params.push(opts.limit)
+    return this.db.prepare(sql).all(...params) as DispatchRow[]
+  }
+
+  // Once only: the row changes only while delivered_at is NULL. Returns whether this call did it.
+  markDelivered(id: string, at: number, via: string): boolean {
+    return this.db.prepare(`UPDATE dispatch SET delivered_at = ?, delivered_via = ? WHERE id = ? AND delivered_at IS NULL`).run(at, via, id).changes === 1
+  }
+
+  acknowledgeDispatch(id: string, at: number, note: string | null): boolean {
+    return this.db.prepare(`UPDATE dispatch SET acknowledged_at = ?, ack_note = ? WHERE id = ? AND acknowledged_at IS NULL`).run(at, note, id).changes === 1
   }
 
   transaction<T>(fn: () => T): T {

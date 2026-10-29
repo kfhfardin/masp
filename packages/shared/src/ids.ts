@@ -4,6 +4,7 @@ export const ID_PREFIX = {
   principal: "prn_",
   agent: "agt_",
   event: "evt_",
+  dispatch: "dsp_",
 } as const
 
 // UUIDv7: 48-bit unix ms timestamp, version nibble 7, 74 random bits. Sorts by creation time.
@@ -25,6 +26,10 @@ export function agentID(): string {
 
 export function eventID(): string {
   return ID_PREFIX.event + uuidv7()
+}
+
+export function dispatchID(): string {
+  return ID_PREFIX.dispatch + uuidv7()
 }
 
 export function isAgentID(s: unknown): s is string {

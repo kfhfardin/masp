@@ -14,6 +14,8 @@ export interface Config {
   // Box 2: cap on the active table; whether /mcp is served.
   rosterMax: number
   mcp: boolean
+  // Box 6 Part 1: cap on GET /v1/dispatches?wait=
+  dispatchWaitMaxS: number
 }
 
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"]
@@ -40,6 +42,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     activeWindowMin,
     rosterMax: Math.min(1000, Math.max(1, Number(env.MASP_ROSTER_MAX ?? 200) || 200)),
     mcp: env.MASP_MCP !== "0",
+    dispatchWaitMaxS: Math.min(120, Math.max(0, Number(env.MASP_DISPATCH_WAIT_MAX_S ?? 30) || 30)),
   }
 }
 
