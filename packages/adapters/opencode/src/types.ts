@@ -110,7 +110,8 @@ export interface PluginHost {
   event: {
     subscribe(options: { types: string[]; signal?: AbortSignal }): AsyncIterable<SessionEvent>
   }
-  tool?: { transform(cb: (editor: ToolEditorLike) => void): Promise<Registration> } | undefined
+  // reload rebuilds the tool set for sessions already open, so they get the tools without a new session.
+  tool?: { transform(cb: (editor: ToolEditorLike) => void): Promise<Registration>; reload?: (() => Promise<void>) | undefined } | undefined
   // POST /api/rpc/<id>/<method> { input } reaches a registered handler; the plugin exposes its tools this way
   // for scripts and the test harness (there is no HTTP tool-call endpoint).
   rpc?: { register(definition: unknown, handlers: Record<string, (input: unknown) => Promise<unknown>>): Promise<Registration> } | undefined

@@ -81,6 +81,8 @@ export default Plugin.define({
     if (options.tools.enabled && host.tool) {
       const tools = discoveryTools({ client, store, log })
       registrations.push(await host.tool.transform((editor) => registerTools(editor, tools)))
+      // Sessions open before this (re)load keep their assembled tool set until it is rebuilt.
+      if (host.tool.reload) await host.tool.reload().catch((e) => log.debug("tool.reload failed; open sessions get the tools on their next rebuild", e))
       if (host.rpc) {
         try {
           registrations.push(await host.rpc.register(RPC_DEFINITION, rpcHandlers(tools)))
