@@ -111,4 +111,7 @@ export interface PluginHost {
     subscribe(options: { types: string[]; signal?: AbortSignal }): AsyncIterable<SessionEvent>
   }
   tool?: { transform(cb: (editor: ToolEditorLike) => void): Promise<Registration> } | undefined
+  // POST /api/rpc/<id>/<method> { input } reaches a registered handler; the plugin exposes its tools this way
+  // for scripts and the test harness (there is no HTTP tool-call endpoint).
+  rpc?: { register(definition: unknown, handlers: Record<string, (input: unknown) => Promise<unknown>>): Promise<Registration> } | undefined
 }

@@ -7,7 +7,7 @@ import { SessionFilter } from "./filter.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
 import { PluginStore } from "./store.js"
-import { discoveryTools, registerTools } from "./tools.js"
+import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./tools.js"
 
 
 const log = consoleLogger("[masp]")
@@ -79,7 +79,15 @@ export default Plugin.define({
 
     // 5. Box 2, D7: the discovery tools in process; the calling session is the agent (LLD 05 §7.2).
     if (options.tools.enabled && host.tool) {
-      registrations.push(await host.tool.transform((editor) => registerTools(editor, discoveryTools({ client, store, log }))))
+      const tools = discoveryTools({ client, store, log })
+      registrations.push(await host.tool.transform((editor) => registerTools(editor, tools)))
+      if (host.rpc) {
+        try {
+          registrations.push(await host.rpc.register(RPC_DEFINITION, rpcHandlers(tools)))
+        } catch (e) {
+          log.debug("rpc.register unavailable; tools reachable from the model only", e)
+        }
+      }
     } else if (options.tools.enabled) log.warn("this OpenCode has no tool.transform; masp tools are not available in process (OpenCode 2.2.0+ needed)")
 
     log.info(`ready; server=${options.server} location=${host.location.directory}`)

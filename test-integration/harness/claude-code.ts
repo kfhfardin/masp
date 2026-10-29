@@ -7,6 +7,8 @@ import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { randomBytes, randomUUID } from "node:crypto"
 import { parse } from "jsonc-parser"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
@@ -81,16 +83,52 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     return path
   }
 
-  // Spawns the installed hook exactly as Claude Code would: JSON on stdin, cwd = the session's directory.
-  private hook(payload: Record<string, unknown>): void {
-    execFileSync(process.execPath, [join(this.home, ".masp", "claude-code", "hook.js")], {
+  // Spawns the installed hook exactly as Claude Code would: JSON on stdin, cwd = the session's directory. Returns
+  // what the hook printed (the additionalContext JSON on the synchronous events, nothing otherwise).
+  private hook(payload: Record<string, unknown>): string {
+    return execFileSync(process.execPath, [join(this.home, ".masp", "claude-code", "hook.js")], {
       input: JSON.stringify(payload),
       env: this.env,
       cwd: String(payload.cwd),
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
       timeout: 30_000,
       windowsHide: true,
+      encoding: "utf8",
     })
+  }
+
+  private static context(stdout: string): string | undefined {
+    const line = stdout.split("\n").find((l) => l.startsWith("{"))
+    if (!line) return undefined
+    try {
+      return (JSON.parse(line) as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext
+    } catch {
+      return undefined
+    }
+  }
+
+  // The user types a prompt: UserPromptSubmit (sync) reports the work line and prints the table when it changed.
+  async prompt(s: HostSession, text: string): Promise<string | undefined> {
+    const out = this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "UserPromptSubmit", prompt: text })
+    const ctx = ClaudeCodeRig.context(out)
+    if (ctx) this.lastContext.set(s.id, ctx)
+    return ctx
+  }
+
+  // Claude Code reaches the tools over MCP with the agent_id from its identity line: the harness does the same.
+  async callTool(s: HostSession, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const agents = JSON.parse(readFileSync(join(this.home, ".masp", "claude-code", "agents.json"), "utf8")) as Record<string, { agentID: string }>
+    const agentID = agents[s.id]?.agentID
+    if (!agentID) throw new Error(`session ${s.id} is not registered yet`)
+    const meta = JSON.parse(readFileSync(join(this.home, ".masp", "claude-code", "meta.json"), "utf8")) as { server: string }
+    const client = new Client({ name: "masp-it", version: "0" })
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${meta.server}/mcp`)))
+    try {
+      const r = (await client.callTool({ name, arguments: { agent_id: agentID, ...input } })) as { structuredContent?: Record<string, unknown>; content: { text: string }[] }
+      return r.structuredContent ?? (JSON.parse(r.content[0]?.text ?? "{}") as Record<string, unknown>)
+    } finally {
+      await client.close()
+    }
   }
 
   async seed(seeds: Seed[]): Promise<HostSession[]> {
@@ -114,8 +152,15 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
 
   async openSession(title: string, directory = this.projectA): Promise<HostSession> {
     const s: HostSession = { id: randomUUID(), directory }
-    this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: directory, hook_event_name: "SessionStart", source: "startup", model: "claude-opus-5", session_title: title })
+    const out = this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: directory, hook_event_name: "SessionStart", source: "startup", model: "claude-opus-5", session_title: title })
+    this.lastContext.set(s.id, ClaudeCodeRig.context(out))
     return s
+  }
+
+  // What the session's model was last given on the context channel (SessionStart, or the latest prompt that changed it).
+  private readonly lastContext = new Map<string, string | undefined>()
+  contextFor(s: HostSession): string | undefined {
+    return this.lastContext.get(s.id)
   }
 
   async spawnSubagent(parent: HostSession, title: string): Promise<HostSession> {

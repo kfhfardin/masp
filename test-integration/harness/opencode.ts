@@ -65,16 +65,41 @@ class OpenCodeRig implements Rig {
     return { id: s.id, directory: parent.directory }
   }
 
-  // The cheapest session event OpenCode emits without a model call is session.renamed, and only for a changed
-  // title: toggle a marker on the current title. The plugin reports it as activity (with the title).
+  // A prompt makes OpenCode assemble a model request (session.* events fire, the context hook runs) even with no
+  // provider configured; the plugin reports it as activity. Leaves the title alone, so tests can assert on it.
   async act(s: HostSession): Promise<void> {
-    const oc = await this.running()
-    const current = ((await oc.listSessions(s.directory)).find((x) => x.id === s.id) as { title?: string } | undefined)?.title ?? ""
-    await oc.renameSession(s.id, current.endsWith(" ·") ? current.slice(0, -2) : current + " ·", s.directory)
+    await this.prompt(s, "ping")
   }
 
   async rename(s: HostSession, title: string): Promise<void> {
     await (await this.running()).renameSession(s.id, title, s.directory)
+  }
+
+  // A prompt makes OpenCode assemble a model request, which fires the plugin's context hook (D6 + the work line)
+  // even when no provider is configured (spike S5). The assembled system prompt is not exposed over the API.
+  async prompt(s: HostSession, text: string): Promise<string | undefined> {
+    const oc = await this.running()
+    const res = await fetch(`${oc.baseUrl}/api/session/${encodeURIComponent(s.id)}/prompt?location[directory]=${encodeURIComponent(s.directory)}`, {
+      method: "POST",
+      headers: oc.headers,
+      body: JSON.stringify({ text }),
+    })
+    if (!res.ok) throw new Error(`prompt: ${res.status} ${await res.text()}`)
+    await new Promise((r) => setTimeout(r, 1_500))   // the hook runs as the request is built
+    return undefined
+  }
+
+  // The real in-process tool handler, bound to the session, through the plugin's RPC.
+  async callTool(s: HostSession, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const oc = await this.running()
+    const res = await fetch(`${oc.baseUrl}/api/rpc/masp/tool?location[directory]=${encodeURIComponent(s.directory)}`, {
+      method: "POST",
+      headers: oc.headers,
+      body: JSON.stringify({ input: { sessionID: s.id, name, input } }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { data?: { output?: Record<string, unknown> } & Record<string, unknown>; output?: Record<string, unknown> }
+    if (!res.ok) throw new Error(`rpc masp.tool: ${res.status} ${JSON.stringify(body).slice(0, 200)}`)
+    return (body.data?.output ?? body.output ?? body.data ?? body) as Record<string, unknown>
   }
 
   seedForeignConfig(): void {

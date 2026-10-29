@@ -58,3 +58,27 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
 export function registerTools(editor: ToolEditorLike, tools: ToolInfoLike[]): void {
   for (const t of tools) editor.add(t)
 }
+
+// The same tools over OpenCode's RPC (POST /api/rpc/masp/tool { input: { sessionID, name, input } }), bound to
+// the session named in the call. For local scripts and the integration harness; the model uses the tools above.
+export const RPC_DEFINITION = {
+  id: "masp",
+  methods: {
+    tool: {
+      input: { type: "object", properties: { sessionID: { type: "string" }, name: { type: "string" }, input: { type: "object" } }, required: ["sessionID", "name"] },
+      output: { type: "object" },
+    },
+  },
+}
+
+export function rpcHandlers(tools: ToolInfoLike[]): Record<string, (input: unknown) => Promise<unknown>> {
+  return {
+    tool: async (raw) => {
+      const call = (raw ?? {}) as { sessionID?: string; name?: string; input?: unknown }
+      const tool = tools.find((t) => t.name === call.name)
+      if (!tool || !call.sessionID) return { error: "UNKNOWN_TOOL", tools: tools.map((t) => t.name) }
+      const r = await tool.execute(call.input ?? {}, { sessionID: call.sessionID })
+      return r.output ?? {}
+    },
+  }
+}

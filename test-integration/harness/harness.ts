@@ -40,6 +40,15 @@ export interface Rig {
   act(s: HostSession): Promise<void>                                       // D3 signal
   rename(s: HostSession, title: string): Promise<void>                     // the title path
 
+  // Box 2. The user gives the session work (a prompt): fires D3 with the work line and D6 (the context channel).
+  // Returns the MASP block the model would see on this platform's channel, when the harness can observe it:
+  // Claude Code prints it (additionalContext); OpenCode appends it per request in process, which the API does
+  // not expose, so the OpenCode harness returns undefined and I22 asserts the shared effects instead.
+  prompt(s: HostSession, text: string): Promise<string | undefined>
+  // Box 2 D7: call a discovery tool the way this platform's model would (OpenCode: the in-process tool bound to
+  // the session; Claude Code: MCP with the session's agent_id). Returns the tool's structured output.
+  callTool(s: HostSession, name: "masp_whoami" | "masp_agents" | "masp_describe", input: Record<string, unknown>): Promise<Record<string, unknown>>
+
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup
   configText(): string                                                     // the platform's config file as it is now

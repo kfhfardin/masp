@@ -116,8 +116,8 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | claude-code: the real product | M1 (manual) | approved; registration half performed 2026-10-29, title/subagent half after `/login` |
 | Box 2: `/mcp` initialize, `tools/list`, `masp_whoami`, `masp_agents`, `masp_describe` | I20 | passing |
 | Box 2: `GET /v1/roster`, `GET /v1/agents?active_only`, `POST /v1/agents/{id}/describe` | I21 | passing |
-| Box 2: adapter duty D6 (roster in context) on both platforms | I22 | approved, building |
-| Box 2: adapter duty D7 (tools bound to the session) on both platforms | I23 | approved, building |
+| Box 2: adapter duty D6 (roster in context, live work line) on both platforms | I22 | passing |
+| Box 2: adapter duty D7 (tools bound to the session) on both platforms | I23 | passing |
 | Box 2: setup writes the Claude Code MCP entry (`claude mcp add`); doctor checks it and `/v1/roster` | I16 | passing |
 | Box 2: dashboard active table, now, summary and space facet | I8 | passing (renders from `/v1/roster`; asserted by I8b's page checks) |
 | Box 2: the real products | M2 (manual) | approved, after step 5 |
