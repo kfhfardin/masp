@@ -90,9 +90,13 @@ export interface ToolInfoLike {
   description: string
   input: unknown
   execute(input: unknown, context: ToolCallContext): Promise<{ output?: unknown; content?: string }>
+  // Code Mode (the desktop runtime's catalog) lists a tool only inside a declared namespace; `pinned` keeps it in
+  // the always-shown part of the catalog rather than behind search.
+  options?: { namespace?: string; codemode?: boolean; pinned?: boolean } | undefined
 }
 
 export interface ToolEditorLike {
+  namespace(ns: { name: string; description: string }): void
   add(tool: ToolInfoLike): void
 }
 

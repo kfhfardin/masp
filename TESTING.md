@@ -6,9 +6,9 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
-| packages/shared | 305 | 0 (schemas only, no core functions) | n/a |
+| packages/shared | 347 | 0 (schemas only, no core functions) | n/a |
 | packages/adapter-core | 634 | 5 | 127 (shared by every adapter: tested once) |
-| packages/adapters/opencode | 641 | 5 | 128 |
+| packages/adapters/opencode | 644 | 5 | 129 |
 | packages/adapters/claude-code | 533 | 3 | 178 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
 | packages/mainspace | 2791 | 10 | 279 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
 
@@ -77,7 +77,7 @@ Each test is one path or one operation. S-tests (I1–I8, I15, I17, I22) start a
 | I25 | test-integration/server/I25-dispatch-tools.test.ts | Over `/mcp`: `masp_inbox` returns the caller's dispatches and marks pending ones delivered `via: tool.inbox`; `masp_ack` with a note moves one to acknowledged; another agent's ack is `NOT_YOURS` | Box 6 Part 1. The tool path is the only delivery channel a host without hooks has, and the loop closure the owner relies on | A28 | approved | owner / 2026-10-29 |
 | I26 | test-integration/adapters/I26-dispatch-deliver.test.ts | Per harness, duty D8: a dispatch to an idle A reaches A's model through the platform's channel with the framed text (OpenCode: a new user message on the session, read through the service API; Claude Code: `additionalContext` at the next prompt, and a `Stop` block within the wake budget, no block when `stop_hook_active`); the registry reads `delivered` with the right `via` and `dispatch.delivered` has A as actor; a dispatch to a session this adapter does not own stays pending; with two pollers only one delivers | Box 6 Part 1. The generic delivery duty on both platforms: the proof that MainSpace → agent works end to end without a model | A25 A26 A27 A29 A30 | approved | owner / 2026-10-29 |
 | I27 | test-integration/server/I27-cli-send.test.ts | `masp send @handle "text"` and `masp dispatches --pending` against a running server: handle resolution (active first, then directory), the ambiguity error, `--wait` following a dispatch to delivered | Box 6 Part 1. The owner's command-line face | A32 | approved | owner / 2026-10-29 |
-| M3 | (manual, owner's machine, no file) | From the dashboard, send to an idle real OpenCode thread: it starts a turn, works, calls `masp_ack`; send to a real Claude Code session mid-task: it continues at `Stop` with the dispatch; the notes show on the dashboard | Box 6 Part 1 with the real products and real models | A25 A27 A28 A32 | approved | owner / 2026-10-29 |
+| M3 | (manual, owner's machine, no file) | From the dashboard, send to an idle real OpenCode thread: it starts a turn, works, calls `masp_ack`; send to a real Claude Code session mid-task: it continues at `Stop` with the dispatch; the notes show on the dashboard | Box 6 Part 1 with the real products and real models. **Performed 2026-10-29, Claude Code 2.1.312, OpenCode 2.0.28 (desktop), masp 0.6.0 on main**: (1) a `claude -p` session was given a slow counting task; a dispatch created mid-turn was delivered at its `Stop` (`via: claude-code.stop`), the model continued, answered `FOLLOWUP` and called `masp_ack` with the note `done`; the ledger shows `dispatch.created` by `prn_local`, `dispatch.delivered` and `dispatch.acknowledged` by the agent. (2) `masp send @opencode-3498 … --wait 90` to an idle real OpenCode thread: `delivered via opencode.synthetic`, the thread started a turn, answered `ROUNDTRIP` and called the in-process `masp_ack`; the CLI printed `acknowledged: acked from OpenCode`. Along the way M3 found that on the Code Mode runtime the in-process tools never reached the model without a declared namespace and JSON-Schema inputs (fixed in the same step) | A25 A27 A28 A32 | approved | owner / 2026-10-29 |
 
 ### Adapter duty tests run per harness (0.4.0, LLD §13.2–13.3)
 
@@ -137,7 +137,7 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | Box 6 Part 1: adapter duty D8 (deliver) on both platforms | I26 | passing |
 | Box 6 Part 1: `masp send`, `masp dispatches` | I27 | approved, building |
 | Box 6 Part 1: dashboard Send box and Dispatches view | I8 | passing (page checks) |
-| Box 6 Part 1: the real products | M3 (manual) | approved, after step 5 |
+| Box 6 Part 1: the real products | M3 (manual) | performed 2026-10-29, both platforms |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |
@@ -146,4 +146,4 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | plugin: live event for another location ignored | I14 | passing |
 | plugin: unload stops the watcher | I14 | passing |
 
-Every unique API path and operation in 0.4.0, on both platforms, including the `masp setup` / `doctor` / `service` commands, the activity path and the platform facet, is covered by an approved, passing integration test. The adapter duty rows run on every harness. Box 2 (agent discovery, LLD 05) is covered the same way: I20–I21 on the server, I22–I23 once per harness, M2 performed on both real products. M1 is the one check still half-done (its title/subagent half follows the owner's next interactive Claude Code session). The rows marked `pending approval` and `planned` belong to **Box 6 Part 1, dispatch** (LLD 06); no file exists for them.
+Every unique API path and operation in 0.4.0, on both platforms, including the `masp setup` / `doctor` / `service` commands, the activity path and the platform facet, is covered by an approved, passing integration test. The adapter duty rows run on every harness. Box 2 (agent discovery, LLD 05) is covered the same way: I20–I21 on the server, I22–I23 once per harness, M2 performed on both real products. M1 is the one check still half-done (its title/subagent half follows the owner's next interactive Claude Code session). Box 6 Part 1 (dispatch, LLD 06) is covered the same way: I24, I25, I27 on the server, I26 once per harness, M3 performed on both real products. Nothing is pending or deferred.

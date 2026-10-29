@@ -1,10 +1,11 @@
-import { z } from "zod"
-import { DISCOVERY_TOOLS, type AgentsInput } from "@masp/shared"
+import { DISCOVERY_TOOLS, DISCOVERY_TOOL_JSON_SCHEMAS as J, type AgentsInput } from "@masp/shared"
 import type { AdapterStore, Logger, MainSpaceClient } from "@masp/adapter-core"
 import type { ToolEditorLike, ToolInfoLike } from "./types.js"
 
 // The discovery tools, in process (LLD 05 §7.2). Same names, descriptions and shapes as /mcp; the difference is
-// identity: the calling session is the agent, so `agent_id` is optional here and ignored when given.
+// identity: the calling session is the agent, so `agent_id` is never taken. Inputs are declared as plain JSON
+// Schema (OpenCode's catalog cannot convert Zod: it skipped the registration silently for the model, found on
+// 2.0.28) and validated here with the shared Zod definitions.
 export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterStore; log: Logger }): ToolInfoLike[] {
   const self = async (sessionID: string) => (await deps.store.getAgent(sessionID))?.agentID
   const notRegistered = { error: "NOT_REGISTERED", hint: "this session is not registered with MainSpace yet; try again in a moment" }
@@ -12,43 +13,43 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
   const whoami: ToolInfoLike = {
     name: "masp_whoami",
     description: DISCOVERY_TOOLS.masp_whoami.description.replace(" Pass your agent_id from the [MASP] line in your context.", ""),
-    input: z.object({ agent_id: z.string().optional() }),
+    input: J.masp_whoami,
     execute: async (_input, ctx) => {
       const id = await self(ctx.sessionID)
       const out = id ? await deps.client.whoami(id) : notRegistered
-      return { output: out, content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out, null, 2) }
     },
   }
 
   const agents: ToolInfoLike = {
     name: "masp_agents",
     description: DISCOVERY_TOOLS.masp_agents.description.replace(" Pass your agent_id so you are marked as self.", ""),
-    input: DISCOVERY_TOOLS.masp_agents.input.omit({ agent_id: true }),
+    input: J.masp_agents,
     execute: async (input, ctx) => {
       const id = await self(ctx.sessionID)
       const parsed = DISCOVERY_TOOLS.masp_agents.input.omit({ agent_id: true }).safeParse(input ?? {})
       const args: Partial<AgentsInput> = parsed.success ? parsed.data : {}
       if (id) args.agent_id = id
       const out = await deps.client.agents(args)
-      return { output: out, content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out, null, 2) }
     },
   }
 
   const describe: ToolInfoLike = {
     name: "masp_describe",
     description: DISCOVERY_TOOLS.masp_describe.description,
-    input: DISCOVERY_TOOLS.masp_describe.input.omit({ agent_id: true }),
+    input: J.masp_describe,
     execute: async (input, ctx) => {
       const id = await self(ctx.sessionID)
-      if (!id) return { output: notRegistered, content: JSON.stringify(notRegistered) }
+      if (!id) return { content: JSON.stringify(notRegistered) }
       const parsed = DISCOVERY_TOOLS.masp_describe.input.omit({ agent_id: true }).safeParse(input ?? {})
-      if (!parsed.success) return { output: { error: "VALIDATION", issues: parsed.error.issues }, content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
+      if (!parsed.success) return { content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
       const patch: { handle?: string; summary?: string } = {}
       if (parsed.data.handle !== undefined) patch.handle = parsed.data.handle
       if (parsed.data.summary !== undefined) patch.summary = parsed.data.summary
       const r = await deps.client.describe(id, patch)
       const out = r.kind === "ok" ? r.value : { error: (r.body as { error?: string } | null)?.error ?? `HTTP ${r.status}`, ...(typeof r.body === "object" && r.body ? r.body : {}) }
-      return { output: out, content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out, null, 2) }
     },
   }
 
@@ -56,36 +57,41 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
   const inbox: ToolInfoLike = {
     name: "masp_inbox",
     description: DISCOVERY_TOOLS.masp_inbox.description.replace(" Pass your agent_id from the [MASP] line in your context.", ""),
-    input: DISCOVERY_TOOLS.masp_inbox.input.omit({ agent_id: true }),
+    input: J.masp_inbox,
     execute: async (input, ctx) => {
       const id = await self(ctx.sessionID)
-      if (!id) return { output: notRegistered, content: JSON.stringify(notRegistered) }
+      if (!id) return { content: JSON.stringify(notRegistered) }
       const parsed = DISCOVERY_TOOLS.masp_inbox.input.omit({ agent_id: true }).safeParse(input ?? {})
       const args = parsed.success ? parsed.data : { state: "pending" as const, limit: 20 }
       const out = await deps.client.inbox(id, args.state, args.limit)
-      return { output: out, content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out, null, 2) }
     },
   }
 
   const ack: ToolInfoLike = {
     name: "masp_ack",
     description: DISCOVERY_TOOLS.masp_ack.description.replace(" and your agent_id from the [MASP] line", ""),
-    input: DISCOVERY_TOOLS.masp_ack.input.omit({ agent_id: true }),
+    input: J.masp_ack,
     execute: async (input, ctx) => {
       const id = await self(ctx.sessionID)
-      if (!id) return { output: notRegistered, content: JSON.stringify(notRegistered) }
+      if (!id) return { content: JSON.stringify(notRegistered) }
       const parsed = DISCOVERY_TOOLS.masp_ack.input.omit({ agent_id: true }).safeParse(input ?? {})
-      if (!parsed.success) return { output: { error: "VALIDATION", issues: parsed.error.issues }, content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
+      if (!parsed.success) return { content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
       const out = await deps.client.ack(parsed.data.dispatch_id, id, parsed.data.note)
-      return { output: out, content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out, null, 2) }
     },
   }
 
   return [whoami, agents, describe, inbox, ack]
 }
 
+export const TOOL_NAMESPACE = { name: "masp", description: "MASP: who you are, which other agents are active and what they are doing, your own handle and summary, dispatches sent to you and their acknowledgement." }
+
+// Without a namespace a tool never reaches the model on a Code Mode runtime (found on 2.0.28: the handlers ran
+// over RPC while no session could call them). Pinned so they sit in the catalog's always-shown part.
 export function registerTools(editor: ToolEditorLike, tools: ToolInfoLike[]): void {
-  for (const t of tools) editor.add(t)
+  editor.namespace(TOOL_NAMESPACE)
+  for (const t of tools) editor.add({ ...t, options: { namespace: TOOL_NAMESPACE.name, pinned: true } })
 }
 
 // The same tools over OpenCode's RPC (POST /api/rpc/masp/tool { input: { sessionID, name, input } }), bound to
@@ -107,7 +113,7 @@ export function rpcHandlers(tools: ToolInfoLike[]): Record<string, (input: unkno
       const tool = tools.find((t) => t.name === call.name)
       if (!tool || !call.sessionID) return { error: "UNKNOWN_TOOL", tools: tools.map((t) => t.name) }
       const r = await tool.execute(call.input ?? {}, { sessionID: call.sessionID })
-      return r.output ?? {}
+      return r.content ? (JSON.parse(r.content) as unknown) : {}
     },
   }
 }

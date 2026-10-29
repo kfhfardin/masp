@@ -110,5 +110,49 @@ export const DISCOVERY_TOOLS = {
     output: Dispatch,
   },
 } as const
+// The same inputs as plain JSON Schema, for hosts that cannot convert Zod (OpenCode's tool catalog). Kept by
+// hand next to the Zod definitions: five flat objects. `agent_id` is omitted, the session is the agent there.
+const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string", description, ...extra })
+export const DISCOVERY_TOOL_JSON_SCHEMAS: Record<DiscoveryToolName, Record<string, unknown>> = {
+  masp_whoami: { type: "object", properties: {}, additionalProperties: false },
+  masp_agents: {
+    type: "object",
+    properties: {
+      active_only: { type: "boolean", description: "Only agents seen in the last few minutes (the active table). Default false: every agent." },
+      platform: str("Filter by platform", { enum: [...Platform.options] }),
+      space: str("Filter by space key (the normalised project directory)"),
+      kind: str("thread or subagent", { enum: [...AgentKind.options] }),
+      query: str("Substring over handle, title, summary, work line and space name", { maxLength: 200 }),
+      cursor: str("Pagination cursor from a previous call"),
+      limit: { type: "integer", minimum: 1, maximum: 200, description: "Page size, default 50" },
+    },
+    additionalProperties: false,
+  },
+  masp_describe: {
+    type: "object",
+    properties: {
+      handle: str("Your new handle: @ plus lowercase letters, digits and dashes; must not be in use by another active agent", { pattern: HANDLE_PATTERN.source }),
+      summary: str("One line about what you are doing (max 280 chars); empty string clears it", { maxLength: SUMMARY_MAX }),
+    },
+    additionalProperties: false,
+  },
+  masp_inbox: {
+    type: "object",
+    properties: {
+      state: str("pending (default): only what you have not seen; all: every dispatch sent to you", { enum: ["pending", "all"] }),
+      limit: { type: "integer", minimum: 1, maximum: 100, description: "Default 20" },
+    },
+    additionalProperties: false,
+  },
+  masp_ack: {
+    type: "object",
+    properties: {
+      dispatch_id: str("The dsp_… id from the dispatch"),
+      note: str("One line on the outcome, or why you did not do it", { maxLength: ACK_NOTE_MAX }),
+    },
+    required: ["dispatch_id"],
+    additionalProperties: false,
+  },
+}
 export type DiscoveryToolName = keyof typeof DISCOVERY_TOOLS
 export const DISCOVERY_TOOL_NAMES = Object.keys(DISCOVERY_TOOLS) as DiscoveryToolName[]
