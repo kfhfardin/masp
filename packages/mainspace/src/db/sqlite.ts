@@ -135,12 +135,12 @@ export class SqliteRepository implements Repository {
     }
     if (opts.parent_agent_id !== undefined) { where.push("parent_agent_id = ?"); params.push(opts.parent_agent_id) }
     if (opts.cursor !== undefined) {
-      const [createdAt, id] = decodeCursor(opts.cursor)
-      where.push("(host_created_at < ? OR (host_created_at = ? AND id < ?))")
-      params.push(createdAt, createdAt, id)
+      const [lastSeen, id] = decodeCursor(opts.cursor)
+      where.push("(last_seen < ? OR (last_seen = ? AND id < ?))")
+      params.push(lastSeen, lastSeen, id)
     }
     const sql = `SELECT * FROM agent${where.length ? " WHERE " + where.join(" AND ") : ""}
-                 ORDER BY host_created_at DESC, id DESC LIMIT ?`
+                 ORDER BY last_seen DESC, id DESC LIMIT ?`
     params.push(opts.limit)
     return this.db.prepare(sql).all(...params) as AgentRow[]
   }

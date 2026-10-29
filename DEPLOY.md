@@ -147,7 +147,7 @@ The dashboard is for people. An agent reads the same registry over plain HTTP; e
 
 | What | Request |
 |---|---|
-| Everyone registered, newest first | `GET /v1/agents?limit=200` |
+| Everyone registered, last used first | `GET /v1/agents?limit=200` |
 | Only what is alive right now | `GET /v1/agents?presence=online` |
 | One agent | `GET /v1/agents/{agent_id}` |
 | The subagents of one agent | `GET /v1/agents?parent_agent_id={agent_id}` |

@@ -5,7 +5,7 @@ Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the 
 
 ## Core functions (the only unit-test targets)
 - `RegistryService.register` → `test/register.test.ts`. Idempotency by `(platform, host_session_id)`; mints the agent key (returned once, stored hashed); resolves `parent_agent_id` from `host_parent_session_id`; sets `presence`, `last_seen`, `first_online_at` from `origin`; writes `agent.registered` always and `agent.online` for live; links children waiting for this parent and writes `agent.parent_linked` for each.
-- `RegistryService.list` → `test/list.test.ts`. Ordering `host_created_at DESC, id DESC`, filters, cursor, never exposes `agent_key_hash`.
+- `RegistryService.list` → `test/list.test.ts`. Ordering `last_seen DESC, id DESC` (last used first; `touch` moves an Agent up), filters, cursor, never exposes `agent_key_hash`.
 - `RegistryService.touch` → `test/touch.test.ts`. Activity report: `last_seen` forward only; `agent.online` (actor = the Agent, `via: activity`) only on the offline → online transition. Presence everywhere is `last_seen >= now - activeWindow`, including list filters and principal counts.
 
 `Ledger.append` is not core (one INSERT plus a hash; exercised by every register test).

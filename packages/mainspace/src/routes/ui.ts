@@ -64,7 +64,8 @@ const PAGE = `<!doctype html>
   tbody tr.link { cursor: pointer; }
   tbody tr.link:hover { background: var(--hover); }
   tr.selected { background: var(--accent-soft); }
-  tr.history { opacity: .55; }
+  tr.active td { font-weight: 700; }
+  tr.idle { opacity: .55; }
   tr.child td:first-child { padding-left: 1.8rem; }
   .avatar { display: inline-flex; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--accent); color: #fff; font-size: .7rem; align-items: center; justify-content: center; margin-right: .45rem; vertical-align: middle; }
   .avatar.sub { background: #3f3f46; }
@@ -129,8 +130,8 @@ const PAGE = `<!doctype html>
   <section class="view" id="view-overview">
     <div class="cards" id="cards"></div>
     <div class="section">
-      <h2>Recently opened <span class="muted">newest first</span></h2>
-      <table><thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Opened</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table>
+      <h2>Recently active <span class="muted">last used first</span></h2>
+      <table><thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table>
       <div class="empty" id="recent-empty" hidden>No agents yet. Open a thread in OpenCode and it will appear here.</div>
     </div>
     <div class="promos">
@@ -165,8 +166,8 @@ const PAGE = `<!doctype html>
   <section class="view" id="view-owner">
     <div class="section"><div class="owner" id="owner"></div></div>
     <div class="section">
-      <h2>Agents owned <span class="muted">every session this owner has opened</span></h2>
-      <table><thead><tr><th>Agent</th><th>Kind</th><th>Title</th><th>Opened</th><th>Presence</th></tr></thead><tbody id="owned"></tbody></table>
+      <h2>Agents owned <span class="muted">every session this owner has opened, last used first</span></h2>
+      <table><thead><tr><th>Agent</th><th>Kind</th><th>Title</th><th>Opened</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="owned"></tbody></table>
     </div>
   </section>
 
@@ -221,8 +222,11 @@ function matches(a) {
   return true;
 }
 
+// Online agents read bold, idle ones dimmed; origin is a badge, not a tone.
+function rowTone(a) { return a.presence === "online" ? "active" : "idle"; }
+
 function row(a, rel) {
-  const cls = ["link", a.origin === "backfill" ? "history" : "", rel === true ? "child" : "", a.agent_id === selected ? "selected" : ""].join(" ").trim();
+  const cls = ["link", rowTone(a), rel === true ? "child" : "", a.agent_id === selected ? "selected" : ""].join(" ").trim();
   const badges = (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
     + (a.origin === "backfill" ? '<span class="badge">history</span>' : "")
     + (rel === "pending" ? '<span class="badge">parent pending</span>' : "")
@@ -236,8 +240,8 @@ function row(a, rel) {
 function renderOverview() {
   $("cards").innerHTML = cardsHtml(counts(), false);
   const recent = agents.slice(0, 6);
-  $("recent").innerHTML = recent.map((a) => '<tr class="link" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
-    + '</td><td class="wrap">' + esc(a.title) + '</td><td><code>' + esc(a.directory) + '</code></td><td>' + when(a.host_created_at) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
+  $("recent").innerHTML = recent.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
+    + '</td><td class="wrap">' + esc(a.title) + '</td><td><code>' + esc(a.directory) + '</code></td><td>' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
   $("recent-empty").hidden = agents.length > 0;
 }
 
@@ -296,8 +300,8 @@ function renderOwner() {
     + '<div class="muted">owner since ' + when(o.created_at) + '</div>'
     + '<h3>Role</h3><div class="muted">Owns this MainSpace and every agent in it. The root of every key chain: can mint or revoke any key (Box 3), and recover any workspace whose agents have gone (Box 4).</div></div>'
     + '<div class="cards" style="flex:1;margin:0">' + cardsHtml({ all: o.agents.total, online: o.agents.online, threads: o.agents.threads, subagents: o.agents.subagents, history: o.agents.history }, false) + '</div>';
-  $("owned").innerHTML = agents.map((a) => '<tr class="link" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.title)
-    + '</td><td>' + when(a.host_created_at) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
+  $("owned").innerHTML = agents.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td>' + avatar(a) + esc(a.handle) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.title)
+    + '</td><td>' + when(a.host_created_at) + '</td><td>' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
 }
 
 function renderLedger() {

@@ -15,10 +15,11 @@ afterAll(() => server.stop())
 
 const idsOf = (r: { json: { agents: { agent_id: string }[] } }) => r.json.agents.map((x) => x.agent_id)
 
-it("I7a: default listing is newest-opened first and never exposes the key hash", async () => {
+// Live registrations are seen now (c after a); the backfilled b was last seen at its stale host_updated_at.
+it("I7a: default listing is last-used first and never exposes the key hash", async () => {
   const r = await get(server.baseUrl, "/v1/agents")
   expect(r.status).toBe(200)
-  expect(idsOf(r)).toEqual([ids.b, ids.c, ids.a])
+  expect(idsOf(r)).toEqual([ids.c, ids.a, ids.b])
   expect(JSON.stringify(r.json)).not.toContain("agent_key")
 })
 
@@ -26,16 +27,16 @@ it("I7b: each filter narrows the listing", async () => {
   expect(idsOf(await get(server.baseUrl, "/v1/agents?kind=subagent"))).toEqual([ids.c])
   expect(idsOf(await get(server.baseUrl, "/v1/agents?origin=backfill"))).toEqual([ids.b])
   expect(idsOf(await get(server.baseUrl, "/v1/agents?presence=offline"))).toEqual([ids.b])
-  expect(idsOf(await get(server.baseUrl, "/v1/agents?directory=C:/x"))).toEqual([ids.b, ids.a])
+  expect(idsOf(await get(server.baseUrl, "/v1/agents?directory=C:/x"))).toEqual([ids.a, ids.b])
   expect(idsOf(await get(server.baseUrl, `/v1/agents?parent_agent_id=${ids.a}`))).toEqual([ids.c])
 })
 
 it("I7c: the cursor continues where the previous page ended", async () => {
   const p1 = await get(server.baseUrl, "/v1/agents?limit=2")
-  expect(idsOf(p1)).toEqual([ids.b, ids.c])
+  expect(idsOf(p1)).toEqual([ids.c, ids.a])
   expect(p1.json.next_cursor).toBeTruthy()
   const p2 = await get(server.baseUrl, `/v1/agents?limit=2&cursor=${encodeURIComponent(p1.json.next_cursor)}`)
-  expect(idsOf(p2)).toEqual([ids.a])
+  expect(idsOf(p2)).toEqual([ids.b])
   expect(p2.json.next_cursor).toBeNull()
 })
 

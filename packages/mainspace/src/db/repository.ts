@@ -63,18 +63,18 @@ export class UniqueViolation extends Error {
   override readonly name = "UniqueViolation"
 }
 
-// Keyset cursor over (host_created_at DESC, id DESC). Opaque to clients.
-export function encodeCursor(row: Pick<AgentRow, "host_created_at" | "id">): string {
-  return Buffer.from(`${row.host_created_at}:${row.id}`, "utf8").toString("base64url")
+// Keyset cursor over (last_seen DESC, id DESC): most recently active first. Opaque to clients.
+export function encodeCursor(row: Pick<AgentRow, "last_seen" | "id">): string {
+  return Buffer.from(`${row.last_seen}:${row.id}`, "utf8").toString("base64url")
 }
 
 export function decodeCursor(cursor: string): [number, string] {
   const text = Buffer.from(cursor, "base64url").toString("utf8")
   const i = text.indexOf(":")
-  const createdAt = Number(text.slice(0, i))
+  const lastSeen = Number(text.slice(0, i))
   const id = text.slice(i + 1)
-  if (i < 0 || !Number.isFinite(createdAt) || !id) throw new InvalidCursor()
-  return [createdAt, id]
+  if (i < 0 || !Number.isFinite(lastSeen) || !id) throw new InvalidCursor()
+  return [lastSeen, id]
 }
 
 export class InvalidCursor extends Error {

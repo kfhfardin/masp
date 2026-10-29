@@ -53,9 +53,9 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
 
   try {
     const r = await fetch(`${opts.server}/v1/agents?limit=1`, { signal: AbortSignal.timeout(2_000) })
-    const { agents } = (await r.json()) as { agents: { handle: string; host_created_at: number }[] }
+    const { agents } = (await r.json()) as { agents: { handle: string; last_seen: number }[] }
     const a = agents[0]
-    a ? ok(`latest agent ${a.handle} opened ${new Date(a.host_created_at).toLocaleString()}`) : note(`no agents yet; open a thread in OpenCode`)
+    a ? ok(`last active agent ${a.handle} seen ${new Date(a.last_seen).toLocaleString()}`) : note(`no agents yet; open a thread in OpenCode`)
   } catch { /* already reported */ }
 
   say(problems === 0 ? "all good" : `${problems} problem(s)`)

@@ -118,7 +118,7 @@ A dashboard at `http://127.0.0.1:8787/` for the human who owns the MainSpace. Re
 
 | View | What it shows |
 |---|---|
-| **Overview** | Counts, the most recently opened agents, and what the later boxes add (as placeholders, no invented data) |
+| **Overview** | Counts, the most recently active agents, and what the later boxes add (as placeholders, no invented data) |
 | **Agents** | Every registered agent, subagents nested under parents, history dimmed; search, kind / origin / presence filters, click-to-filter cards; click a row for a detail panel with every field, parent and subagents resolved to handles, and the agent's **ledger timeline** (`#3 agent.registered by prn_local`, `#4 agent.online by agt_…`) |
 | **Owner** | The Principal who owns this MainSpace (`prn_local`, your OS username): role, owner-since, counts, and every agent they own. In later boxes this is the root of every key chain |
 | **Ledger** | The append-only log across all agents, filterable by event type, actors and subjects resolved to names |

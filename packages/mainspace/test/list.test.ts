@@ -27,9 +27,10 @@ function setup() {
 }
 
 describe("RegistryService.list", () => {
-  it("orders by host_created_at desc, paginates with a cursor, and never exposes the key hash", () => {
+  it("orders by last_seen desc (most recently active first), paginates with a cursor, and never exposes the key hash", () => {
     const { registry, add } = setup()
-    const ids = [add("s1", 100), add("s2", 300), add("s3", 200)]
+    // Backfilled rows take last_seen from host_updated_at, so the fixture controls the ranking.
+    const ids = [add("s1", 100, { origin: "backfill" }), add("s2", 300, { origin: "backfill" }), add("s3", 200, { origin: "backfill" })]
 
     const page1 = registry.list({ limit: 2 })
     expect(page1.agents.map((a) => a.agent_id)).toEqual([ids[1], ids[2]])
@@ -39,6 +40,9 @@ describe("RegistryService.list", () => {
     const page2 = registry.list({ limit: 2, cursor: page1.next_cursor! })
     expect(page2.agents.map((a) => a.agent_id)).toEqual([ids[0]])
     expect(page2.next_cursor).toBeNull()
+
+    registry.touch(ids[0]!, 400)   // activity moves the oldest thread to the top
+    expect(registry.list({ limit: 3 }).agents.map((a) => a.agent_id)).toEqual([ids[0], ids[1], ids[2]])
   })
 
   it("filters by kind, origin, presence, directory, and parent_agent_id", () => {

@@ -332,7 +332,7 @@ Response `200`:
 }
 ```
 
-Ordered by `host_created_at DESC, id DESC` so backfilled history and live sessions interleave in the order the user actually opened them. `agent_key_hash` is never returned.
+Ordered by `last_seen DESC, id DESC` (since 0.3.0; previously `host_created_at`): the most recently used Agent is first, so an old thread that is picked up again moves to the top, and backfilled history and live sessions interleave by when they were last active. The cursor is a keyset over the same pair; a page boundary can shift when an Agent on a later page becomes active, which is acceptable for a live listing. `agent_key_hash` is never returned.
 
 ### 5.3 `GET /v1/agents/{agent_id}`
 
@@ -1247,7 +1247,7 @@ Not core, therefore not unit-tested: routes (thin delegation, covered by I1), `c
 | File | Target | Cases kept (minimal) |
 |---|---|---|
 | `mainspace/test/register.test.ts` | `RegistryService.register` | live → 201, `online`, `agent.registered` then `agent.online` with actor = agent; backfill → `offline`, `agent.registered` only, `last_seen = host_updated_at`; second call → 200, no key; subagent with parent present → linked; subagent with parent absent → null; key stored hashed, absent from all payloads |
-| `mainspace/test/list.test.ts` | `RegistryService.list` | order by `host_created_at DESC`; `kind`, `origin`, `parent_agent_id` filters; cursor round-trip; no `agent_key_hash` in output |
+| `mainspace/test/list.test.ts` | `RegistryService.list` | order by `last_seen DESC` (activity moves an Agent up); `kind`, `origin`, `parent_agent_id` filters; cursor round-trip; no `agent_key_hash` in output |
 | `mainspace/test/linkWaitingChildren.test.ts` | `SqliteRepository.linkWaitingChildren` | links only rows with matching `host_parent_session_id` and null parent; returns them; leaves others untouched |
 | `opencode-masp/test/acceptsLive.test.ts` | `SessionFilter.acceptsLive` | same directory → true (parent or child, any age); other directory → false |
 | `opencode-masp/test/build.test.ts` | `RegistrationBuilder.build` | full field mapping for a thread and for a child; `origin` passthrough; handle format |
