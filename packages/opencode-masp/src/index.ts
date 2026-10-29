@@ -54,6 +54,7 @@ export default Plugin.define({
     const watcher = new SessionWatcher(host, log)
     watcher.start({
       onCreated: (data) => void considerLive(data.sessionID).catch((e) => log.warn(`could not consider ${data.sessionID}`, e)),
+      onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),
       onActivity: (sessionID) => void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e)),
     })
 

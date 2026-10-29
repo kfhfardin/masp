@@ -1,5 +1,5 @@
 import type { Logger } from "./log.js"
-import type { PluginHost, SessionCreatedEvent } from "./types.js"
+import type { PluginHost, SessionCreatedEvent, SessionRenamedEvent } from "./types.js"
 
 const RESUBSCRIBE_DELAY_MS = 5_000
 
@@ -19,6 +19,7 @@ export const ACTIVITY_EVENTS = [
 
 export interface WatcherHandlers {
   onCreated(data: SessionCreatedEvent["data"]): void
+  onRenamed(sessionID: string, title: string): void
   onActivity(sessionID: string): void
 }
 
@@ -35,10 +36,11 @@ export class SessionWatcher {
     const loop = async () => {
       while (!signal.aborted) {
         try {
-          for await (const event of this.host.event.subscribe({ types: ["session.created", ...ACTIVITY_EVENTS], signal })) {
+          for await (const event of this.host.event.subscribe({ types: ["session.created", "session.renamed", ...ACTIVITY_EVENTS], signal })) {
             const sessionID = event.data?.sessionID
             if (!sessionID) continue
             if (event.type === "session.created") handlers.onCreated((event as SessionCreatedEvent).data)
+            else if (event.type === "session.renamed") handlers.onRenamed(sessionID, (event as SessionRenamedEvent).data.title)
             else handlers.onActivity(sessionID)
           }
         } catch (e) {

@@ -1,5 +1,5 @@
 import { Hono } from "hono"
-import { AgentKind, Origin, Presence, RegisterRequest } from "@masp/shared"
+import { ActivityRequest, AgentKind, Origin, Presence, RegisterRequest } from "@masp/shared"
 import { InvalidCursor } from "../db/repository.js"
 import type { RegistryService } from "../services/registry.js"
 
@@ -41,11 +41,11 @@ export function agentsRoutes(registry: RegistryService): Hono {
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 
-  // The plugin reports that the session behind this Agent just did something.
+  // The plugin reports that the session behind this Agent just did something (and, if it changed, its title).
   r.post("/:id/activity", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { at?: unknown }
-    const at = typeof body.at === "number" && Number.isFinite(body.at) ? Math.trunc(body.at) : Date.now()
-    const agent = registry.touch(c.req.param("id"), at)
+    const parsed = ActivityRequest.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
+    const agent = registry.touch(c.req.param("id"), parsed.data.at ?? Date.now(), parsed.data.title)
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 

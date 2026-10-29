@@ -10,7 +10,7 @@ Everything else here is a prepared statement or a one-line mapping and is exerci
 
 ## Boundaries
 - Only `services/` may import from here. `routes/` never touches the database.
-- No `DELETE`. Ever. No `UPDATE` other than `linkWaitingChildren` and `touchAgent` (monotonic: `MAX(last_seen, ?)`).
+- No `DELETE`. Ever. No `UPDATE` other than `linkWaitingChildren` and `touchAgent` (monotonic: `MAX(last_seen, ?)`; `title = COALESCE(?, title)`).
 - Migrations are forward-only and idempotent (`CREATE ... IF NOT EXISTS`); `schema_version` records the applied version.
 - `agent_key_hash` is written once and never read back out of the repository in Box 1.
 - Busy timeout 5 s; WAL mode; foreign keys on.

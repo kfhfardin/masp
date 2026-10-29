@@ -59,4 +59,17 @@ describe("RegistryService.touch", () => {
     expect(registry.get(id)!.last_seen).toBe(now + MIN)
     expect(registry.touch("agt_missing", now)).toBeUndefined()
   })
+
+  it("mirrors the host's title when one is reported, keeps it otherwise, and writes no event for it", () => {
+    const { repo, registry, req } = setup()
+    const id = registry.register(req("s")).body.agent_id   // live sessions register before OpenCode names them
+    expect(registry.get(id)!.title).toBeNull()
+    const events = () => repo.listEvents({ since: 0, limit: 50 }).length
+
+    const n = events()
+    expect(registry.touch(id, now, "Greeting exchange")!.title).toBe("Greeting exchange")
+    expect(registry.touch(id, now + 1)!.title).toBe("Greeting exchange")
+    expect(registry.touch(id, now + 2, "Renamed by hand")!.title).toBe("Renamed by hand")
+    expect(events()).toBe(n)
+  })
 })

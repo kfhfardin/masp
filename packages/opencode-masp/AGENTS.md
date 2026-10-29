@@ -7,8 +7,8 @@ Runs inside OpenCode. Registers every session, subagents included, with MainSpac
 - `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.
 - `src/options.ts` — parses `ctx.options` (`server`, `requestTimeoutMs`). Not core.
 - `src/types.ts` — the slice of OpenCode's `Context`, `SessionInfo`, and `session.created` event this plugin depends on. The only place OpenCode shapes are named.
-- `src/watcher.ts` — `SessionWatcher`: one `ctx.event.subscribe` for `session.created` plus the activity events in `ACTIVITY_EVENTS`; routes each to `onCreated` or `onActivity`. Not core; one `for await`.
-- `src/activity.ts` — `ActivityReporter.report`: at most one `POST /v1/agents/{id}/activity` per session per 30 s, only for sessions already in `agents/`. **Core.**
+- `src/watcher.ts` — `SessionWatcher`: one `ctx.event.subscribe` for `session.created`, `session.renamed` and the activity events in `ACTIVITY_EVENTS`; routes each to `onCreated`, `onRenamed` or `onActivity`. Not core; one `for await`.
+- `src/activity.ts` — `ActivityReporter.report`: at most one `POST /v1/agents/{id}/activity` per session per 30 s, only for sessions already in `agents/`; a report carrying a title (`session.renamed`) is never throttled. **Core.**
 - `src/filter.ts` — `SessionFilter.acceptsLive`. **Core.**
 - `src/builder.ts` — `RegistrationBuilder.build` + `handleFor`. **Core.**
 - `src/backfill.ts` — `Backfill.run`. **Core.** Uses `ctx.session.list` when the runtime has it, else the fallback lister.
@@ -26,7 +26,7 @@ Runs inside OpenCode. Registers every session, subagents included, with MainSpac
 - `ActivityReporter.report` → `test/report.test.ts`
 
 ## Unique operations (for the TESTING.md coverage matrix)
-live registration on `session.created`; subagent registered with parent present; subagent before parent, later linked; retry after outage with `pending/` surviving reload; backfill of all sessions across projects, oldest first; live event for another location ignored; unload stops timers and stream; activity events reported so a working session stays online.
+live registration on `session.created`; subagent registered with parent present; subagent before parent, later linked; retry after outage with `pending/` surviving reload; backfill of all sessions across projects, oldest first; live event for another location ignored; unload stops timers and stream; activity events reported so a working session stays online; `session.renamed` reported so a new thread gets its title once OpenCode names it.
 
 ## OpenCode shapes confirmed against `@opencode/plugin` 2.2.0 and a live `@opencode/cli` 2.2.0 (spike, LLD §12 step 0c)
 - `session.created` event: `event.data.sessionID`, `event.data.parentID?`, `event.data.location.directory`.

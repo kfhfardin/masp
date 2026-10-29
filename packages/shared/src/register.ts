@@ -56,3 +56,11 @@ export type RegisterExisting = z.infer<typeof RegisterExisting>
 
 export const RegisterResponse = z.union([RegisterCreated, RegisterExisting])
 export type RegisterResponse = z.infer<typeof RegisterResponse>
+
+// POST /v1/agents/{id}/activity: the session did something at `at`; `title` carries the host's current title
+// when it was just set or changed (OpenCode names a session after its first exchange).
+export const ActivityRequest = z.object({
+  at: z.number().int().nonnegative().optional(),
+  title: z.string().max(256).optional(),
+})
+export type ActivityRequest = z.infer<typeof ActivityRequest>

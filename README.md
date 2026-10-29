@@ -52,8 +52,8 @@ flowchart LR
 Two lines, no clone, no tokens. MASP is distributed **privately** for now, so the only prerequisite is read access to this repository and the GitHub CLI (`gh auth login` once).
 
 ```bash
-gh release download v0.3.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm i -g ./kfhfardin-masp-0.3.0.tgz
+gh release download v0.3.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.3.1.tgz
 masp setup
 ```
 
@@ -224,7 +224,7 @@ Everything is JSON under `http://127.0.0.1:8787`. Every response carries `X-MASP
 | `POST /v1/agents` | Register a session | `201` first time (body includes `agent_key` once) · `200` replay (`created: false`, no key) · `400` `{error: "VALIDATION", issues}` |
 | `GET /v1/agents` | List, newest-opened first | `?limit=` 1..500 · `?cursor=` · filters `kind`, `origin`, `presence`, `directory`, `parent_agent_id` |
 | `GET /v1/agents/{agent_id}` | One agent | `200` · `404 {error: "NOT_FOUND"}` |
-| `POST /v1/agents/{agent_id}/activity` | The plugin reports that the session did something | body `{at?}` · `200` with the agent (now online) · `404` |
+| `POST /v1/agents/{agent_id}/activity` | The plugin reports that the session did something, and its title once OpenCode names it | body `{at?, title?}` · `200` with the agent (now online) · `400` · `404` |
 | `GET /v1/events` | The ledger | `?since=<seq>` · `?limit=` · `?type=` · `?subject_id=` |
 | `GET /v1/principal` | The owner of this MainSpace and their agent counts | `{principal_id, display_name, kind, created_at, agents: {total, online, threads, subagents, history}}` |
 | `GET /` | Dashboard | `text/html` |
@@ -267,7 +267,8 @@ Add `"host_parent_session_id": "<parent host session id>"` to register a subagen
 | `parent_agent_id` | The parent's `agent_id` for subagents; `null` until a late parent registers |
 | `host_session_id`, `host_parent_session_id` | OpenCode's own ids, for matching an Agent to a transcript |
 | `handle` | Display label (`@opencode-7f3a`); not an identity |
-| `title`, `directory`, `project_id`, `model`, `host_version` | Snapshot of the session at registration |
+| `title` | The session's title. A new thread registers before OpenCode names it; the title follows as soon as it is set or changed |
+| `directory`, `project_id`, `model`, `host_version` | Snapshot of the session at registration |
 | `origin` | `live` (seen being created) or `backfill` (found in history) |
 | `presence` | `online` if the session did anything in the last 10 minutes (`MASP_ACTIVE_WINDOW_MIN`), else `offline`. Derived from `last_seen`, never stored as truth |
 | `host_created_at` | When the session began in OpenCode |
@@ -306,7 +307,7 @@ One package, one command, all self-hosted, all **private** (tied to this reposit
 
 | | Install | For | See the UI at |
 |---|---|---|---|
-| **Your machine** | `gh release download v0.3.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.3.0.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
+| **Your machine** | `gh release download v0.3.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.3.1.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
 | **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
 | **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` on the server, `masp setup --server https://masp.team.example` on each laptop | a team, with TLS | `https://masp.team.example/` |
 

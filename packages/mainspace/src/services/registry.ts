@@ -159,13 +159,14 @@ export class RegistryService {
   }
 
   // Activity seen for an Agent (the plugin reports OpenCode session events). Moves last_seen forward and, when
-  // this takes the Agent from offline to online, writes agent.online with the Agent as actor.
-  touch(id: string, at: number = this.clock()): AgentPublic | undefined {
+  // this takes the Agent from offline to online, writes agent.online with the Agent as actor. A title, when
+  // given, mirrors the host's current one: host metadata, not an Agent state change, so no ledger event.
+  touch(id: string, at: number = this.clock(), title?: string): AgentPublic | undefined {
     return this.repo.transaction(() => {
       const before = this.repo.getAgent(id)
       if (!before) return undefined
       const wasOnline = before.last_seen >= this.cutoff()
-      this.repo.touchAgent(id, at)
+      this.repo.touchAgent(id, at, title)
       if (!wasOnline) {
         this.ledger.append({
           type: "agent.online",

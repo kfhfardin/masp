@@ -64,15 +64,16 @@ export class SqliteRepository implements Repository {
       .get(presenceCutoff, principalID) as { total: number; online: number; threads: number; subagents: number; backfill: number }
   }
 
-  touchAgent(id: string, at: number): void {
+  touchAgent(id: string, at: number, title?: string): void {
     this.db
       .prepare(
         `UPDATE agent
          SET last_seen = MAX(last_seen, ?), host_updated_at = MAX(host_updated_at, ?),
-             first_online_at = COALESCE(first_online_at, ?), presence = 'online'
+             first_online_at = COALESCE(first_online_at, ?), presence = 'online',
+             title = COALESCE(?, title)
          WHERE id = ?`,
       )
-      .run(at, at, at, id)
+      .run(at, at, at, title ?? null, id)
   }
 
   findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined {

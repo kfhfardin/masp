@@ -95,8 +95,9 @@ export interface Repository {
   findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined
   insertAgent(row: AgentRow): void
   linkWaitingChildren(platform: Platform, hostSessionID: string, parentAgentID: string): AgentRow[]
-  // Records activity: last_seen and host_updated_at move forward (never back), first_online_at is set if null.
-  touchAgent(id: string, at: number): void
+  // Records activity: last_seen and host_updated_at move forward (never back), first_online_at is set if null,
+  // title mirrors the host's when given.
+  touchAgent(id: string, at: number, title?: string): void
   getAgent(id: string): AgentRow | undefined
   listAgents(opts: ListAgentsOptions): AgentRow[]
   appendEvent(e: NewEvent): EventRow

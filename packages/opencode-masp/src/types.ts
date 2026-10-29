@@ -20,13 +20,19 @@ export interface SessionCreatedEvent {
   }
 }
 
+// OpenCode names a session after its first exchange (and on a manual rename).
+export interface SessionRenamedEvent {
+  type: "session.renamed"
+  data: { sessionID: string; title: string }
+}
+
 // Any other session event the plugin treats as "this session just did something". Only sessionID is read.
 export interface SessionActivityEvent {
   type: string
   data?: { sessionID?: string | undefined } | undefined
 }
 
-export type SessionEvent = SessionCreatedEvent | SessionActivityEvent
+export type SessionEvent = SessionCreatedEvent | SessionRenamedEvent | SessionActivityEvent
 
 export interface SessionListInput {
   limit?: number | undefined

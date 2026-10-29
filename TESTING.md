@@ -7,8 +7,8 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
 | packages/shared | 121 | 0 (schemas only, no core functions) | n/a |
-| packages/mainspace | 1539 | 5 | 308 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
-| packages/opencode-masp | 553 | 5 | 111 |
+| packages/mainspace | 1542 | 5 | 308 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/opencode-masp | 560 | 5 | 112 |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -20,7 +20,7 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/list.test.ts | RegistryService.list |
 | packages/mainspace/test/linkWaitingChildren.test.ts | SqliteRepository.linkWaitingChildren |
 | packages/mainspace/test/upsertOpenCodeConfig.test.ts | upsertOpenCodeConfig |
-| packages/mainspace/test/touch.test.ts | RegistryService.touch (and derived presence) |
+| packages/mainspace/test/touch.test.ts | RegistryService.touch (derived presence, title mirroring) |
 | packages/opencode-masp/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
 | packages/opencode-masp/test/build.test.ts | RegistrationBuilder.build |
 | packages/opencode-masp/test/attempt.test.ts | RegistrationQueue.attempt |
@@ -50,7 +50,7 @@ Each test is one path or one operation. S-tests (I1–I8) start a real `masp ser
 | I15 | test-integration/I15-principal.test.ts | `GET /v1/principal` → 200 with `principal_id: prn_local`, the OS username as `display_name`, and agent counts that match two registered agents (one subagent, one backfill) | The Owner view of the dashboard is built on this path; it is the only read of the `principal` table and the only aggregate query in Box 1 | — | approved | owner / 2026-10-29 |
 | I16 | test-integration/I16-setup-configures-opencode.test.ts | Run the built `masp setup --no-service --no-restart --no-open` against a temp HOME; the plugin files land in `~/.masp/plugin`, `opencode.jsonc` gains exactly the MASP entry; start an isolated OpenCode with that config; it loads the plugin from that path (`source: local`) and a new session registers live. Then `masp doctor` exits 0 | This is the install path everyone uses from now on. Unit tests cover the config edit; only this proves OpenCode accepts the bundled copy at the path setup writes, which is what removes the second npm package and the `.npmrc` dependency for the plugin | — | approved | owner / 2026-10-29 |
 | I17 | test-integration/I17-service-lifecycle.test.ts | On the CI runner's OS: `masp service install --port N` → `/healthz` answers and `service status` is `running`; `service uninstall` → stopped and `not installed`; nothing left in the user's startup location | The service installer is the only code that writes outside `~/.masp` and the OpenCode config, and the only code that differs per OS; it was broken on Windows (elevation) in its first version and only a real run shows that | — | approved | owner / 2026-10-29 |
-| I18 | test-integration/I18-plugin-activity.test.ts | Register a session, wait past a short active window (`MASP_ACTIVE_WINDOW_MIN` set low), confirm it reads `offline`; send a prompt-free activity (e.g. rename or a synthetic message) in the real OpenCode; the row returns to `online` within 5 s and `GET /v1/events` shows `agent.online {via: "activity"}` | Presence is now derived from activity the plugin reports; nothing else proves OpenCode emits the subscribed event names on a real runtime and that the throttled report reaches `POST /v1/agents/{id}/activity` | — | pending | — |
+| I18 | test-integration/I18-plugin-activity.test.ts | Register a session, wait past a short active window (`MASP_ACTIVE_WINDOW_MIN` set low), confirm it reads `offline`; send a prompt-free activity (e.g. rename or a synthetic message) in the real OpenCode; the row returns to `online` within 5 s and `GET /v1/events` shows `agent.online {via: "activity"}`; then rename the session through OpenCode's API and confirm the agent's `title` follows within 5 s and it is first in `GET /v1/agents` | Presence is now derived from activity the plugin reports, titles arrive after registration, and the listing ranks by last activity; nothing else proves OpenCode emits the subscribed event names (`session.renamed` included) on a real runtime and that the report reaches `POST /v1/agents/{id}/activity` | — | pending | — |
 
 ## Coverage matrix (T5): every unique API path and operation
 
@@ -73,8 +73,9 @@ Each test is one path or one operation. S-tests (I1–I8) start a real `masp ser
 | cli: `masp setup` installs plugin and edits `opencode.jsonc`; OpenCode loads the bundled plugin | I16 | passing |
 | cli: `masp doctor` exit codes | I16 | passing |
 | cli: `masp service install / status / uninstall` | I17 | passing |
-| `POST /v1/agents/{agent_id}/activity` and derived presence | I18 | pending approval |
-| plugin: activity events reported, session returns to online | I18 | pending approval |
+| `POST /v1/agents/{agent_id}/activity` (`at`, `title`) and derived presence | I18 | pending approval |
+| plugin: activity events reported, session returns to online; `session.renamed` reported, title follows | I18 | pending approval |
+| `GET /v1/agents` ordered by `last_seen DESC` with cursor | I7 | passing |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |
@@ -83,4 +84,4 @@ Each test is one path or one operation. S-tests (I1–I8) start a real `masp ser
 | plugin: live event for another location ignored | I14 | passing |
 | plugin: unload stops the watcher | I14 | passing |
 
-Every unique API path and operation in Box 1, including the `masp setup` / `doctor` / `service` commands, is covered by an approved, passing integration test, except the activity path added in 0.3.0 (I18, proposed; verified by hand on the owner's machine: four active threads online with fresh `last_seen`, 39 idle ones offline).
+Every unique API path and operation in Box 1, including the `masp setup` / `doctor` / `service` commands, is covered by an approved, passing integration test, except the activity path added in 0.3.0 (I18, proposed; verified by hand on the owner's machine: four active threads online with fresh `last_seen`, 39 idle ones offline; a thread created over OpenCode's API registered untitled, received its title 3 s after a rename, and moved to the top of the listing).

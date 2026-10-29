@@ -20,8 +20,8 @@ describe("ActivityReporter.report", () => {
   it("reports once per session per throttle window, only for registered sessions, and retries after a failed delivery", async () => {
     let now = 1_000_000
     let ok = true
-    const sent: [string, number][] = []
-    const client: ActivityClient = { activity: async (id, at) => { sent.push([id, at]); return ok } }
+    const sent: [string, number, string?][] = []
+    const client: ActivityClient = { activity: async (id, at, title) => { sent.push(title === undefined ? [id, at] : [id, at, title]); return ok } }
     const store = new PluginStore(memoryStorage())
     await store.setAgent("ses_a", { agentID: "agt_a", registeredAt: 1 })
     const reporter = new ActivityReporter({ client, store, log: silent, now: () => now, throttleMs: 30_000 })
@@ -40,5 +40,8 @@ describe("ActivityReporter.report", () => {
     expect(await reporter.report("ses_a")).toBe(false)           // delivery failed...
     ok = true
     expect(await reporter.report("ses_a")).toBe(true)            // ...so the next event is not throttled
+
+    expect(await reporter.report("ses_a", "Greeting exchange")).toBe(true)   // a title is never throttled
+    expect(sent.at(-1)).toEqual(["agt_a", now, "Greeting exchange"])
   })
 })
