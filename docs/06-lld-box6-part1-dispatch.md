@@ -1,6 +1,6 @@
 # MASP Box 6, Part 1: Low-Level Design, Dispatch (MainSpace → Agent)
 
-**Document 6** | Status: Draft v0.1 (for owner review) | Date: 2026-10-29
+**Document 6** | Status: v0.2, approved for implementation (owner, 2026-10-29) | Date: 2026-10-29
 
 Box 6 (protocol and relay) is built in parts. This is **Part 1: dispatch**, the one direction that does not exist yet: MainSpace sends information to an Agent, the Agent receives it inside its session, works on it, and reports back. Boxes 1 and 2 only ever carried information *out of* sessions (registration, activity, descriptions) and *lists* into them (the active table). Nothing yet puts a piece of work in front of one specific agent.
 
@@ -23,7 +23,7 @@ In scope:
 - HTTP: `POST /v1/agents/{id}/dispatches`, `GET /v1/dispatches` (humans and adapters, with `wait=` long-poll), `POST /v1/dispatches/{id}/delivered`, `POST /v1/dispatches/{id}/ack`.
 - Two tools on the existing tool path: `masp_inbox` (my dispatches) and `masp_ack` (I am done with this one), in process in OpenCode, over `/mcp` in Claude Code.
 - Adapter duty **D8, deliver**: get a dispatch in front of the session's model, start a turn when the session is idle, report `delivered` once with the channel used.
-- OpenCode: the plugin long-polls and delivers through `session.prompt` (`queue` or `steer`).
+- OpenCode: the plugin long-polls and delivers through `session.synthetic` (`queue` or `steer`).
 - Claude Code: delivery at the next hook that reaches the model: `UserPromptSubmit` / `SessionStart` (`additionalContext`) and, for a session that is finishing a turn, `Stop` (block with the dispatch as the reason, within a wake budget).
 - `masp send` and a *Send* box on the dashboard; a *Dispatches* view.
 - Ledger: `dispatch.created`, `dispatch.delivered`, `dispatch.acknowledged`.
@@ -50,7 +50,7 @@ Box 1 defined duties D1–D5, Box 2 added D6 (context) and D7 (tools bound to th
 
 | Duty | What the adapter must do | OpenCode | Claude Code |
 |---|---|---|---|
-| **D8 Deliver** | Learn of pending dispatches for its sessions; put each one in front of the model, framed by `frameDispatch` (adapter-core, identical on every platform); start a turn when the host allows; report `POST /v1/dispatches/{id}/delivered` with `via` once, before or as the model sees it; never deliver one twice; if the host has no channel open right now, leave it pending | Long-poll `GET /v1/dispatches?state=pending&platform=opencode&wait=25`; `session.prompt({ delivery })` | At each synchronous hook: fetch pending for the session; `UserPromptSubmit`/`SessionStart` → `additionalContext`; `Stop` → block with reason, within budget |
+| **D8 Deliver** | Learn of pending dispatches for its sessions; put each one in front of the model, framed by `frameDispatch` (adapter-core, identical on every platform); start a turn when the host allows; report `POST /v1/dispatches/{id}/delivered` with `via` once, before or as the model sees it; never deliver one twice; if the host has no channel open right now, leave it pending | Long-poll `GET /v1/dispatches?state=pending&platform=opencode&wait=25`; `session.synthetic({ delivery })` | At each synchronous hook: fetch pending for the session; `UserPromptSubmit`/`SessionStart` → `additionalContext`; `Stop` → block with reason, within budget |
 
 The tools `masp_inbox` and `masp_ack` ride on D7 unchanged: defined once in `@masp/shared`, served by `/mcp` and registered in process.
 
@@ -61,7 +61,7 @@ The tools `masp_inbox` and `masp_ack` ride on D7 unchanged: defined once in `@ma
 | A22 | `POST /v1/agents/{id}/dispatches` creates a pending dispatch with `dispatch.created` (actor `prn_local`); `404` for an unknown agent; `400` over 4000 chars; same `idempotency_key` returns the same dispatch. |
 | A23 | `GET /v1/dispatches?state=pending&wait=25` returns at once when something is pending and otherwise holds the connection until a dispatch is created or the wait elapses (then `{ dispatches: [] }`). |
 | A24 | `POST /v1/dispatches/{id}/delivered` succeeds once (`200`), then answers `409 ALREADY_DELIVERED` with the first `delivered_via`; `dispatch.delivered` is written once with the agent as actor. |
-| A25 | An OpenCode session that is idle receives a dispatch as a new turn within 2 s of creation, framed as from the owner through MASP; the registry shows `delivered`, `via: opencode.prompt`. |
+| A25 | An OpenCode session that is idle receives a dispatch as a new turn within 2 s of creation, framed as from the owner through MASP; the registry shows `delivered`, `via: opencode.synthetic`. |
 | A26 | An OpenCode session that is mid-turn receives a `queue` dispatch when the turn ends and a `steer` dispatch between tool calls. |
 | A27 | A Claude Code session receives a pending dispatch as `additionalContext` at its next `UserPromptSubmit` or `SessionStart`, and a session finishing a turn is continued by `Stop` with the dispatch as the reason, at most `wakeBudget` times per 10 minutes; `stop_hook_active` prevents a loop. |
 | A28 | `masp_inbox` lists the caller's dispatches newest first with their state; reading a pending one marks it delivered `via: tool.inbox`. `masp_ack { dispatch_id, note? }` moves it to acknowledged with `dispatch.acknowledged` (actor the agent); acknowledging another agent's dispatch is `403 NOT_YOURS`; twice is `409 ALREADY_ACKNOWLEDGED`. |
@@ -89,7 +89,7 @@ owner ── dashboard / masp send / HTTP ──► POST /v1/agents/{id}/dispatc
           ▼                                                             ▼
   OpenCode plugin (D8)                                         Claude Code hook (D8)
   DispatchPoller: long-poll, match agent_id → sessionID,        at SessionStart / UserPromptSubmit: pending → additionalContext
-  frameDispatch, session.prompt({ delivery }), report via        at Stop: pending → { decision: "block", reason } within budget
+  frameDispatch, session.synthetic({ delivery }), report via        at Stop: pending → { decision: "block", reason } within budget
 ```
 
 ### 3.1 Responsibilities
@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS dispatch (
   idempotency_key  TEXT,
   created_at       INTEGER NOT NULL,
   delivered_at     INTEGER,
-  delivered_via    TEXT,                      -- opencode.prompt | opencode.steer | claude-code.context | claude-code.stop | tool.inbox
+  delivered_via    TEXT,                      -- opencode.synthetic | opencode.steer | claude-code.context | claude-code.stop | tool.inbox
   acknowledged_at  INTEGER,
   ack_note         TEXT                       -- ≤ 1000 chars
 );
@@ -229,14 +229,14 @@ call masp_ack {dispatch_id: "dsp_01a2…"} with a one-line note of the outcome. 
 should do here, say so in the note.]
 ```
 
-The body is never altered, never summarised, never masked (the owner wrote it to this agent on purpose). On Claude Code the same text goes into `additionalContext` or the `Stop` reason; on OpenCode into `session.prompt.text`. When several are delivered at once they are concatenated, oldest first, each with its own frame.
+The body is never altered, never summarised, never masked (the owner wrote it to this agent on purpose). On Claude Code the same text goes into `additionalContext` or the `Stop` reason; on OpenCode into the synthetic message text. When several are delivered at once they are concatenated, oldest first, each with its own frame.
 
 ### 6.4 Mode
 
 | Mode | OpenCode | Claude Code (Part 1) |
 |---|---|---|
-| `queue` | `session.prompt({ delivery: "queue" })`: idle → new turn now; busy → after the current turn | Next `UserPromptSubmit` / `SessionStart` as context; a session finishing a turn is continued at `Stop` |
-| `steer` | `session.prompt({ delivery: "steer" })`: busy → between tool calls; idle → same as queue | Same as `queue` (no mid-turn channel without the socket; Part 3) |
+| `queue` | `session.synthetic({ delivery: "queue" })`: idle → new turn now; busy → after the current turn | Next `UserPromptSubmit` / `SessionStart` as context; a session finishing a turn is continued at `Stop` |
+| `steer` | `session.synthetic({ delivery: "steer" })`: busy → between tool calls; idle → same as queue | Same as `queue` (no mid-turn channel without the socket; Part 3) |
 
 ### 6.5 Wake budget (Claude Code `Stop`)
 
@@ -262,13 +262,13 @@ One `DispatchPoller` per plugin instance: `GET /v1/dispatches?state=pending&plat
 
 ### 7.2 `decideDelivery` (pure)
 
-Inputs: the session's status as the plugin last saw it (`idle` / `running`, from `session.status` events it already subscribes to for activity), the dispatch mode. Output: `{ channel: "opencode.prompt" | "opencode.steer", delivery: "queue" | "steer" }` or `hold` (session unknown to the host: a deleted session answers `404` on `session.get`, leave pending).
+Inputs: the session's status as the plugin last saw it (`idle` / `running`, from `session.status` events it already subscribes to for activity), the dispatch mode. Output: `{ channel: "opencode.synthetic" | "opencode.steer", delivery: "queue" | "steer" }` or `hold` (session unknown to the host: a deleted session answers `404` on `session.get`, leave pending).
 
 ### 7.3 Delivery call
 
-`host.session.prompt({ sessionID, text: framed, delivery, metadata: { masp: { dispatch_id } } })`. On the desktop-bundled 2.0.28 the plugin host may lack `session.prompt` (as it lacked `session.list`); then the service HTTP API (`POST /api/session/{id}/prompt`, already used by the backfill lister) is the fallback, through the same `readServiceRegistration`. Spike S7 decides which path the installed runtime takes.
+`host.session.synthetic({ sessionID, text: framed, description: "MASP dispatch", delivery, metadata: { masp: { dispatch_id } } })` (S7, S8). A synthetic message is shown to the model as injected context, not as the user's words, and starts a turn on an idle session like a prompt does; the transcript records it as `synthetic`, so provenance is in the message type as well as in the frame. `via` is `opencode.synthetic` (queue) or `opencode.steer`.
 
-The context hook (Box 2) then sees a user message whose last text part is the framed dispatch; `lastUserText` must skip it so `working_on` is not "[MASP dispatch …". One regex in `context.ts`.
+The context hook (Box 2) then sees the framed dispatch as the last user text (S10); `lastUserText` skips text beginning with `[MASP dispatch` so `working_on` keeps the user's last words.
 
 ### 7.4 Options
 
@@ -337,15 +337,15 @@ A Claude Code session that is idle at the prompt is not woken; its dispatch wait
 - Wake costs tokens: OpenCode starts a turn per dispatch to an idle session (that is the feature); Claude Code is bounded by `wakeBudget`. `masp send` prints "will start a turn" when the target is idle.
 - Once-only delivery is a database condition, not adapter memory: two adapters, a reload, or a tool read cannot double-deliver.
 
-## 12. Spikes (before step 2)
+## 12. Spikes (resolved 2026-10-29, before step 1)
 
-| # | Question | Where |
-|---|---|---|
-| S7 | On the installed OpenCode (desktop 2.0.28) does the plugin host expose `session.prompt`? If not, does `POST /api/session/{id}/prompt { text, delivery }` with a configured provider start a turn on an idle session, and does `delivery: "steer"` reach a running one between tool calls? | §7.3 |
-| S8 | Does `session.synthetic` (text shown as context, not as a user message) start a turn? If yes it is the better channel for provenance; if no, `prompt` with the frame stays | §7.3 |
-| S9 | Claude Code `Stop` block: exact stdout JSON, whether `reason` reaches the model verbatim, `stop_hook_active` on the follow-up, behaviour when the hook also prints `hookSpecificOutput` | §8.2 |
-| S10 | Does the user message created by `session.prompt` fire the Box 2 context hook with the framed text as the last text part (so `lastUserText` must skip it)? | §7.3 |
-| S11 | Long-poll under `@hono/node-server`: a parked handler for 25 s with `AbortSignal` on client disconnect; keep-alive and the service's own timeouts | §5.2 |
+| # | Question | Answer | Consequence |
+|---|---|---|---|
+| S7 | Does the plugin host on the installed OpenCode (desktop 2.0.28) expose `session.prompt`? | Yes: `ctx.session` has `prompt`, `synthetic`, `wait`, `get`, `create`, `hook`, … (dumped from the live runtime). The service HTTP API has the same routes (`POST /api/session/{id}/prompt`, `…/synthetic`) | The plugin delivers in process; the service API stays the fallback used by the harness |
+| S8 | Does `session.synthetic` start a turn on an idle session? | Yes. `POST …/synthetic { text, description, delivery: "queue" }` on an idle session with a provider configured started a turn and the model answered the framed text (`PONG`). The message is typed `synthetic`, not `user`, so the transcript shows it as injected context | **`synthetic` is the OpenCode channel** (`via: opencode.synthetic`): provenance by message type, not only by framing. `prompt` is not used |
+| S9 | Claude Code `Stop` block | `{"decision":"block","reason":"…"}` on stdout; the reason reached the model verbatim (it answered `PONG2`); the follow-up `Stop` carried `stop_hook_active: true`; `Stop` input also has `last_assistant_message`, `permission_mode`, `prompt_id`. Tested through `claude -p --settings <file>` with a one-off hook, the user's settings untouched | §8.2 stands; `stop_hook_active` is the loop guard |
+| S10 | Does the injected text reach the Box 2 context hook as the last user text? | Yes: the spike session's `working_on` became the framed dispatch | `lastUserText` skips text starting with `[MASP dispatch` |
+| S11 | Long-poll under `@hono/node-server` | Proven by I24 (`wait=` returns on create, empty at the deadline) | — |
 
 ## 13. Test plan
 
@@ -357,7 +357,7 @@ A Claude Code session that is idle at the prompt is not woken; its dispatch wait
 | `DispatchService.markDelivered` (with `acknowledge`) | `packages/mainspace/test/markDelivered.test.ts` | Once only (`409` second time), `NOT_YOURS`, event actor is the agent, ack of a pending one delivers first, state derivation |
 | `frameDispatch` | `packages/adapter-core/test/frameDispatch.test.ts` | Sender, id, time, verbatim body, the two framing lines, several joined oldest first |
 | `DispatchPoller.run` | `packages/adapter-core/test/pollerRun.test.ts` | Long-poll loop with fake client: delivers known agents, skips unknown, backoff on error, resumes from seq, stops cleanly |
-| `decideDelivery` | `packages/adapters/opencode/test/decideDelivery.test.ts` | idle/queue → prompt; running/queue → queue; running/steer → steer; unknown → hold |
+| `decideDelivery` | `packages/adapters/opencode/test/decideDelivery.test.ts` | idle/queue → synthetic; running/queue → queue; running/steer → steer; unknown → hold |
 | `stopDecision` | `packages/adapters/claude-code/test/stopDecision.test.ts` | `stop_hook_active` never blocks; budget; pending → block with the framed reason; wakes recorded |
 | `HookDispatcher.handle` (extended) | existing `handle.test.ts` | Pending dispatches appended to `additionalContext`, delivered reported first |
 
