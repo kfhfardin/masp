@@ -36,6 +36,22 @@ jobs:
       - run: npm run build
       - run: npx vitest run --project integration test-integration/server
 
+  integration-claude-code:
+    name: integration adapters/ [claude-code] + claude-code/ (the built hook, no Anthropic account)
+    runs-on: ubuntu-latest
+    needs: check
+    env:
+      MASP_HARNESSES: claude-code
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx vitest run --project integration test-integration/adapters test-integration/claude-code
+
   integration-opencode:
     name: integration adapters/ [opencode] + opencode/ (inside a real OpenCode)
     runs-on: ubuntu-latest

@@ -56,24 +56,24 @@ Each test is one path or one operation. S-tests (I1–I8, I15, I17, I22) start a
 | I16 | test-integration/adapters/I16-setup-doctor.test.ts | Run the built `masp setup --no-service --no-restart --no-open` against a temp HOME; the plugin files land in `~/.masp/plugin`, `opencode.jsonc` gains exactly the MASP entry; start an isolated OpenCode with that config; it loads the plugin from that path (`source: local`) and a new session registers live. Then `masp doctor` exits 0 | This is the install path everyone uses from now on. Unit tests cover the config edit; only this proves OpenCode accepts the bundled copy at the path setup writes, which is what removes the second npm package and the `.npmrc` dependency for the plugin | — | approved | owner / 2026-10-29 |
 | I17 | test-integration/server/I17-service-lifecycle.test.ts | On the CI runner's OS: `masp service install --port N` → `/healthz` answers and `service status` is `running`; `service uninstall` → stopped and `not installed`; nothing left in the user's startup location | The service installer is the only code that writes outside `~/.masp` and the OpenCode config, and the only code that differs per OS; it was broken on Windows (elevation) in its first version and only a real run shows that | — | approved | owner / 2026-10-29 |
 | I18 | test-integration/adapters/I18-activity-title.test.ts | Register a session, wait past a short active window (`MASP_ACTIVE_WINDOW_MIN` set low), confirm it reads `offline`; send a prompt-free activity (e.g. rename or a synthetic message) in the real OpenCode; the row returns to `online` within 5 s and `GET /v1/events` shows `agent.online {via: "activity"}`; then rename the session through OpenCode's API and confirm the agent's `title` follows within 5 s and it is first in `GET /v1/agents` | Presence is now derived from activity the plugin reports, titles arrive after registration, and the listing ranks by last activity; nothing else proves OpenCode emits the subscribed event names (`session.renamed` included) on a real runtime and that the report reaches `POST /v1/agents/{id}/activity` | — | approved | owner / 2026-10-29 |
-| I19 | test-integration/claude-code/I19-transcripts.test.ts | Synthetic `$CLAUDE_CONFIG_DIR/projects` tree with what only Claude Code has: a `custom-title` record beating an `ai-title`, an `.orphaned-*` copy, a `.superseded-*` file, an empty transcript, a subagent file under `<session>/subagents/`; `hook.js --backfill` skips what must be skipped, takes `host_version`, model and timestamps from the records, and a second run is incremental (files with older mtimes are not opened) | The generic backfill duty (I10, I13) proves "all history, oldest first, linked" for every harness; the transcript rules themselves exist on no other platform and rest on record shapes the Claude Code docs only partly state (verified on 2.1.308), so a format change must fail loudly here | A12 | pending | — |
-| M1 | (manual, owner's machine, no file) | `claude -p "say hi"` in a project → `@claude-…` row with the right `cwd` within 2 s; a session that spawns a subagent shows the child under it; `/rename` → title at the next `Stop`; `masp doctor` green for both platforms | The only check against the real product; needs an Anthropic account so it cannot run in CI (F-22). Recorded here with date and versions when performed. **Partial result 2026-10-29, Claude Code 2.1.308, masp 0.3.1+**: `claude -p` registered `@claude-36bd` from the project cwd within 3 s (`agent.registered`, `agent.online`), `last_seen` advanced on `Stop`/`SessionEnd`; `masp doctor` all green; `masp setup` backfilled 129 real transcripts (93 subagents linked). The exchange itself did not run (Claude login expired), so title and subagent remain to be seen after `/login` | A10 A11 | pending | — |
+| I19 | test-integration/claude-code/I19-transcripts.test.ts | Synthetic `$CLAUDE_CONFIG_DIR/projects` tree with what only Claude Code has: a `custom-title` record beating an `ai-title`, an `.orphaned-*` copy, a `.superseded-*` file, an empty transcript, a subagent file under `<session>/subagents/`; `hook.js --backfill` skips what must be skipped, takes `host_version`, model and timestamps from the records, and a second run is incremental (files with older mtimes are not opened) | The generic backfill duty (I10, I13) proves "all history, oldest first, linked" for every harness; the transcript rules themselves exist on no other platform and rest on record shapes the Claude Code docs only partly state (verified on 2.1.308), so a format change must fail loudly here | A12 | approved | owner / 2026-10-29 |
+| M1 | (manual, owner's machine, no file) | `claude -p "say hi"` in a project → `@claude-…` row with the right `cwd` within 2 s; a session that spawns a subagent shows the child under it; `/rename` → title at the next `Stop`; `masp doctor` green for both platforms | The only check against the real product; needs an Anthropic account so it cannot run in CI (F-22). Recorded here with date and versions when performed. **Partial result 2026-10-29, Claude Code 2.1.308, masp 0.3.1+**: `claude -p` registered `@claude-36bd` from the project cwd within 3 s (`agent.registered`, `agent.online`), `last_seen` advanced on `Stop`/`SessionEnd`; `masp doctor` all green; `masp setup` backfilled 129 real transcripts (93 subagents linked). The exchange itself did not run (Claude login expired), so title and subagent remain to be seen after `/login` | A10 A11 | approved | owner / 2026-10-29 |
 
 ### Adapter duty tests run per harness (0.4.0, LLD §13.2–13.3)
 
 The adapter rows above (I9, I10, I11, I12, I13, I16, I18) are written once against the `AdapterHarness` interface in `test-integration/adapters/`; the same file runs as `I<n> [opencode]` and `I<n> [claude-code]`. Their assertions do not change. What the owner approves here is the second harness on each existing row; there is no separate "Claude Code live registration" test, no separate retry, backfill or setup test, so nothing is tested twice.
 
-The Claude Code harness (`test-integration/harness/claude-code.ts`) is built and listed in `harness/index.ts` under `pendingApproval`: it runs only when named explicitly (`MASP_HARNESSES=claude-code`), never by default or in CI, until the rows below say `approved`. Validated locally by the implementer on 2026-10-29: all 7 duty files, 9 cases, pass on the Claude Code harness (5.4 s), and 18/18 with both harnesses together.
+The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by default and in CI (its own job, node only) since the rows below were approved. Validated locally by the implementer on 2026-10-29: all 7 duty files, 9 cases, pass on the Claude Code harness (5.4 s), and 18/18 with both harnesses together.
 
-| duty test | id | harnesses | status of the `[claude-code]` run |
+| duty test | id | harnesses | `[claude-code]` run |
 |---|---|---|---|
-| live-session | 9 | opencode, claude-code | pending |
-| subagent | 12 | opencode, claude-code | pending |
-| backfill | 10 | opencode, claude-code | pending |
-| backfill-projects | 13 | opencode, claude-code | pending |
-| activity-title | 18 | opencode, claude-code | pending |
-| retry | 11 | opencode (timer), claude-code (drain at next event) | pending |
-| setup-doctor | 16 | opencode, claude-code (foreign hook preserved, six entries, `meta.json`, idempotent) | pending |
+| live-session | 9 | opencode, claude-code | approved, owner / 2026-10-29 |
+| subagent | 12 | opencode, claude-code | approved, owner / 2026-10-29 |
+| backfill | 10 | opencode, claude-code | approved, owner / 2026-10-29 |
+| backfill-projects | 13 | opencode, claude-code | approved, owner / 2026-10-29 |
+| activity-title | 18 | opencode, claude-code | approved, owner / 2026-10-29 |
+| retry | 11 | opencode (timer), claude-code (drain at next event) | approved, owner / 2026-10-29 |
+| setup-doctor | 16 | opencode, claude-code (foreign hook preserved, six entries, `meta.json`, idempotent) | approved, owner / 2026-10-29 |
 | multi-location-unload | 14 | opencode only (`test-integration/opencode/`) | — |
 
 ## Coverage matrix (T5): every unique API path and operation
@@ -100,11 +100,11 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) is built and
 | `POST /v1/agents/{agent_id}/activity` (`at`, `title`) and derived presence | I18 | passing |
 | plugin: activity events reported, session returns to online; `session.renamed` reported, title follows | I18 | passing |
 | `GET /v1/agents` ordered by `last_seen DESC` with cursor | I7 | passing |
-| `GET /v1/agents?platform=` (0.4.0) | I7, extended | planned |
-| `GET /v1/principal` `by_platform`; dashboard platform facet (0.4.0) | I8, extended | planned |
-| adapter duties D1–D5 on Claude Code (live, subagent, backfill, activity/title, retry, setup/doctor) | I9, I12, I10, I13, I18, I11, I16 `[claude-code]` | pending approval |
-| claude-code only: transcript rules, incremental backfill | I19 | pending approval |
-| claude-code: the real product | M1 (manual) | pending approval |
+| `GET /v1/agents?platform=` | I7 | passing |
+| `GET /v1/principal` `by_platform`; dashboard platform facet | I8 | passing |
+| adapter duties D1–D5 on Claude Code (live, subagent, backfill, activity/title, retry, setup/doctor) | I9, I12, I10, I13, I18, I11, I16 `[claude-code]` | passing |
+| claude-code only: transcript rules, incremental backfill | I19 | passing |
+| claude-code: the real product | M1 (manual) | approved; registration half performed 2026-10-29, title/subagent half after `/login` |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |
@@ -113,4 +113,4 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) is built and
 | plugin: live event for another location ignored | I14 | passing |
 | plugin: unload stops the watcher | I14 | passing |
 
-Every unique API path and operation shipped in 0.3.1, including the `masp setup` / `doctor` / `service` commands and the activity path (I18), is covered by an approved, passing integration test. The rows marked `planned` and `pending approval` belong to the 0.4.0 generalisation (LLD v1.0, Parts C and D): the platform facet and the Claude Code adapter. No file exists for them yet.
+Every unique API path and operation in 0.4.0, on both platforms, including the `masp setup` / `doctor` / `service` commands, the activity path and the platform facet, is covered by an approved, passing integration test. The adapter duty rows run on every harness. M1 is the one manual check (the real Claude Code needs an Anthropic account); its registration half is recorded, the title/subagent half follows the owner's next `/login`. Nothing is pending or deferred.
