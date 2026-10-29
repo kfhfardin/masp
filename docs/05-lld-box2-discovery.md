@@ -1,6 +1,6 @@
 # MASP Box 2: Low-Level Design, Agent Discovery
 
-**Document 5** | Status: Draft v0.4 (for owner review) | Date: 2026-10-29
+**Document 5** | Status: v1.0, as built and released (0.5.0) | Date: 2026-10-29
 Companion documents: [01-viability-and-upgrade.md](01-viability-and-upgrade.md) (F-01, REG-3, REG-7), [03-high-level-design.md](03-high-level-design.md) (§7.3 shim, §10 tools, §13 provenance, §17.1 testing rules), [04-lld-box1-registration.md](04-lld-box1-registration.md) (the registration core, the adapter contract, the test harness). Box 2 builds on Box 1 as shipped in 0.4.0 and changes none of its rules.
 
 Changes: v0.2 after owner review: discovery shows **every** agent (the injected block is the small *active* table), messaging drafted. v0.3 after owner review: **messaging removed from this box**; Box 2 is agent *viewing* only. Agent-to-agent messaging, delivery and wake-up belong to the protocol box (A2A) and are recorded for it in Appendix A, with the host facts already verified. v0.4 after owner review: the roster reflects **the work being done at that moment**: each adapter reports a live `working_on` excerpt with its activity reports (the latest prompt the agent was given), alongside the agent's own `summary`.
@@ -381,18 +381,18 @@ Dependencies added: `@modelcontextprotocol/sdk` (server) in `mainspace`, bundled
 - Identity by `agent_id` in Claude Code is a Box 2 compromise on a loopback, single-Principal box; the ledger records every `describe` with its actor, so a wrong claim is visible. Box 3 replaces it with the agent key presented on every call.
 - `/mcp` has no auth and refuses non-loopback binds without `MASP_ALLOW_REMOTE=1`, like every other route.
 
-## 12. Spikes (half a day, before step 1)
+## 12. Spikes (resolved 2026-10-29, during the build)
 
-| # | Question | Where |
-|---|---|---|
-| S1 | OpenCode `session.hook("context")`: `SystemPart` text shape; primary vs title/compaction requests | §7.1 |
-| S2 | `tool.hook("execute.before")` input mutation reaches the handler (else bind inside the handler) | §7.2 |
-| S3 | `claude mcp add --transport http` on 2.1.308: flags, scope, idempotence; any trust prompt for a loopback HTTP server | §8.2 |
-| S4 | `additionalContext` on `UserPromptSubmit` and on `SessionStart` with `source: compact` reaches the model; stdout JSON shape | §8.1 |
-| S5 | OpenCode harness: read the assembled context or invoke a plugin tool over the API (for I22/I23): `session.context` RPC, `/api/session/{id}/context`, a tool-call endpoint | §13 |
-| S6 | OpenCode `context` hook: the shape of `messages` (how to find the last user message's text) so `working_on` can be taken from it; whether the hook fires without a model call in the harness (else the harness sends a cheap prompt) | §7.1, §13 |
+| # | Question | Answer | Consequence |
+|---|---|---|---|
+| S1 | OpenCode `session.hook("context")` | Fires per model request with `{ sessionID, system: SystemPart[], messages, tools }`; `SystemPart` is `{ type: "text", text }`; title/compaction requests carry an empty `tools` | `buildSystemPart` injects only when `tools` is non-empty |
+| S2 | Binding the caller in the in-process tools | `execute(input, { sessionID })` receives the session directly; no `execute.before` mutation needed | `agent_id` is ignored in process; the session is the agent |
+| S3 | `claude mcp add --transport http --scope user masp <url>` on 2.1.312 | Works; `claude mcp get masp` shows the URL; no trust prompt on loopback; in `-p` mode the tools need a grant (`--allowedTools "mcp__masp__*"`) | `ensureClaudeMcp` in setup; README notes the grant |
+| S4 | `additionalContext` reaches the model | Yes, on `SessionStart` (startup, resume, compact) and `UserPromptSubmit`, when the hook is **synchronous**; ~150 ms per invocation including the roster fetch | Two hooks switched to sync; M2 confirmed a `claude -p` run listing agents from the block alone |
+| S5 | OpenCode harness observing context / tools | No HTTP endpoint exposes the assembled system prompt or calls a plugin tool. But `POST /api/session/{id}/prompt { text }` assembles a request (and fires the context hook) even with no provider, and a plugin can register an RPC: `POST /api/rpc/masp/tool { input: { sessionID, name, input } }` executes the real in-process handler bound to that session | `prompt()` and `callTool()` in the OpenCode harness; I22 asserts the shared effects through the registry, I23 through the real handler |
+| S6 | Last user message in `messages` | `role: "user"`, `content: [{ type: "text", text }]`; OpenCode folds loaded `AGENTS.md` ("Instructions from: …") and system reminders into the user turn as earlier text parts; the user's own words are the last one | `lastUserText` takes the last text part that is not harness material |
 
-Results go into §7.4 / §8.4 tables, as Box 1 did.
+Also found: on the desktop-bundled OpenCode 2.0.28 both `session.hook` and `tool.transform` exist and work, so Box 2 needs no runtime upgrade.
 
 ## 13. Test plan
 
@@ -427,6 +427,8 @@ I22/I23 depend on spike S5 for the OpenCode harness's ability to observe context
 `GET /v1/roster` (I21) · `GET /v1/agents?active_only` (I21) · `POST /v1/agents/{id}/describe` (I21) · `/mcp` initialize, `tools/list`, each tool (I20) · adapter D6 on both platforms (I22) · adapter D7 on both platforms (I23) · setup: `claude mcp add` and doctor (I16 extended) · dashboard active table, summary, space facet (I8 extended).
 
 ## 14. Delivery plan (0.5.0)
+
+Status: all seven steps done on 2026-10-29 (commits `ae3ac70`, `674885b`, `6b6268f`, `d9c3a68`); released as 0.5.0. 54 unit tests, 44 integration tests on both harnesses, M2 performed with the real Claude Code and the real OpenCode.
 
 | Step | Output | Done when |
 |---|---|---|
