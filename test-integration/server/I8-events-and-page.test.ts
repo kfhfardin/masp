@@ -36,6 +36,12 @@ it("I8b: the status page renders with the platform facet and the browser script 
   expect(html).toContain("/v1/agents?limit=200")
   expect(html).toContain('id="platform"')
   expect(html).toContain('"claude-code": "Claude Code"')
+  // Box 2 and Box 6 Part 1 views: the active table, the Dispatches view, the Send box in the detail panel.
+  expect(html).toContain('id="active"')
+  expect(html).toContain('id="view-dispatches"')
+  expect(html).toContain("/v1/dispatches?limit=200")
+  expect(html).toContain('id="send-text"')
+  expect(html).toContain("/dispatches\", { method: \"POST\"")
 
   const agents = (await get(server.baseUrl, "/v1/agents?limit=200")).json.agents
   expect(agents.map((a: { handle: string }) => a.handle).sort()).toEqual(["@claude-000a", "@opencode-hist", "@opencode-live"])

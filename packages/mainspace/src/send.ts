@@ -1,0 +1,93 @@
+import type { Dispatch, DispatchMode } from "@masp/shared"
+
+// `masp send` and `masp dispatches` (LLD 06 §5.7): the Principal's command-line face, over the same HTTP the
+// dashboard uses. Nothing here touches the database.
+
+interface AgentLite { agent_id: string; handle: string; presence: string; platform: string; title: string | null; last_seen: number }
+
+async function json<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T }> {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) })
+  return { status: res.status, body: (await res.json().catch(() => null)) as T }
+}
+
+// A handle resolves to the one active agent using it, else the one agent in the directory that ever did; two or
+// more inactive holders is an error that lists them, so the owner can pass an id.
+export async function resolveTarget(server: string, target: string): Promise<{ agent: AgentLite } | { error: string }> {
+  if (target.startsWith("agt_")) {
+    const r = await json<AgentLite & { error?: string }>(`${server}/v1/agents/${encodeURIComponent(target)}`)
+    return r.status === 200 ? { agent: r.body } : { error: `no agent ${target}` }
+  }
+  const handle = target.startsWith("@") ? target : "@" + target
+  const active = await json<{ agents: AgentLite[] }>(`${server}/v1/agents?active_only=1&limit=200`)
+  const live = (active.body?.agents ?? []).filter((a) => a.handle === handle)
+  if (live.length === 1) return { agent: live[0]! }
+  const all = await json<{ agents: AgentLite[] }>(`${server}/v1/agents?limit=200`)
+  const holders = (all.body?.agents ?? []).filter((a) => a.handle === handle)
+  if (holders.length === 1) return { agent: holders[0]! }
+  if (holders.length === 0) return { error: `no agent has the handle ${handle}` }
+  return { error: `${holders.length} agents have used ${handle}; pass an id:\n` + holders.map((a) => `  ${a.agent_id}  ${a.presence}  ${a.platform}  ${a.title ?? ""}`).join("\n") }
+}
+
+export interface SendOptions {
+  server: string
+  target: string
+  text: string
+  mode: DispatchMode
+  waitS: number
+  out?: (line: string) => void
+}
+
+export async function send(o: SendOptions): Promise<number> {
+  const say = o.out ?? console.log
+  const resolved = await resolveTarget(o.server, o.target)
+  if ("error" in resolved) {
+    console.error(resolved.error)
+    return 1
+  }
+  const r = await json<Dispatch & { error?: string }>(`${o.server}/v1/agents/${resolved.agent.agent_id}/dispatches`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: o.text, mode: o.mode }),
+  })
+  if (r.status !== 201 && r.status !== 200) {
+    console.error(`send failed: HTTP ${r.status} ${r.body?.error ?? ""}`)
+    return 1
+  }
+  const idle = resolved.agent.presence === "online" ? "" : " (not active now; it will get it when its session is next used)"
+  say(`${r.body.dispatch_id} → ${resolved.agent.handle} (${resolved.agent.platform}) · ${r.body.state}${idle}`)
+  if (o.waitS <= 0) return 0
+  const deadline = Date.now() + o.waitS * 1000
+  let last = r.body.state
+  while (Date.now() < deadline) {
+    await new Promise((res) => setTimeout(res, 1000))
+    const d = await json<Dispatch>(`${o.server}/v1/dispatches/${r.body.dispatch_id}`)
+    if (d.status !== 200) continue
+    if (d.body.state !== last) {
+      last = d.body.state
+      say(d.body.state === "delivered" ? `delivered via ${d.body.delivered_via}` : `acknowledged${d.body.ack_note ? ": " + d.body.ack_note : ""}`)
+    }
+    if (last === "acknowledged") return 0
+  }
+  say(`still ${last} after ${o.waitS} s`)
+  return 0
+}
+
+export async function listDispatches(o: { server: string; pending: boolean; agent?: string | undefined; limit: number; out?: (line: string) => void }): Promise<number> {
+  const say = o.out ?? console.log
+  const q = new URLSearchParams({ limit: String(o.limit) })
+  if (o.pending) q.set("state", "pending")
+  if (o.agent) {
+    const resolved = await resolveTarget(o.server, o.agent)
+    if ("error" in resolved) { console.error(resolved.error); return 1 }
+    q.set("agent_id", resolved.agent.agent_id)
+  }
+  const r = await json<{ dispatches: Dispatch[] }>(`${o.server}/v1/dispatches?${q}`)
+  if (r.status !== 200) { console.error(`HTTP ${r.status}`); return 1 }
+  if (r.body.dispatches.length === 0) { say(o.pending ? "no pending dispatches" : "no dispatches"); return 0 }
+  for (const d of r.body.dispatches) {
+    const when = new Date(d.created_at).toISOString().replace("T", " ").slice(0, 16)
+    const tail = d.state === "acknowledged" ? (d.ack_note ? ` · ${d.ack_note}` : "") : d.state === "delivered" ? ` · via ${d.delivered_via}` : ""
+    say(`${d.dispatch_id}  ${when}  ${d.agent_handle.padEnd(16)}  ${d.state.padEnd(12)}  ${d.text.replace(/\s+/g, " ").slice(0, 60)}${tail}`)
+  }
+  return 0
+}

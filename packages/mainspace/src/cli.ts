@@ -4,7 +4,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { LOCAL_PRINCIPAL_ID, PLATFORMS, Platform } from "@masp/shared"
+import { DispatchMode, LOCAL_PRINCIPAL_ID, PLATFORMS, Platform } from "@masp/shared"
+import { listDispatches, send } from "./send.js"
 import { configFromEnv, isLoopback, type LogLevel } from "./config.js"
 import { SqliteRepository } from "./db/sqlite.js"
 import { mcpRoutes } from "./routes/mcp.js"
@@ -33,6 +34,10 @@ const USAGE = `masp ${VERSION}
       Check every piece of a working install.
   masp service install|uninstall|status [--port N]
       Manage the login service on its own.
+  masp send <@handle|agent_id> <text…> [--mode queue|steer] [--wait S] [--server URL]
+      Send work to one agent; it reaches the model inside its session. --wait follows it to delivered / acknowledged.
+  masp dispatches [--pending] [--agent @handle] [--limit N] [--server URL]
+      List dispatches, newest first.
   masp --version
 `
 
@@ -85,6 +90,15 @@ async function main(argv: string[]): Promise<number> {
     }
     case "serve":
       return serveForever()
+    case "send": {
+      const positional = argv.slice(1).filter((a, i, arr) => !a.startsWith("--") && !(i > 0 && ["--mode", "--wait", "--server", "--port"].includes(arr[i - 1]!)))
+      const [target, ...words] = positional
+      const mode = DispatchMode.safeParse(flag(argv, "--mode") ?? "queue")
+      if (!target || words.length === 0 || !mode.success) { console.error(USAGE); return 2 }
+      return send({ server, target, text: words.join(" "), mode: mode.data, waitS: Number(flag(argv, "--wait") ?? 0) || 0 })
+    }
+    case "dispatches":
+      return listDispatches({ server, pending: argv.includes("--pending"), agent: flag(argv, "--agent"), limit: Number(flag(argv, "--limit") ?? 50) || 50 })
     default:
       console.error(USAGE)
       return 2

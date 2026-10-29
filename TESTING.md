@@ -10,7 +10,7 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 | packages/adapter-core | 634 | 5 | 127 (shared by every adapter: tested once) |
 | packages/adapters/opencode | 641 | 5 | 128 |
 | packages/adapters/claude-code | 533 | 3 | 178 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 2642 | 10 | 264 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/mainspace | 2791 | 10 | 279 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -136,7 +136,7 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | Box 6 Part 1: `masp_inbox`, `masp_ack` over `/mcp` | I25 | passing |
 | Box 6 Part 1: adapter duty D8 (deliver) on both platforms | I26 | passing |
 | Box 6 Part 1: `masp send`, `masp dispatches` | I27 | approved, building |
-| Box 6 Part 1: dashboard Send box and Dispatches view | I8, to extend | planned |
+| Box 6 Part 1: dashboard Send box and Dispatches view | I8 | passing (page checks) |
 | Box 6 Part 1: the real products | M3 (manual) | approved, after step 5 |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |

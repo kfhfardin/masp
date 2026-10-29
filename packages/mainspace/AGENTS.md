@@ -1,11 +1,12 @@
 # masp (MainSpace server)
 
 ## Purpose
-The registry. Receives registrations from plugins over HTTP, stores Agents in SQLite with an append-only ledger, and shows them on `GET /` and `GET /v1/agents`. Box 1 scope only (LLD §1): registration, no auth, loopback only.
+The registry. Receives registrations and activity from the adapters over HTTP, stores Agents in SQLite with an append-only ledger, serves the active table and the discovery tools (Box 2: `/v1/roster`, `/v1/directory`, `/mcp`), carries dispatches from the Principal to one agent (Box 6 Part 1: `/v1/dispatches`, `masp send`), and shows everything on `GET /`. No auth, loopback only.
 
 ## Layout
-- `src/cli.ts` — `masp serve | setup | doctor | service`; env parsing, bind guard, wiring. Not core.
-- `src/setup/` — `masp setup`, `doctor`, `service`: plugin install to `~/.masp/plugin`, `opencode.jsonc` editing, login service per OS; see its AGENTS.md. **One core function:** `upsertOpenCodeConfig`.
+- `src/cli.ts` — `masp serve | setup | doctor | service | send | dispatches`; env parsing, bind guard, wiring. Not core.
+- `src/send.ts` — `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory, ambiguity is an error), `--wait` follow. Not core (I27).
+- `src/setup/` — `masp setup`, `doctor`, `service`: adapter install under `~/.masp/<platform>/`, `opencode.jsonc` and `~/.claude/settings.json` editing, `claude mcp add`, login service per OS; see its AGENTS.md. **Core:** `upsertOpenCodeConfig`, `upsertClaudeSettings`.
 - `src/server.ts` — `createApp(deps)`: Hono app factory. Not core.
 - `src/config.ts` — `MASP_*` environment. Not core.
 - `src/crypto.ts` — `mintKey()`, `sha256hex()`. Standard library calls. Not core.
@@ -19,12 +20,15 @@ The registry. Receives registrations from plugins over HTTP, stores Agents in SQ
 - `SqliteRepository.linkWaitingChildren` → `test/linkWaitingChildren.test.ts`
 - `RegistryService.touch` (and the derived presence it relies on) → `test/touch.test.ts`
 - `upsertOpenCodeConfig` → `test/upsertOpenCodeConfig.test.ts`
+- `upsertClaudeSettings` → `test/upsertClaudeSettings.test.ts`
+- `DiscoveryService.describe` → `test/describe.test.ts`; `DiscoveryService.active` → `test/active.test.ts`
+- `DispatchService.create` → `test/dispatchCreate.test.ts`; `DispatchService.markDelivered` → `test/markDelivered.test.ts`
 
 ## Boundaries
-- Depends on `@masp/shared`, `hono`, `@hono/node-server`, `better-sqlite3`, `zod`, `jsonc-parser`. Everything but `better-sqlite3` is bundled; the published package has one runtime dependency.
-- Ships the OpenCode plugin inside `dist/plugin/` (copied from `packages/opencode-masp/dist` at build time, never imported).
-- Never imports from `packages/opencode-masp`.
-- No `DELETE` statement anywhere. The only `UPDATE`s are `linkWaitingChildren` and `touchAgent`.
+- Depends on `@masp/shared`, `hono`, `@hono/node-server`, `better-sqlite3`, `zod`, `jsonc-parser`, `@modelcontextprotocol/sdk`. Everything but `better-sqlite3` is bundled; the published package has one runtime dependency.
+- Ships every adapter inside `dist/adapters/<platform>/` (copied from `packages/adapters/*/dist` at build time, never imported).
+- Never imports from an adapter package.
+- No `DELETE` statement anywhere. The only `UPDATE`s are `linkWaitingChildren`, `touchAgent`, `describeAgent`, and the two conditional dispatch transitions `markDelivered` / `acknowledgeDispatch` (each only while its timestamp is NULL).
 - Presence is derived at read time from `last_seen` and the active window (`RegistryService`); the `presence` column is a write-time snapshot only and must not be read as truth.
 - Every state change and its ledger event commit in one transaction.
 - The agent key is returned once from `register` and exists nowhere else: not in events, logs, or list output.
@@ -39,4 +43,4 @@ The registry. Receives registrations from plugins over HTTP, stores Agents in SQ
 
 ## Do not
 - Add fixtures or test helpers under `src/`.
-- Add routes, columns, or events from later boxes.
+- Add routes, columns, or events from later boxes (keys, spaces, agent → agent messaging).

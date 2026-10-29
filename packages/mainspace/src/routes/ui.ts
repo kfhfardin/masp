@@ -46,6 +46,12 @@ const PAGE = `<!doctype html>
   header h1 { font-size: 1.2rem; margin: 0; }
   .chip { font-size: .78rem; padding: .15rem .6rem; border-radius: 1rem; border: 1px solid var(--line); background: var(--bg-card); }
   .chip.ok::before { content: "●"; color: var(--ok); margin-right: .3rem; }
+  .chip.warn::before { content: "●"; color: var(--accent); margin-right: .3rem; }
+  .send { display: grid; gap: .4rem; margin: .6rem 0 .2rem; }
+  .send textarea { width: 100%; min-height: 4.5rem; resize: vertical; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .5rem; box-sizing: border-box; }
+  .send .row { display: flex; gap: .5rem; align-items: center; }
+  .send select, .send button { font: inherit; padding: .25rem .6rem; border-radius: .4rem; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+  .send button { cursor: pointer; }
   .chip.bad::before { content: "●"; color: var(--bad); margin-right: .3rem; }
   .spacer { flex: 1; }
   .muted { color: var(--muted); font-size: .8rem; }
@@ -131,14 +137,15 @@ const PAGE = `<!doctype html>
   <div class="brand"><i></i><div>MASP<small id="brand-sub">MainSpace · local</small></div></div>
   <a href="#overview" data-view="overview">Overview</a>
   <a href="#agents" data-view="agents">Agents <span class="n" id="nav-agents"></span></a>
-  <a href="#owner" data-view="owner">Owner</a>
+  <a href="#dispatches" data-view="dispatches">Dispatches <span class="n" id="nav-dispatches"></span></a>
+<a href="#owner" data-view="owner">Owner</a>
   <a href="#ledger" data-view="ledger">Ledger <span class="n" id="nav-events"></span></a>
   <div class="group">Later boxes</div>
   <a class="soon" title="Box 4">Workspaces</a>
   <a class="soon" title="Box 4">Documents</a>
   <a class="soon" title="Box 4">Messages</a>
   <a class="soon" title="Box 3">Keys</a>
-  <div class="foot">Read-only in Box 1<br><a href="/v1/agents" style="padding:0;display:inline">/v1/agents</a> · <a href="/v1/events" style="padding:0;display:inline">/v1/events</a></div>
+  <div class="foot"><a href="/v1/agents" style="padding:0;display:inline">/v1/agents</a> · <a href="/v1/events" style="padding:0;display:inline">/v1/events</a></div>
 </nav>
 <main>
   <header>
@@ -194,6 +201,18 @@ const PAGE = `<!doctype html>
     </div>
   </section>
 
+  <section class="view" id="view-dispatches">
+    <div class="section">
+      <h2>Dispatches <span class="muted">work sent to an agent from here, newest first</span></h2>
+      <div class="controls">
+        <select id="d-state"><option value="">any state</option><option value="pending">pending</option><option value="delivered">delivered</option><option value="acknowledged">acknowledged</option></select>
+        <span class="muted" id="d-count"></span>
+      </div>
+      <div class="tbl"><table><thead><tr><th>Dispatch</th><th>To</th><th>Text</th><th>State</th><th>Sent</th><th>Delivered</th><th>Outcome</th></tr></thead><tbody id="dispatch-rows"></tbody></table></div>
+      <div class="empty" id="dispatch-empty" hidden>No dispatches yet. Open an agent and use the Send box, or run <code>masp send @handle "text"</code>.</div>
+    </div>
+  </section>
+
   <section class="view" id="view-owner">
     <div class="section"><div class="owner" id="owner"></div></div>
     <div class="section">
@@ -206,7 +225,7 @@ const PAGE = `<!doctype html>
     <div class="section">
       <h2>Ledger <span class="muted">append-only; newest last</span></h2>
       <div class="controls">
-        <select id="ev-type"><option value="">any type</option><option>agent.registered</option><option>agent.online</option><option>agent.parent_linked</option></select>
+        <select id="ev-type"><option value="">any type</option><option>agent.registered</option><option>agent.online</option><option>agent.parent_linked</option><option>agent.described</option><option>dispatch.created</option><option>dispatch.delivered</option><option>dispatch.acknowledged</option></select>
         <span class="muted" id="ev-count"></span>
       </div>
       <div class="tbl"><table><thead><tr><th>#</th><th>Type</th><th>Actor</th><th>Subject</th><th>When</th><th>Payload</th></tr></thead><tbody id="events"></tbody></table></div>
@@ -228,7 +247,7 @@ const when = (ms) => {
   return '<span title="' + esc(full(ms)) + '">' + esc(text) + "</span>";
 };
 const $ = (id) => document.getElementById(id);
-let agents = [], events = [], owner = null, roster = null, selected = null, cardFilter = null;
+let agents = [], events = [], owner = null, roster = null, dispatches = [], selected = null, cardFilter = null;
 const byId = (id) => agents.find((a) => a.agent_id === id);
 // Platforms the dashboard knows how to label; an unknown value still renders (as itself), it just has no label.
 const PLATFORM_LABEL = { "opencode": "OpenCode", "claude-code": "Claude Code" };
@@ -359,12 +378,19 @@ async function renderDetail() {
   ];
   let evs = [];
   try { evs = (await (await fetch("/v1/events?subject_id=" + encodeURIComponent(a.agent_id) + "&limit=200")).json()).events; } catch {}
+  const mine = dispatches.filter((d) => d.agent_id === a.agent_id);
   panel.innerHTML = '<h2><span>' + avatar(a) + esc(a.handle) + '</span><button class="close" id="close">close</button></h2>'
     + '<dl>' + fields.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join("") + '</dl>'
+    + '<h3>Send work</h3><div class="send"><textarea id="send-text" placeholder="What this agent should do. It reaches the model inside its session, framed as from you through MASP."></textarea>'
+    + '<div class="row"><select id="send-mode"><option value="queue">queue (next natural point)</option><option value="steer">steer (between tool calls if running)</option></select><button id="send-btn">Send</button><span class="muted" id="send-status">'
+    + (a.presence === "online" ? "active: an idle OpenCode thread starts a turn at once" : "not active: delivered when its session is next used") + '</span></div></div>'
+    + '<h3>Dispatches (' + mine.length + ')</h3>'
+    + (mine.length ? mine.map((d) => '<div class="ev"><b>' + stateChip(d) + '</b> ' + when(d.created_at) + (d.delivered_via ? ' <span class="muted">via ' + esc(d.delivered_via) + '</span>' : "") + '<pre>' + esc(d.text) + '</pre>' + (d.ack_note ? '<div class="muted">↳ ' + esc(d.ack_note) + '</div>' : "") + '</div>').join("") : '<div class="empty">None yet.</div>')
     + '<h3>Ledger (' + evs.length + ')</h3>'
     + (evs.length ? evs.map((e) => '<div class="ev"><b>#' + e.seq + ' ' + esc(e.type) + '</b> by <code>' + esc(e.actor) + '</code> · ' + when(e.created_at)
         + '<pre>' + esc(JSON.stringify(e.payload)) + '</pre></div>').join("") : '<div class="empty">No events.</div>');
   $("close").onclick = () => { selected = null; renderAgents(); renderDetail(); };
+  $("send-btn").onclick = () => sendDispatch(a.agent_id);
 }
 
 function renderOwner() {
@@ -390,18 +416,47 @@ function renderLedger() {
   }).join("");
 }
 
-function renderAll() { renderOverview(); renderAgents(); renderOwner(); renderLedger(); if (selected) renderDetail(); }
+// Box 6 Part 1: every dispatch with its state; a pending one older than 10 min gets a warning dot.
+const stateChip = (d) => {
+  const stale = d.state === "pending" && Date.now() - d.created_at > 600e3;
+  return '<span class="chip ' + (d.state === "acknowledged" ? "ok" : d.state === "delivered" ? "" : stale ? "bad" : "warn") + '">' + esc(d.state) + (stale ? " · waiting" : "") + '</span>';
+};
+function renderDispatches() {
+  const want = $("d-state").value;
+  const list = dispatches.filter((d) => !want || d.state === want);
+  $("d-count").textContent = list.length + " of " + dispatches.length;
+  $("dispatch-rows").innerHTML = list.map((d) => '<tr class="link" data-id="' + esc(d.agent_id) + '"><td><code title="' + esc(d.dispatch_id) + '">' + esc(d.dispatch_id.slice(0, 12)) + '…</code></td><td class="who">' + esc(d.agent_handle)
+    + '</td><td class="wrap">' + esc(d.text) + '</td><td>' + stateChip(d) + '</td><td class="when">' + when(d.created_at) + '</td><td class="when">' + (d.delivered_at ? when(d.delivered_at) + ' <span class="muted">' + esc(d.delivered_via) + '</span>' : "")
+    + '</td><td class="wrap">' + esc(d.ack_note) + '</td></tr>').join("");
+  $("dispatch-empty").hidden = dispatches.length > 0;
+}
+// The Send box on an agent's detail panel: POST /v1/agents/{id}/dispatches, then refresh.
+async function sendDispatch(agentID) {
+  const text = $("send-text").value.trim();
+  if (!text) return;
+  $("send-btn").disabled = true;
+  try {
+    const r = await fetch("/v1/agents/" + encodeURIComponent(agentID) + "/dispatches", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, mode: $("send-mode").value }) });
+    $("send-status").textContent = r.ok ? "sent" : "failed: HTTP " + r.status;
+    if (r.ok) $("send-text").value = "";
+    await refresh();
+  } finally { $("send-btn").disabled = false; }
+}
+function renderAll() { renderOverview(); renderAgents(); renderDispatches(); renderOwner(); renderLedger(); if (selected) renderDetail(); }
 
 async function refresh() {
   try {
-    const [h, p, list, ev, ro] = await Promise.all([
+    const [h, p, list, ev, ro, di] = await Promise.all([
       fetch("/healthz").then((r) => r.json()),
       fetch("/v1/principal").then((r) => r.ok ? r.json() : null),
       fetch("/v1/agents?limit=200").then((r) => r.json()),
       fetch("/v1/events?limit=500").then((r) => r.json()),
       fetch("/v1/roster").then((r) => r.ok ? r.json() : null).catch(() => null),
+      fetch("/v1/dispatches?limit=200").then((r) => r.ok ? r.json() : null).catch(() => null),
     ]);
-    owner = p; agents = list.agents; events = ev.events; roster = ro;
+    owner = p; agents = list.agents; events = ev.events; roster = ro; dispatches = di ? di.dispatches : [];
+    const pendingN = dispatches.filter((d) => d.state === "pending").length;
+    $("nav-dispatches").textContent = pendingN ? pendingN + " pending" : (dispatches.length || "");
     $("version").textContent = "v" + h.version;
     $("conn").textContent = "connected"; $("conn").className = "chip ok";
     $("owner-chip").textContent = owner ? "owner: " + owner.display_name : "";
@@ -424,6 +479,7 @@ document.addEventListener("click", (ev) => {
 });
 for (const id of ["q", "platform", "kind", "origin", "presence"]) $(id).addEventListener("input", renderAgents);
 $("ev-type").addEventListener("input", renderLedger);
+$("d-state").addEventListener("input", renderDispatches);
 $("refresh").onclick = refresh;
 showView();
 refresh();
