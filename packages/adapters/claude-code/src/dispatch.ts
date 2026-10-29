@@ -91,28 +91,25 @@ export class HookDispatcher {
     await this.register(this.deps.builder.fromSession(input, { createdAt, updatedAt: this.now() }, title), input.session_id, title !== undefined)
   }
 
-  // Claude Code names a session after its first exchange by appending an ai-title record to the transcript;
-  // there is no hook for it, so the first Stop after that reads it. Done once per session (meta.titled).
+  // Claude Code names a session after its first exchange by appending an ai-title record to the transcript, and
+  // a /rename appends a custom-title record; there is no hook for either, so every Stop glances at the transcript
+  // head and reports the title when it differs from the last one reported (meta.title).
   private async discoverTitle(input: HookInput): Promise<string | undefined> {
     const rec = await this.deps.store.getAgent(input.session_id)
-    if (!rec || rec.meta?.titled === true) return undefined
+    if (!rec) return undefined
     const head = this.head(input.transcript_path)
     const title = head ? titleFrom(head) : undefined
-    if (title === undefined) return undefined
-    await this.deps.store.setAgent(input.session_id, { ...rec, meta: { ...rec.meta, titled: true } })
+    if (title === undefined || title === rec.meta?.title) return undefined
+    await this.deps.store.setAgent(input.session_id, { ...rec, meta: { ...rec.meta, title } })
     return title
   }
 
   private async register(req: Parameters<RegistrationQueue["enqueue"]>[0], id: string, titled: boolean): Promise<void> {
-    if (titled) {
-      const existing = await this.deps.store.getAgent(id)
-      if (existing) await this.deps.store.setAgent(id, { ...existing, meta: { ...existing.meta, titled: true } })
-    }
     await this.deps.queue.enqueue(req)
     await this.deps.queue.idle(this.budgetMs)
-    if (titled) {
+    if (titled && req.title !== undefined) {
       const rec = await this.deps.store.getAgent(id)
-      if (rec && rec.meta?.titled !== true) await this.deps.store.setAgent(id, { ...rec, meta: { ...rec.meta, titled: true } })
+      if (rec && rec.meta?.title !== req.title) await this.deps.store.setAgent(id, { ...rec, meta: { ...rec.meta, title: req.title } })
     }
   }
 

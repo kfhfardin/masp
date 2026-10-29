@@ -71,13 +71,16 @@ describe("HookDispatcher.handle", () => {
     heads.T = [`{"type":"ai-title","aiTitle":"Greeting exchange","sessionId":"x"}`]
     await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })              // title found: reported even inside the window
     expect(r.activity.at(-1)).toEqual({ id: "agt_1", at: r.now(), title: "Greeting exchange" })
-    await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })              // discovered once; back to throttled
+    await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })              // same title: back to throttled
     expect(r.activity).toHaveLength(2)
+    heads.T.push(`{"type":"custom-title","customTitle":"Renamed by hand","sessionId":"x"}`)
+    await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })              // a /rename changes it: reported again
+    expect(r.activity.at(-1)).toEqual({ id: "agt_1", at: r.now(), title: "Renamed by hand" })
 
     r.tick(31_000)
     await r.dispatcher.handle({ ...base, hook_event_name: "SessionEnd" })        // forced: always reports
     await r.dispatcher.handle({ ...base, hook_event_name: "SessionEnd" })
-    expect(r.activity).toHaveLength(4)
+    expect(r.activity).toHaveLength(5)
   })
 
   it("an event for a session never seen starting registers it first, with created-at and title from the transcript", async () => {

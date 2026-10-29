@@ -1,0 +1,181 @@
+// The Claude Code harness: no Anthropic account needed. It drives the real built hook (dist/adapters/claude-code/
+// hook.js, installed by the real `masp setup`) with the documented hook payloads, and writes transcripts in the
+// record shapes verified on Claude Code 2.1.308 (LLD §8.4–8.5). A `claude` shim on PATH answers --version.
+import { execFileSync } from "node:child_process"
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { delimiter, join } from "node:path"
+import { randomBytes, randomUUID } from "node:crypto"
+import { parse } from "jsonc-parser"
+import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
+
+const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
+const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd"]
+const FAKE_VERSION = "2.1.308"
+
+// Claude Code's project directory name: every non-alphanumeric character of the cwd becomes "-".
+const projectKey = (dir: string) => dir.replace(/[^A-Za-z0-9]/g, "-")
+
+class ClaudeCodeRig implements Rig {
+  readonly home: string
+  readonly projectA: string
+  readonly projectB: string
+  private readonly configDir: string
+  private readonly env: NodeJS.ProcessEnv
+  private readonly subagents = new Map<string, string>()   // agent_id -> parent session id
+  private clock = Date.now() - 60_000
+
+  constructor() {
+    this.home = mkdtempSync(join(tmpdir(), "masp-cc-"))
+    this.projectA = join(this.home, "proj")
+    this.projectB = join(this.home, "proj2")
+    this.configDir = join(this.home, ".claude")
+    for (const p of [this.projectA, this.projectB, this.configDir]) mkdirSync(p, { recursive: true })
+    const bin = join(this.home, "bin")
+    mkdirSync(bin)
+    if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo ${FAKE_VERSION} (Claude Code)\r\n`)
+    else {
+      writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "${FAKE_VERSION} (Claude Code)"\n`)
+      chmodSync(join(bin, "claude"), 0o755)
+    }
+    this.env = {
+      ...process.env,
+      HOME: this.home,
+      USERPROFILE: this.home,
+      MASP_DATA_DIR: join(this.home, ".masp"),
+      CLAUDE_CONFIG_DIR: this.configDir,
+      PATH: bin + delimiter + (process.env.PATH ?? ""),
+    }
+  }
+
+  private transcriptPath(s: HostSession, parent?: string): string {
+    const base = join(this.configDir, "projects", projectKey(s.directory))
+    return parent ? join(base, parent, "subagents", `agent-${s.id}.jsonl`) : join(base, `${s.id}.jsonl`)
+  }
+
+  private writeTranscript(s: HostSession, opts: { title?: string | undefined; parent?: string | undefined; createdAt: number }): string {
+    const path = this.transcriptPath(s, opts.parent)
+    mkdirSync(join(path, ".."), { recursive: true })
+    const cwd = s.directory.replace(/\\/g, "\\\\")
+    const iso = (ms: number) => new Date(ms).toISOString()
+    const lines = [
+      `{"parentUuid":null,"isSidechain":${opts.parent ? "true" : "false"},${opts.parent ? `"agentId":"${s.id}",` : ""}"type":"user","uuid":"${randomUUID()}","timestamp":"${iso(opts.createdAt)}","cwd":"${cwd}","sessionId":"${opts.parent ?? s.id}","version":"${FAKE_VERSION}","gitBranch":"main","entrypoint":"cli","message":{"role":"user","content":"hello"}}`,
+      `{"type":"assistant","uuid":"${randomUUID()}","timestamp":"${iso(opts.createdAt + 1500)}","message":{"model":"claude-opus-5","role":"assistant","content":[]},"requestId":"req_${randomBytes(4).toString("hex")}"}`,
+    ]
+    if (opts.title) lines.push(`{"type":"ai-title","aiTitle":${JSON.stringify(opts.title)},"sessionId":"${opts.parent ?? s.id}"}`)
+    writeFileSync(path, lines.join("\n") + "\n")
+    return path
+  }
+
+  // Spawns the installed hook exactly as Claude Code would: JSON on stdin, cwd = the session's directory.
+  private hook(payload: Record<string, unknown>): void {
+    execFileSync(process.execPath, [join(this.home, ".masp", "claude-code", "hook.js")], {
+      input: JSON.stringify(payload),
+      env: this.env,
+      cwd: String(payload.cwd),
+      stdio: ["pipe", "ignore", "ignore"],
+      timeout: 30_000,
+      windowsHide: true,
+    })
+  }
+
+  async seed(seeds: Seed[]): Promise<HostSession[]> {
+    const out: HostSession[] = []
+    for (const seed of seeds) {
+      const directory = seed.directory ?? seed.parent?.directory ?? this.projectA
+      const s: HostSession = { id: seed.parent ? randomBytes(8).toString("hex") : randomUUID(), directory }
+      this.clock += 2_000
+      this.writeTranscript(s, { title: seed.title, parent: seed.parent?.id, createdAt: this.clock })
+      if (seed.parent) this.subagents.set(s.id, seed.parent.id)
+      out.push(s)
+      await new Promise((r) => setTimeout(r, 20))   // distinct mtimes
+    }
+    return out
+  }
+
+  async install(serverUrl: string): Promise<void> {
+    const r = this.masp("setup", "--platform", "claude-code", "--server", serverUrl, "--no-service", "--no-restart", "--no-open", "--wait")
+    if (r.code !== 0) throw new Error(`masp setup failed:\n${r.out}`)
+  }
+
+  async openSession(title: string, directory = this.projectA): Promise<HostSession> {
+    const s: HostSession = { id: randomUUID(), directory }
+    this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: directory, hook_event_name: "SessionStart", source: "startup", model: "claude-opus-5", session_title: title })
+    return s
+  }
+
+  async spawnSubagent(parent: HostSession, title: string): Promise<HostSession> {
+    const s: HostSession = { id: randomBytes(8).toString("hex"), directory: parent.directory }
+    this.subagents.set(s.id, parent.id)
+    this.hook({ session_id: parent.id, transcript_path: this.transcriptPath(parent), cwd: parent.directory, hook_event_name: "SubagentStart", agent_id: s.id, agent_type: title })
+    return s
+  }
+
+  async act(s: HostSession): Promise<void> {
+    const parent = this.subagents.get(s.id)
+    if (parent) {
+      this.hook({ session_id: parent, transcript_path: this.transcriptPath({ id: parent, directory: s.directory }), cwd: s.directory, hook_event_name: "SubagentStop", agent_id: s.id, stop_hook_active: false })
+    } else {
+      this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "Stop", stop_hook_active: false })
+    }
+  }
+
+  // A /rename appends a custom-title record to the transcript; the next Stop picks it up.
+  async rename(s: HostSession, title: string): Promise<void> {
+    const path = this.transcriptPath(s)
+    if (!existsSync(path)) this.writeTranscript(s, { createdAt: Date.now() - 5_000 })
+    appendFileSync(path, `{"type":"custom-title","customTitle":${JSON.stringify(title)},"sessionId":"${s.id}"}\n`)
+    await this.act(s)
+  }
+
+  seedForeignConfig(): void {
+    writeFileSync(join(this.configDir, "settings.json"), `{
+  "permissions": { "allow": ["Bash(git *)"] },
+  "hooks": {
+    "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "echo keep me" }] }]
+  }
+}
+`)
+  }
+
+  configText(): string {
+    return readFileSync(join(this.configDir, "settings.json"), "utf8")
+  }
+
+  // The most MASP handlers any one event carries: 1 when ours is present exactly once everywhere, 2 if duplicated.
+  ourEntries(): number {
+    const doc = parse(this.configText(), [], { allowTrailingComma: true }) as { hooks?: Record<string, { hooks?: { command?: string; args?: string[] }[] }[]> }
+    const counts = HOOK_EVENTS.map((ev) =>
+      (doc.hooks?.[ev] ?? []).reduce((n, g) => n + (g.hooks ?? []).filter((h) => /[\\/]\.masp[\\/]claude-code[\\/]hook\.js$/i.test(String(h.args?.[0] ?? h.command ?? "").replace(/\\/g, "/"))).length, 0),
+    )
+    return counts.every((c) => c >= 1) ? Math.max(...counts) : 0
+  }
+
+  masp(...args: string[]): { code: number; out: string } {
+    try {
+      return { code: 0, out: execFileSync(process.execPath, [CLI, ...args], { env: this.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }) }
+    } catch (e) {
+      const err = e as { status: number; stdout: string }
+      return { code: err.status, out: err.stdout }
+    }
+  }
+
+  adapterFilesPresent(): boolean {
+    return existsSync(join(this.home, ".masp", "claude-code", "hook.js")) && existsSync(join(this.home, ".masp", "claude-code", "meta.json"))
+  }
+
+  // Claude Code reads hooks per session; "active" means the six entries point at an existing hook file.
+  async adapterActive(): Promise<boolean> {
+    return this.adapterFilesPresent() && this.ourEntries() === 1
+  }
+
+  async close(): Promise<void> {
+    rmSync(this.home, { recursive: true, force: true })
+  }
+}
+
+export const claudeCode: AdapterHarness = {
+  platform: "claude-code",
+  available: () => existsSync(join(process.cwd(), "packages", "mainspace", "dist", "adapters", "claude-code", "hook.js")),
+  open: async () => new ClaudeCodeRig(),
+}
