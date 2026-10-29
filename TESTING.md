@@ -58,16 +58,16 @@ Each test is one path or one operation. S-tests (I1–I8, I15, I17, I22) start a
 
 The adapter rows above (I9, I10, I11, I12, I13, I16, I18) are rewritten once against the `AdapterHarness` interface and move to `test-integration/adapters/`; the same file then runs as `I<n> [opencode]` and `I<n> [claude-code]`. Their assertions do not change. What the owner approves here is the second harness on each existing row; there is no separate "Claude Code live registration" test, no separate retry, backfill or setup test, so nothing is tested twice.
 
-| id | harnesses | status of the `[claude-code]` run |
-|---|---|---|
-| I9 live-session | opencode, claude-code | pending |
-| I12 subagent | opencode, claude-code | pending |
-| I10 backfill | opencode, claude-code | pending |
-| I13 backfill-projects | opencode, claude-code | pending |
-| I18 activity-title | opencode, claude-code | pending |
-| I11 retry | opencode (timer), claude-code (drain at next event) | pending |
-| I16 setup-doctor | opencode, claude-code (foreign hook preserved, six entries, `meta.json`, idempotent) | pending |
-| I14 multi-location-unload | opencode only (`test-integration/opencode/`) | — |
+| duty test | id | harnesses | status of the `[claude-code]` run |
+|---|---|---|---|
+| live-session | 9 | opencode, claude-code | pending |
+| subagent | 12 | opencode, claude-code | pending |
+| backfill | 10 | opencode, claude-code | pending |
+| backfill-projects | 13 | opencode, claude-code | pending |
+| activity-title | 18 | opencode, claude-code | pending |
+| retry | 11 | opencode (timer), claude-code (drain at next event) | pending |
+| setup-doctor | 16 | opencode, claude-code (foreign hook preserved, six entries, `meta.json`, idempotent) | pending |
+| multi-location-unload | 14 | opencode only (`test-integration/opencode/`) | — |
 
 ## Coverage matrix (T5): every unique API path and operation
 
