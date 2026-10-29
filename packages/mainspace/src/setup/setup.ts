@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import type { Platform } from "@masp/shared"
+import { claudeConfigDir, claudeDetected, claudeSettingsFile, claudeVersion, findClaude, installClaudeHook, runClaudeBackfill, upsertClaudeSettings, writeClaudeMeta } from "./claude.js"
 import { upsertOpenCodeConfig } from "./config.js"
 import { findOpenCode, openCodeVersion, restartOpenCode, supportsBackfill } from "./opencode.js"
 import { openCodeConfigDir, openCodeConfigFile } from "./paths.js"
@@ -16,6 +17,8 @@ export interface SetupOptions {
   service: boolean
   restart: boolean
   open: boolean
+  // Run the Claude Code transcript backfill to completion instead of in the background (tests).
+  waitForBackfill?: boolean | undefined
   env?: NodeJS.ProcessEnv
   log?: (line: string) => void
 }
@@ -27,6 +30,7 @@ type Say = (line: string) => void
 export function detectPlatforms(env: NodeJS.ProcessEnv = process.env): Platform[] {
   const out: Platform[] = []
   if (findOpenCode(env) || existsSync(openCodeConfigDir(env))) out.push("opencode")
+  if (claudeDetected(env)) out.push("claude-code")
   return out
 }
 
@@ -60,6 +64,7 @@ export async function setup(opts: SetupOptions): Promise<number> {
   if (platforms.length === 0) say(`! no supported agent platform found on this machine (OpenCode, Claude Code); nothing to configure`)
   for (const p of platforms) {
     if (p === "opencode") setupOpenCode(opts, env, say)
+    if (p === "claude-code") setupClaudeCode(opts, env, say)
   }
 
   // 3. the dashboard
@@ -99,6 +104,36 @@ function setupOpenCode(opts: SetupOptions, env: NodeJS.ProcessEnv, say: Say): vo
   if (opts.restart) {
     const r = restartOpenCode(bin)
     say(r.ok ? `✓ OpenCode restarted      plugin loads on the next thread` : `! OpenCode restart failed (${r.output}); restart it yourself`)
+  }
+}
+
+function setupClaudeCode(opts: SetupOptions, env: NodeJS.ProcessEnv, say: Say): void {
+  const hookPath = installClaudeHook(env)
+  say(`✓ Claude Code hook        ${hookPath}`)
+
+  const bin = findClaude(env)
+  const version = bin ? claudeVersion(bin) : undefined
+  writeClaudeMeta(env, { server: opts.server, hostVersion: version })
+
+  const file = claudeSettingsFile(env)
+  const before = existsSync(file) ? readFileSync(file, "utf8") : undefined
+  const after = upsertClaudeSettings(before, { hookPath, nodePath: process.execPath })
+  if (after !== before) {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, after)
+    say(`✓ Claude Code configured  ${file}${before ? " (existing settings kept)" : " (created)"}; hooks load with each new session`)
+  } else {
+    say(`✓ Claude Code configured  ${file} (already up to date)`)
+  }
+  if (!bin) say(`• Claude Code CLI not found on PATH; hooks are in place for when it is`)
+  else say(`✓ Claude Code ${version ?? "?"}`)
+
+  // History: scanned in the background so setup returns at once; `masp doctor` shows the result.
+  try {
+    runClaudeBackfill(env, { wait: opts.waitForBackfill === true })
+    say(`✓ Claude Code history     ${opts.waitForBackfill ? "backfilled" : "backfilling in the background"} from ${claudeConfigDir(env)}`)
+  } catch (e) {
+    say(`! Claude Code backfill could not start (${e instanceof Error ? e.message : String(e)}); it runs again at the next session start`)
   }
 }
 

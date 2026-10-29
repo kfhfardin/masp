@@ -21,9 +21,9 @@ const ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 }
 
 const USAGE = `masp ${VERSION}
 
-  masp setup [--platform ${PLATFORMS.join("|")}] [--server URL] [--port N] [--no-service] [--no-restart] [--no-open]
+  masp setup [--platform ${PLATFORMS.join("|")}] [--server URL] [--port N] [--no-service] [--no-restart] [--no-open] [--wait]
       Install and configure the adapter for every detected platform (or the one given), start MainSpace as a
-      login service, open the dashboard.
+      login service, open the dashboard. --wait runs the Claude Code history backfill to completion first.
   masp serve
       Run MainSpace in the foreground (MASP_PORT, MASP_HOST, MASP_DATA_DIR, MASP_LOG_LEVEL).
   masp doctor [--platform ${PLATFORMS.join("|")}] [--server URL]
@@ -68,6 +68,7 @@ async function main(argv: string[]): Promise<number> {
         service: !argv.includes("--no-service"),
         restart: !argv.includes("--no-restart"),
         open: !argv.includes("--no-open"),
+        waitForBackfill: argv.includes("--wait"),
       })
     case "doctor":
       return doctor({ server, only })

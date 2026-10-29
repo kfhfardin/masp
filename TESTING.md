@@ -10,7 +10,7 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 | packages/adapter-core | 313 | 2 | 157 (shared by every adapter: tested once) |
 | packages/adapters/opencode | 358 | 3 | 119 |
 | packages/adapters/claude-code | 443 | 2 | 222 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 1662 | 5 | 332 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/mainspace | 1860 | 6 | 310 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -23,6 +23,7 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/linkWaitingChildren.test.ts | SqliteRepository.linkWaitingChildren |
 | packages/mainspace/test/upsertOpenCodeConfig.test.ts | upsertOpenCodeConfig |
 | packages/mainspace/test/touch.test.ts | RegistryService.touch (derived presence, title mirroring) |
+| packages/mainspace/test/upsertClaudeSettings.test.ts | upsertClaudeSettings |
 | packages/adapter-core/test/attempt.test.ts | RegistrationQueue.attempt (timer and next-drain retry modes) |
 | packages/adapter-core/test/report.test.ts | ActivityReporter.report |
 | packages/adapters/opencode/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
