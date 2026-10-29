@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server"
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -10,23 +10,75 @@ import { SqliteRepository } from "./db/sqlite.js"
 import { createApp } from "./server.js"
 import { Ledger } from "./services/ledger.js"
 import { RegistryService } from "./services/registry.js"
+import { doctor } from "./setup/doctor.js"
+import { installService, serviceStatus, uninstallService } from "./setup/service.js"
+import { setup } from "./setup/setup.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const VERSION = (JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")) as { version: string }).version
 
 const ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 }
 
-function main(argv: string[]): void {
-  const command = argv[0] ?? "serve"
-  if (command === "--version" || command === "-v") {
-    console.log(VERSION)
-    return
-  }
-  if (command !== "serve") {
-    console.error(`usage: masp serve\n       masp --version`)
-    process.exit(2)
-  }
+const USAGE = `masp ${VERSION}
 
+  masp setup [--server URL] [--port N] [--no-service] [--no-restart] [--no-open]
+      Install the OpenCode plugin, configure OpenCode, start MainSpace as a login service, open the dashboard.
+  masp serve
+      Run MainSpace in the foreground (MASP_PORT, MASP_HOST, MASP_DATA_DIR, MASP_LOG_LEVEL).
+  masp doctor [--server URL]
+      Check every piece of a working install.
+  masp service install|uninstall|status [--port N]
+      Manage the login service on its own.
+  masp --version
+`
+
+function flag(argv: string[], name: string): string | undefined {
+  const i = argv.indexOf(name)
+  return i >= 0 ? argv[i + 1] : undefined
+}
+
+async function main(argv: string[]): Promise<number> {
+  const command = argv[0] ?? "help"
+  const port = Number(flag(argv, "--port") ?? process.env.MASP_PORT ?? 8787)
+  const server = (flag(argv, "--server") ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "")
+
+  switch (command) {
+    case "--version":
+    case "-v":
+      console.log(VERSION)
+      return 0
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(USAGE)
+      return 0
+    case "setup":
+      return setup({
+        server,
+        port,
+        service: !argv.includes("--no-service"),
+        restart: !argv.includes("--no-restart"),
+        open: !argv.includes("--no-open"),
+      })
+    case "doctor":
+      return doctor({ server })
+    case "service": {
+      const sub = argv[1]
+      if (sub === "install") { const r = installService({ port }); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }
+      if (sub === "uninstall") { const r = uninstallService(); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }
+      if (sub === "status") { console.log(serviceStatus()); return 0 }
+      console.error(USAGE)
+      return 2
+    }
+    case "serve":
+      return serveForever()
+    default:
+      console.error(USAGE)
+      return 2
+  }
+}
+
+function serveForever(): number {
   const config = configFromEnv()
   const log = (line: Record<string, unknown>) => {
     const level = (line.level as LogLevel | undefined) ?? "info"
@@ -35,10 +87,8 @@ function main(argv: string[]): void {
   }
 
   if (!isLoopback(config.host) && !config.allowRemote) {
-    console.error(
-      `Box 1 has no authentication; refusing to bind to ${config.host} without MASP_ALLOW_REMOTE=1.`,
-    )
-    process.exit(2)
+    console.error(`Box 1 has no authentication; refusing to bind to ${config.host} without MASP_ALLOW_REMOTE=1.`)
+    return 2
   }
   if (!isLoopback(config.host)) {
     log({ level: "warn", msg: "binding to a non-loopback address with no authentication", host: config.host })
@@ -46,6 +96,8 @@ function main(argv: string[]): void {
 
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 })
   const dbPath = join(config.dataDir, "masp.db")
+  const pidPath = join(config.dataDir, "masp.pid")
+  writeFileSync(pidPath, String(process.pid))
   const repo = SqliteRepository.open(dbPath)
   repo.migrate()
   repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, safeUsername(), Date.now())
@@ -53,17 +105,19 @@ function main(argv: string[]): void {
   const registry = new RegistryService(repo, new Ledger(repo))
   const app = createApp({ registry, version: VERSION, log })
 
-  const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
+  const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)
   })
 
   const shutdown = () => {
-    server.close()
+    httpServer.close()
     repo.close()
+    rmSync(pidPath, { force: true })
     process.exit(0)
   }
   process.on("SIGINT", shutdown)
   process.on("SIGTERM", shutdown)
+  return -1 // keeps running
 }
 
 function safeUsername(): string {
@@ -74,4 +128,6 @@ function safeUsername(): string {
   }
 }
 
-main(process.argv.slice(2))
+main(process.argv.slice(2)).then((code) => {
+  if (code >= 0) process.exit(code)
+})

@@ -1,19 +1,40 @@
 {
   "name": "@kfhfardin/masp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MASP MainSpace: the self-hosted registry where every agent session is visible the moment it opens.",
   "license": "Apache-2.0",
   "private": false,
-  "publishConfig": { "registry": "https://npm.pkg.github.com" },
-  "repository": { "type": "git", "url": "git+https://github.com/kfhfardin/masp.git", "directory": "packages/mainspace" },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kfhfardin/masp.git",
+    "directory": "packages/mainspace"
+  },
   "homepage": "https://github.com/kfhfardin/masp#readme",
-  "keywords": ["masp", "agents", "opencode", "registry", "self-hosted", "multi-agent"],
+  "keywords": [
+    "masp",
+    "agents",
+    "opencode",
+    "registry",
+    "self-hosted",
+    "multi-agent"
+  ],
   "type": "module",
   "bin": {
     "masp": "./dist/cli.js"
   },
-  "files": ["dist/cli.js", "dist/cli.js.map", "dist/schema.sql", "README.md"],
-  "engines": { "node": ">=22" },
+  "files": [
+    "dist/cli.js",
+    "dist/cli.js.map",
+    "dist/schema.sql",
+    "dist/plugin/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsc -b && node build.mjs",
     "dev": "tsx src/cli.ts serve",
@@ -27,6 +48,7 @@
     "@masp/shared": "0.1.0",
     "@types/better-sqlite3": "^7.6.12",
     "hono": "^4.6.0",
+    "jsonc-parser": "^3.3.1",
     "tsx": "^4.19.0",
     "zod": "^3.24.0"
   }
