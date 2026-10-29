@@ -49,21 +49,25 @@ flowchart LR
 
 ## Quick start
 
-Three lines, no clone. MASP is distributed **privately** for now: you need read access to this repository and a GitHub token with `read:packages` in your `~/.npmrc` (one-time setup, two lines, in [`DEPLOY.md` section 0](DEPLOY.md#0-private-distribution-one-time-setup-per-machine)).
+Two lines, no clone, no tokens. MASP is distributed **privately** for now, so the only prerequisite is read access to this repository and the GitHub CLI (`gh auth login` once).
 
 ```bash
-npx @kfhfardin/masp serve                      # MainSpace listening on http://127.0.0.1:8787  (data: ~/.masp/masp.db)
-```
-```jsonc
-{ "plugins": ["@kfhfardin/opencode-masp"] }    // ~/.config/opencode/opencode.jsonc (global; server defaults to 127.0.0.1:8787)
-```
-```bash
-opencode service restart
+gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz' && npm i -g ./kfhfardin-masp-0.2.0.tgz
+masp setup
 ```
 
-Open <http://127.0.0.1:8787/>. Your existing OpenCode threads appear within seconds as *history*; every thread you open from now on appears the instant it is created.
+```
+✓ plugin installed        ~/.masp/plugin
+✓ OpenCode configured     ~/.config/opencode/opencode.jsonc (existing settings kept)
+✓ MainSpace service       runs at logon; log: ~/.masp/masp.log
+✓ MainSpace running       http://127.0.0.1:8787
+✓ OpenCode restarted      plugin loads on the next thread
+✓ opening http://127.0.0.1:8787/
+```
 
-Prefer a container? `docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` (after `docker login ghcr.io`) and the same plugin line. A team deployment with TLS is one `docker compose up -d`; see [Deploy](#deploy).
+Open a thread in OpenCode; it appears on the dashboard within a second. Your existing threads appear as *history* on OpenCode 2.2.0 or newer. `masp doctor` checks every piece; `masp setup` is safe to run again.
+
+Prefer a container? `docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service`. A team deployment with TLS is one `docker compose up -d` and `masp setup --server https://…` on each laptop; see [Deploy](#deploy).
 
 <details><summary><b>From source</b></summary>
 
@@ -71,10 +75,7 @@ Prefer a container? `docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-da
 
 ```bash
 git clone https://github.com/kfhfardin/masp && cd masp && npm install && npm run build
-node packages/mainspace/dist/cli.js serve
-```
-```jsonc
-{ "plugins": [{ "package": "/absolute/path/to/masp/packages/opencode-masp" }] }   // ~/.config/opencode/opencode.jsonc
+node packages/mainspace/dist/cli.js setup
 ```
 
 </details>
@@ -293,13 +294,15 @@ Plugin log lines are prefixed `[masp]` in OpenCode's server log (`~/.local/share
 
 ## Deploy
 
-Three packages, one commit, all self-hosted, all **private** (tied to this repository's access list) until MASP goes public. Full instructions, including the one-time token setup, in [`DEPLOY.md`](DEPLOY.md).
+One package, one command, all self-hosted, all **private** (tied to this repository's access list) until MASP goes public. Full instructions in [`DEPLOY.md`](DEPLOY.md).
 
 | | Install | For | See the UI at |
 |---|---|---|---|
-| **GitHub Packages** `@kfhfardin/masp` + `@kfhfardin/opencode-masp` | `npx @kfhfardin/masp serve` | one developer, one machine | `http://127.0.0.1:8787/` |
-| **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
-| **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` | a team, with TLS | `https://masp.team.example/` |
+| **Your machine** | `gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz' && npm i -g ./kfhfardin-masp-0.2.0.tgz` then `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
+| **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
+| **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` on the server, `masp setup --server https://masp.team.example` on each laptop | a team, with TLS | `https://masp.team.example/` |
+
+`masp setup` installs the OpenCode plugin from inside the package (no second install), edits `opencode.jsonc` while keeping everything already in it, installs MainSpace as a login service (Startup folder on Windows, launchd on macOS, systemd user unit on Linux; no elevation), restarts OpenCode, and opens the dashboard. `masp doctor` checks each of those; `masp service uninstall` reverses the service.
 
 Box 1 has no authentication, so every option keeps MainSpace off the public internet: npm binds loopback, the Docker command publishes on loopback only, and the compose file publishes only Caddy (restrict it with a VPN, a firewall, or the `basic_auth` block in the `Caddyfile`). The Box 2 bearer token is what will make a bare exposed port acceptable.
 
