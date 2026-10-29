@@ -48,3 +48,10 @@ writeFileSync(
     2,
   ) + "\n",
 )
+
+const hookSrc = join("..", "adapters", "claude-code", "dist")
+if (!existsSync(join(hookSrc, "hook.js"))) {
+  throw new Error("packages/adapters/claude-code must be built before packages/mainspace (npm run build at the root does this)")
+}
+mkdirSync("dist/adapters/claude-code", { recursive: true })
+for (const f of ["hook.js", "hook.js.map"]) copyFileSync(join(hookSrc, f), join("dist/adapters/claude-code", f))

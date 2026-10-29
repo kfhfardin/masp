@@ -50,5 +50,7 @@ describe("ActivityReporter.report", () => {
 
     expect(await reporter.report("ses_a", "Greeting exchange")).toBe(true)   // a title is never throttled
     expect(sent.at(-1)).toEqual(["agt_a", now, "Greeting exchange"])
+    expect(await reporter.report("ses_a")).toBe(false)                      // still inside the window...
+    expect(await reporter.report("ses_a", undefined, { force: true })).toBe(true)   // ...unless forced (a session ending)
   })
 })

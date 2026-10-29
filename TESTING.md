@@ -9,7 +9,8 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 | packages/shared | 128 | 0 (schemas only, no core functions) | n/a |
 | packages/adapter-core | 313 | 2 | 157 (shared by every adapter: tested once) |
 | packages/adapters/opencode | 358 | 3 | 119 |
-| packages/mainspace | 1621 | 5 | 324 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/adapters/claude-code | 443 | 2 | 222 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
+| packages/mainspace | 1662 | 5 | 332 (the dashboard HTML in `routes/ui.ts` and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -27,6 +28,8 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/adapters/opencode/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
 | packages/adapters/opencode/test/build.test.ts | RegistrationBuilder.build |
 | packages/adapters/opencode/test/backfillRun.test.ts | Backfill.run (native list and HTTP fallback) |
+| packages/adapters/claude-code/test/handle.test.ts | HookDispatcher.handle |
+| packages/adapters/claude-code/test/summarize.test.ts | transcript.summarize (and titleFrom, transcriptID) |
 
 ## Integration tests (T5, T6) — each requires owner approval before the file is created
 

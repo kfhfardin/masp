@@ -26,11 +26,11 @@ export class ActivityReporter {
     this.throttleMs = deps.throttleMs ?? DEFAULT_THROTTLE_MS
   }
 
-  // Returns true when a report was sent.
-  async report(hostSessionID: string, title?: string): Promise<boolean> {
+  // Returns true when a report was sent. `force` bypasses the throttle for one-off signals (a session ending).
+  async report(hostSessionID: string, title?: string, opts: { force?: boolean } = {}): Promise<boolean> {
     const at = this.now()
     const last = await this.deps.store.getLastReported(hostSessionID)
-    if (title === undefined && last !== undefined && at - last < this.throttleMs) return false
+    if (title === undefined && !opts.force && last !== undefined && at - last < this.throttleMs) return false
     const agent = await this.deps.store.getAgent(hostSessionID)
     if (!agent) return false
     await this.deps.store.setLastReported(hostSessionID, at)

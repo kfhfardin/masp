@@ -1,0 +1,44 @@
+// The slice of Claude Code's hook input this adapter depends on, verified against the official hooks reference
+// and Claude Code 2.1.308 (LLD §8.4). The only place Claude Code shapes are named.
+
+export interface HookInputBase {
+  session_id: string
+  transcript_path?: string | undefined
+  cwd: string
+  hook_event_name: string
+}
+
+export type SessionStartSource = "startup" | "resume" | "clear" | "compact" | "fork"
+
+export interface SessionStartInput extends HookInputBase {
+  hook_event_name: "SessionStart"
+  source?: SessionStartSource | undefined
+  model?: string | undefined
+  session_title?: string | undefined
+  agent_type?: string | undefined
+}
+
+export interface SubagentInput extends HookInputBase {
+  hook_event_name: "SubagentStart" | "SubagentStop"
+  agent_id: string
+  agent_type?: string | undefined
+  agent_transcript_path?: string | undefined
+}
+
+export interface OtherInput extends HookInputBase {
+  hook_event_name: "UserPromptSubmit" | "Stop" | "SessionEnd" | (string & {})
+}
+
+export type HookInput = SessionStartInput | SubagentInput | OtherInput
+
+// What the scanner distils from one transcript file (LLD §8.5).
+export interface TranscriptSummary {
+  id: string
+  parentID?: string | undefined
+  directory: string
+  createdAt: number
+  updatedAt: number
+  version?: string | undefined
+  model?: string | undefined
+  title?: string | undefined
+}
