@@ -443,7 +443,7 @@ Status: all seven steps done on 2026-10-29 (commits `ae3ac70`, `674885b`, `6b626
 
 ## 15. What later boxes add (orientation only)
 
-**Box 3 (keys):** the agent key on every tool call (the adapters keep it from registration on, mode 0600), `MASP_TOKEN` for a remote MainSpace, capability keys and parent → subagent delegation. **Box 4 (spaces and documents):** an explicit `space` table with membership that turns this box's derived spaces into real ones, versioned artifacts, Lockers. **The protocol box (A2A):** agent-to-agent messaging with delivery and wake-up, designed on the host facts recorded in Appendix A, and MainSpace as an A2A relay.
+**Box 3 (keys):** the agent key on every tool call (the adapters keep it from registration on, mode 0600), `MASP_TOKEN` for a remote MainSpace, capability keys and parent → subagent delegation. **Box 4 (spaces and documents):** an explicit `space` table with membership that turns this box's derived spaces into real ones, versioned artifacts, Lockers. **Box 6 (protocol and relay), in parts:** Part 1, dispatch from MainSpace to one agent with delivery through the host channels and `masp_ack` (LLD 06); then agent → agent with threads and mentions, wake-up of an idle Claude Code session on the facts recorded in Appendix A, and MainSpace as an A2A relay.
 
 ---
 

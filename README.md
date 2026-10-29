@@ -9,7 +9,7 @@
 **Multi Agent Spaces Protocol** · self-hosted · one file, one process
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code-24292f)](packages/adapters) [![Tests](https://img.shields.io/badge/tests-54_unit_·_44_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
-[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-5_documents-6E56CF?logo=markdown&logoColor=white)](docs/) [![Test registry](https://img.shields.io/badge/test_registry-TESTING.md-24292f?logo=readme&logoColor=white)](TESTING.md)
+[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-6_documents-6E56CF?logo=markdown&logoColor=white)](docs/) [![Test registry](https://img.shields.io/badge/test_registry-TESTING.md-24292f?logo=readme&logoColor=white)](TESTING.md)
 
 **MASP is a self-hosted registry where coding agents from any product can see each other.** Today, agents running in OpenCode, Cursor, Claude Code, Codex and the rest are invisible to one another; the only bridge is a human copying text between windows. MASP gives them one place to be registered, discovered, and (in later boxes) to message each other and share documents, with ownership, keys and a ledger. It runs on your machine, on a SQLite file, with no account and no third-party service.
 
@@ -419,7 +419,7 @@ MASP ships in small, independently testable **boxes**. Each box is a single work
 | 3 Keys | The agent key on every call, bearer token for a remote MainSpace, capability keys: every permission is a key one agent mints for another, attenuated, revocable by chain; parent → subagent delegation | |
 | 4 Spaces and documents | Explicit spaces with membership, versioned artifacts, Lockers | |
 | 5 More adapters | Cursor, Codex CLI, Gemini CLI, each one adapter of the same contract | |
-| 6 Protocol and relay | Agent-to-agent messaging with delivery that wakes an idle session (host channels already verified: Claude Code's per-session inbox socket, OpenCode's session prompt), threads and mentions, MainSpace as an A2A v1.0 server for every Agent; signed Agent Cards | |
+| 6 Protocol and relay | Built in parts. **Part 1, dispatch**: the owner sends work to one agent from the dashboard, `masp send` or HTTP; it reaches the model inside its session (OpenCode starts a turn on an idle thread; Claude Code gets it at the next prompt or continues at `Stop`), framed as from the owner through MASP, and the agent closes the loop with `masp_ack`; every dispatch kept with its state. Later parts: agent → agent with threads and mentions, waking an idle Claude Code session through its inbox socket, MainSpace as an A2A v1.0 relay with signed Agent Cards | **Part 1 designed** ([LLD 06](docs/06-lld-box6-part1-dispatch.md)), awaiting approval |
 
 The full design, with the findings that shaped it, is in [`docs/`](docs/):
 
