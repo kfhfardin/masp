@@ -20,6 +20,14 @@ export interface SessionCreatedEvent {
   }
 }
 
+// Any other session event the plugin treats as "this session just did something". Only sessionID is read.
+export interface SessionActivityEvent {
+  type: string
+  data?: { sessionID?: string | undefined } | undefined
+}
+
+export type SessionEvent = SessionCreatedEvent | SessionActivityEvent
+
 export interface SessionListInput {
   limit?: number | undefined
   cursor?: string | undefined
@@ -54,6 +62,6 @@ export interface PluginHost {
     list?: ((input?: SessionListInput) => Promise<SessionListOutput>) | undefined
   }
   event: {
-    subscribe(options: { types: ["session.created"]; signal?: AbortSignal }): AsyncIterable<SessionCreatedEvent>
+    subscribe(options: { types: string[]; signal?: AbortSignal }): AsyncIterable<SessionEvent>
   }
 }

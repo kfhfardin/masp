@@ -3,6 +3,25 @@ import type { PluginHost, SessionCreatedEvent } from "./types.js"
 
 const RESUBSCRIBE_DELAY_MS = 5_000
 
+// Events that mean "this session just did something". Unknown names are ignored by OpenCode with a log line,
+// so the list can be broader than any one version supports.
+export const ACTIVITY_EVENTS = [
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.step.ended",
+  "session.inbox.enqueued",
+  "session.usage.updated",
+  "session.idle",
+  "session.status",
+]
+
+export interface WatcherHandlers {
+  onCreated(data: SessionCreatedEvent["data"]): void
+  onActivity(sessionID: string): void
+}
+
 export class SessionWatcher {
   private readonly controller = new AbortController()
 
@@ -11,13 +30,16 @@ export class SessionWatcher {
     private readonly log: Logger,
   ) {}
 
-  start(onSession: (event: SessionCreatedEvent["data"]) => void): void {
+  start(handlers: WatcherHandlers): void {
     const { signal } = this.controller
     const loop = async () => {
       while (!signal.aborted) {
         try {
-          for await (const event of this.host.event.subscribe({ types: ["session.created"], signal })) {
-            if (event.type === "session.created" && event.data?.sessionID) onSession(event.data)
+          for await (const event of this.host.event.subscribe({ types: ["session.created", ...ACTIVITY_EVENTS], signal })) {
+            const sessionID = event.data?.sessionID
+            if (!sessionID) continue
+            if (event.type === "session.created") handlers.onCreated((event as SessionCreatedEvent).data)
+            else handlers.onActivity(sessionID)
           }
         } catch (e) {
           if (signal.aborted) return

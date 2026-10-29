@@ -19,8 +19,9 @@ Current scope is **Box 1** (`docs/04-lld-box1-registration.md`): registration on
 ## Non-negotiable design rules
 
 - An Agent is a session with exclusive context (F-01). Every OpenCode session, **including subagent child sessions**, is an Agent (REG-7). Children carry `parent_agent_id`.
-- Nothing is ever deleted. There is no `DELETE` statement in this codebase. The only `UPDATE` is `linkWaitingChildren`.
-- Every state change writes its ledger event in the same transaction. `agent.registered` = recorded; `agent.online` = alive now (actor is the Agent). A backfilled Agent gets no `agent.online`.
+- Nothing is ever deleted. There is no `DELETE` statement in this codebase. The only `UPDATE`s are `linkWaitingChildren` (parent backfill) and `touchAgent` (activity: `last_seen` moves forward, never back).
+- Every state change writes its ledger event in the same transaction. `agent.registered` = recorded; `agent.online` = alive now (actor is the Agent), written on live registration and on every offline → online transition caused by activity. A backfilled Agent gets no `agent.online` until it is seen active.
+- Presence is **derived, never stored as truth**: an Agent is `online` if `last_seen` is within the active window (`MASP_ACTIVE_WINDOW_MIN`, default 10 minutes). The plugin reports OpenCode session activity events (throttled to one per session per 30 s) to `POST /v1/agents/{id}/activity`.
 - The agent key is returned once and stored only as a SHA-256 hash. It never appears in logs, events, or list responses.
 - Self-hosted first (F-22): no feature may depend on a third-party service. Box 1 depends on nothing but Node and a local file.
 - TypeScript end to end (HLD §18). `strict` on. No `any` except at the one OpenCode event-shape boundary in `watcher.ts`.

@@ -17,13 +17,15 @@ The registry. Receives registrations from plugins over HTTP, stores Agents in SQ
 - `RegistryService.register` → `test/register.test.ts`
 - `RegistryService.list` → `test/list.test.ts`
 - `SqliteRepository.linkWaitingChildren` → `test/linkWaitingChildren.test.ts`
+- `RegistryService.touch` (and the derived presence it relies on) → `test/touch.test.ts`
 - `upsertOpenCodeConfig` → `test/upsertOpenCodeConfig.test.ts`
 
 ## Boundaries
 - Depends on `@masp/shared`, `hono`, `@hono/node-server`, `better-sqlite3`, `zod`, `jsonc-parser`. Everything but `better-sqlite3` is bundled; the published package has one runtime dependency.
 - Ships the OpenCode plugin inside `dist/plugin/` (copied from `packages/opencode-masp/dist` at build time, never imported).
 - Never imports from `packages/opencode-masp`.
-- No `DELETE` statement anywhere. The only `UPDATE` is `linkWaitingChildren`.
+- No `DELETE` statement anywhere. The only `UPDATE`s are `linkWaitingChildren` and `touchAgent`.
+- Presence is derived at read time from `last_seen` and the active window (`RegistryService`); the `presence` column is a write-time snapshot only and must not be read as truth.
 - Every state change and its ledger event commit in one transaction.
 - The agent key is returned once from `register` and exists nowhere else: not in events, logs, or list output.
 - Binds `127.0.0.1` unless `MASP_ALLOW_REMOTE=1`.

@@ -9,12 +9,31 @@ export interface RegisterClient {
   register(req: RegisterRequest): Promise<RegisterOutcome>
 }
 
-export class MainSpaceClient implements RegisterClient {
+export interface ActivityClient {
+  // Fire-and-forget: a missed activity report costs at most one active-window of staleness.
+  activity(agentID: string, at: number): Promise<boolean>
+}
+
+export class MainSpaceClient implements RegisterClient, ActivityClient {
   constructor(
     private readonly base: string,
     private readonly timeoutMs: number,
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
+
+  async activity(agentID: string, at: number): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/activity`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ at }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      })
+      return res.ok
+    } catch {
+      return false
+    }
+  }
 
   async register(req: RegisterRequest): Promise<RegisterOutcome> {
     try {

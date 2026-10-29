@@ -27,12 +27,20 @@ export interface ListResult {
   next_cursor: string | null
 }
 
+export const DEFAULT_ACTIVE_WINDOW_MS = 10 * 60 * 1000
+
+// Presence is derived, never stored as truth: an Agent is online if it did anything within the active window.
 export class RegistryService {
   constructor(
     private readonly repo: Repository,
     private readonly ledger: Ledger,
     private readonly clock: () => number = Date.now,
+    private readonly activeWindowMs: number = DEFAULT_ACTIVE_WINDOW_MS,
   ) {}
+
+  private cutoff(): number {
+    return this.clock() - this.activeWindowMs
+  }
 
   register(req: RegisterRequest): RegisterResult {
     const existing = this.repo.findAgentByHostSession(req.platform, req.host_session_id)
@@ -135,18 +143,41 @@ export class RegistryService {
   }
 
   list(opts: ListAgentsOptions): ListResult {
-    const rows = this.repo.listAgents({ ...opts, limit: opts.limit + 1 })
+    const cutoff = this.cutoff()
+    const rows = this.repo.listAgents({ ...opts, presence_cutoff: cutoff, limit: opts.limit + 1 })
     const page = rows.slice(0, opts.limit)
     const last = page[page.length - 1]
     return {
-      agents: page.map(toPublic),
+      agents: page.map((r) => toPublic(r, cutoff)),
       next_cursor: rows.length > opts.limit && last ? encodeCursor(last) : null,
     }
   }
 
   get(id: string): AgentPublic | undefined {
     const row = this.repo.getAgent(id)
-    return row ? toPublic(row) : undefined
+    return row ? toPublic(row, this.cutoff()) : undefined
+  }
+
+  // Activity seen for an Agent (the plugin reports OpenCode session events). Moves last_seen forward and, when
+  // this takes the Agent from offline to online, writes agent.online with the Agent as actor.
+  touch(id: string, at: number = this.clock()): AgentPublic | undefined {
+    return this.repo.transaction(() => {
+      const before = this.repo.getAgent(id)
+      if (!before) return undefined
+      const wasOnline = before.last_seen >= this.cutoff()
+      this.repo.touchAgent(id, at)
+      if (!wasOnline) {
+        this.ledger.append({
+          type: "agent.online",
+          actor: id,
+          subject_kind: "agent",
+          subject_id: id,
+          now: this.clock(),
+          payload: { at, via: "activity" },
+        })
+      }
+      return toPublic(this.repo.getAgent(id)!, this.cutoff())
+    })
   }
 
   events(opts: ListEventsOptions): { events: EventPublic[]; next_seq: number } {
@@ -167,7 +198,7 @@ export class RegistryService {
   principal(): PrincipalPublic | undefined {
     const row = this.repo.getPrincipal(LOCAL_PRINCIPAL_ID)
     if (!row) return undefined
-    const counts = this.repo.countAgents(row.id)
+    const counts = this.repo.countAgents(row.id, this.cutoff())
     return {
       principal_id: row.id,
       display_name: row.display_name,
@@ -196,7 +227,7 @@ function toExisting(row: AgentRow): RegisterResponse {
   return { agent_id: row.id, kind: row.kind, parent_agent_id: row.parent_agent_id, created: false }
 }
 
-function toPublic(row: AgentRow): AgentPublic {
+function toPublic(row: AgentRow, presenceCutoff: number): AgentPublic {
   return {
     agent_id: row.id,
     principal_id: row.principal_id,
@@ -212,7 +243,7 @@ function toPublic(row: AgentRow): AgentPublic {
     model: row.model_provider && row.model_id ? { providerID: row.model_provider, id: row.model_id } : null,
     host_version: row.host_version,
     origin: row.origin,
-    presence: row.presence,
+    presence: row.last_seen >= presenceCutoff ? "online" : "offline",
     created_at: row.created_at,
     host_created_at: row.host_created_at,
     host_updated_at: row.host_updated_at,

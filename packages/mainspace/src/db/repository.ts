@@ -46,7 +46,9 @@ export interface ListAgentsOptions {
   directory?: string | undefined
   kind?: AgentKind | undefined
   origin?: Origin | undefined
+  // Presence is derived: online means last_seen >= presence_cutoff. The service supplies the cutoff.
   presence?: Presence | undefined
+  presence_cutoff?: number | undefined
   parent_agent_id?: string | undefined
 }
 
@@ -89,10 +91,12 @@ export interface Repository {
   transaction<T>(fn: () => T): T
   ensurePrincipal(id: string, displayName: string, now: number): void
   getPrincipal(id: string): PrincipalRow | undefined
-  countAgents(principalID: string): { total: number; online: number; threads: number; subagents: number; backfill: number }
+  countAgents(principalID: string, presenceCutoff: number): { total: number; online: number; threads: number; subagents: number; backfill: number }
   findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined
   insertAgent(row: AgentRow): void
   linkWaitingChildren(platform: Platform, hostSessionID: string, parentAgentID: string): AgentRow[]
+  // Records activity: last_seen and host_updated_at move forward (never back), first_online_at is set if null.
+  touchAgent(id: string, at: number): void
   getAgent(id: string): AgentRow | undefined
   listAgents(opts: ListAgentsOptions): AgentRow[]
   appendEvent(e: NewEvent): EventRow

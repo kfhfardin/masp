@@ -51,17 +51,28 @@ export class SqliteRepository implements Repository {
     return this.db.prepare("SELECT * FROM principal WHERE id = ?").get(id) as PrincipalRow | undefined
   }
 
-  countAgents(principalID: string): { total: number; online: number; threads: number; subagents: number; backfill: number } {
+  countAgents(principalID: string, presenceCutoff: number): { total: number; online: number; threads: number; subagents: number; backfill: number } {
     return this.db
       .prepare(
         `SELECT COUNT(*) AS total,
-                SUM(presence = 'online') AS online,
+                SUM(last_seen >= ?) AS online,
                 SUM(kind = 'thread') AS threads,
                 SUM(kind = 'subagent') AS subagents,
                 SUM(origin = 'backfill') AS backfill
          FROM agent WHERE principal_id = ?`,
       )
-      .get(principalID) as { total: number; online: number; threads: number; subagents: number; backfill: number }
+      .get(presenceCutoff, principalID) as { total: number; online: number; threads: number; subagents: number; backfill: number }
+  }
+
+  touchAgent(id: string, at: number): void {
+    this.db
+      .prepare(
+        `UPDATE agent
+         SET last_seen = MAX(last_seen, ?), host_updated_at = MAX(host_updated_at, ?),
+             first_online_at = COALESCE(first_online_at, ?), presence = 'online'
+         WHERE id = ?`,
+      )
+      .run(at, at, at, id)
   }
 
   findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined {
@@ -118,7 +129,10 @@ export class SqliteRepository implements Repository {
     if (opts.directory !== undefined) { where.push("directory = ?"); params.push(opts.directory) }
     if (opts.kind !== undefined) { where.push("kind = ?"); params.push(opts.kind) }
     if (opts.origin !== undefined) { where.push("origin = ?"); params.push(opts.origin) }
-    if (opts.presence !== undefined) { where.push("presence = ?"); params.push(opts.presence) }
+    if (opts.presence !== undefined && opts.presence_cutoff !== undefined) {
+      where.push(opts.presence === "online" ? "last_seen >= ?" : "last_seen < ?")
+      params.push(opts.presence_cutoff)
+    }
     if (opts.parent_agent_id !== undefined) { where.push("parent_agent_id = ?"); params.push(opts.parent_agent_id) }
     if (opts.cursor !== undefined) {
       const [createdAt, id] = decodeCursor(opts.cursor)

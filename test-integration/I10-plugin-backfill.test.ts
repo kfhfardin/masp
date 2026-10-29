@@ -41,12 +41,19 @@ it.skipIf(skip)("I10: sessions that existed before the plugin was installed are 
     "backfill of the five seeded sessions",
   )
   const agents = (await get(server.baseUrl, "/v1/agents?limit=100")).json.agents as {
-    host_session_id: string; origin: string; presence: string; created_at: number; host_created_at: number; title: string
+    agent_id: string; host_session_id: string; origin: string; presence: string; created_at: number; host_created_at: number; title: string
   }[]
   const rows = agents.filter((a) => seeded.includes(a.host_session_id))
 
   expect(rows).toHaveLength(5)
-  expect(rows.every((a) => a.origin === "backfill" && a.presence === "offline")).toBe(true)
+  expect(rows.every((a) => a.origin === "backfill")).toBe(true)
+  // Presence is derived from last_seen, which backfill takes from OpenCode's time.updated: these sessions were
+  // seeded seconds ago, so they read online, but they were never *seen* alive: no agent.online in the ledger.
+  expect(rows.every((a) => a.presence === "online")).toBe(true)
+  for (const a of rows) {
+    const events = (await get(server.baseUrl, `/v1/events?subject_id=${a.agent_id}`)).json.events as { type: string }[]
+    expect(events.map((e) => e.type)).toEqual(["agent.registered"])
+  }
   expect(rows.map((a) => a.title).sort()).toEqual(["history 1", "history 2", "history 3", "history 4", "history 5"])
 
   // Registered in the order the sessions were opened: ascending host_created_at implies ascending created_at.

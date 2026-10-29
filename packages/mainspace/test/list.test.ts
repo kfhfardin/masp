@@ -8,7 +8,8 @@ function setup() {
   const repo = SqliteRepository.open(":memory:")
   repo.migrate()
   repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, "test", 0)
-  const registry = new RegistryService(repo, new Ledger(repo), () => 5_000)
+  // Clock far ahead of the fixtures' host timestamps, so backfilled rows are stale (offline) and live rows online.
+  const registry = new RegistryService(repo, new Ledger(repo), () => 100 * 60_000)
   const base: RegisterRequest = {
     platform: "opencode",
     host_session_id: "",

@@ -52,8 +52,8 @@ flowchart LR
 Two lines, no clone, no tokens. MASP is distributed **privately** for now, so the only prerequisite is read access to this repository and the GitHub CLI (`gh auth login` once).
 
 ```bash
-gh release download v0.2.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm i -g ./kfhfardin-masp-0.2.1.tgz
+gh release download v0.3.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.3.0.tgz
 masp setup
 ```
 
@@ -174,10 +174,10 @@ The ledger keeps two facts apart that a single "registered" event would blur:
 | Event | Means | Actor | Written for |
 |---|---|---|---|
 | `agent.registered` | MainSpace has a record for this session | the Principal (`prn_local`) | every registration |
-| `agent.online` | this session is alive right now | **the Agent itself** | live registrations only |
+| `agent.online` | this session is alive right now | **the Agent itself** | live registrations, and every time activity brings an offline agent back online (`via: "activity"`) |
 | `agent.parent_linked` | a subagent that registered before its parent was linked when the parent arrived | the Principal | per waiting child |
 
-A thread opened just now has both events. A thread found in history has `agent.registered` only, with `alive_from` and `last_seen` in its payload; the *absence* of `agent.online` is the statement that it is not alive.
+A thread opened just now has both events. A thread found in history has `agent.registered` only, with `alive_from` and `last_seen` in its payload; the *absence* of `agent.online` is the statement that it was not seen alive. The moment that thread does something, the plugin reports it and an `agent.online {via: "activity"}` follows. Presence on the dashboard is simply *"any activity in the last 10 minutes"*.
 
 ### Retry when MainSpace is down
 
@@ -224,6 +224,7 @@ Everything is JSON under `http://127.0.0.1:8787`. Every response carries `X-MASP
 | `POST /v1/agents` | Register a session | `201` first time (body includes `agent_key` once) · `200` replay (`created: false`, no key) · `400` `{error: "VALIDATION", issues}` |
 | `GET /v1/agents` | List, newest-opened first | `?limit=` 1..500 · `?cursor=` · filters `kind`, `origin`, `presence`, `directory`, `parent_agent_id` |
 | `GET /v1/agents/{agent_id}` | One agent | `200` · `404 {error: "NOT_FOUND"}` |
+| `POST /v1/agents/{agent_id}/activity` | The plugin reports that the session did something | body `{at?}` · `200` with the agent (now online) · `404` |
 | `GET /v1/events` | The ledger | `?since=<seq>` · `?limit=` · `?type=` · `?subject_id=` |
 | `GET /v1/principal` | The owner of this MainSpace and their agent counts | `{principal_id, display_name, kind, created_at, agents: {total, online, threads, subagents, history}}` |
 | `GET /` | Dashboard | `text/html` |
@@ -268,7 +269,7 @@ Add `"host_parent_session_id": "<parent host session id>"` to register a subagen
 | `handle` | Display label (`@opencode-7f3a`); not an identity |
 | `title`, `directory`, `project_id`, `model`, `host_version` | Snapshot of the session at registration |
 | `origin` | `live` (seen being created) or `backfill` (found in history) |
-| `presence` | `online` or `offline` |
+| `presence` | `online` if the session did anything in the last 10 minutes (`MASP_ACTIVE_WINDOW_MIN`), else `offline`. Derived from `last_seen`, never stored as truth |
 | `host_created_at` | When the session began in OpenCode |
 | `created_at` | When MainSpace recorded it |
 | `last_seen` | Last moment MASP knows it was alive |
@@ -282,6 +283,7 @@ Add `"host_parent_session_id": "<parent host session id>"` to register a subagen
 | `MASP_HOST` | `127.0.0.1` | Listen address. A non-loopback address is refused unless `MASP_ALLOW_REMOTE=1` (Box 1 has no authentication) |
 | `MASP_DATA_DIR` | `~/.masp` | Where `masp.db` lives (created with mode `0700`) |
 | `MASP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`; JSON lines on stdout |
+| `MASP_ACTIVE_WINDOW_MIN` | `10` | Minutes of inactivity after which an agent reads as `offline` |
 
 Backup is a file copy: `~/.masp/masp.db` plus its `-wal` and `-shm` siblings if present.
 
@@ -304,7 +306,7 @@ One package, one command, all self-hosted, all **private** (tied to this reposit
 
 | | Install | For | See the UI at |
 |---|---|---|---|
-| **Your machine** | `gh release download v0.2.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.2.1.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
+| **Your machine** | `gh release download v0.3.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.3.0.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
 | **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
 | **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` on the server, `masp setup --server https://masp.team.example` on each laptop | a team, with TLS | `https://masp.team.example/` |
 

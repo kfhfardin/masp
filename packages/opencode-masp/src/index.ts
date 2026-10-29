@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin"
+import { ActivityReporter } from "./activity.js"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { MainSpaceClient } from "./client.js"
@@ -48,10 +49,12 @@ export default Plugin.define({
       else log.warn("backfill incomplete; will retry on next start", e)
     }
 
-    // 3. live: every new session from now on, subagents included (REG-7)
+    // 3. live: every new session from now on, subagents included (REG-7); plus activity so presence stays true
+    const activity = new ActivityReporter({ client, store, log })
     const watcher = new SessionWatcher(host, log)
-    watcher.start((data) => {
-      void considerLive(data.sessionID).catch((e) => log.warn(`could not consider ${data.sessionID}`, e))
+    watcher.start({
+      onCreated: (data) => void considerLive(data.sessionID).catch((e) => log.warn(`could not consider ${data.sessionID}`, e)),
+      onActivity: (sessionID) => void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e)),
     })
 
     log.info(`ready; server=${options.server} location=${host.location.directory}`)

@@ -9,6 +9,8 @@ export interface Config {
   dataDir: string
   allowRemote: boolean
   logLevel: LogLevel
+  // An Agent is online if it did anything within this many minutes.
+  activeWindowMin: number
 }
 
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"]
@@ -22,12 +24,17 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
   if (!LEVELS.includes(level)) {
     throw new Error(`MASP_LOG_LEVEL must be one of ${LEVELS.join(", ")}, got ${env.MASP_LOG_LEVEL}`)
   }
+  const activeWindowMin = Number(env.MASP_ACTIVE_WINDOW_MIN ?? 10)
+  if (!Number.isFinite(activeWindowMin) || activeWindowMin <= 0) {
+    throw new Error(`MASP_ACTIVE_WINDOW_MIN must be a positive number of minutes, got ${env.MASP_ACTIVE_WINDOW_MIN}`)
+  }
   return {
     host: env.MASP_HOST ?? "127.0.0.1",
     port,
     dataDir: env.MASP_DATA_DIR ?? join(homedir(), ".masp"),
     allowRemote: env.MASP_ALLOW_REMOTE === "1",
     logLevel: level,
+    activeWindowMin,
   }
 }
 

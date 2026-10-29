@@ -102,7 +102,7 @@ function serveForever(): number {
   repo.migrate()
   repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, safeUsername(), Date.now())
 
-  const registry = new RegistryService(repo, new Ledger(repo))
+  const registry = new RegistryService(repo, new Ledger(repo), Date.now, config.activeWindowMin * 60_000)
   const app = createApp({ registry, version: VERSION, log })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {

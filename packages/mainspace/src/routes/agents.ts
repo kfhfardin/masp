@@ -41,6 +41,14 @@ export function agentsRoutes(registry: RegistryService): Hono {
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 
+  // The plugin reports that the session behind this Agent just did something.
+  r.post("/:id/activity", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { at?: unknown }
+    const at = typeof body.at === "number" && Number.isFinite(body.at) ? Math.trunc(body.at) : Date.now()
+    const agent = registry.touch(c.req.param("id"), at)
+    return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
+  })
+
   return r
 }
 
