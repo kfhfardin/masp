@@ -50,7 +50,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx vitest run --project integration I9- I10- I11- I12- I13- I14- I16-
+      - run: npx vitest run --project integration I9- I10- I11- I12- I13- I14- I16- I18-
 
   docker:
     name: docker image builds and answers /healthz

@@ -114,6 +114,15 @@ export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenC
       if (!res.ok) throw new Error(`create session: ${res.status} ${await res.text()}`)
       return ((await res.json()) as { data: { id: string; time: { created: number } } }).data
     },
+    // OpenCode emits session.renamed for this, the same event it emits when it names a session after its first exchange.
+    async renameSession(id: string, title: string, directory = homeDir.project) {
+      const res = await fetch(`${baseUrl}/api/session/${encodeURIComponent(id)}?${loc(directory)}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ title }),
+      })
+      if (!res.ok) throw new Error(`rename session: ${res.status} ${await res.text()}`)
+    },
     async listSessions(directory = homeDir.project) {
       const res = await fetch(`${baseUrl}/api/session?${loc(directory)}&limit=100`, { headers })
       const body = (await res.json()) as { data: { id: string }[] }

@@ -27,11 +27,11 @@ export async function freePort(): Promise<number> {
   })
 }
 
-export async function startServer(opts: { dataDir?: string; port?: number } = {}): Promise<RunningServer> {
+export async function startServer(opts: { dataDir?: string; port?: number; env?: Record<string, string> } = {}): Promise<RunningServer> {
   const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), "masp-it-"))
   const port = opts.port ?? (await freePort())
   const proc = spawn(process.execPath, [CLI, "serve"], {
-    env: { ...process.env, MASP_DATA_DIR: dataDir, MASP_PORT: String(port), MASP_LOG_LEVEL: "warn" },
+    env: { ...process.env, MASP_DATA_DIR: dataDir, MASP_PORT: String(port), MASP_LOG_LEVEL: "warn", ...opts.env },
     stdio: ["ignore", "pipe", "pipe"],
   })
   const baseUrl = `http://127.0.0.1:${port}`
@@ -48,13 +48,21 @@ export async function startServer(opts: { dataDir?: string; port?: number } = {}
   }
 }
 
+// Polls until cond is true. A cond that throws (a transient "fetch failed" while several OpenCode
+// processes start in parallel) counts as "not yet"; only the deadline fails, and it reports the last error.
 export async function waitFor(cond: () => Promise<boolean>, timeoutMs: number, what: string): Promise<void> {
   const deadline = Date.now() + timeoutMs
+  let lastError: unknown
   while (Date.now() < deadline) {
-    if (await cond()) return
+    try {
+      if (await cond()) return
+      lastError = undefined
+    } catch (e) {
+      lastError = e
+    }
     await new Promise((r) => setTimeout(r, 100))
   }
-  throw new Error(`timed out waiting for ${what}`)
+  throw new Error(`timed out waiting for ${what}${lastError ? ` (last error: ${String(lastError)})` : ""}`)
 }
 
 export function registerBody(over: Partial<RegisterRequest> = {}): RegisterRequest {
