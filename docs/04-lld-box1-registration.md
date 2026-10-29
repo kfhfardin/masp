@@ -1,88 +1,113 @@
-# MASP Box 1: Low-Level Design, OpenCode Registration
+# MASP Box 1: Low-Level Design, Registration (OpenCode, Claude Code)
 
-**Document 4 of 4** | Status: Draft v0.7 | Date: 2026-10-29
-Companion documents: [01-viability-and-upgrade.md](01-viability-and-upgrade.md) (F-01, F-21, F-22, REG-7, OPS-8), [02-design-architecture.md](02-design-architecture.md), [03-high-level-design.md](03-high-level-design.md) (§17.1 testing rules). Where this document is more specific than the HLD, this document wins for Box 1.
-Changes: v0.2 subagent sessions are registered as Agents with `parent_agent_id`; v0.3 all pre-existing sessions are backfilled on first start, and the ledger separates `agent.registered` (recorded) from `agent.online` (alive); v0.4 test plan rewritten to the project testing rules (seven unit tests on named core functions, three integration tests pending approval, `TESTING.md` registry, `AGENTS.md` per code path) and a coverage matrix requiring one approved integration test per unique API path and operation; v0.5 integration tests split into ten single-purpose tests (I1–I8 server-only, I9–I10 with OpenCode), I11–I14 deferred to the next round; measured code/test ratios recorded; v0.6 (as built and released, 0.2.1) spike results recorded in §7.4, including the HTTP-API backfill fallback for OpenCode runtimes without `session.list`, plugin hot-reload on file change, and location activation; `masp setup` / `doctor` / `service` and the bundled plugin (I15–I17) added; all 17 integration tests approved and passing; v0.7 (0.3.x) presence derived from activity (§5.3a, I18), listing ranked by `last_seen`, titles mirrored after registration; all 18 integration tests approved and passing. Box 2 on hold.
+**Document 4 of 4** | Status: Draft v1.0 | Date: 2026-10-29
+Companion documents: [01-viability-and-upgrade.md](01-viability-and-upgrade.md) (F-01, F-21, F-22, REG-6, REG-7, INS-1), [02-design-architecture.md](02-design-architecture.md) (§16 platform matrix), [03-high-level-design.md](03-high-level-design.md) (§7.3 shim, §16 installer, §17.1 testing rules, §18 TypeScript). Where this document is more specific than the HLD, this document wins for Box 1.
+
+Changes: v0.2–v0.7 built and shipped OpenCode registration (0.1.0 → 0.3.1): subagents as Agents, backfill of all history, `agent.registered` versus `agent.online`, derived presence, activity reports, titles after registration, listing by last use, `masp setup` / `doctor` / `service`, 18 approved integration tests. **v1.0 (this overhaul) generalises Box 1 from "OpenCode registration" to "registration on every supported platform"**: the server, contract, UI and tests are platform-agnostic; each platform is an *adapter* with the same five duties; Part B records the OpenCode adapter as built; Part C designs the Claude Code adapter (hooks plus transcript backfill, facts verified against Claude Code 2.1.308 and the official hooks reference); Part D restructures packages (`adapter-core`, `adapters/*`), tests (`test-integration/{server,opencode,claude-code}`) and the dashboard for N platforms. Box 2 remains on hold.
 
 ---
 
+# Part A: the registration core (platform-agnostic)
+
 ## 1. Scope
 
-Box 1 is the smallest thing that proves the identity model end to end. It does exactly one workflow and nothing else:
+Box 1 is the smallest thing that proves the identity model end to end, now for more than one host:
 
-1. **One installation.** The user adds one line to OpenCode's global config and starts one local process.
-2. **Every thread opened in OpenCode registers an Agent.** A thread is an OpenCode session. Registration is automatic, happens the moment the session is created, and needs no action from the user or the model.
-3. **The Agent is visible in MainSpace immediately.** A list endpoint and a plain HTML page show it.
+1. **One installation.** `masp setup` finds every supported agent platform on the machine and wires each one; one local process (`masp serve`) is the registry.
+2. **Every session on every supported platform registers an Agent** the moment it starts, subagents included, with no action from the user or the model.
+3. **Every Agent is visible in MainSpace immediately**, with its platform, in one list, one dashboard, one ledger.
+4. **Every session the platform already has is backfilled** on first setup, so history from every platform is in one place, and it stays there after the platform's own retention sweep has deleted it.
 
-Everything else in the HLD is out of scope for this box: no MCP server, no tools, no workspaces, no messages, no inbox, no heartbeat, no capability keys beyond the agent key itself, no OAuth, no Postgres, no Redis, no MinIO. Those are later boxes. The code structure below leaves room for them without implementing them.
+Supported in this box: **OpenCode** (shipped, 0.1.0+) and **Claude Code** (this overhaul, 0.4.0). Everything else in the HLD is out of scope: no MCP server, no tools, no workspaces, no messages, no inbox, no heartbeat, no capability keys beyond the agent key, no OAuth, no Postgres. The structure leaves room for Cursor, Codex CLI and Gemini CLI as further adapters without touching the core.
 
-### 1.1 Definitions used in this box
+### 1.1 Definitions
 
 | Term | Meaning in Box 1 |
 |---|---|
-| **Thread** | Any OpenCode session: a top-level session the user opens **or** a child session OpenCode spawns for a subagent (`Session.Info.parentID` present). Both are registered. |
-| **Agent** | Per F-01 and REG-7: one session is one Agent, subagents included. Identified by `agent_id`; holds an **agent key** minted once at registration. A subagent's Agent carries `parent_agent_id` pointing at the Agent of the session that spawned it. |
+| **Platform** | A product that runs coding-agent sessions. Enum value on every Agent: `opencode`, `claude-code`. |
+| **Host session** | The platform's own unit of exclusive context: an OpenCode session (`ses_…`), a Claude Code session (`session_id`, a UUID) or Claude Code subagent (`agent_id`). Its native id is `host_session_id`; the parent's native id, when the platform exposes one, is `host_parent_session_id`. |
+| **Agent** | Per F-01 and REG-7: one host session is one Agent, subagents included, on every platform. Identified by `agent_id`; holds an agent key minted once at registration. |
+| **Adapter** | The platform-side program that turns the platform's events and history into registrations and activity reports. One per platform. OpenCode: an in-process plugin. Claude Code: a hook script spawned per event. |
+| **Adapter core** | The code every adapter shares: request building, the durable retry queue, the activity reporter, the MainSpace client. Package `@masp/adapter-core`. |
 | **Principal** | A single local Principal `prn_local`, created automatically. Box 1 is single-user. |
-| **MainSpace** | The `masp` server process: SQLite, one HTTP listener on `127.0.0.1:8787`. |
-| **Plugin** | `opencode-masp`, an OpenCode V2 server plugin that watches session creation and registers. |
+| **MainSpace** | The `masp serve` process: SQLite, one HTTP listener on `127.0.0.1:8787`. Knows platforms only as an enum value and a handle prefix. |
 
-### 1.2 Acceptance criteria
+### 1.2 The adapter contract
+
+"Supporting a platform" means delivering these five duties through whatever mechanism the platform offers. The server never changes for a new platform beyond adding its enum value.
+
+| Duty | What the adapter must do | OpenCode mechanism | Claude Code mechanism |
+|---|---|---|---|
+| **D1 Live registration** | Register a host session as soon as it exists, with `origin: live`, `host_parent_session_id` for a subagent | `session.created` event (plugin runtime) | `SessionStart` and `SubagentStart` hooks |
+| **D2 Backfill** | On first setup and on every later start, register every session the platform already knows, all projects, subagents included, oldest first, `origin: backfill` | `ctx.session.list`, or the service's `GET /api/session` on runtimes without it | Scan of `~/.claude/projects/**/*.jsonl` transcripts |
+| **D3 Activity** | Report that a session did something, at most once per session per 30 s, so presence stays true; report a title the moment the platform sets one | `session.execution.*`, `session.step.ended`, `session.idle`, `session.status`, `session.usage.updated`, `session.inbox.enqueued`; `session.renamed` for titles | `UserPromptSubmit`, `Stop`, `SubagentStop`, `SessionEnd` hooks; title read from the transcript's `custom-title` / `ai-title` record on `Stop` |
+| **D4 Durability** | Never lose a registration because MainSpace was down: persist before sending, retry until `201`/`200`, drop only on `400` | `ctx.storage` `pending/*`, in-process backoff timers | `~/.masp/claude-code/pending/*.json`, drained at the start of every hook invocation |
+| **D5 Setup and health** | Be installed, configured and verified by `masp setup` and `masp doctor` without hand-editing | `opencode.jsonc` `plugins` entry; `masp setup` restarts the service | `~/.claude/settings.json` `hooks` entries; no restart (hooks load per session) |
+
+### 1.3 Acceptance criteria
+
+Criteria A1–A9 are the original OpenCode set and hold for every platform where the mechanism exists; A10–A14 are added by this overhaul.
 
 | # | Criterion | How it is checked |
 |---|---|---|
-| A1 | After installation, opening a new OpenCode thread creates a row in `agent` within 2 seconds | Integration test: create session through the OpenCode API, poll `GET /v1/agents` |
-| A2 | The row appears in `GET /` (HTML) and `GET /v1/agents` (JSON) | Same test, both endpoints |
-| A3 | The same session seen twice (plugin restart, backfill pass, duplicate event) creates exactly one Agent | Unique index on `(platform, host_session_id)`; test calls register twice |
-| A4 | If MainSpace is down when a thread opens, the Agent is registered when MainSpace comes back, without user action | Test: stop server, create session, start server, assert row within 30 s |
-| A5 | A subagent session creates its own Agent, with `parent_agent_id` equal to the parent session's Agent and `kind = "subagent"` | Test: create a session, then a child session; assert two rows, child's `parent_agent_id` = parent's `agent_id` |
-| A5b | If the child registers before its parent (event ordering), `parent_agent_id` is backfilled when the parent registers | Test: register child first, then parent; assert the child row is updated |
-| A9 | On the plugin's first start, **every session that already exists in OpenCode** (all history, all projects, subagents included) is registered and visible, marked `origin = "backfill"` and `presence = "offline"`; live sessions from then on are `origin = "live"` | Test: seed an OpenCode data dir with N historical sessions, install the plugin, assert N rows within 30 s with `origin = "backfill"`; open a new thread, assert `origin = "live"` |
-| A6 | The agent key is returned exactly once and stored only hashed on the server | Test: second register returns no key; DB column holds a SHA-256 hash |
-| A7 | Every registration is a ledger event, and the ledger distinguishes *being recorded* from *being alive*: every registration writes `agent.registered`; a live registration additionally writes `agent.online` (actor = the Agent itself); a backfilled registration writes no `agent.online` but records when the session was last alive | `GET /v1/events`: a live thread shows both events with consecutive `seq`; a backfilled thread shows only `agent.registered` with `last_seen` in the payload |
+| A1 | After installation, starting a new session on a supported platform creates a row in `agent` within 2 seconds | I9 (OpenCode), I19 (Claude Code) |
+| A2 | The row appears in `GET /` and `GET /v1/agents`, with its `platform` | I8, I7 |
+| A3 | The same host session seen twice creates exactly one Agent | Unique `(platform, host_session_id)`; I3 |
+| A4 | If MainSpace is down when a session starts, it is registered when MainSpace returns, without user action | I11 (OpenCode), I20 (Claude Code) |
+| A5 | A subagent creates its own Agent with `parent_agent_id` and `kind = "subagent"` | I6, I12, I19 |
+| A5b | A child that registers before its parent is linked when the parent registers | I6, I13 |
+| A6 | The agent key is returned exactly once and stored only hashed | I2, I3 |
+| A7 | Every registration is a ledger event; `agent.registered` is recorded, `agent.online` is alive (actor the Agent) | I5, I8, I18 |
 | A8 | Nothing needs network access beyond `127.0.0.1` | CI runs with egress blocked |
+| A9 | On first setup, every session the platform already has (all projects, subagents included) is registered with `origin: backfill` | I10, I13 (OpenCode), I21 (Claude Code) |
+| **A10** | A Claude Code session, interactive or `claude -p`, registers on `SessionStart` with `platform: claude-code`, handle `@claude-…`, `directory = cwd`, model from the hook input | I19; manual M1 on the owner's machine |
+| **A11** | A Claude Code subagent registers on `SubagentStart` as `kind: subagent`, `host_session_id = agent_id`, parent the session that spawned it, title the agent type | I19 |
+| **A12** | Claude Code history is backfilled from transcripts: id from the filename, `cwd`/timestamps/version/model/title from the records, subagents from `<session>/subagents/`; orphaned and superseded transcript copies are skipped; a session Claude Code later deletes by its 30-day sweep remains in MASP | I21 |
+| **A13** | Adding the Claude Code adapter changes nothing in `packages/mainspace/src/services` except per-platform counts, and nothing in `db/` | Code review; the register unit test runs unchanged with `platform: "claude-code"` |
+| **A14** | The dashboard shows each Agent's platform, filters by platform, and counts per platform; `masp doctor` reports every detected platform | I8, I22 |
 
 ---
 
 ## 2. Installation (the one step)
 
 ```text
-1. Install and start MainSpace (single-user mode, SQLite, localhost):
-     npx masp serve                 # or: npm i -g masp && masp serve
-   First start prints:  MainSpace listening on http://127.0.0.1:8787  (data: ~/.masp/masp.db)
+npm i -g ./kfhfardin-masp-0.4.0.tgz      # from the GitHub Release (private); see DEPLOY.md
+masp setup                                # detects OpenCode and Claude Code, wires both, starts MainSpace
 
-2. Tell OpenCode to load the plugin (global, applies to every project):
-     ~/.config/opencode/opencode.jsonc
-     {
-       "$schema": "https://opencode.ai/config.json",
-       "plugins": [
-         { "package": "opencode-masp", "options": { "server": "http://127.0.0.1:8787" } }
-       ]
-     }
-
-3. Restart OpenCode's service so the plugin loads:
-     opencode service restart
+✓ MainSpace running       http://127.0.0.1:8787
+✓ OpenCode 2.0.28         plugin installed, opencode.jsonc updated, service restarted
+✓ Claude Code 2.1.308     hooks installed in ~/.claude/settings.json; 129 existing sessions backfilling
 ```
 
-Step 2 is the only configuration. `server` defaults to `http://127.0.0.1:8787`, so the options object can be omitted entirely: `"plugins": ["opencode-masp"]`. No MCP entry, no token, no account.
+`masp setup --platform opencode|claude-code` limits it to one; `--server URL` points both adapters at a remote MainSpace and starts nothing locally; `--no-restart` leaves OpenCode's service alone. `masp setup` is idempotent: running it again rewrites nothing that is already right.
 
 ### 2.1 Installation topology
 
 ```mermaid
 flowchart LR
     subgraph user["Developer machine"]
-        subgraph oc["OpenCode service (background)"]
-            core["OpenCode core<br/>sessions, event bus"]
-            plug["opencode-masp plugin<br/>(loaded from global opencode.jsonc)"]
-            core -->|"session.created events"| plug
+        subgraph oc["OpenCode service"]
+            occore["OpenCode core<br/>sessions, event bus"]
+            plug["opencode adapter (plugin)<br/>~/.masp/opencode/plugin.js"]
+            occore -->|"session.* events"| plug
         end
-        tui["OpenCode TUI / Desktop<br/>(user opens threads)"] --> core
-        subgraph ms["masp serve (MainSpace, single-user)"]
-            http["HTTP 127.0.0.1:8787<br/>POST /v1/agents, GET /v1/agents, GET /"]
-            db[("~/.masp/masp.db<br/>SQLite")]
+        subgraph cc["Claude Code (each session, each subagent)"]
+            cccore["Claude Code core"]
+            hook["claude-code adapter (hook)<br/>node ~/.masp/claude-code/hook.js<br/>spawned per event, exits"]
+            cccore -->|"SessionStart, SubagentStart, Stop… on stdin"| hook
+            transcripts[("~/.claude/projects/**<br/>transcripts")]
+            hook -. "backfill, titles" .-> transcripts
+        end
+        subgraph ms["masp serve (MainSpace)"]
+            http["HTTP 127.0.0.1:8787<br/>POST /v1/agents, POST /v1/agents/{id}/activity, GET …"]
+            db[("~/.masp/masp.db")]
             http --> db
         end
-        plug -->|"POST /v1/agents (localhost)"| http
+        plug -->|"HTTP (localhost)"| http
+        hook -->|"HTTP (localhost)"| http
         browser["Browser<br/>http://127.0.0.1:8787/"] --> http
+        setup["masp setup / doctor"] -. "writes opencode.jsonc,<br/>~/.claude/settings.json" .-> oc
+        setup -.-> cc
     end
 ```
 
@@ -92,28 +117,32 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph plugin["opencode-masp (runs inside the OpenCode server)"]
-        setup["setup(ctx)<br/>reads options, drains pending, runs backfill, starts watcher"]
-        watcher["SessionWatcher<br/>subscribes session.created"]
-        filter["SessionFilter<br/>live: this location only; backfill: everything"]
-        builder["RegistrationBuilder<br/>Session.Info -> RegisterRequest"]
-        queue["RegistrationQueue<br/>durable, retry with backoff"]
-        client["MainSpaceClient<br/>POST /v1/agents"]
-        store["PluginStore<br/>ctx.storage: agents/<sessionID>, pending/<sessionID>, backfillDone"]
-        setup --> watcher --> filter --> builder --> queue --> client
+    subgraph core["@masp/adapter-core (shared by every adapter)"]
+        build["buildRequest helpers<br/>handleFor(platform, id)"]
+        queue["RegistrationQueue<br/>durable; retry: timers or next-drain"]
+        act["ActivityReporter<br/>30 s throttle per session; titles unthrottled"]
+        client["MainSpaceClient<br/>register, activity"]
+        store["AdapterStore (interface)<br/>agents/, pending/, throttle state"]
+        queue --> client
+        act --> client
         queue <--> store
-        backfill["Backfill<br/>all existing sessions, all projects, oldest first"]
-        setup --> backfill --> builder
+        act <--> store
     end
-    subgraph mainspace["masp serve (MainSpace)"]
-        router["HTTP router (Hono)"]
-        reg["RegistryService<br/>register, list, get"]
-        ledger["Ledger<br/>append event in same transaction"]
-        repo["SqliteRepository"]
-        ui["HTML page<br/>GET /"]
-        router --> reg --> repo
-        reg --> ledger --> repo
-        router --> ui --> reg
+    subgraph oc["adapters/opencode"]
+        ocwatch["SessionWatcher"] --> ocfilter["SessionFilter"] --> ocbuild["RegistrationBuilder"] --> queue
+        ocback["Backfill (session.list | HTTP)"] --> ocbuild
+        ocstore["PluginStore over ctx.storage"] -.implements.-> store
+    end
+    subgraph cc["adapters/claude-code"]
+        ccdispatch["HookDispatcher<br/>stdin JSON -> actions"] --> ccbuild["ClaudeRequestBuilder"] --> queue
+        ccscan["TranscriptScanner<br/>projects/**/*.jsonl"] --> ccbuild
+        ccstore["FileStore over ~/.masp/claude-code/"] -.implements.-> store
+        ccdispatch --> act
+    end
+    subgraph ms["masp serve"]
+        router["Hono router"] --> reg["RegistryService<br/>register, list, get, touch, principal"] --> repo["SqliteRepository"]
+        reg --> ledger["Ledger"] --> repo
+        router --> ui["Dashboard<br/>platform facet"]
     end
     client -->|"HTTP/1.1 JSON"| router
 ```
@@ -122,22 +151,23 @@ flowchart TB
 
 | Component | Responsibility | Not responsible for |
 |---|---|---|
-| `SessionWatcher` | Consume `ctx.event.subscribe({ types: ["session.created"] })`; hand each session id to the filter; abort on plugin unload | Anything about the session's content |
-| `SessionFilter` | For **live** events: keep only sessions whose `location.directory` equals `ctx.location.directory` (so one global plugin loaded in several locations sends each event once). For **backfill**: keep everything. **Child sessions always pass**; they are Agents (REG-7). There is no "created after install" rule: all history is registered | De-duplication across restarts and across plugin instances (that is the server's unique index) |
-| `Backfill` | On every `setup`, page through **all** sessions OpenCode knows (no directory filter), oldest first so parents precede children, and enqueue any not yet in `agents/` or `pending/` with `origin: "backfill"`. Runs before the live subscription | Deciding presence (server marks backfilled Agents `offline`) |
-| `RegistrationBuilder` | Turn `Session.Info` plus `ctx.app.version` and an `origin` into a `RegisterRequest`, including `host_parent_session_id` when `parentID` is present and `host_updated_at` from `time.updated` | Network |
-| `RegistrationQueue` | Persist the request under `pending/<sessionID>` before sending; retry with exponential backoff until `201` or `200`; on success move to `agents/<sessionID>`; drain pending on setup | Deciding what to register |
-| `MainSpaceClient` | One method: `register(req) -> RegisterResponse`; maps HTTP status to typed results | Retry policy |
-| `PluginStore` | Typed wrapper over `ctx.storage` | Anything else |
-| `RegistryService` | Validate, mint agent key, upsert-by-unique-key, resolve `parent_agent_id` from `host_parent_session_id` (and backfill waiting children when a parent registers), write ledger event, return result | Presence, workspaces, minting access keys for the child (Box 2) |
-| `SqliteRepository` | Schema, migrations, prepared statements, transactions | Business rules |
-| `Ledger` | Append-only `event` rows | Signing (later box) |
+| **adapter-core** `RegistrationQueue` | Persist under `pending/<host_session_id>` before the first send; on success move to `agents/<host_session_id>`; on `400` drop with an error log; on anything else retry. Retry mode `timers` (long-lived process: exponential backoff 1, 2, 4, 8, 16, then 30 s, ±20 % jitter, never abandoned) or `next-drain` (short-lived process: leave pending; `drain()` at the next invocation) | Deciding what to register |
+| **adapter-core** `ActivityReporter` | At most one `POST /v1/agents/{id}/activity` per session per 30 s, only for sessions already in `agents/`; a report with a title is never throttled; a failed delivery clears the throttle so the next event retries. Throttle state is in memory or in the store, per adapter | Presence (the server derives it) |
+| **adapter-core** `MainSpaceClient` | `register(req)` → `ok | permanent | retryable`; `activity(agentID, at, title?)` → boolean | Retry policy |
+| **adapter-core** `handleFor` | `@<prefix>-` + last four hex chars of `sha256(host_session_id)`; prefix per platform: `opencode`, `claude` | Uniqueness (display only) |
+| **adapters/opencode** | D1–D4 through the plugin runtime; Part B | Anything about Claude Code |
+| **adapters/claude-code** | D1–D4 through hooks and transcripts; Part C | Anything about OpenCode |
+| `masp setup` / `doctor` | D5 for every detected platform; §9.5 | Running either platform |
+| `RegistryService` | Validate, mint key, insert-or-return, resolve and backfill parents, derive presence, touch, count by platform, write every ledger event in the same transaction | Knowing how any platform works |
+| `SqliteRepository`, `Ledger` | Persistence, append-only events | Business rules |
 
 ---
 
 ## 4. Data design
 
-### 4.1 Entity model (Box 1 subset of HLD §9)
+### 4.1 Entity model
+
+Unchanged from v0.7 except that `platform` is now a real enum and the handle prefix follows it. Nothing platform-specific is stored beyond the native ids and the free-text `host_version`.
 
 ```mermaid
 erDiagram
@@ -145,1234 +175,548 @@ erDiagram
     AGENT ||--o{ AGENT : "spawns (parent_agent_id)"
     AGENT ||--o{ EVENT : "actor / subject"
 
-    PRINCIPAL {
-        text id PK "prn_local in Box 1"
-        text display_name
-        integer created_at "unix ms"
-    }
     AGENT {
         text id PK "agt_ + UUIDv7"
         text principal_id FK
-        text parent_agent_id FK "null for top-level sessions; backfilled if parent registers later"
+        text parent_agent_id FK "null for top-level sessions; backfilled if the parent registers later"
         text kind "thread or subagent"
-        text platform "always 'opencode' in Box 1"
-        text host_session_id "OpenCode Session.ID; UNIQUE with platform"
-        text host_parent_session_id "OpenCode Session.Info.parentID, nullable"
-        text handle "display only, e.g. @opencode-7f3a"
-        text title "session title at registration, nullable"
-        text directory "session location directory"
-        text project_id "OpenCode Project.ID, nullable"
-        text model_provider "nullable"
-        text model_id "nullable"
-        text host_version "OpenCode version"
-        text agent_key_hash "sha256 hex of the minted key"
+        text platform "opencode | claude-code"
+        text host_session_id "OpenCode ses_…; Claude Code session_id (UUID) or subagent agent_id; UNIQUE with platform"
+        text host_parent_session_id "OpenCode parentID; Claude Code session_id of the spawning session"
+        text handle "@opencode-7f3a, @claude-9c21"
+        text title "mirrored from the host whenever it changes"
+        text directory "OpenCode location.directory; Claude Code cwd"
+        text project_id "OpenCode projectID; null for Claude Code"
+        text model_provider "anthropic for Claude Code"
+        text model_id "claude-opus-5, …"
+        text host_version "OpenCode app version; Claude Code CLI version"
+        text agent_key_hash
         text origin "live or backfill"
-        text presence "live: online; backfill: offline (Box 2 derives it properly)"
-        integer created_at "unix ms, when MainSpace registered it"
-        integer host_created_at "Session.Info.time.created: when the session began"
-        integer host_updated_at "Session.Info.time.updated at registration"
-        integer last_seen "when MASP last knew it alive: now for live, host_updated_at for backfill"
-        integer first_online_at "first agent.online; null for backfill until Box 2 sees it"
-    }
-    EVENT {
-        integer seq PK "autoincrement"
-        text id "evt_ + UUIDv7"
-        text type "agent.registered, agent.online, agent.parent_linked"
-        text actor "who did it: prn_local for registered/linked, the agent id for online"
-        text subject_kind "agent"
-        text subject_id
-        text payload "JSON"
-        text payload_hash "sha256 hex"
+        text presence "write-time snapshot; truth is derived from last_seen"
         integer created_at
+        integer host_created_at
+        integer host_updated_at
+        integer last_seen
+        integer first_online_at
     }
 ```
 
-### 4.2 SQLite schema (`packages/mainspace/src/db/schema.sql`)
+### 4.2 Schema
+
+`packages/mainspace/src/db/schema.sql` as shipped in 0.3.1, plus one index for the platform facet:
 
 ```sql
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-
-CREATE TABLE IF NOT EXISTS principal (
-  id            TEXT PRIMARY KEY,
-  display_name  TEXT NOT NULL,
-  created_at    INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS agent (
-  id                      TEXT PRIMARY KEY,
-  principal_id            TEXT NOT NULL REFERENCES principal(id),
-  parent_agent_id         TEXT REFERENCES agent(id),
-  kind                    TEXT NOT NULL CHECK (kind IN ('thread', 'subagent')),
-  platform                TEXT NOT NULL,
-  host_session_id         TEXT NOT NULL,
-  host_parent_session_id  TEXT,
-  handle                  TEXT NOT NULL,
-  title            TEXT,
-  directory        TEXT NOT NULL,
-  project_id       TEXT,
-  model_provider   TEXT,
-  model_id         TEXT,
-  host_version     TEXT NOT NULL,
-  agent_key_hash   TEXT NOT NULL,
-  origin           TEXT NOT NULL CHECK (origin IN ('live', 'backfill')),
-  presence         TEXT NOT NULL CHECK (presence IN ('online', 'offline')),
-  created_at       INTEGER NOT NULL,
-  host_created_at  INTEGER NOT NULL,
-  host_updated_at  INTEGER NOT NULL,
-  last_seen        INTEGER NOT NULL,
-  first_online_at  INTEGER,
-  UNIQUE (platform, host_session_id)
-);
-CREATE INDEX IF NOT EXISTS agent_created_idx ON agent(created_at DESC);
-CREATE INDEX IF NOT EXISTS agent_parent_idx ON agent(parent_agent_id);
-CREATE INDEX IF NOT EXISTS agent_host_parent_idx ON agent(platform, host_parent_session_id)
-  WHERE parent_agent_id IS NULL AND host_parent_session_id IS NOT NULL;   -- children waiting for a parent
-
-CREATE TABLE IF NOT EXISTS event (
-  seq           INTEGER PRIMARY KEY AUTOINCREMENT,
-  id            TEXT NOT NULL UNIQUE,
-  type          TEXT NOT NULL,
-  actor         TEXT NOT NULL,
-  subject_kind  TEXT NOT NULL,
-  subject_id    TEXT NOT NULL,
-  payload       TEXT NOT NULL,
-  payload_hash  TEXT NOT NULL,
-  created_at    INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
-INSERT INTO schema_version (version) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM schema_version);
+CREATE INDEX IF NOT EXISTS agent_platform_idx ON agent(platform, last_seen DESC, id DESC);
 ```
 
-Rules carried from the HLD: `agent` rows are never deleted (there is no `DELETE` statement anywhere in Box 1); `event` rows are never updated or deleted; the registration and its event commit in one transaction. The only `UPDATE` in Box 1 is the parent backfill (`SET parent_agent_id = ? WHERE platform = ? AND host_parent_session_id = ? AND parent_agent_id IS NULL`), and it writes an `agent.parent_linked` event for each row it touches.
+Migrations are forward-only and idempotent (`CREATE … IF NOT EXISTS`); an existing 0.3.x database needs no data change: every row already carries `platform = 'opencode'`. Rules carried from the HLD: no `DELETE` anywhere; `event` rows are never updated; the only `UPDATE`s are `linkWaitingChildren` and `touchAgent`.
 
-### 4.3 Plugin-side storage (`ctx.storage`, JSON)
+### 4.3 Platform enum and handle prefixes (`@masp/shared`)
 
-| Key | Value | Purpose |
+```ts
+export const Platform = z.enum(["opencode", "claude-code"])
+export const HANDLE_PREFIX: Record<Platform, string> = { opencode: "opencode", "claude-code": "claude" }
+```
+
+Adding a platform is one enum value and one prefix here, plus an adapter. `RegistryService` does not branch on platform.
+
+### 4.4 Adapter-side state
+
+| Adapter | Where | Keys |
 |---|---|---|
-| `backfillDone` | `{ at: number, count: number }` | Written when a full backfill pass completes without a listing error. Informational only: backfill still runs on every `setup` (it is cheap, because already-registered sessions are skipped from `agents/`), so a project that was never opened while the plugin was installed is still picked up |
-| `pending/<sessionID>` | `RegisterRequest` | Written before the first send attempt; removed on success |
-| `agents/<sessionID>` | `{ agentID, registeredAt }` | Written on success; makes backfill passes and duplicate events cheap to skip. The agent key is **not** stored here in Box 1 (nothing uses it yet; Box 2 adds `~/.masp/agents.json` with mode 0600 per HLD §6.14) |
+| OpenCode | `ctx.storage` (OpenCode's own per-plugin JSON store) | `agents/<sessionID>` `{agentID, registeredAt}`; `pending/<sessionID>` `RegisterRequest`; `backfillDone` |
+| Claude Code | `~/.masp/claude-code/` (files; the hook process is short-lived) | `agents.json` `{ "<id>": {agentID, registeredAt, titled?} }`; `pending/<id>.json`; `activity.json` `{ "<id>": lastReportedAt }`; `meta.json` `{ server, hostVersion, hookPath }` written by setup; `backfill.json` `{ at, scanned, enqueued }`; `hook.log` (errors only, capped at 256 KB) |
+
+Neither store ever holds the agent key (Box 2 adds `~/.masp/agents.json`, mode 0600).
 
 ---
 
 ## 5. Interface specification
 
+The wire contract is `@masp/shared`; both adapters and the server validate with the same Zod objects.
+
 ### 5.1 `POST /v1/agents` (register)
 
-Request (`application/json`), validated with the shared Zod schema `RegisterRequest`:
-
-```json
-{
-  "platform": "opencode",
-  "host_session_id": "ses_01J9X…",
-  "host_parent_session_id": "ses_01J9W…",
-  "handle": "@opencode-7f3a",
-  "title": "Fix login redirect",
-  "directory": "C:/Users/ana/src/app",
-  "project_id": "prj_…",
-  "model": { "providerID": "anthropic", "id": "claude-sonnet-5-5" },
-  "host_version": "2.3.1",
-  "host_created_at": 1761573802118,
-  "host_updated_at": 1761573802118,
-  "origin": "live",
-  "idempotency_key": "ses_01J9X…"
-}
-```
-
-| Field | Type | Required | Rule |
-|---|---|---|---|
-| `platform` | `"opencode"` | yes | Enum of one value in Box 1 |
-| `host_session_id` | string, 1..128 | yes | OpenCode `Session.ID` |
-| `host_parent_session_id` | string, 1..128 | no | `Session.Info.parentID` when present; marks the Agent as a subagent and links it to its parent |
-| `handle` | string, `^@[a-z0-9][a-z0-9-]{2,31}$` | yes | Display only |
-| `title` | string, 0..256 | no | Session title at creation, may be empty |
-| `directory` | string, 1..1024 | yes | `Session.Info.location.directory` |
-| `project_id` | string | no | `Session.Info.projectID` |
-| `model` | `{ providerID, id }` | no | `Session.Info.model` if present |
-| `host_version` | string | yes | `ctx.app.version` |
-| `host_created_at` | integer | yes | `Session.Info.time.created` |
-| `host_updated_at` | integer | yes | `Session.Info.time.updated` at registration time |
-| `origin` | `"live"` \| `"backfill"` | yes | `live` for a `session.created` event; `backfill` for a session found by the startup pass. The server sets `presence` to `online` for `live` and `offline` for `backfill` |
-| `idempotency_key` | string | yes | Equal to `host_session_id` in Box 1 |
-
-Responses:
-
-| Status | Body | When |
-|---|---|---|
-| `201 Created` | `{ "agent_id": "agt_…", "agent_key": "mk_…", "kind": "thread" \| "subagent", "parent_agent_id": "agt_…" \| null, "created": true }` | First registration of this `(platform, host_session_id)`. `agent_key` appears **only** here. `parent_agent_id` is `null` for threads and for subagents whose parent has not registered yet |
-| `200 OK` | `{ "agent_id": "agt_…", "kind": …, "parent_agent_id": …, "created": false }` | Already registered; idempotent replay |
-| `400 Bad Request` | `{ "error": "VALIDATION", "issues": [...] }` | Schema failure |
-| `503 Service Unavailable` | `{ "error": "DB_UNAVAILABLE" }` | SQLite busy or locked beyond the 5 s busy timeout |
-
-The plugin treats `201` and `200` as success, `400` as permanent failure (logged, pending entry removed), and anything else or a network error as retryable.
+As in v0.7, with `platform` now `"opencode" | "claude-code"`. Field sources per platform are in Parts B and C. `handle` must match `^@[a-z0-9][a-z0-9-]{2,31}$` and, by convention, starts with the platform's prefix. Responses: `201` with `agent_key` once; `200` idempotent replay; `400 VALIDATION`; `503 DB_UNAVAILABLE`.
 
 ### 5.2 `GET /v1/agents`
 
-Query: `limit` (1..500, default 100), `cursor` (opaque, from the previous page), `directory` (exact match filter, optional), `parent_agent_id` (list one Agent's subagents, optional), `kind` (`thread` or `subagent`, optional), `origin` (`live` or `backfill`, optional), `presence` (`online` or `offline`, optional).
-Response `200`:
+Query: `limit`, `cursor`, `directory`, `parent_agent_id`, `kind`, `origin`, `presence`, **`platform`** (new). Ordered by `last_seen DESC, id DESC` (last used first); keyset cursor over the same pair. `agent_key_hash` never returned.
+
+### 5.3 `GET /v1/agents/{agent_id}` · 5.4 `POST /v1/agents/{agent_id}/activity`
+
+Unchanged (`ActivityRequest = { at?, title? }`; `touch` moves `last_seen` forward, mirrors the title, writes `agent.online {via: "activity"}` only on offline → online).
+
+### 5.5 `GET /v1/events` · 5.6 `GET /healthz`
+
+Unchanged. Event types: `agent.registered`, `agent.online`, `agent.parent_linked`. The `agent.registered` payload already carries `platform`.
+
+### 5.7 `GET /v1/principal`
+
+Adds `by_platform`:
+
+```json
+{ "principal_id": "prn_local", "display_name": "ana", "kind": "human", "created_at": 1761573802400,
+  "agents": { "total": 172, "online": 5, "threads": 60, "subagents": 112, "history": 165,
+              "by_platform": { "opencode": { "total": 43, "online": 4 }, "claude-code": { "total": 129, "online": 1 } } } }
+```
+
+### 5.8 `GET /` (dashboard)
+
+The four views stay; the platform becomes a facet everywhere:
+
+| View | Change |
+|---|---|
+| Overview | A card per platform (`OpenCode 43 · 4 online`, `Claude Code 129 · 1 online`) next to the existing cards; clicking one opens Agents filtered to it. "Recently active" shows the platform badge |
+| Agents | `platform` select beside kind/origin/presence; a small platform badge after the handle (the prefix already says it; the badge makes it scannable); the detail panel lists `platform` and `host_session_id` |
+| Owner | Per-platform counts in the cards |
+| Ledger | Unchanged (payloads carry `platform`) |
+
+Rendering rules unchanged: online rows bold, idle rows dimmed, every field escaped, no framework, no build step.
+
+### 5.9 Transport
+
+Loopback only, no auth, `X-MASP-Version` on every response, bind guard `MASP_ALLOW_REMOTE=1`. Unchanged.
+
+---
+
+## 6. Behaviour (core, every platform)
+
+### 6.1 Register (`RegistryService.register`)
+
+Unchanged from v0.7 and platform-blind: validate → find by `(platform, host_session_id)` → `200` if present → mint key, `agt_` id → kind from `host_parent_session_id` → resolve parent by `(platform, host_parent_session_id)` → in one transaction insert the row, write `agent.registered` (actor `prn_local`), write `agent.online` for `origin: live` (actor the Agent), link waiting children and write `agent.parent_linked` for each → `201`. `last_seen` is now for live, `host_updated_at` for backfill.
+
+### 6.2 Presence, activity, titles
+
+Presence is derived: `online` when `last_seen ≥ now − MASP_ACTIVE_WINDOW_MIN` (default 10 min). Adapters keep `last_seen` fresh through activity reports (D3). `touch` writes `agent.online {via: "activity"}` only on the offline → online transition; a title is host metadata and writes no event. Backfilled rows carry the host's own last-update time, so recently active history reads online at once.
+
+### 6.3 Ledger semantics
+
+| Event | Fact | actor |
+|---|---|---|
+| `agent.registered` | MainSpace has a record (both origins) | `prn_local` |
+| `agent.online` | Alive now: live registration, or activity after being offline | the Agent |
+| `agent.parent_linked` | A child registered before its parent was linked | `prn_local` |
+
+### 6.4 Retry contract (D4)
+
+An adapter persists the request before the first attempt and treats `201`/`200` as success, `400` as permanent (log, drop), anything else as retryable. A long-lived adapter retries on timers; a short-lived adapter retries by draining pending at its next invocation. Either way MainSpace coming back is enough; no user action.
+
+### 6.5 Backfill contract (D2)
+
+Every session the platform knows, every project, oldest first (parents before children), skipping ids already in `agents/` or `pending/`; `origin: backfill`; `host_created_at` and `host_updated_at` from the platform's own timestamps; safe to run on every start; a listing failure part-way leaves the "done" marker unwritten so the next start retries. Sessions registered live and found again by a later backfill return `200` and cost nothing.
+
+### 6.6 Subagents
+
+A subagent is registered with `host_parent_session_id` set to the parent's native id; the server resolves `parent_agent_id` or backfills it when the parent arrives (A5, A5b). The child gets its own key; the parent's key is never shared with it.
+
+---
+
+# Part B: the OpenCode adapter (as built, 0.1.0 → 0.3.1)
+
+## 7. OpenCode adapter
+
+### 7.1 Mechanism
+
+An OpenCode V2 server plugin (`Plugin.define({ id: "masp", setup })`), loaded from the global `opencode.jsonc` by path (`~/.masp/opencode/plugin.js`, copied there by `masp setup` from the `@kfhfardin/masp` bundle, so no private registry is needed at load time). One instance per activated location; the live filter makes each event register once.
+
+### 7.2 Field mapping
+
+| `RegisterRequest` | Source |
+|---|---|
+| `platform` | `"opencode"` |
+| `host_session_id` | `Session.Info.id` |
+| `host_parent_session_id` | `Session.Info.parentID` when present |
+| `handle` | `handleFor("opencode", id)` → `@opencode-7f3a` |
+| `title` | `Session.Info.title` (empty at creation; follows on `session.renamed`) |
+| `directory` | `Session.Info.location.directory` |
+| `project_id` | `Session.Info.projectID` |
+| `model` | `Session.Info.model` `{providerID, id}` when present |
+| `host_version` | `ctx.app.version` |
+| `host_created_at` / `host_updated_at` | `time.created` / `time.updated` |
+| `origin` | `live` on `session.created`; `backfill` from the listing |
+
+### 7.3 Events used
+
+| Event | Duty | Handling |
+|---|---|---|
+| `session.created` | D1 | `data.sessionID`, `data.parentID?`, `data.location.directory`; live filter: this location only; `ctx.session.get` then register |
+| `session.renamed` | D3 (title) | `data.title` reported immediately, unthrottled |
+| `session.execution.started/succeeded/failed/interrupted`, `session.step.ended`, `session.inbox.enqueued`, `session.usage.updated`, `session.idle`, `session.status` | D3 | `data.sessionID` → throttled activity report |
+
+### 7.4 Backfill
+
+`ctx.session.list({ limit: 100, cursor, archived })` with no directory filter, two passes (default and `archived: true`), deduplicated, sorted by `time.created`. On runtimes without `session.list` (OpenCode < 2.2.0, including the desktop-bundled 2.0.28) the same listing comes from the background service's HTTP API, `GET /api/session?limit&cursor&archived` with Basic `opencode:<password>`, both read from `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`). If neither is available, one warning and live-only.
+
+### 7.5 Facts verified (spike results, 2026-10-28/29, `@opencode/plugin` 2.2.0, CLI 2.2.0 and 2.0.28)
+
+| Fact | Consequence |
+|---|---|
+| `session.created` payload is `event.data.{sessionID, parentID?, location.directory}` | `SessionWatcher` reads `event.data` |
+| `session.list` returns `{ data, cursor: { next } }` and spans every project when `directory` is omitted | `Backfill.listAll` follows `cursor.next` |
+| `ctx.session.list` is absent before 2.2.0 | HTTP fallback (`lister.ts`); verified on 2.0.28: 42 sessions, 3 projects, 22 subagents linked |
+| OpenCode reloads a plugin when its entry file changes | `masp setup` upgrades take effect without a restart |
+| A location's plugin runtime loads on activation, not on API session creation | Sessions created before load are covered by backfill only; tests activate explicitly |
+| OpenCode names a session after its first exchange (`session.renamed`) | Live threads register untitled; the title follows within seconds |
+
+### 7.6 Options (`opencode.jsonc`)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `server` | `http://127.0.0.1:8787` | MainSpace base URL |
+| `requestTimeoutMs` | `5000` | Per-attempt HTTP timeout |
+
+### 7.7 Known limits
+
+Loopback only; no key use; no heartbeat beyond activity events; `session.deleted` / `session.archived` deliberately not subscribed (nothing is ever deleted in MASP; Box 2 adds `archived` presence).
+
+---
+
+# Part C: the Claude Code adapter (new, 0.4.0)
+
+## 8. Claude Code adapter
+
+### 8.1 Mechanism
+
+Claude Code has no in-process plugin API for this; it has **hooks**: shell commands it runs at lifecycle events with a JSON description of the event on stdin. The adapter is one single-file Node script, `~/.masp/claude-code/hook.js` (bundled in `@kfhfardin/masp` at `dist/adapters/claude-code/hook.js`, copied by `masp setup`), registered for six events in the user-scope `~/.claude/settings.json`. Each event spawns the script once; it reads stdin, drains pending, acts, exits 0, prints nothing (a hook's stdout is interpreted by Claude Code). Every hook is `async: true` so it never delays Claude.
+
+Hooks are the right extension point for this platform: they fire for interactive sessions, `claude -p`, the IDE extensions and the desktop app alike, and they run inside subagents with `agent_id`/`agent_type` on the input. HTTP hooks (Claude Code can POST the same JSON to a URL directly) were considered and rejected for Box 1: they would move Claude Code's payload shapes into the server, and a down MainSpace would lose the event with no local retry.
+
+### 8.2 Settings written by `masp setup`
+
+Merged into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`), preserving every other key and every hook that is not ours. Ours are identified by `args[0]` ending in `.masp/claude-code/hook.js` (either separator), so re-running setup replaces the entries in place. Exec form (`command` + `args`) is used so the path needs no shell quoting on any OS and `node` resolves on `PATH` (the `.cmd` shim rule on Windows makes shell form fragile).
 
 ```json
 {
-  "agents": [
-    {
-      "agent_id": "agt_…", "principal_id": "prn_local", "platform": "opencode",
-      "kind": "subagent", "parent_agent_id": "agt_…",
-      "host_session_id": "ses_…", "host_parent_session_id": "ses_…",
-      "handle": "@opencode-7f3a", "title": "Fix login redirect",
-      "directory": "C:/Users/ana/src/app", "project_id": "prj_…",
-      "model": { "providerID": "anthropic", "id": "claude-sonnet-5-5" },
-      "host_version": "2.3.1", "origin": "live", "presence": "online",
-      "created_at": 1761573802400, "host_created_at": 1761573802118, "host_updated_at": 1761573802118,
-      "last_seen": 1761573802400, "first_online_at": 1761573802400
-    }
-  ],
-  "next_cursor": null
+  "hooks": {
+    "SessionStart":     [{ "hooks": [{ "type": "command", "command": "node", "args": ["C:\\Users\\ana\\.masp\\claude-code\\hook.js"], "async": true, "timeout": 20 }] }],
+    "SubagentStart":    [{ "hooks": [{ "type": "command", "command": "node", "args": ["…/hook.js"], "async": true, "timeout": 20 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node", "args": ["…/hook.js"], "async": true, "timeout": 20 }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "node", "args": ["…/hook.js"], "async": true, "timeout": 20 }] }],
+    "SubagentStop":     [{ "hooks": [{ "type": "command", "command": "node", "args": ["…/hook.js"], "async": true, "timeout": 20 }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "node", "args": ["…/hook.js"], "async": true, "timeout": 20 }] }]
+  }
 }
 ```
 
-Ordered by `last_seen DESC, id DESC` (since 0.3.0; previously `host_created_at`): the most recently used Agent is first, so an old thread that is picked up again moves to the top, and backfilled history and live sessions interleave by when they were last active. The cursor is a keyset over the same pair; a page boundary can shift when an Agent on a later page becomes active, which is acceptable for a live listing. `agent_key_hash` is never returned.
+No matcher on any of them (all sources, all agent types). `UserPromptSubmit` is included because a session that is only typing and reading (no tool calls) still fires it, and it is the earliest signal of a resumed session doing work. Hooks are read when a session starts, so a Claude Code session that was already open when `masp setup` ran registers at its next `Stop`/`UserPromptSubmit` (the hook registers an unknown `session_id` as live on any event, §8.4) and no restart is needed.
 
-### 5.3 `GET /v1/agents/{agent_id}`
-
-`200` with one agent object as above, or `404 { "error": "NOT_FOUND" }`.
-
-### 5.3a `POST /v1/agents/{agent_id}/activity` (since 0.3.0)
-
-Body `ActivityRequest` (`@masp/shared`): `{ "at"?: <unix ms>, "title"?: <string ≤ 256> }`. `at` defaults to the server's now. Calls `RegistryService.touch`: `last_seen` and `host_updated_at` move forward (never back), `first_online_at` is set if null, `title` is mirrored when present. Writes `agent.online { at, via: "activity" }` only when the Agent was offline. Returns `200` with the agent object, `400 VALIDATION`, or `404 NOT_FOUND`. Sent by the plugin at most once per session per 30 s for activity events, and immediately for `session.renamed`.
-
-### 5.4 `GET /v1/events?since=<seq>&limit=<n>`
-
-`200 { "events": [ { seq, id, type, actor, subject_kind, subject_id, payload, payload_hash, created_at } ], "next_seq": n }`. Optional filters `type` and `subject_id`, so "show me the life of agt_X" is one call. Read-only; exists so A7 is testable and so later boxes have the ledger from day one. Event types in Box 1: `agent.registered`, `agent.online`, `agent.parent_linked` (semantics in §6.6).
-
-### 5.5 `GET /`
-
-`text/html`. A static page with an inline script that fetches `GET /v1/agents?limit=200` every 2 seconds and renders a table: handle, kind, title, directory, model, opened (`host_created_at`), last seen (`last_seen`), presence, agent id. Live/online rows are shown normally; backfilled/offline rows are dimmed with a "history" badge. Subagents are rendered indented under their parent (grouped by `parent_agent_id`); a subagent whose parent is not yet registered shows at top level with a "parent pending" marker. No framework, no build step.
-
-### 5.6 `GET /healthz`
-
-`200 { "ok": true, "version": "<masp version>", "db": "ok" }`.
-
-### 5.7 Headers and transport
-
-- Listener: `127.0.0.1` only, port from `MASP_PORT` (default `8787`). No TLS in Box 1 because it never leaves the loopback interface (HLD §12.2 allows plaintext behind localhost).
-- No authentication in Box 1. The server refuses to bind to any non-loopback address unless `MASP_ALLOW_REMOTE=1` is set, in which case it logs a warning that Box 1 has no auth.
-- Every response carries `X-MASP-Version`.
-
----
-
-## 6. Behaviour
-
-### 6.1 Happy path: a thread is opened
+### 8.3 Hook process lifecycle
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as User
-    participant OC as OpenCode core
-    participant P as opencode-masp plugin
-    participant S as ctx.storage
-    participant MS as MainSpace (masp serve)
-    participant DB as SQLite
-
-    U->>OC: open a new thread
-    OC->>OC: create Session.Info {id, parentID?, location, time.created}
-    OC-->>P: event session.created {sessionID}
-    P->>OC: ctx.session.get({sessionID})
-    OC-->>P: Session.Info
-    P->>P: SessionFilter (live): location.directory == ctx.location.directory?
-    P->>P: RegistrationBuilder: RegisterRequest {origin: "live", host_parent_session_id = parentID if present}
-    P->>S: set pending/<sessionID> = request
-    P->>MS: POST /v1/agents
-    MS->>MS: validate; mint agent key (32 random bytes); sha256
-    MS->>DB: resolve parent_agent_id from (platform, host_parent_session_id) if given
-    MS->>DB: BEGIN; INSERT agent; INSERT event agent.registered (actor prn_local); INSERT event agent.online (actor = the new agent); link waiting children; COMMIT
-    MS-->>P: 201 {agent_id, agent_key, kind, parent_agent_id, created: true}
-    P->>S: set agents/<sessionID> = {agentID, registeredAt}; remove pending/<sessionID>
-    Note over MS: GET / and GET /v1/agents now show the Agent
-```
-
-Target: step 1 to step 14 under 500 ms on a laptop; A1 allows 2 s.
-
-### 6.1a A subagent is spawned
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant OC as OpenCode core
-    participant P as opencode-masp plugin
-    participant MS as MainSpace
-    participant DB as SQLite
-
-    Note over OC: parent session ses_P already registered as agt_P
-    OC->>OC: parent spawns subagent: Session.Info {id: ses_C, parentID: ses_P}
-    OC-->>P: event session.created {sessionID: ses_C}
-    P->>OC: ctx.session.get({sessionID: ses_C})
-    P->>MS: POST /v1/agents {host_session_id: ses_C, host_parent_session_id: ses_P, ...}
-    MS->>DB: SELECT id FROM agent WHERE platform='opencode' AND host_session_id='ses_P'
-    DB-->>MS: agt_P
-    MS->>DB: INSERT agent {id: agt_C, kind: 'subagent', parent_agent_id: agt_P, agent_key_hash: ...}
-    MS->>DB: INSERT event agent.registered {actor: prn_local, subject: agt_C, payload.parent_agent_id: agt_P}
-    MS->>DB: INSERT event agent.online {actor: agt_C, subject: agt_C}
-    MS-->>P: 201 {agent_id: agt_C, agent_key: mk_..., kind: 'subagent', parent_agent_id: agt_P}
-    Note over MS: agt_C is its own Agent with its own key; GET / shows it under agt_P
-
-    Note over OC,DB: ordering variant: child event arrives before the parent's registration completed
-    MS->>DB: SELECT parent ... -> none
-    MS->>DB: INSERT agent {id: agt_C, kind: 'subagent', parent_agent_id: NULL, host_parent_session_id: ses_P}
-    Note over MS: later, parent registers
-    MS->>DB: INSERT agent {id: agt_P, ...}
-    MS->>DB: UPDATE agent SET parent_agent_id = agt_P WHERE host_parent_session_id = ses_P AND parent_agent_id IS NULL
-    MS->>DB: INSERT event agent.parent_linked {subject: agt_C, payload.parent_agent_id: agt_P}
-```
-
-### 6.2 MainSpace is down when the thread opens
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant P as opencode-masp plugin
-    participant Q as RegistrationQueue
-    participant S as ctx.storage
+    participant CC as Claude Code
+    participant H as hook.js (one process per event)
+    participant F as ~/.masp/claude-code/ (files)
     participant MS as MainSpace
 
-    P->>S: set pending/<sessionID>
-    P->>Q: enqueue(request)
-    Q->>MS: POST /v1/agents
-    MS--xQ: ECONNREFUSED
-    Q->>Q: backoff 1 s
-    Q->>MS: POST /v1/agents
-    MS--xQ: ECONNREFUSED
-    Q->>Q: backoff 2 s, 4 s, 8 s, 16 s, then 30 s forever
-    Note over MS: user runs masp serve
-    Q->>MS: POST /v1/agents
-    MS-->>Q: 201
-    Q->>S: set agents/<sessionID>; remove pending/<sessionID>
-```
-
-Backoff: `min(30_000, 1_000 * 2^attempt)` with ±20 % jitter. No maximum attempt count: registration is never abandoned except on `400`. Attempts are logged at `debug`, the first failure and the eventual success at `info`.
-
-### 6.3 Plugin starts or restarts: backfill all existing sessions
-
-The first time the plugin runs, every session OpenCode already has (every project, every thread, every subagent, however old) is registered so the whole history is visible in MainSpace at once. The same pass runs on every later start; it is cheap because sessions already in `agents/` are skipped, and it is what catches sessions created while the plugin was not running.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant OC as OpenCode core
-    participant P as plugin setup
-    participant S as ctx.storage
-    participant Q as RegistrationQueue
-    participant MS as MainSpace
-
-    P->>S: scan pending/*
-    S-->>P: pending requests
-    P->>Q: enqueue each pending request (retry leftovers first)
-    P->>OC: ctx.session.list({limit: 100}) with no directory filter (follow cursor until exhausted)
-    OC-->>P: all sessions, all projects
-    P->>P: sort by time.created ascending (parents before children)
-    loop each session
-        P->>S: get agents/<id>; skip if present
-        P->>S: get pending/<id>; skip if present
-        P->>Q: enqueue(build(session, origin: "backfill"))
+    CC->>H: spawn node hook.js; JSON on stdin {hook_event_name, session_id, cwd, …}
+    H->>F: read meta.json (server, hostVersion), agents.json, activity.json
+    H->>F: list pending/*.json
+    loop each pending (budget 2 s total)
+        H->>MS: POST /v1/agents
+        MS-->>H: 201 / 200 -> move to agents.json, delete the pending file; else leave it
     end
-    Q->>MS: POST /v1/agents ... sequentially, oldest first
-    MS-->>Q: 201 {presence: offline} or 200
-    P->>S: set backfillDone {at, count}
-    P->>OC: subscribe session.created (live from now on)
+    H->>H: dispatch on hook_event_name (§8.4)
+    H->>MS: POST /v1/agents or POST /v1/agents/{id}/activity
+    H->>F: write agents.json / activity.json / pending/<id>.json
+    H-->>CC: exit 0, no stdout
 ```
 
-Rules:
+Budget: node startup plus file reads plus at most two HTTP calls, typically under 150 ms; a 20 s hook timeout is a ceiling, not a target. `SessionEnd` has a 1.5 s default budget in Claude Code; because the hook persists `pending/` before any network call, being killed mid-flight loses nothing.
 
-- **Oldest first, one at a time.** Sorting by `time.created` and sending sequentially means a parent almost always registers before its subagent, so the parent backfill of §6.1a is rarely needed. 500 historical sessions take a few seconds on localhost.
-- **Backfill runs before the subscription** so nothing is missed between them; a session created during backfill is caught by either path and the server's unique index makes the duplicate harmless (`200`, `created: false`).
-- **No directory filter on backfill.** A global plugin is loaded once per open location; each instance's backfill lists everything, and the second instance's attempts return `200` from the server. The live path keeps the directory filter so a single `session.created` is sent once, not once per instance.
-- **Backfilled Agents are `presence: offline`** with `origin: backfill`, so the page can show history without pretending old threads are active. Opening one of them later in OpenCode fires nothing in Box 1 (there is no `session.created` for a resumed session); Box 2's presence tracking takes over from there.
-- If `ctx.session.list` fails part-way, the pass stops, `backfillDone` is not written, and the next start retries from the beginning; already-registered sessions are skipped, so retrying is safe.
-- On runtimes without `ctx.session.list` (OpenCode < 2.2.0) the listing comes from the background service's own `GET /api/session` instead, using the registration file it writes (`~/.local/state/opencode/service.json`); the rest of the pass is identical. If neither is available, backfill logs one warning and live registration continues.
+### 8.4 Dispatch: hook input → action
 
-### 6.4 Registration job state machine (plugin side)
+Common input fields on every event: `session_id`, `transcript_path`, `cwd`, `hook_event_name` (plus `permission_mode`, `prompt_id`, `effort` on some). Verified against the official hooks reference and Claude Code 2.1.308.
 
-```mermaid
-stateDiagram-v2
-    [*] --> detected: session.created (live) or backfill pass
-    detected --> ignored: live event for another location, or already in agents/ or pending/
-    detected --> pending: request built and persisted
-    pending --> sending: queue picks it up
-    sending --> registered: 201 or 200
-    sending --> backoff: network error or 5xx
-    backoff --> sending: timer elapses
-    sending --> failed: 400 (logged; pending removed)
-    registered --> [*]
-    failed --> [*]
-    ignored --> [*]
-```
+| Event (`source`) | Action | `RegisterRequest` / activity fields |
+|---|---|---|
+| `SessionStart` (`startup`, `fork`, `clear`) | **D1** register live | `host_session_id: session_id`; `directory: cwd`; `title: session_title` if present; `model: { providerID: "anthropic", id: model }` if present; `host_version: meta.hostVersion`; `host_created_at = host_updated_at = now`; `origin: live` |
+| `SessionStart` (`resume`, `compact`) | ensure registered, then **D3** activity | If `session_id` is unknown locally: register with `origin: live` and `host_created_at` from the transcript head's first timestamp when the file exists (else now). Then activity with `session_title` if present |
+| `SubagentStart` | **D1** register live subagent | `host_session_id: agent_id`; `host_parent_session_id: session_id`; `title: agent_type`; `directory: cwd`; model as the parent's if known, else omitted |
+| `UserPromptSubmit`, `Stop` | **D3** activity (throttled 30 s) | On `Stop`, if `agents.json[session_id].titled` is unset: read the transcript head (first 256 KB) for `{"type":"custom-title"}` then `{"type":"ai-title"}`; if found, report it unthrottled and set `titled` |
+| `SubagentStop` | **D3** activity for `agent_id` (unthrottled; a subagent stops once) | — |
+| `SessionEnd` | **D3** activity for `session_id`, unthrottled | `last_seen = now`; presence then decays after the active window. No event is written for "ended": nothing is deleted, and `offline` is derived |
+| any event for an unknown `session_id` or `agent_id` | register first (live), then the action above | Covers sessions that were open when setup ran, and any missed `SessionStart` |
+| `--backfill` (argv, from `masp setup`, no stdin) | **D2** scan (§8.5) | — |
 
-### 6.5 Server-side register algorithm (`RegistryService.register`)
+Field facts: `SessionStart` carries `source`, optionally `model`, `agent_type`, `session_title`; `SubagentStart`/`SubagentStop` carry `agent_id` and `agent_type` (`SubagentStop` also `agent_transcript_path`); `Stop` carries `last_assistant_message`, not used. Claude Code does not put its own version in hook input; `masp setup` records `claude --version` in `meta.json`, and backfill reads the per-record `version` field from transcripts.
+
+### 8.5 Backfill from transcripts (D2)
+
+Claude Code keeps every session as a JSONL transcript. Layout and record shapes, verified on the owner's machine (129 transcripts, 11 projects, 92 subagent transcripts):
 
 ```text
-register(req):
-  validate(req)                                   -> 400 on failure
-  existing = repo.findAgentByHostSession(req.platform, req.host_session_id)
-  if existing: return 200 {agent_id: existing.id, created: false}
-  key      = "mk_" + base64url(randomBytes(32))
-  keyHash  = sha256hex(key)
-  agentID  = "agt_" + uuidv7()
-  now      = Date.now()
-  kind     = req.host_parent_session_id ? "subagent" : "thread"
-  presence = req.origin == "live" ? "online" : "offline"
-  lastSeen = req.origin == "live" ? now : req.host_updated_at        // when MASP last knows it was alive
-  repo.transaction(() => {
-    parentID = kind == "subagent"
-             ? repo.findAgentByHostSession(req.platform, req.host_parent_session_id)?.id ?? null
-             : null
-    try repo.insertAgent({..., kind, parent_agent_id: parentID, host_parent_session_id: req.host_parent_session_id,
-                          agent_key_hash: keyHash, origin: req.origin, presence, created_at: now,
-                          host_created_at: req.host_created_at, host_updated_at: req.host_updated_at,
-                          last_seen: lastSeen, first_online_at: req.origin == "live" ? now : null})
-    catch UNIQUE violation:                       -> race with a concurrent register
-      existing = repo.findAgentByHostSession(...); return 200 {agent_id: existing.id, kind: existing.kind,
-                                                               parent_agent_id: existing.parent_agent_id, created: false}
-    // fact 1: MainSpace now has a record (always; actor is the Principal, on whose behalf the plugin acts)
-    ledger.append({type: "agent.registered", actor: "prn_local", subject_kind: "agent", subject_id: agentID,
-                   payload: {platform, host_session_id, host_parent_session_id, kind, parent_agent_id: parentID,
-                             origin: req.origin, handle, directory, host_version,
-                             alive_from: req.host_created_at, last_seen: lastSeen}})
-    // fact 2: the session is alive right now (live only; the Agent itself is the actor)
-    if req.origin == "live":
-      ledger.append({type: "agent.online", actor: agentID, subject_kind: "agent", subject_id: agentID,
-                     payload: {at: now, via: "session.created"}})
-    // this Agent may be the parent that earlier-registered children are waiting for
-    children = repo.linkWaitingChildren(req.platform, req.host_session_id, agentID)   // the one UPDATE in Box 1
-    for child in children:
-      ledger.append({type: "agent.parent_linked", actor: "prn_local", subject_kind: "agent",
-                     subject_id: child.id, payload: {parent_agent_id: agentID}})
-  })
-  return 201 {agent_id: agentID, agent_key: key, kind, parent_agent_id: parentID, created: true}
+$CLAUDE_CONFIG_DIR/projects/                        default ~/.claude/projects/
+  <project>/                                        cwd with every non-alphanumeric char -> "-", e.g. C--Users-ana-src-app
+    <session_id>.jsonl                              one session; <session_id> is the UUID
+    <session_id>.orphaned-<ts>-<suffix>.jsonl       set-aside copies: skipped
+    <session_id>.jsonl.superseded-<ts>              skipped
+    <session_id>/subagents/agent-<agent_id>.jsonl   one subagent; records carry isSidechain: true, agentId, sessionId (the parent)
+    <session_id>/tool-results/, mcp-tasks/          ignored
 ```
 
-The payload of `agent.registered` never contains the key or its hash. A subagent's key is its own; the parent's key is never returned to, or shared with, the child.
+Records are one JSON object per line. The scanner reads the first 256 KB and the last 32 KB of each file, never the whole transcript:
 
-### 6.6 Event semantics: recorded versus alive
-
-The ledger separates two facts that a single "registered" event would blur:
-
-| Event | Fact it records | Written when | `actor` | `subject` | Payload |
-|---|---|---|---|---|---|
-| `agent.registered` | **MainSpace now has a record for this session.** Says nothing about whether it is alive now | Every registration, both origins | `prn_local` (the Principal, on whose behalf the plugin acts) | the new Agent | `origin`, `kind`, `parent_agent_id`, host ids, `handle`, `directory`, `host_version`, **`alive_from`** (= `host_created_at`, when the session began in OpenCode), **`last_seen`** (now for live; `host_updated_at` for backfill) |
-| `agent.online` | **This session is alive right now.** | Live registrations, in the same transaction, immediately after `agent.registered`; and (since 0.3.0) every time an activity report takes the Agent from offline to online | the Agent itself (`agt_…`) — it is the Agent that came alive, not the Principal | the same Agent | `at`, `via` (`session.created`, `activity`; `heartbeat`, `resume` in Box 2) |
-| `agent.parent_linked` | A subagent registered before its parent was later linked to it | Parent registration, for each waiting child | `prn_local` | the child Agent | `parent_agent_id` |
-
-Reading the ledger for one thread therefore tells the whole story:
-
-| Thread | Events | Meaning |
+| Field | From | Record shape (verified) |
 |---|---|---|
-| Opened just now | `agent.registered {origin: live, alive_from: T, last_seen: T}` then `agent.online {at: T}` | Recorded and alive, both at T |
-| Found in history on first install | `agent.registered {origin: backfill, alive_from: T₀, last_seen: T₁}` only | Recorded now; it was alive from T₀ to roughly T₁; it is **not** alive now. The absence of `agent.online` is the statement |
-| Historic thread the user later resumes (Box 2) | the above, then `agent.online {at: T₂, via: resume}` | Came back to life at T₂ |
+| `host_session_id` | filename | `<uuid>.jsonl`; subagent: `agent-<id>.jsonl` → `<id>` |
+| `directory` | first record with `cwd` | `{"type":"user", "cwd":"C:\\Users\\ana\\src\\app", "sessionId":"…", "timestamp":"2026-09-23T20:03:29.609Z", "version":"2.1.281", "gitBranch":"main", "entrypoint":"cli"}` |
+| `host_created_at` | that record's `timestamp` | ISO 8601 → unix ms |
+| `host_version` | that record's `version` | |
+| `model` | first `{"type":"assistant"}` record's `message.model` | `{ providerID: "anthropic", id }` |
+| `title` | `{"type":"custom-title","customTitle":"…"}` if present, else `{"type":"ai-title","aiTitle":"…"}` | `custom-title` wins (a user rename); both are small records near the head |
+| `host_updated_at` | last record with a `timestamp` in the tail; else file mtime | |
+| `host_parent_session_id` | subagent files only: the enclosing `<session_id>/` directory | equals the records' `sessionId` |
+| skipped | files with no record carrying `cwd` (empty sessions) | nothing to show |
 
-The `AGENT` row mirrors this: `created_at` is when MainSpace recorded it, `host_created_at` is when the session began, `last_seen` is the last moment MASP knows it was alive, `first_online_at` is the first `agent.online` (null for backfilled Agents until they are seen active). The row is the summary; the events are the evidence.
+Order: sessions by `host_created_at` ascending, then subagents by `host_created_at` ascending, so every parent precedes its children. Ids in `agents.json` or `pending/` are skipped. The scan is incremental on later runs: `backfill.json` records the newest `host_updated_at` seen and files with an older mtime are not opened. 129 files scan in well under a second.
 
-**Presence (0.3.0).** Presence is derived at read time: `online` when `last_seen >= now − active window` (`MASP_ACTIVE_WINDOW_MIN`, default 10 minutes), else `offline`; the stored `presence` column is a write-time snapshot and is never read as truth. `last_seen` is kept fresh by the plugin, which subscribes to OpenCode's session activity events (`session.execution.*`, `session.step.ended`, `session.inbox.enqueued`, `session.usage.updated`, `session.idle`, `session.status`) and sends at most one `POST /v1/agents/{id}/activity` per session per 30 seconds. `RegistryService.touch` moves `last_seen` forward (never back) and writes `agent.online {via: "activity"}` only on the offline → online transition. The same report carries `title` when OpenCode emits `session.renamed` (it names a session after its first exchange, so a live thread registers untitled); the plugin sends that report unthrottled and `touch` mirrors the title. A title is host metadata, like `host_updated_at`, not an Agent state change, so it writes no ledger event. Backfilled sessions carry OpenCode's own `time.updated` as `last_seen`, so a session that was working minutes before install shows online immediately. This pulls a small slice of Box 2's presence forward; heartbeat-based `idle`/`away`/`archived` states remain Box 2.
+Retention: Claude Code deletes transcripts older than `cleanupPeriodDays` (default 30). Backfill therefore sees at most the last 30 days on first setup; from then on MASP has every session live, forever, which is one of the reasons to install it (A12).
 
-### 6.7 Handle generation (plugin side)
+### 8.6 Differences from the OpenCode adapter
 
-`@opencode-` plus the last four lowercase hex characters of a SHA-256 of `host_session_id`. Handles are display-only and may repeat; `agent_id` is the identity.
+| | OpenCode | Claude Code |
+|---|---|---|
+| Process | One long-lived plugin per location | One short-lived process per event |
+| Retry | Timers in process | Drain pending at the next event (or `masp doctor`) |
+| Throttle state | In memory | `activity.json` |
+| Creation signal | `session.created` (even before any prompt) | `SessionStart` (same moment) |
+| Title | `session.renamed` event | Read from the transcript on `Stop` (Claude Code writes `ai-title` asynchronously, no hook) |
+| Session end | Not subscribed | `SessionEnd` reports last activity |
+| History source | `session.list` or the service API, all time | Transcript files, last 30 days |
+| Host version | `ctx.app.version` | `claude --version` at setup; per-record `version` in transcripts |
+| Upgrade | Plugin hot-reloads on file change | New script used by the next spawned hook; no reload needed |
+
+### 8.7 Failure modes
+
+| Condition | Behaviour |
+|---|---|
+| MainSpace down | Register → `pending/<id>.json`; activity → dropped (the next event retries, cost ≤ one active window); drained on the next hook or `masp doctor` |
+| `meta.json` missing (hook installed by hand) | Server defaults to `http://127.0.0.1:8787`, `hostVersion` to `"unknown"`; one line in `hook.log` |
+| stdin empty or not JSON | exit 0 silently (Claude Code may run hooks with no payload in edge cases) |
+| Transcript unreadable during title discovery | skip; try again at the next `Stop` |
+| Two hooks for the same event race (Claude Code runs matching hooks in parallel; ours is one entry per event) | File writes are atomic (write temp, rename); the server's unique index makes a double register a `200` |
+| `node` not on `PATH` for the spawned hook | `masp doctor` runs `node --version` through the same resolution and reports it; setup writes the absolute `process.execPath` into `command` when `node` is not resolvable by name |
 
 ---
 
-## 7. Code structure
+# Part D: code, configuration, tests, delivery
 
-### 7.1 Repository layout
+## 9. Code structure
+
+### 9.1 Repository layout (target for 0.4.0)
 
 ```text
 masp/
-├── AGENTS.md                        # repo-wide rules: one repo / two programs, testing rules (HLD §17.1), how to run
-├── TESTING.md                       # test registry: real-code lines, unit tests per core function, approved integration tests
-├── package.json                     # npm workspaces, scripts: build, test, lint, test:ratio, test:registry
-├── tsconfig.base.json
-├── docs/
-│   ├── 01-viability-and-upgrade.md
-│   ├── 02-design-architecture.md
-│   ├── 03-high-level-design.md
-│   └── 04-lld-box1-registration.md  # this document
-├── test-integration/                # the ONLY place integration tests live; one file per approved registry entry
-│   ├── AGENTS.md                    # how to run; the approval rule; never add a file without a TESTING.md entry
-│   ├── I1-register-live.test.ts
-│   ├── I2-retry-when-down.test.ts
-│   └── I3-backfill-history.test.ts
+├── AGENTS.md  TESTING.md  DEPLOY.md  README.md
+├── docs/01…04
+├── scripts/test-registry.mjs  test-ratio.mjs          # gates; registry gate walks test-integration/** recursively
+├── test-integration/
+│   ├── AGENTS.md
+│   ├── helpers/server.ts  opencode.ts  claude-code.ts  # claude-code.ts: run hook.js with a payload; build a synthetic ~/.claude tree
+│   ├── server/        I1–I8, I15, I17                  # platform-agnostic HTTP, CLI, service
+│   ├── opencode/      I9–I14, I16, I18                 # need a real OpenCode (pinned @opencode/cli)
+│   └── claude-code/   I19–I22                          # need only node and a masp serve (no Anthropic account)
 └── packages/
-    ├── shared/                      # @masp/shared: contracts only, zero runtime deps except zod
-    │   ├── AGENTS.md                # purpose: contracts; core functions: none (schemas only); no tests needed
-    │   ├── package.json
-    │   └── src/
-    │       ├── index.ts
-    │       ├── ids.ts               # prefixes, uuidv7(), isAgentID()
-    │       ├── register.ts          # RegisterRequest / RegisterResponse zod schemas + types
-    │       └── agent.ts             # AgentPublic schema (what list/get return)
-    ├── mainspace/                   # masp: the server, published as "masp" (bin: masp)
-    │   ├── AGENTS.md                # purpose, core functions (register, listAgents, appendEvent), boundaries
-    │   ├── package.json
-    │   ├── src/
-    │   │   ├── cli.ts               # `masp serve` entry; parses env, starts server
-    │   │   ├── server.ts            # Hono app factory: createApp(deps)
-    │   │   ├── config.ts            # MASP_PORT, MASP_DATA_DIR, MASP_ALLOW_REMOTE
-    │   │   ├── routes/
-    │   │   │   ├── AGENTS.md        # routes are thin; core function here: none (they delegate); tested by I1
-    │   │   │   ├── agents.ts        # POST /v1/agents, GET /v1/agents, GET /v1/agents/:id
-    │   │   │   ├── events.ts        # GET /v1/events
-    │   │   │   ├── health.ts        # GET /healthz
-    │   │   │   └── ui.ts            # GET / (inline HTML)
-    │   │   ├── services/
-    │   │   │   ├── AGENTS.md        # core functions: RegistryService.register, RegistryService.list, Ledger.append
-    │   │   │   ├── registry.ts      # RegistryService
-    │   │   │   └── ledger.ts        # Ledger
-    │   │   ├── db/
-    │   │   │   ├── AGENTS.md        # core function: SqliteRepository.linkWaitingChildren; schema rules (no DELETE)
-    │   │   │   ├── schema.sql
-    │   │   │   ├── sqlite.ts        # open(), migrate(), SqliteRepository
-    │   │   │   └── repository.ts    # Repository interface (so Box N can add Postgres per HLD §15.4)
-    │   │   └── crypto.ts            # mintKey(), sha256hex()
-    │   └── test/                    # unit tests only; one file per core function
-    │       ├── register.test.ts     # RegistryService.register
-    │       ├── list.test.ts         # RegistryService.list
-    │       └── linkWaitingChildren.test.ts
-    └── opencode-masp/               # the OpenCode plugin, published as "opencode-masp"
-        ├── AGENTS.md                # purpose, core functions (acceptsLive, build, attempt, Backfill.run), boundaries
-        ├── package.json             # exports: ".": "./src/index.ts"; dependency @opencode/plugin
-        ├── src/
-        │   ├── index.ts             # Plugin.define({ id: "masp", setup })
-        │   ├── options.ts           # parse ctx.options -> PluginOptions
-        │   ├── watcher.ts           # SessionWatcher
-        │   ├── filter.ts            # SessionFilter (live events)
-        │   ├── backfill.ts          # Backfill: register every existing session on start
-        │   ├── builder.ts           # RegistrationBuilder (+ handle generation)
-        │   ├── queue.ts             # RegistrationQueue (backoff, durability)
-        │   ├── client.ts            # MainSpaceClient
-        │   ├── store.ts             # PluginStore over ctx.storage
-        │   └── log.ts               # thin logger with "[masp]" prefix
-        └── test/                    # unit tests only; one file per core function
-            ├── acceptsLive.test.ts  # SessionFilter.acceptsLive
-            ├── build.test.ts        # RegistrationBuilder.build
-            ├── attempt.test.ts      # RegistrationQueue.attempt (fake clock, fake client)
-            └── backfillRun.test.ts  # Backfill.run (fake session.list)
+    ├── shared/              @masp/shared          contract: Platform enum, HANDLE_PREFIX, RegisterRequest, ActivityRequest, AgentPublic
+    ├── adapter-core/        @masp/adapter-core    (private, bundled) client.ts, queue.ts, activity.ts, handle.ts, store.ts (interface), log.ts
+    ├── adapters/
+    │   ├── opencode/        @kfhfardin/opencode-masp   index.ts, options.ts, watcher.ts, filter.ts, builder.ts, backfill.ts, lister.ts, store.ts (ctx.storage), types.ts
+    │   └── claude-code/     @kfhfardin/claude-code-masp hook.ts (entry), dispatch.ts, builder.ts, scanner.ts, transcript.ts (pure parsers), store.ts (files), types.ts
+    └── mainspace/           @kfhfardin/masp       server + CLI; dist/adapters/opencode/plugin.js and dist/adapters/claude-code/hook.js bundled in
+        └── src/setup/       paths.ts  config.ts (upsertOpenCodeConfig)  claude.ts (upsertClaudeSettings, findClaude)  opencode.ts  plugin.ts  service.ts  setup.ts  doctor.ts
 ```
 
-Rules that shape this layout (HLD §17.1): no test code under any `src/`; unit tests live in the package's `test/` and are named after the single core function they cover; integration tests live only in `test-integration/`, one file per approved `TESTING.md` entry; every package and every `src/` subdirectory carries an `AGENTS.md` naming its core functions.
+Rules unchanged (HLD §17.1): no tests under `src/`; one unit test file per core function; integration tests only under `test-integration/`, one file per approved `TESTING.md` row, now grouped by what they need to run; every package and every `src/` subdirectory has an `AGENTS.md`. The I-numbering is global and permanent (I1–I18 keep their ids and approvals; the move into subdirectories is a path change recorded in `TESTING.md`).
 
-### 7.1a `AGENTS.md` contents
-
-Every `AGENTS.md` has the same five headings so an agent landing in any directory knows the rules in ten lines. Example for `packages/mainspace/src/services/AGENTS.md`:
-
-```markdown
-# services
-
-## Purpose
-Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the Repository.
-
-## Core functions (the only unit-test targets)
-- RegistryService.register  -> test/register.test.ts
-- RegistryService.list      -> test/list.test.ts
-Ledger.append is not core (one INSERT; exercised by every register test).
-
-## Boundaries
-- Import only from ../db (Repository interface), ../crypto, @masp/shared.
-- Never import hono, better-sqlite3, or anything from ../routes.
-- Every state change writes its ledger event in the same transaction (HLD §5 principle 7).
-- No DELETE, ever. The only UPDATE is linkWaitingChildren (LLD §4.2).
-
-## Testing
-- Unit tests live in ../../test/, one file per core function above, no approval needed.
-- Anything that needs a real process, file, or network is an integration test: propose it in TESTING.md and wait for approval.
-- Update TESTING.md in the same change as any code change here.
-
-## Do not
-- Add test helpers or fixtures in this directory.
-- Add a new core function without adding it to this list and to TESTING.md.
-```
-
-The repo-level `AGENTS.md` carries the HLD §17.1 table verbatim, the one-repo/two-programs rule (§7.1), and the commands `npm test`, `npm run test:integration` (approved tests only), `npm run test:ratio`, `npm run test:registry`.
-
-Technology for Box 1: TypeScript throughout, per the project-wide decision in HLD §18. Node.js 22 LTS, Hono for routing, `better-sqlite3` for SQLite, Zod for contracts (shared between plugin and server through `@masp/shared`), Vitest for tests. One repository, one npm workspace, two published packages; the plugin and the server share only the contract package and talk only over HTTP.
-
-### 7.2 Shared contracts (`packages/shared/src/register.ts`)
+### 9.2 Shared contracts (`packages/shared/src/register.ts`, delta)
 
 ```ts
-import { z } from "zod"
-
-export const Platform = z.literal("opencode")
-
-export const RegisterRequest = z.object({
-  platform: Platform,
-  host_session_id: z.string().min(1).max(128),
-  host_parent_session_id: z.string().min(1).max(128).optional(),   // present => subagent
-  handle: z.string().regex(/^@[a-z0-9][a-z0-9-]{2,31}$/),
-  title: z.string().max(256).optional(),
-  directory: z.string().min(1).max(1024),
-  project_id: z.string().optional(),
-  model: z.object({ providerID: z.string(), id: z.string() }).optional(),
-  host_version: z.string().min(1),
-  host_created_at: z.number().int().nonnegative(),
-  host_updated_at: z.number().int().nonnegative(),
-  origin: z.enum(["live", "backfill"]),
-  idempotency_key: z.string().min(1).max(128),
-})
-export type RegisterRequest = z.infer<typeof RegisterRequest>
-export type Origin = RegisterRequest["origin"]
-
-export const AgentKind = z.enum(["thread", "subagent"])
-
-export const RegisterCreated = z.object({
-  agent_id: z.string().startsWith("agt_"),
-  agent_key: z.string().startsWith("mk_"),
-  kind: AgentKind,
-  parent_agent_id: z.string().startsWith("agt_").nullable(),
-  created: z.literal(true),
-})
-export const RegisterExisting = z.object({
-  agent_id: z.string().startsWith("agt_"),
-  kind: AgentKind,
-  parent_agent_id: z.string().startsWith("agt_").nullable(),
-  created: z.literal(false),
-})
-export const RegisterResponse = z.union([RegisterCreated, RegisterExisting])
-export type RegisterResponse = z.infer<typeof RegisterResponse>
+export const Platform = z.enum(["opencode", "claude-code"])
+export type Platform = z.infer<typeof Platform>
+export const HANDLE_PREFIX: Record<Platform, string> = { opencode: "opencode", "claude-code": "claude" }
+// RegisterRequest, RegisterResponse, ActivityRequest unchanged
 ```
 
-### 7.3 Plugin class structure
+### 9.3 Adapter core (`packages/adapter-core`)
 
 ```mermaid
 classDiagram
-    class PluginOptions {
-      +server: string = "http://127.0.0.1:8787"
-      +requestTimeoutMs: number = 5000
-      +parse(raw: unknown) PluginOptions$
-    }
-    class PluginStore {
-      -ctx: PluginContext
-      +setBackfillDone(at, count) Promise~void~
-      +getAgent(sessionID) Promise~AgentRecord|undefined~
-      +setAgent(sessionID, rec) Promise~void~
-      +getPending(sessionID) Promise~RegisterRequest|undefined~
-      +setPending(sessionID, req) Promise~void~
-      +removePending(sessionID) Promise~void~
+    class AdapterStore {
+      <<interface>>
+      +getAgent(id) Promise~AgentRecord|undefined~
+      +setAgent(id, rec) Promise~void~
+      +getPending(id) Promise~RegisterRequest|undefined~
+      +setPending(id, req) Promise~void~
+      +removePending(id) Promise~void~
       +scanPending() Promise~RegisterRequest[]~
-    }
-    class SessionWatcher {
-      -ctx: PluginContext
-      -controller: AbortController
-      +start(onSession: (sessionID) => void) void
-      +stop() void
-    }
-    class SessionFilter {
-      -directory: string
-      +acceptsLive(s: SessionInfo) boolean
-    }
-    class Backfill {
-      -ctx: PluginContext
-      -store: PluginStore
-      -builder: RegistrationBuilder
-      -queue: RegistrationQueue
-      +run() Promise~number~
-    }
-    class RegistrationBuilder {
-      -hostVersion: string
-      +build(s: SessionInfo, origin: Origin) RegisterRequest
-      +handleFor(sessionID) string
+      +getLastReported(id) Promise~number|undefined~
+      +setLastReported(id, at) Promise~void~
     }
     class RegistrationQueue {
       -client: MainSpaceClient
-      -store: PluginStore
-      -timers: Map~string, Timer~
-      +enqueue(req: RegisterRequest) Promise~void~
-      +drain() Promise~void~
+      -store: AdapterStore
+      -retry: "timers" | "next-drain"
+      +enqueue(req) Promise~void~
+      +drain(budgetMs?) Promise~void~
       +stop() void
       -attempt(req, n) Promise~void~
-      -delay(n) number
+    }
+    class ActivityReporter {
+      -client: MainSpaceClient
+      -store: AdapterStore
+      +report(id, title?) Promise~boolean~
     }
     class MainSpaceClient {
-      -base: string
-      -timeoutMs: number
-      +register(req: RegisterRequest) Promise~RegisterOutcome~
+      +register(req) Promise~RegisterOutcome~
+      +activity(agentID, at, title?) Promise~boolean~
     }
-    class RegisterOutcome {
-      <<union>>
-      ok: RegisterResponse
-      permanent: {status: 400, issues}
-      retryable: {reason: string}
-    }
-    PluginStore <-- RegistrationQueue
-    MainSpaceClient <-- RegistrationQueue
-    SessionWatcher --> SessionFilter : sessionID -> session.get -> acceptsLive?
-    SessionFilter --> RegistrationBuilder
-    Backfill --> RegistrationBuilder : every session, origin backfill
-    RegistrationBuilder --> RegistrationQueue
+    RegistrationQueue --> MainSpaceClient
+    RegistrationQueue --> AdapterStore
+    ActivityReporter --> MainSpaceClient
+    ActivityReporter --> AdapterStore
 ```
 
-### 7.4 Plugin entry (`packages/opencode-masp/src/index.ts`)
+`handleFor(platform, hostSessionID)` lives here. This package is what today's `queue.ts`, `client.ts`, `activity.ts` and the handle part of `builder.ts` become; their unit tests move with them (`attempt.test.ts`, `report.test.ts`).
 
-```ts
-import { Plugin } from "@opencode/plugin"
-import { PluginOptions } from "./options"
-import { PluginStore } from "./store"
-import { MainSpaceClient } from "./client"
-import { RegistrationQueue } from "./queue"
-import { RegistrationBuilder } from "./builder"
-import { SessionFilter } from "./filter"
-import { Backfill } from "./backfill"
-import { SessionWatcher } from "./watcher"
-import { log } from "./log"
-
-export default Plugin.define({
-  id: "masp",
-  async setup(ctx) {
-    const options = PluginOptions.parse(ctx.options)
-    const store = new PluginStore(ctx)
-    const client = new MainSpaceClient(options.server, options.requestTimeoutMs)
-    const queue = new RegistrationQueue(client, store)
-    const builder = new RegistrationBuilder(ctx.app.version)
-    const filter = new SessionFilter(ctx.location.directory)
-
-    const considerLive = async (sessionID: string) => {
-      if (await store.getAgent(sessionID)) return
-      if (await store.getPending(sessionID)) return
-      const session = await ctx.session.get({ sessionID })
-      if (!filter.acceptsLive(session)) return
-      await queue.enqueue(builder.build(session, "live"))
-    }
-
-    // 1. retry anything left over from a previous run
-    await queue.drain()
-
-    // 2. backfill: every session OpenCode already has, all projects, subagents included (A9)
-    const count = await new Backfill(ctx, store, builder, queue).run()
-    log.info(`backfill enqueued ${count} session(s)`)
-
-    // 3. live: every new session from now on, subagents included (REG-7)
-    const watcher = new SessionWatcher(ctx)
-    watcher.start((sessionID) => void considerLive(sessionID).catch((e) => log.warn("consider failed", e)))
-
-    log.info(`masp plugin ready; server=${options.server} location=${ctx.location.directory}`)
-    return () => {
-      watcher.stop()
-      queue.stop()
-    }
-  },
-})
-```
-
-Three details to confirm in the first implementation spike, because the public docs state the event type names but not every payload shape: (1) the property on the `session.created` event that carries the session id, (2) the exact shape of `ctx.session.list` paging (`items` and `cursor.next` are used below as in the docs' example), and (3) that `ctx.session.list` without a `directory` returns sessions from every project, which backfill relies on. `SessionWatcher.sessionIDFrom(event)` and `Backfill.pages()` are the only places that touch these shapes.
-
-**Spike results (recorded 2026-10-28/29, against `@opencode/plugin` 2.2.0, `@opencode/cli` 2.2.0 and the desktop-bundled CLI 2.0.28):**
-
-| Question | Answer | Consequence in code |
-|---|---|---|
-| (1) event payload | `event.data.sessionID`, `event.data.parentID?`, `event.data.location.directory` | `SessionWatcher` reads `event.data` |
-| (2) paging shape | `{ data: SessionInfo[], cursor: { next?: string \| null } }`, not `items` | `Backfill.listAll` follows `cursor.next` |
-| (3) all projects | Yes: omitting `directory` lists every project; the `archived` flag is accepted | Two passes (default and `archived: true`), deduplicated by id |
-| (4) found later: `ctx.session.list` is **absent** on OpenCode < 2.2.0 (the desktop app bundles 2.0.28) | The plugin runs inside OpenCode's background service, whose HTTP API `GET /api/session?limit&cursor&archived` returns the same shape for every project, with Basic auth `opencode:<password>`; the service's `url` and `password` are in `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`) | `lister.ts` provides `httpSessionLister`; `Backfill` uses `ctx.session.list` when present, else this fallback, else reports `BackfillUnsupported`. Verified on 2.0.28: 42 historical sessions across 3 projects, all 22 subagents linked |
-| (5) found later: OpenCode watches a loaded plugin's entry file and **reloads the plugin when it changes** | A `masp setup` that copies a newer bundle into `~/.masp/plugin` takes effect without restarting OpenCode; the reloaded plugin runs drain → backfill → watch again, which is idempotent | No code change; documented so an upgrade is not followed by an unnecessary restart |
-| (6) found later: a location's plugin runtime loads when the location is **activated** (project opened in the TUI/desktop, or `GET /api/plugin?location[directory]=…`), not when a session is created over the API | Sessions created before the plugin loaded fire no `session.created`; only backfill covers them, which is why (4) matters on older runtimes | Integration tests activate explicitly (`helpers/opencode.ts`) |
-
-### 7.5 Watcher (`watcher.ts`)
-
-```ts
-export class SessionWatcher {
-  private controller = new AbortController()
-  constructor(private ctx: PluginContext) {}
-
-  start(onSession: (sessionID: string) => void) {
-    const { signal } = this.controller
-    void (async () => {
-      try {
-        for await (const event of this.ctx.event.subscribe({ types: ["session.created"], signal })) {
-          const id = SessionWatcher.sessionIDFrom(event)
-          if (id) onSession(id)
-        }
-      } catch (e) {
-        if (!signal.aborted) log.warn("event stream ended", e)
-      }
-    })()
-  }
-
-  stop() { this.controller.abort() }
-
-  // the only place that depends on the event payload shape
-  static sessionIDFrom(event: { type: "session.created" } & Record<string, unknown>): string | undefined {
-    const anyEvent = event as any
-    return anyEvent.sessionID ?? anyEvent.data?.sessionID ?? anyEvent.properties?.sessionID ?? anyEvent.data?.id
-  }
-}
-```
-
-### 7.6 Filter and builder
-
-```ts
-export class SessionFilter {
-  constructor(private directory: string) {}
-  // Live events only. Subagent child sessions (s.parentID present) are accepted: every session is an Agent (REG-7).
-  // There is deliberately no age check: history is registered by Backfill, not rejected.
-  acceptsLive(s: SessionInfo): boolean {
-    return s.location.directory === this.directory       // one plugin instance sends each live event
-  }
-}
-
-export class RegistrationBuilder {
-  constructor(private hostVersion: string) {}
-  build(s: SessionInfo, origin: Origin): RegisterRequest {
-    return {
-      platform: "opencode",
-      host_session_id: s.id,
-      host_parent_session_id: s.parentID,                 // present => the server links it to the parent Agent
-      handle: this.handleFor(s.id),
-      title: s.title,
-      directory: s.location.directory,
-      project_id: s.projectID,
-      model: s.model ? { providerID: s.model.providerID, id: s.model.id } : undefined,
-      host_version: this.hostVersion,
-      host_created_at: s.time.created,
-      host_updated_at: s.time.updated,
-      origin,
-      idempotency_key: s.id,
-    }
-  }
-  handleFor(sessionID: string): string {
-    return "@opencode-" + sha256hex(sessionID).slice(-4)
-  }
-}
-```
-
-### 7.6a Backfill (`backfill.ts`)
-
-```ts
-export class Backfill {
-  constructor(
-    private ctx: PluginContext,
-    private store: PluginStore,
-    private builder: RegistrationBuilder,
-    private queue: RegistrationQueue,
-  ) {}
-
-  // Registers every session OpenCode knows about, all projects, oldest first. Safe to run on every start.
-  async run(): Promise<number> {
-    const sessions: SessionInfo[] = []
-    for await (const page of this.pages()) sessions.push(...page)
-    sessions.sort((a, b) => a.time.created - b.time.created)     // parents before children
-
-    let enqueued = 0
-    for (const s of sessions) {
-      if (await this.store.getAgent(s.id)) continue
-      if (await this.store.getPending(s.id)) continue
-      await this.queue.enqueue(this.builder.build(s, "backfill"))
-      enqueued++
-    }
-    await this.store.setBackfillDone(Date.now(), enqueued)
-    return enqueued
-  }
-
-  // the only place that depends on ctx.session.list paging; no directory filter => all projects
-  private async *pages(): AsyncGenerator<SessionInfo[]> {
-    let cursor: string | undefined
-    do {
-      const page = await this.ctx.session.list({ limit: 100, cursor })
-      yield page.items
-      cursor = page.cursor?.next
-    } while (cursor)
-  }
-}
-```
-
-The queue sends sequentially in enqueue order, so the oldest session is registered first and `GET /` fills from the bottom up as the user watches. Failures follow §6.2: a historical session is never dropped, only retried.
-
-### 7.7 Queue (`queue.ts`)
-
-```ts
-export class RegistrationQueue {
-  private timers = new Map<string, ReturnType<typeof setTimeout>>()
-  private stopped = false
-  constructor(private client: MainSpaceClient, private store: PluginStore) {}
-
-  async enqueue(req: RegisterRequest) {
-    await this.store.setPending(req.host_session_id, req)
-    void this.attempt(req, 0)
-  }
-
-  async drain() {
-    for (const req of await this.store.scanPending()) void this.attempt(req, 0)
-  }
-
-  stop() {
-    this.stopped = true
-    for (const t of this.timers.values()) clearTimeout(t)
-    this.timers.clear()
-  }
-
-  private async attempt(req: RegisterRequest, n: number) {
-    if (this.stopped) return
-    const out = await this.client.register(req)
-    if (out.kind === "ok") {
-      await this.store.setAgent(req.host_session_id, { agentID: out.value.agent_id, registeredAt: Date.now() })
-      await this.store.removePending(req.host_session_id)
-      if (n > 0) log.info(`registered ${req.host_session_id} after ${n} retries`)
-      return
-    }
-    if (out.kind === "permanent") {
-      log.error(`registration rejected for ${req.host_session_id}`, out.issues)
-      await this.store.removePending(req.host_session_id)
-      return
-    }
-    if (n === 0) log.info(`MainSpace unreachable (${out.reason}); will retry`)
-    const t = setTimeout(() => void this.attempt(req, n + 1), this.delay(n))
-    this.timers.set(req.host_session_id, t)
-  }
-
-  private delay(n: number) {
-    const base = Math.min(30_000, 1_000 * 2 ** n)
-    return Math.round(base * (0.8 + Math.random() * 0.4))
-  }
-}
-```
-
-### 7.8 Client (`client.ts`)
-
-```ts
-export type RegisterOutcome =
-  | { kind: "ok"; value: RegisterResponse }
-  | { kind: "permanent"; status: 400; issues: unknown }
-  | { kind: "retryable"; reason: string }
-
-export class MainSpaceClient {
-  constructor(private base: string, private timeoutMs: number) {}
-
-  async register(req: RegisterRequest): Promise<RegisterOutcome> {
-    try {
-      const res = await fetch(`${this.base}/v1/agents`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(req),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      })
-      if (res.status === 201 || res.status === 200) {
-        return { kind: "ok", value: RegisterResponse.parse(await res.json()) }
-      }
-      if (res.status === 400) return { kind: "permanent", status: 400, issues: await res.json().catch(() => null) }
-      return { kind: "retryable", reason: `HTTP ${res.status}` }
-    } catch (e) {
-      return { kind: "retryable", reason: (e as Error).message }
-    }
-  }
-}
-```
-
-### 7.9 Server class structure
+### 9.4 Claude Code adapter (`packages/adapters/claude-code`)
 
 ```mermaid
 classDiagram
-    class Config {
-      +port: number = 8787
-      +host: string = "127.0.0.1"
-      +dataDir: string = "~/.masp"
-      +allowRemote: boolean = false
-      +fromEnv() Config$
+    class HookDispatcher {
+      -queue: RegistrationQueue
+      -reporter: ActivityReporter
+      -store: FileStore
+      -builder: ClaudeRequestBuilder
+      -titles: TranscriptTitles
+      +handle(input: HookInput) Promise~void~
     }
-    class Repository {
-      <<interface>>
-      +transaction(fn) T
-      +findAgentByHostSession(platform, hostSessionID) AgentRow|undefined
-      +insertAgent(row: AgentRow) void
-      +linkWaitingChildren(platform, hostSessionID, parentAgentID) AgentRow[]
-      +listAgents(opts: ListOpts) AgentRow[]
-      +getAgent(id) AgentRow|undefined
-      +appendEvent(row: EventRow) number
-      +listEvents(since, limit) EventRow[]
-      +ensurePrincipal(id, name) void
+    class ClaudeRequestBuilder {
+      -hostVersion: string
+      +fromSessionStart(input, createdAt?) RegisterRequest
+      +fromSubagentStart(input) RegisterRequest
+      +fromTranscript(summary: TranscriptSummary) RegisterRequest
     }
-    class SqliteRepository {
-      -db: Database
-      +open(path) SqliteRepository$
-      +migrate() void
+    class TranscriptScanner {
+      -configDir: string
+      +scan(known: Set~string~) Promise~TranscriptSummary[]~
     }
-    class Ledger {
-      -repo: Repository
-      +append(e: NewEvent) EventRow
+    class transcript_ts {
+      <<pure functions>>
+      +summarize(head: string[], tail: string[], stat) TranscriptSummary|undefined
+      +titleFrom(head: string[]) string|undefined
     }
-    class RegistryService {
-      -repo: Repository
-      -ledger: Ledger
-      +register(req: RegisterRequest) RegisterResult
-      +list(opts) AgentPublic[]
-      +get(id) AgentPublic|undefined
+    class FileStore {
+      -dir: string
+      +AdapterStore methods, atomic writes
     }
-    class App {
-      +createApp(deps: {registry, repo, version}) Hono
-    }
-    Repository <|.. SqliteRepository
-    Ledger --> Repository
-    RegistryService --> Repository
-    RegistryService --> Ledger
-    App --> RegistryService
+    HookDispatcher --> ClaudeRequestBuilder
+    HookDispatcher --> FileStore
+    TranscriptScanner --> transcript_ts
+    TranscriptScanner --> ClaudeRequestBuilder
 ```
 
-`Repository` is an interface from day one so the Postgres adapter of a later box (HLD §15.4) slots in without touching `RegistryService`. Box 1 ships only `SqliteRepository`.
+Entry `hook.ts`: read `meta.json`, construct the above with `retry: "next-drain"`, `await queue.drain(2_000)`, then `argv.includes("--backfill") ? scanner → enqueue : dispatcher.handle(JSON.parse(stdin))`, exit 0. Nothing is ever written to stdout.
 
-### 7.10 Server entry (`cli.ts` and `server.ts`)
+### 9.5 Setup and doctor per platform (`packages/mainspace/src/setup`)
 
-```ts
-// cli.ts
-const config = Config.fromEnv()
-if (config.host !== "127.0.0.1" && !config.allowRemote) {
-  console.error("Box 1 has no authentication; refusing to bind to a non-loopback address without MASP_ALLOW_REMOTE=1")
-  process.exit(2)
-}
-const repo = SqliteRepository.open(join(config.dataDir, "masp.db"))
-repo.migrate()
-repo.ensurePrincipal("prn_local", os.userInfo().username)
-const registry = new RegistryService(repo, new Ledger(repo))
-const app = createApp({ registry, repo, version: VERSION })
-serve({ fetch: app.fetch, hostname: config.host, port: config.port })
-console.log(`MainSpace listening on http://${config.host}:${config.port}  (data: ${config.dataDir})`)
-```
-
-```ts
-// server.ts
-export function createApp(deps: Deps) {
-  const app = new Hono()
-  app.use("*", async (c, next) => { await next(); c.header("X-MASP-Version", deps.version) })
-  app.route("/v1/agents", agentsRoutes(deps))
-  app.route("/v1/events", eventsRoutes(deps))
-  app.route("/healthz", healthRoutes(deps))
-  app.route("/", uiRoutes(deps))
-  return app
-}
-```
-
-### 7.11 Routes (`routes/agents.ts`)
-
-```ts
-export function agentsRoutes({ registry }: Deps) {
-  const r = new Hono()
-  r.post("/", async (c) => {
-    const parsed = RegisterRequest.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
-    const result = registry.register(parsed.data)
-    return c.json(result.body, result.created ? 201 : 200)
-  })
-  r.get("/", (c) => {
-    const limit = clamp(Number(c.req.query("limit") ?? 100), 1, 500)
-    const { agents, next_cursor } = registry.list({ limit, cursor: c.req.query("cursor"), directory: c.req.query("directory") })
-    return c.json({ agents, next_cursor })
-  })
-  r.get("/:id", (c) => {
-    const a = registry.get(c.req.param("id"))
-    return a ? c.json(a) : c.json({ error: "NOT_FOUND" }, 404)
-  })
-  return r
-}
-```
-
----
-
-## 8. Configuration
-
-### 8.1 Plugin options (`opencode.jsonc`)
-
-| Option | Type | Default | Meaning |
-|---|---|---|---|
-| `server` | string (URL) | `http://127.0.0.1:8787` | MainSpace base URL |
-| `requestTimeoutMs` | integer | `5000` | Per-attempt HTTP timeout |
-
-Unknown options are rejected at `setup` with a clear log line; the plugin then runs with defaults rather than refusing to load.
-
-### 8.2 Server environment
-
-| Variable | Default | Meaning |
+| Step | OpenCode | Claude Code |
 |---|---|---|
-| `MASP_PORT` | `8787` | Listen port |
-| `MASP_HOST` | `127.0.0.1` | Listen address; non-loopback requires `MASP_ALLOW_REMOTE=1` |
-| `MASP_DATA_DIR` | `~/.masp` | Directory for `masp.db` (created with mode `0700`) |
-| `MASP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| Detect | `opencode` on `PATH`, desktop CLI paths, `~/.config/opencode` | `claude` on `PATH` (`.ps1`/`.cmd` shims on Windows), or `$CLAUDE_CONFIG_DIR` / `~/.claude` exists |
+| Version | `opencode --version` | `claude --version` (recorded in `meta.json`) |
+| Install | copy `dist/adapters/opencode/plugin.js` → `~/.masp/opencode/plugin.js` | copy `dist/adapters/claude-code/hook.js` → `~/.masp/claude-code/hook.js`; write `meta.json` |
+| Configure | `upsertOpenCodeConfig` (core) on `opencode.jsonc` | `upsertClaudeSettings` (core) on `settings.json`: six hook entries, idempotent, everything else preserved |
+| Activate | restart the OpenCode service unless `--no-restart` | nothing; run `node hook.js --backfill` once, detached, and say so |
+| Doctor | version, plugin file, config entry, backfill support, plugin active in the service | version, hook file, the six entries present and pointing at the file, `node` resolvable, pending count, last `hook.log` error, `backfill.json` summary |
 
-No other configuration exists in Box 1.
+`~/.masp/plugin` (0.1–0.3 location) is left in place; setup rewrites `opencode.jsonc` to the new path. Nothing is deleted.
 
----
+## 10. Configuration
 
-## 9. Error handling and logging
+| Where | Variable / option | Default | Meaning |
+|---|---|---|---|
+| server | `MASP_PORT`, `MASP_HOST`, `MASP_DATA_DIR`, `MASP_LOG_LEVEL`, `MASP_ACTIVE_WINDOW_MIN`, `MASP_ALLOW_REMOTE` | as 0.3.1 | unchanged |
+| OpenCode adapter | `server`, `requestTimeoutMs` in `opencode.jsonc` | §7.6 | unchanged |
+| Claude Code adapter | `meta.json` `{ server, hostVersion, hookPath }` written by setup; env `MASP_SERVER` overrides `server`; `MASP_DATA_DIR` relocates `~/.masp` | `http://127.0.0.1:8787` | the hook has no options of its own |
+| Claude Code | `CLAUDE_CONFIG_DIR` | `~/.claude` | honoured for `settings.json` and `projects/` |
+
+## 11. Error handling and logging
 
 | Where | Condition | Behaviour |
 |---|---|---|
-| Plugin `setup` | Options invalid | Log `warn`, use defaults |
-| Plugin `setup` | `ctx.session.list` fails part-way through backfill | Log `warn`, keep what was enqueued, do not write `backfillDone`, still subscribe; the next start retries the pass |
-| Plugin watcher | Event stream ends unexpectedly | Log `warn`; resubscribe after 5 s (bounded by the abort signal) |
-| Plugin `consider` | `ctx.session.get` throws (session removed before we read it) | Log `debug`, drop |
-| Plugin queue | Network error or 5xx | Retry per §6.2, never abandon |
-| Plugin queue | 400 | Log `error` with issues, remove pending |
-| Server | Invalid JSON or schema | 400 with issues |
-| Server | SQLite `SQLITE_BUSY` after 5 s busy timeout | 503 `DB_UNAVAILABLE` |
-| Server | Unhandled exception | 500 `{ "error": "INTERNAL" }`, stack to log, request id in both |
+| any adapter | MainSpace unreachable | pending persists; retry per §6.4; first failure `info`, success after retries `info` |
+| any adapter | `400` | `error` with issues; pending removed |
+| OpenCode | as v0.7 §9 | unchanged; `[masp]` prefix in OpenCode's log |
+| Claude Code | anything unexpected | one line appended to `~/.masp/claude-code/hook.log` (timestamp, event, message; capped at 256 KB, rotated once); never stdout, never stderr noise into the session; exit code always 0 so a MASP problem can never block Claude |
+| server | as v0.7 §9 | unchanged |
 
-Logs never contain the agent key. Plugin logs use the `[masp]` prefix so they are easy to filter in `~/.local/share/opencode/log/opencode.log` with `role=server`.
+Logs never contain a key.
 
----
+## 12. Security notes
 
-## 10. Security notes for Box 1
+Unchanged from v0.7, plus: the Claude Code hook reads only the head and tail of transcripts and only for `cwd`, timestamps, version, model and title records; it never sends message content, tool output or `last_assistant_message` anywhere. `settings.json` edits are limited to the `hooks` key and to entries pointing at the MASP hook file. The hook script has no dependencies and no network beyond the configured MainSpace.
 
-- Loopback only, no auth: acceptable because the only client is a plugin on the same machine and the data is the user's own session list. The bind guard in §5.7 prevents accidental exposure.
-- The agent key is minted (F-01) so the identity model is real from the first box, returned once, stored hashed. Nothing in Box 1 consumes it; Box 2 (heartbeat and MCP) will.
-- A subagent gets its **own** key. The parent's key is never returned to the child, never stored on the child's row, and never used on the child's behalf. In Box 1 the parent-child link is informational (`parent_agent_id`); Box 2 makes it the delegation path by letting the parent mint attenuated keys for the child (KEY-8).
-- No deletion paths exist. `session.deleted` and `session.archived` are deliberately not subscribed in Box 1; presence is a Box 2 concern.
-- The HTML page escapes every field before rendering (titles and directories are user-controlled strings).
-- Dependencies are pinned; `npm audit` runs in CI; the published packages carry a provenance attestation.
+## 13. Test plan
 
----
+Governed by HLD §17.1 (T1–T8). Claude Code cannot run in CI (it needs an Anthropic account: F-22 forbids depending on it), so the Claude Code adapter is tested at its two boundaries that need no account: the **hook input contract** (documented JSON on stdin, verified shapes) and the **transcript format** (verified record shapes). One manual check on the owner's machine with the real `claude` closes the loop and is recorded, not automated.
 
-## 11. Test plan
+### 13.1 Core functions (the only unit-test targets)
 
-Governed by HLD §17.1. Summary of the rules as they apply here: tests never live under `src/`; one unit test file per core function, no approval needed, target about one per 200 lines of real code; integration tests only in `test-integration/`, only for core functions and the public API, and **each one needs the owner's approval with a written reason before it is created**; `TESTING.md` is updated in the same change as any code or test change; every code path has an `AGENTS.md`.
-
-### 11.1 Core functions (the only unit-test targets)
-
-Named here and repeated in each directory's `AGENTS.md`. Nothing else in Box 1 gets a unit test.
-
-| Package | Core function | Why it is core |
+| Package | Core function | Why |
 |---|---|---|
-| `mainspace` | `RegistryService.register` | The one state-changing operation in Box 1: idempotency, key minting, parent resolution, presence, the two ledger events |
-| `mainspace` | `RegistryService.list` | The one read the UI and plugin depend on: ordering, filters, cursor |
-| `mainspace` | `SqliteRepository.linkWaitingChildren` | The only `UPDATE` in Box 1; must touch exactly the waiting rows and no others |
-| `opencode-masp` | `SessionFilter.acceptsLive` | Decides which live events become registrations (directory match, children accepted) |
-| `opencode-masp` | `RegistrationBuilder.build` | The mapping from `Session.Info` to the wire contract; every field, `origin`, `host_parent_session_id` |
-| `opencode-masp` | `RegistrationQueue.attempt` | Durability and retry: backoff, never abandon, 400 handling, pending/agents bookkeeping |
-| `opencode-masp` | `Backfill.run` | All history, oldest first, skip known, `backfillDone` only on a complete pass |
+| `mainspace` | `RegistryService.register`, `.list`, `.touch`; `SqliteRepository.linkWaitingChildren`; `upsertOpenCodeConfig` | as today |
+| `mainspace` | **`upsertClaudeSettings`** | Edits the user's `settings.json`: must add six entries, replace only ours, preserve everything else, create from scratch |
+| `adapter-core` | `RegistrationQueue.attempt` (both retry modes), `ActivityReporter.report` | moved from `opencode-masp`, extended |
+| `adapters/opencode` | `SessionFilter.acceptsLive`, `RegistrationBuilder.build`, `Backfill.run` | as today |
+| `adapters/claude-code` | **`HookDispatcher.handle`** | Every event → the right register/activity with the right fields, unknown-session rule, title discovery, idempotence; fake client, in-memory store |
+| `adapters/claude-code` | **`transcript.summarize`** | Pure parse of head/tail lines → `TranscriptSummary`; title precedence; empty session → undefined; orphaned name rule |
 
-Not core, therefore not unit-tested: routes (thin delegation, covered by I1), `cli.ts`, `config.ts`, `crypto.ts` (standard library calls), `SessionWatcher` (one `for await`, covered by I1), `MainSpaceClient` (one `fetch`, covered by I1 and I2), `PluginStore` (thin wrapper), `Ledger.append` (one `INSERT`, exercised by every `register` test), `ui.ts`.
+### 13.2 Integration tests
 
-### 11.2 Unit tests (7 files, no approval needed)
+Existing I1–I18 keep their ids, approvals and content; they move into `server/` and `opencode/`. New, each requiring the owner's approval before the file exists:
 
-| File | Target | Cases kept (minimal) |
-|---|---|---|
-| `mainspace/test/register.test.ts` | `RegistryService.register` | live → 201, `online`, `agent.registered` then `agent.online` with actor = agent; backfill → `offline`, `agent.registered` only, `last_seen = host_updated_at`; second call → 200, no key; subagent with parent present → linked; subagent with parent absent → null; key stored hashed, absent from all payloads |
-| `mainspace/test/list.test.ts` | `RegistryService.list` | order by `last_seen DESC` (activity moves an Agent up); `kind`, `origin`, `parent_agent_id` filters; cursor round-trip; no `agent_key_hash` in output |
-| `mainspace/test/linkWaitingChildren.test.ts` | `SqliteRepository.linkWaitingChildren` | links only rows with matching `host_parent_session_id` and null parent; returns them; leaves others untouched |
-| `opencode-masp/test/acceptsLive.test.ts` | `SessionFilter.acceptsLive` | same directory → true (parent or child, any age); other directory → false |
-| `opencode-masp/test/build.test.ts` | `RegistrationBuilder.build` | full field mapping for a thread and for a child; `origin` passthrough; handle format |
-| `opencode-masp/test/attempt.test.ts` | `RegistrationQueue.attempt` | ok → `agents/` set, `pending/` removed; retryable → backoff sequence 1,2,4,8,16,30,30 s with jitter bounds; 400 → `pending/` removed, no retry; `stop()` clears timers |
-| `opencode-masp/test/backfillRun.test.ts` | `Backfill.run` | three pages across two projects all enqueued oldest first; known sessions skipped; listing failure → `backfillDone` not written |
+| Id | Group | Exercises | Why it must exist | Proves |
+|---|---|---|---|---|
+| **I19** `claude-hook-session` | claude-code | Run `hook.js` against a running `masp serve` with a `SessionStart` payload → row `platform: claude-code`, `@claude-…`, `origin: live`, model mapped; `SubagentStart` → subagent linked, title = agent type; write a synthetic transcript with an `ai-title` record at `transcript_path`, send `Stop` → title mirrored, `last_seen` advanced | The only proof that the documented hook input shapes, the file store and the HTTP calls line up, through the real built script | A1, A5, A10, A11 |
+| **I20** `claude-hook-retry` | claude-code | Server down, `SessionStart` → `pending/<id>.json`, exit 0 within 3 s; server up, `Stop` → pending drained, row exists, then the activity lands | D4 in the short-lived mode is a different code path from the timer mode | A4 |
+| **I21** `claude-backfill` | claude-code | Synthetic `$CLAUDE_CONFIG_DIR/projects` with two projects, five sessions, one subagent transcript, one `custom-title`, one `ai-title`, one orphaned copy, one empty file; `hook.js --backfill` → rows oldest first, parent linked, titles right, orphaned and empty skipped; run again → nothing new | A12 rests on file layout and record shapes the docs only partly state; verified shapes are encoded here | A9, A12 |
+| **I22** `setup-claude-code` | server | Temp `HOME` with a fake `claude` shim on `PATH` and an existing `settings.json` carrying a foreign hook; `masp setup --platform claude-code --no-open` → hook file copied, six entries added, foreign hook intact, `meta.json` written; run again → identical file; `masp doctor` reports Claude Code ok | D5 for the second platform; the settings merge is the one thing that can damage a user's config | A14 |
+| **M1** `claude-real` | manual | On the owner's machine: `claude -p "say hi"` in a project; within 2 s a `@claude-…` row with the right `cwd`; a session with a subagent shows the child; a rename via `/rename` shows the new title at the next `Stop` | The only check against the real product; cannot run in CI | A10, A11 |
 
-Measured (`npm run test:ratio`, v0.5): `mainspace` 688 lines / 3 tests = 229; `opencode-masp` 419 lines / 4 tests = 105; `shared` 121 lines, no core functions. Both within the T3 bounds. Do not add tests to change the number.
+### 13.3 Coverage matrix additions
 
-### 11.3 Integration tests (this round: 10 small ones, each requires owner approval before it is written)
-
-Each test is **one path or one operation**, so it is short to read, short to approve, and fails for one reason. **S-tests** (I1–I8) start a real `masp serve` on a temp data dir and speak HTTP; they need no OpenCode and run in seconds. **P-tests** (I9–I10) also load the plugin into a real OpenCode service. Status is recorded in `TESTING.md`; a file may be created in `test-integration/` only after its row is marked `approved`.
-
-| Id | Exercises | Why it must exist | Proves |
-|---|---|---|---|
-| **I1** `serve-health` | `masp serve` on a temp dir; `GET /healthz` → 200 `{ok, db:"ok"}`; `X-MASP-Version` header | Proves the built CLI boots, finds `schema.sql` in `dist/`, migrates a fresh file, and binds loopback. Nothing else runs the real binary | A8 |
-| **I2** `register-live` | `POST /v1/agents` (live) → 201 with `agent_key`; `GET /v1/agents/{id}` → 200 `presence: online` | The one write path through the real HTTP stack and file-backed SQLite (unit tests use `:memory:`) | A1, A6 |
-| **I3** `register-replay` | Same body twice → 200, `created: false`, no `agent_key` | The UNIQUE index and the 200 mapping on disk, not only in memory | A3, A6 |
-| **I4** `register-invalid` | Body missing `handle` → 400 `{error: "VALIDATION", issues}` | The only test of the route's 400 mapping; the service test never sees an invalid body | — |
-| **I5** `register-backfill` | `origin: "backfill"` → `presence: offline`, `last_seen = host_updated_at`; `GET /v1/events?subject_id=` shows `agent.registered` only | "Recorded but not alive" end to end, including that no `agent.online` leaks through the real stack | A7, A9 |
-| **I6** `subagent-link` | Parent then child → child linked; child then parent → child updated and `agent.parent_linked` in events | The only `UPDATE` in the system, on a real file with real transaction boundaries | A5, A5b |
-| **I7** `agents-list` | Three agents; default order; each filter; cursor page 2; `GET /v1/agents/agt_missing` → 404 | Every read path of the agents resource through real query-string parsing | A2 |
-| **I8** `events-and-page` | `GET /v1/events` default, `since`, `type`, `subject_id`; `GET /` HTML contains both handles | The ledger read path and the page: the two things a human looks at | A2, A7 |
-| **I9** `plugin-live-session` | Plugin in a real OpenCode service pointed at a running `masp serve`; create one session via the OpenCode API; row `origin: live` within 2 s | The only test that proves the OpenCode event name, the `Session.Info` shape, and the plugin's HTTP call line up; unit tests fake all three | A1, A2 |
-| **I10** `plugin-backfill` | Seed 5 sessions in one project before installing the plugin; install; 5 rows `backfill`/`offline`, oldest first | "All previous sessions visible" rests on `ctx.session.list` behaviour the docs do not state | A9 |
-
-Next round (deferred, each to be proposed with its own reason): **I11** `plugin-retry` (server down → up → row within 30 s; A4), **I12** `plugin-subagent` (spawned subagent → linked row; A5), **I13** `plugin-backfill-projects` (two projects, child-before-parent pair; A5b, A9), **I14** `plugin-multi-location` (one `POST` across two open locations; unload stops timers).
-
-### 11.3a Coverage matrix: every unique API path and operation (T5)
-
-One approved integration test per unique path or operation. CI fails if a path exists in code and is missing here (as mirrored in `TESTING.md`).
-
-| Path or operation | Covered by | Status |
-|---|---|---|
-| `GET /healthz` | I1 | pending |
-| `POST /v1/agents` live → 201 | I2 | pending |
-| `GET /v1/agents/{agent_id}` 200 | I2 | pending |
-| `POST /v1/agents` replay → 200 | I3 | pending |
-| `POST /v1/agents` invalid → 400 | I4 | pending |
-| `POST /v1/agents` backfill → offline | I5 | pending |
-| server: subagent with parent present → linked | I6 | pending |
-| server: subagent before parent → `agent.parent_linked` | I6 | pending |
-| `GET /v1/agents` default order, filters, cursor | I7 | pending |
-| `GET /v1/agents/{agent_id}` 404 | I7 | pending |
-| `GET /v1/events` default, `since`, `type`, `subject_id` | I8 | pending |
-| `GET /` | I8 | pending |
-| plugin: live registration on `session.created` | I9 | pending |
-| plugin: backfill existing sessions, oldest first | I10 | pending |
-| plugin: retry after outage, `pending/` survives reload | I11 | deferred |
-| plugin: subagent registered with parent present | I12 | deferred |
-| plugin: backfill across projects, child-before-parent linked | I13 | deferred |
-| plugin: live event for another location ignored | I14 | deferred |
-| plugin: unload stops timers and stream | I14 | deferred |
-
-After this round every server path is covered; the four deferred rows are all plugin behaviours that need a second OpenCode scenario each.
-
-### 11.4 CI gates
-
-| Gate | Enforces |
+| Path or operation | Covered by |
 |---|---|
-| No `*.test.*` or test-framework imports under any `src/` | T1 |
-| Every file under `packages/*/test/` is listed in `TESTING.md` with its target function | T4 |
-| Every file under `test-integration/` has an `approved` entry in `TESTING.md` | T6 |
-| Every route in `src/routes/**` and every operation listed in the plugin's `AGENTS.md` appears in the `TESTING.md` coverage matrix (covered or `deferred`) | T5 |
-| A change to `src/**` or `test*/**` without a change to `TESTING.md` fails | T7 |
-| Every package and every `src/` subdirectory has an `AGENTS.md` | T8 |
-| Lines-of-real-code and unit-test count printed per package; ratio above 1 per 100 lines fails, below 1 per 400 lines warns | T3 |
-| Whole suite runs with network egress blocked | A8, F-22 |
+| `GET /v1/agents?platform=` | I7 (extended) |
+| `GET /v1/principal` `by_platform` | I8 (extended) |
+| dashboard platform facet | I8 (extended) |
+| claude-code: live session, subagent, title on `Stop` | I19 |
+| claude-code: pending drained at the next hook | I20 |
+| claude-code: backfill from transcripts, incremental | I21 |
+| cli: `masp setup` / `doctor` for Claude Code | I22 |
+| claude-code: real product | M1 (manual, owner's machine) |
 
-### 11.5 `TESTING.md` shape (initial content for Box 1)
+### 13.4 CI
 
-```markdown
-# MASP test registry
-Updated with every code change (HLD §17.1, T7).
+`ci.yml` runs three groups: `server/` and `claude-code/` on every push (they need only node); `opencode/` with the pinned `@opencode/cli`. The registry gate walks `test-integration/**` and requires `approved` for every file; `manual` rows have no file.
 
-## Real code (measured by `npm run test:ratio`)
-| package | lines | unit tests | ratio |
-| mainspace | — | 3 | — |
-| opencode-masp | — | 4 | — |
-| shared | — | 0 (schemas only) | — |
+## 14. Delivery plan (0.4.0)
 
-## Unit tests (T2, T4)
-| file | core function |
-| packages/mainspace/test/register.test.ts | RegistryService.register |
-| ... (one row per file above) |
-
-## Integration tests (T5, T6)
-| id | file | exercises | why it exists | proves | status | approved by / date |
-| I1 | test-integration/I1-register-live.test.ts | ... | ... | A1 A2 A5 A7 | pending | — |
-| I2 | ... | ... | ... | A4 | pending | — |
-| I3 | ... | ... | ... | A9 A5b | pending | — |
-| I4 | (not yet proposed) | POST /v1/agents 400 | ... | — | deferred | — |
-| I5 | (not yet proposed) | GET /v1/agents filters, GET /v1/agents/{id} | ... | — | deferred | — |
-| I6 | (not yet proposed) | GET /v1/events, GET /healthz | ... | — | deferred | — |
-| I7 | (not yet proposed) | multi-location plugin, unload | ... | — | deferred | — |
-
-## Coverage matrix (T5): every unique API path and operation
-| path or operation | covered by | status |
-| POST /v1/agents (201) | I1 | pending |
-| ... (one row per entry in LLD §11.3a) |
-```
-
----
-
-## 12. Delivery plan
+Each step is one commit that compiles and passes; the order keeps `main` releasable at every point.
 
 | Step | Output | Done when |
 |---|---|---|
-| 0a. Approvals | Owner approves or rejects I1–I10 (§11.3) in `TESTING.md` | Each row marked `approved` or removed |
-| 0b. Scaffold | Repo-level `AGENTS.md`, `TESTING.md`, `test-integration/AGENTS.md`, package `AGENTS.md` files, CI gates (§11.4) | CI runs green on an empty workspace |
-| 0c. Spike (half a day) | Confirm the `session.created` payload field, the `ctx.session.list` paging shape, and that `session.list` without `directory` spans all projects, against the installed `@opencode/plugin` types; record all three in §7.4 | Types compile, one manual registration logged, a cross-project listing observed |
-| 1. `@masp/shared` | Zod contracts, ids | Builds; no unit tests (schemas only, per its `AGENTS.md`) |
-| 2. `masp` server | Schema, repository, registry, ledger, routes, UI, CLI; `AGENTS.md` per `src/` subdirectory | The 3 server unit tests green; `masp serve` runs; page renders; `TESTING.md` updated with measured line counts |
-| 3. `opencode-masp` plugin | Store, watcher, filter, builder, queue, client, entry | The 4 plugin unit tests green; `TESTING.md` updated |
-| 4. Integration | Only the approved I-tests, in `test-integration/` | Approved I-tests green; A1 to A9 green; ratio gate within bounds |
-| 4b. Coverage close-out | Propose I11–I14 (§11.3) for approval; implement the approved ones | Every row of the coverage matrix is covered by an approved test or marked accepted-uncovered by the owner |
-| 5. Publish | `masp` and `opencode-masp` on npm; README with the three-line install | A machine with existing OpenCode history completes §2 and sees **all its previous threads** plus the first new one on `GET /` |
+| 0 | This LLD v1.0; `TESTING.md` rows I19–I22 and M1 proposed; docs 01–03, README, `AGENTS.md` aligned | Owner approves the rows |
+| 1 | `@masp/shared`: `Platform` enum, `HANDLE_PREFIX`; server: `platform` filter, `by_platform` counts, index; dashboard platform facet; I7/I8 extended | `npm run check` green; existing rows unaffected |
+| 2 | `@masp/adapter-core` extracted from the OpenCode plugin (`queue`, `client`, `activity`, `handle`, `AdapterStore`); `packages/opencode-masp` → `packages/adapters/opencode` importing it; bundle paths `dist/adapters/opencode/` | All 18 integration tests green; plugin bundle byte-equivalent in behaviour |
+| 3 | Tests regrouped into `server/`, `opencode/`; gate walks recursively; CI filters by directory | CI green |
+| 4 | `adapters/claude-code`: `transcript.ts`, `scanner.ts`, `builder.ts`, `dispatch.ts`, `store.ts`, `hook.ts`; unit tests for `summarize` and `handle`; bundle `dist/adapters/claude-code/hook.js` | Unit tests green; `node hook.js` with a sample payload registers against a local serve |
+| 5 | `setup`/`doctor`: Claude Code detection, `upsertClaudeSettings` (+ unit test), hook install, `meta.json`, detached backfill, doctor section | I22 approved and green |
+| 6 | I19–I21 approved and green; M1 performed on the owner's machine and recorded | Coverage matrix complete |
+| 7 | Release 0.4.0: both adapters in one tarball, README/DEPLOY updated, `v0.4.0` tag | Owner's machine shows OpenCode and Claude Code history side by side |
 
-Estimated effort: one engineer, one week.
+## 15. What Box 2 adds (orientation only)
 
----
-
-## 13. What Box 2 adds (for orientation only)
-
-Heartbeat and presence (`session.idle`, `session.deleted`, `session.archived` events plus a 30 s timer), the `~/.masp/agents.json` key store, the MCP server with `masp_register` and `masp_heartbeat`, and the first capability keys: `ws:<id>:member`, and the parent-to-subagent delegation (KEY-8) in which the plugin, on `session.created` for a child, has the parent mint the child an attenuated key so the subagent can act on the parent's workspace under its own identity. None of it changes the Box 1 schema except adding columns and events; the `parent_agent_id` link Box 1 records is what Box 2 builds the delegation on.
+Heartbeat-based `idle` / `away` / `archived` presence, `MASP_TOKEN`, the `~/.masp/agents.json` key store, the MCP server with `masp_register` and `masp_heartbeat`, capability keys and parent-to-subagent delegation (KEY-8), and the Claude Code `Stop` hook's second job: long-polling the inbox and blocking the stop with new messages as the reason (HLD §7.3). Nothing in it changes the Box 1 schema except adding columns and events.

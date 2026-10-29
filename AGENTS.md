@@ -4,17 +4,19 @@ Read this before changing anything. The design lives in `docs/`; this file is th
 
 ## What this repository is
 
-One repository, two programs, one contract:
+One repository, one server, one adapter per platform, one contract:
 
 | Package | Published as | Runs where | Purpose |
 |---|---|---|---|
-| `packages/mainspace` | `@kfhfardin/masp` (bin `masp`) | Its own process: `masp serve` | MainSpace: registry, ledger, HTTP API, UI |
-| `packages/opencode-masp` | `@kfhfardin/opencode-masp` | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent the moment it is created |
-| `packages/shared` | `@masp/shared` (internal, bundled) | Imported by both | The wire contract (Zod schemas) and id helpers |
+| `packages/mainspace` | `@kfhfardin/masp` (bin `masp`) | Its own process: `masp serve` | MainSpace: registry, ledger, HTTP API, UI, `masp setup` / `doctor` / `service`; bundles every adapter under `dist/adapters/` |
+| `packages/opencode-masp` (→ `packages/adapters/opencode` in 0.4.0) | `@kfhfardin/opencode-masp` | Inside OpenCode, loaded from `opencode.jsonc` | OpenCode adapter: registers every OpenCode session as an Agent the moment it is created |
+| `packages/adapters/claude-code` (0.4.0, designed in LLD Part C) | `@kfhfardin/claude-code-masp` | Spawned by Claude Code hooks, one process per event | Claude Code adapter: registers on `SessionStart` / `SubagentStart`, backfills from transcripts |
+| `packages/adapter-core` (0.4.0) | `@masp/adapter-core` (internal, bundled) | Inside every adapter | Shared adapter logic: durable queue, activity reporter, client, handles |
+| `packages/shared` | `@masp/shared` (internal, bundled) | Imported by all | The wire contract (Zod schemas), `Platform` enum, id helpers |
 
-The plugin and the server share **only** `@masp/shared` and talk **only** over HTTP (`POST /v1/agents`). Never import one into the other.
+Adapters and the server share **only** `@masp/shared` and talk **only** over HTTP (`POST /v1/agents`, `POST /v1/agents/{id}/activity`). Never import one into the other. The server never branches on platform: a new platform is one enum value, one handle prefix and one adapter (LLD §1.2, the five adapter duties).
 
-Current scope is **Box 1** (`docs/04-lld-box1-registration.md`): registration only. No MCP, no workspaces, no messaging, no keys beyond the agent key, no auth, loopback only, SQLite only. Do not add features from later boxes.
+Current scope is **Box 1** (`docs/04-lld-box1-registration.md`): registration only, on every supported platform. No MCP, no workspaces, no messaging, no keys beyond the agent key, no auth, loopback only, SQLite only. Box 2 is on hold. Do not add features from later boxes.
 
 ## Non-negotiable design rules
 

@@ -859,7 +859,7 @@ flowchart LR
 | Platform | Transport written | Auth | Wake-up support | Notes |
 |---|---|---|---|---|
 | OpenCode | `plugins` entry (`opencode-masp`); MCP entry added in a later box | Loopback and no auth in Box 1; OAuth 2.1 later | Plugin events (`session.created`, later `session.idle`) and `ctx.session.synthetic` for injecting inbox items | **First supported platform (Document 4).** Registration at session creation with the parent link; subagents registered as Agents |
-| Claude Code | Streamable HTTP | OAuth 2.1 | Stop, UserPromptSubmit, SessionStart hooks | Hooks give near-real-time delivery |
+| Claude Code | Box 1: `hooks` entries in `~/.claude/settings.json` running the MASP hook script (no MCP entry needed for registration); MCP entry added in a later box | Loopback and no auth in Box 1; OAuth 2.1 later | `SessionStart`, `SubagentStart`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `SessionEnd` hooks | **Second supported platform (Document 4, Part C).** Registration on `SessionStart` with `session_id`; subagents on `SubagentStart` with `agent_id` and the parent's `session_id`; history backfilled from `~/.claude/projects/**` transcripts; later the `Stop` hook also delivers inbox items |
 | Cursor | Streamable HTTP (`url`) | OAuth with fixed redirect URLs, or static client | Stop hook with `followup_message` | Enterprise allowlists may need the URL approved |
 | Codex CLI | `url` in TOML | `codex mcp login` OAuth or bearer | None today; `masp_wait` only | |
 | Gemini CLI | `httpUrl` | OAuth or headers | None today; `masp_wait` only | |
