@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Platform } from "@masp/shared"
-import { HOOK_EVENTS, claudeHookPath, claudeLastLogError, claudePendingCount, claudeSettingsFile, claudeVersion, findClaude, maspHookEvents, readClaudeMeta } from "./claude.js"
+import { HOOK_EVENTS, claudeHookPath, claudeLastLogError, claudeMcpConfigured, claudePendingCount, claudeSettingsFile, claudeVersion, findClaude, maspHookEvents, readClaudeMeta } from "./claude.js"
 import { findMaspEntry } from "./config.js"
 import { findOpenCode, openCodeVersion, supportsBackfill } from "./opencode.js"
 import { adapterInstallDir, dataDir, openCodeConfigFile, pluginInstallDir } from "./paths.js"
@@ -40,6 +40,12 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
   } catch {
     r.bad(`MainSpace not reachable at ${opts.server}`)
   }
+
+  try {
+    const res = await fetch(`${opts.server}/v1/roster`, { signal: AbortSignal.timeout(2_000) })
+    const v = (await res.json()) as { active?: unknown[]; total_agents?: number }
+    res.ok ? r.ok(`discovery: ${v.active?.length ?? 0} active of ${v.total_agents ?? "?"} agents; /mcp serves masp_whoami, masp_agents, masp_describe`) : r.bad(`GET /v1/roster answered ${res.status}`)
+  } catch { /* MainSpace already reported */ }
 
   const svc = serviceStatus(env)
   svc === "not installed" ? r.note(`login service not installed (masp service install)`) : r.ok(`login service ${svc}`)
@@ -81,7 +87,10 @@ function doctorClaudeCode(opts: DoctorOptions, env: NodeJS.ProcessEnv, r: Report
   else r.ok(`Claude Code hook points at ${meta.server ?? opts.server}`)
 
   const bin = findClaude(env)
-  bin ? r.ok(`Claude Code ${claudeVersion(bin) ?? "?"} at ${bin}`) : r.note(`Claude Code CLI not on PATH (its config directory exists)`)
+  if (bin) {
+    r.ok(`Claude Code ${claudeVersion(bin) ?? "?"} at ${bin}`)
+    claudeMcpConfigured(bin, opts.server, env) ? r.ok(`Claude Code MCP entry masp → ${opts.server}/mcp`) : r.bad(`Claude Code has no MCP entry for ${opts.server}/mcp; run masp setup`)
+  } else r.note(`Claude Code CLI not on PATH (its config directory exists)`)
 
   const pending = claudePendingCount(env)
   pending > 0 ? r.note(`Claude Code: ${pending} registration(s) pending; they are sent at the next hook event`) : r.ok(`Claude Code: nothing pending`)

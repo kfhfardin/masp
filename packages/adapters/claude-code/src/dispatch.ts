@@ -1,7 +1,7 @@
-import type { ActivityReporter, AdapterStore, Logger, RegistrationQueue } from "@masp/adapter-core"
+import { excerpt, renderContext, type ActivityReporter, type AdapterStore, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
 import type { ClaudeRequestBuilder } from "./builder.js"
 import { firstTimestampFrom, titleFrom } from "./transcript.js"
-import type { HookInput, SessionStartInput, SubagentInput } from "./types.js"
+import type { HookInput, SessionStartInput, SubagentInput, UserPromptInput } from "./types.js"
 
 export interface DispatchDeps {
   store: AdapterStore
@@ -15,11 +15,21 @@ export interface DispatchDeps {
   readHead?: (path: string) => string[] | undefined
   // How long one event may wait for its own registration to land before the process exits (ms).
   budgetMs?: number
+  // Box 2 (LLD 05 §8.1): the active table, injected on SessionStart and, when it changed, on UserPromptSubmit.
+  roster?: RosterClient | undefined
+  rosterMaxLines?: number | undefined
+  shareWork?: boolean | undefined
 }
 
-// One hook event in, the right registration or activity report out (LLD §8.4). Every method is safe to call
-// for an event the adapter has never seen: an unknown session is registered first, so sessions that were open
-// when `masp setup` ran, and any missed SessionStart, still end up in MainSpace.
+// What the hook prints for Claude Code, if anything: `additionalContext` reaches the model on the sync events.
+export interface HookOutput {
+  additionalContext?: string
+}
+
+// One hook event in, the right registration or activity report out (LLD 04 §8.4), plus the Box 2 context
+// (LLD 05 §8.1). Every method is safe to call for an event the adapter has never seen: an unknown session is
+// registered first, so sessions that were open when `masp setup` ran, and any missed SessionStart, still end up
+// in MainSpace.
 export class HookDispatcher {
   private readonly now: () => number
   private readonly readHead: (path: string) => string[] | undefined
@@ -31,29 +41,52 @@ export class HookDispatcher {
     this.budgetMs = deps.budgetMs ?? 5_000
   }
 
-  async handle(input: HookInput): Promise<void> {
+  async handle(input: HookInput): Promise<HookOutput | undefined> {
     switch (input.hook_event_name) {
-      case "SessionStart":
-        return this.sessionStart(input as SessionStartInput)
+      case "SessionStart": {
+        const start = input as SessionStartInput
+        await this.sessionStart(start)
+        // On compaction the context was rebuilt: inject again regardless of the etag.
+        return this.context(input.session_id, { force: start.source === "compact" || start.source === "startup" || start.source === "clear" || start.source === "fork" || start.source === undefined })
+      }
       case "SubagentStart":
-        return this.subagentStart(input as SubagentInput)
+        await this.subagentStart(input as SubagentInput)
+        return undefined
       case "SubagentStop": {
         const sub = input as SubagentInput
         await this.ensureSubagent(sub)
         await this.deps.reporter.report(sub.agent_id, undefined, { force: true })
-        return
+        return undefined
       }
-      case "UserPromptSubmit":
+      case "UserPromptSubmit": {
+        await this.ensureSession(input)
+        const workingOn = this.deps.shareWork === false ? undefined : excerpt((input as UserPromptInput).prompt)
+        await this.deps.reporter.report(input.session_id, undefined, { workingOn })
+        return this.context(input.session_id, { force: false })
+      }
       case "Stop":
       case "SessionEnd": {
         await this.ensureSession(input)
         const title = input.hook_event_name === "Stop" ? await this.discoverTitle(input) : undefined
         await this.deps.reporter.report(input.session_id, title, { force: input.hook_event_name === "SessionEnd" })
-        return
+        return undefined
       }
       default:
         this.deps.log.debug(`ignoring ${input.hook_event_name}`)
+        return undefined
     }
+  }
+
+  // The active table for this session, only when it changed since the last injection (A21), unless forced.
+  private async context(sessionID: string, opts: { force: boolean }): Promise<HookOutput | undefined> {
+    if (!this.deps.roster) return undefined
+    const rec = await this.deps.store.getAgent(sessionID)
+    if (!rec) return undefined
+    const view = await this.deps.roster.get({ force: true })
+    if (!view) return undefined
+    if (!opts.force && rec.meta?.rosterEtag === view.etag) return undefined
+    await this.deps.store.setAgent(sessionID, { ...rec, meta: { ...rec.meta, rosterEtag: view.etag } })
+    return { additionalContext: renderContext(view, rec.agentID, { maxLines: this.deps.rosterMaxLines }) }
   }
 
   private async known(id: string): Promise<boolean> {

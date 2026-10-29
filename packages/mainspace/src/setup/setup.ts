@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import type { Platform } from "@masp/shared"
-import { claudeConfigDir, claudeDetected, claudeSettingsFile, claudeVersion, findClaude, installClaudeHook, runClaudeBackfill, upsertClaudeSettings, writeClaudeMeta } from "./claude.js"
+import { claudeConfigDir, claudeDetected, claudeSettingsFile, claudeVersion, ensureClaudeMcp, findClaude, installClaudeHook, runClaudeBackfill, upsertClaudeSettings, writeClaudeMeta } from "./claude.js"
 import { upsertOpenCodeConfig } from "./config.js"
 import { findOpenCode, openCodeVersion, restartOpenCode, supportsBackfill } from "./opencode.js"
 import { openCodeConfigDir, openCodeConfigFile } from "./paths.js"
@@ -126,7 +126,11 @@ function setupClaudeCode(opts: SetupOptions, env: NodeJS.ProcessEnv, say: Say): 
     say(`✓ Claude Code configured  ${file} (already up to date)`)
   }
   if (!bin) say(`• Claude Code CLI not found on PATH; hooks are in place for when it is`)
-  else say(`✓ Claude Code ${version ?? "?"}`)
+  else {
+    say(`✓ Claude Code ${version ?? "?"}`)
+    const mcp = ensureClaudeMcp(bin, opts.server, env)
+    say(mcp.ok ? `✓ Claude Code MCP         ${mcp.detail}` : `! Claude Code MCP entry could not be written (${mcp.detail}); run: claude mcp add --transport http --scope user masp ${opts.server}/mcp`)
+  }
 
   // History: scanned in the background so setup returns at once; `masp doctor` shows the result.
   try {

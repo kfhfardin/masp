@@ -75,11 +75,20 @@ const FORMAT: ModificationOptions = { formattingOptions: { insertSpaces: true, t
 
 // Returns the new text of settings.json with exactly one MASP handler on each hook event, leaving every other
 // byte as it was (other hooks, permissions, env, comments). A missing or empty file becomes a minimal document.
+// Only a synchronous hook's stdout reaches the model, so the two events that inject the active table run
+// synchronously (LLD 05 §8.1); the rest stay async so they never delay Claude.
+export const SYNC_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "UserPromptSubmit"])
+
+function handlerFor(opts: ClaudeHookOptions, event: string) {
+  return SYNC_EVENTS.has(event)
+    ? { type: "command", command: opts.nodePath, args: [opts.hookPath], timeout: 20 }
+    : { type: "command", command: opts.nodePath, args: [opts.hookPath], async: true, timeout: 20 }
+}
+
 export function upsertClaudeSettings(text: string | undefined, opts: ClaudeHookOptions): string {
-  const handler = { type: "command", command: opts.nodePath, args: [opts.hookPath], async: true, timeout: 20 }
   if (text === undefined || text.trim() === "") {
     const hooks: Record<string, unknown> = {}
-    for (const ev of HOOK_EVENTS) hooks[ev] = [{ hooks: [handler] }]
+    for (const ev of HOOK_EVENTS) hooks[ev] = [{ hooks: [handlerFor(opts, ev)] }]
     return JSON.stringify({ hooks }, null, 2) + "\n"
   }
   const errors: ParseError[] = []
@@ -90,6 +99,7 @@ export function upsertClaudeSettings(text: string | undefined, opts: ClaudeHookO
   let out = text
   const current = (): Hooks => ((parse(out, [], { allowTrailingComma: true }) as { hooks?: Hooks }).hooks ?? {})
   for (const ev of HOOK_EVENTS) {
+    const handler = handlerFor(opts, ev)
     const groups = current()[ev]
     if (!Array.isArray(groups)) {
       out = applyEdits(out, modify(out, ["hooks", ev], [{ hooks: [handler] }], FORMAT))
@@ -133,7 +143,47 @@ export function installClaudeHook(env: NodeJS.ProcessEnv = process.env): string 
 export function writeClaudeMeta(env: NodeJS.ProcessEnv, meta: { server: string; hostVersion: string | undefined }): void {
   const dir = adapterInstallDir("claude-code", env)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, "meta.json"), JSON.stringify({ server: meta.server, hostVersion: meta.hostVersion ?? "unknown", hookPath: join(dir, "hook.js") }, null, 2) + "\n")
+  const previous = readClaudeMeta(env) as { roster?: unknown } | undefined
+  writeFileSync(
+    join(dir, "meta.json"),
+    JSON.stringify(
+      {
+        server: meta.server,
+        hostVersion: meta.hostVersion ?? "unknown",
+        hookPath: join(dir, "hook.js"),
+        roster: previous?.roster ?? { enabled: true, maxLines: 25, shareWork: true },
+      },
+      null,
+      2,
+    ) + "\n",
+  )
+}
+
+function claudeExec(bin: string, args: string[], env: NodeJS.ProcessEnv): { ok: boolean; out: string } {
+  const shim = /\.(cmd|bat)$/i.test(bin)
+  try {
+    const out = execFileSync(shim ? `"${bin}"` : bin, args, { encoding: "utf8", timeout: 30_000, windowsHide: true, shell: shim, env, stdio: ["ignore", "pipe", "pipe"] })
+    return { ok: true, out }
+  } catch (e) {
+    const err = e as { stdout?: string; stderr?: string; message: string }
+    return { ok: false, out: (err.stdout ?? "") + (err.stderr ?? "") + err.message }
+  }
+}
+
+// Box 2 D7: the discovery tools reach Claude Code over MCP. One user-scope entry named `masp`, replaced when the
+// URL differs (LLD 05 §8.2). Idempotent.
+export function ensureClaudeMcp(bin: string, server: string, env: NodeJS.ProcessEnv): { ok: boolean; detail: string } {
+  const url = `${server.replace(/\/+$/, "")}/mcp`
+  const existing = claudeExec(bin, ["mcp", "get", "masp"], env)
+  if (existing.ok && existing.out.includes(url)) return { ok: true, detail: `masp → ${url} (already configured)` }
+  if (existing.ok) claudeExec(bin, ["mcp", "remove", "masp", "-s", "user"], env)
+  const added = claudeExec(bin, ["mcp", "add", "--transport", "http", "--scope", "user", "masp", url], env)
+  return added.ok ? { ok: true, detail: `masp → ${url}` } : { ok: false, detail: added.out.trim().slice(0, 200) }
+}
+
+export function claudeMcpConfigured(bin: string, server: string, env: NodeJS.ProcessEnv): boolean {
+  const r = claudeExec(bin, ["mcp", "get", "masp"], env)
+  return r.ok && r.out.includes(`${server.replace(/\/+$/, "")}/mcp`)
 }
 
 export function readClaudeMeta(env: NodeJS.ProcessEnv = process.env): { server?: string; hostVersion?: string } | undefined {

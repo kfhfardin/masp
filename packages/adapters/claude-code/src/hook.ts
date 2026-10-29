@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { ActivityReporter, FileStore, MainSpaceClient, RegistrationQueue } from "@masp/adapter-core"
+import { ActivityReporter, FileStore, MainSpaceClient, RegistrationQueue, RosterClient } from "@masp/adapter-core"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
@@ -16,6 +16,7 @@ const DEFAULT_SERVER = "http://127.0.0.1:8787"
 interface Meta {
   server?: string
   hostVersion?: string
+  roster?: { enabled?: boolean; maxLines?: number; shareWork?: boolean }
 }
 
 function home(env: NodeJS.ProcessEnv): string {
@@ -88,8 +89,20 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     await queue.drain(2_000)
     if (!input) return
     if (typeof input.cwd !== "string") input.cwd = process.cwd()
-    await new HookDispatcher({ store, queue, reporter, builder, log, readHead: (p) => (existsSync(p) ? readHead(p) : undefined) }).handle(input)
+    const rosterOn = meta.roster?.enabled !== false
+    const dispatcher = new HookDispatcher({
+      store, queue, reporter, builder, log,
+      readHead: (p) => (existsSync(p) ? readHead(p) : undefined),
+      roster: rosterOn ? new RosterClient({ base: server, timeoutMs: 3_000, log, cacheMs: 0 }) : undefined,
+      rosterMaxLines: meta.roster?.maxLines,
+      shareWork: meta.roster?.shareWork,
+    })
+    const out = await dispatcher.handle(input)
     await queue.idle(5_000)
+    // The only stdout this script ever produces: documented hook JSON, on the events Claude Code reads it from.
+    if (out?.additionalContext && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: out.additionalContext } }) + "\n")
+    }
   } catch (e) {
     log.error("hook failed", e)
   }

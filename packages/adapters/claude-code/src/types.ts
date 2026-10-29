@@ -25,11 +25,16 @@ export interface SubagentInput extends HookInputBase {
   agent_transcript_path?: string | undefined
 }
 
-export interface OtherInput extends HookInputBase {
-  hook_event_name: "UserPromptSubmit" | "Stop" | "SessionEnd" | (string & {})
+export interface UserPromptInput extends HookInputBase {
+  hook_event_name: "UserPromptSubmit"
+  prompt?: string | undefined
 }
 
-export type HookInput = SessionStartInput | SubagentInput | OtherInput
+export interface OtherInput extends HookInputBase {
+  hook_event_name: "Stop" | "SessionEnd" | (string & {})
+}
+
+export type HookInput = SessionStartInput | SubagentInput | UserPromptInput | OtherInput
 
 // What the scanner distils from one transcript file (LLD §8.5).
 export interface TranscriptSummary {

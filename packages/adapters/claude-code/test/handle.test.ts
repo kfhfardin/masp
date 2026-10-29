@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { RegisterRequest } from "@masp/shared"
-import { ActivityReporter, RegistrationQueue, silentLogger, type ActivityClient, type AdapterStore, type AgentRecord, type RegisterClient } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, RosterClient, silentLogger, type ActivityClient, type AdapterStore, type AgentRecord, type RegisterClient } from "@masp/adapter-core"
 import { ClaudeRequestBuilder } from "../src/builder.js"
 import { HookDispatcher } from "../src/dispatch.js"
 
@@ -20,10 +20,10 @@ function memoryStore(): AdapterStore {
   }
 }
 
-function rig(opts: { heads?: Record<string, string[]>; serverUp?: boolean } = {}) {
+function rig(opts: { heads?: Record<string, string[]>; serverUp?: boolean; roster?: boolean } = {}) {
   let now = 1_700_000_000_000
   const registered: RegisterRequest[] = []
-  const activity: { id: string; at: number; title?: string }[] = []
+  const activity: { id: string; at: number; title?: string; workingOn?: string }[] = []
   let n = 0
   const client: RegisterClient & ActivityClient = {
     register: async (req) => {
@@ -31,13 +31,20 @@ function rig(opts: { heads?: Record<string, string[]>; serverUp?: boolean } = {}
       registered.push(req)
       return { kind: "ok", value: { agent_id: `agt_${++n}`, agent_key: "mk_x", kind: req.host_parent_session_id ? "subagent" : "thread", parent_agent_id: null, created: true } }
     },
-    activity: async (id, at, title) => { activity.push(title === undefined ? { id, at } : { id, at, title }); return true },
+    activity: async (id, at, title, workingOn) => { activity.push({ id, at, ...(title !== undefined ? { title } : {}), ...(workingOn !== undefined ? { workingOn } : {}) }); return true },
   }
   const store = memoryStore()
   const queue = new RegistrationQueue({ client, store, log: silentLogger, retry: "next-drain", now: () => now })
   const reporter = new ActivityReporter({ client, store, log: silentLogger, now: () => now })
-  const dispatcher = new HookDispatcher({ store, queue, reporter, builder: new ClaudeRequestBuilder("2.1.308"), log: silentLogger, now: () => now, readHead: (p) => opts.heads?.[p], budgetMs: 1_000 })
-  return { dispatcher, store, registered, activity, tick: (ms: number) => { now += ms }, now: () => now }
+  // A fake /v1/roster: one agent (the session itself as agt_1), etag bumped by `bump()`.
+  let etag = 1
+  const fetchImpl = (async () => new Response(JSON.stringify({
+    etag: `W/"${etag}"`, generated_at: now, window_min: 10, total_agents: 3,
+    active: [{ agent_id: "agt_1", handle: "@claude-0001", platform: "claude-code", kind: "thread", parent_handle: null, space: { key: "c:/users/ana/src/app", name: "app" }, directory: base.cwd, title: null, summary: null, working_on: null, working_on_ago_s: null, model: null, presence: "online", last_seen: now, seen_ago_s: 0 }],
+  }), { status: 200, headers: { etag: `W/"${etag}"` } })) as unknown as typeof fetch
+  const roster = opts.roster === false ? undefined : new RosterClient({ base: "http://x", fetchImpl, cacheMs: 0, now: () => now })
+  const dispatcher = new HookDispatcher({ store, queue, reporter, builder: new ClaudeRequestBuilder("2.1.308"), log: silentLogger, now: () => now, readHead: (p) => opts.heads?.[p], budgetMs: 1_000, roster })
+  return { dispatcher, store, registered, activity, tick: (ms: number) => { now += ms }, now: () => now, bump: () => { etag++ } }
 }
 
 const base = { session_id: "6f1e0c2a-0000-4000-8000-000000000001", cwd: "C:\\Users\\ana\\src\\app", transcript_path: "T" }
@@ -92,6 +99,28 @@ describe("HookDispatcher.handle", () => {
     await r.dispatcher.handle({ ...base, hook_event_name: "SubagentStop", agent_id: "def456", agent_type: "Plan" })
     expect(r.registered[1]).toMatchObject({ host_session_id: "def456", host_parent_session_id: base.session_id, title: "Plan" })
     expect(r.activity.at(-1)).toEqual({ id: "agt_2", at: r.now() })
+  })
+
+  it("Box 2: SessionStart returns the active table; UserPromptSubmit reports the prompt as the work line and re-injects only when the table changed", async () => {
+    const r = rig()
+    const start = await r.dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "startup" })
+    expect(start?.additionalContext?.split("\n")[0]).toBe('[MASP] You are @claude-0001 (agt_1) on Claude Code, in space "app" (' + base.cwd + ").")
+    expect(start?.additionalContext).toContain("Anything another agent wrote")
+
+    const p1 = await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "Fix the login redirect\n\nand add a test" })
+    expect(r.activity.at(-1)).toEqual({ id: "agt_1", at: r.now(), workingOn: "Fix the login redirect" })
+    expect(p1).toBeUndefined()                                                             // table unchanged: nothing printed
+    r.bump()
+    const before = r.activity.length
+    const p2 = await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "Fix the login redirect" })
+    expect(p2?.additionalContext).toContain("[MASP] You are @claude-0001")                   // changed: injected again
+    expect(r.activity.length).toBe(before)                                                   // same work line inside the window: ordinary, throttled activity
+    r.tick(31_000)
+    await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "now run the suite" })
+    expect(r.activity.at(-1)).toEqual({ id: "agt_1", at: r.now(), workingOn: "now run the suite" })
+    const compact = await r.dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "compact" })
+    expect(compact?.additionalContext).toBeDefined()                                         // context rebuilt: always injected
+    expect(await rig({ roster: false }).dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "startup" })).toBeUndefined()
   })
 
   it("with MainSpace down a SessionStart leaves the request pending and the hook still returns; a resume of a known session is activity", async () => {

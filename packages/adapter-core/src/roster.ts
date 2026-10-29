@@ -76,10 +76,13 @@ export function excerpt(text: string | null | undefined, max = WORKING_ON_MAX): 
   if (!text) return undefined
   let body = text.replace(/\r/g, "")
   body = body.replace(/```[\s\S]*?```/g, " ").replace(/<([a-z][\w-]*)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+  // Hosts wrap harness material in tags inside the user turn (<system-reminder>, <pasted_text>, …); the tag
+  // stripping above removes it. OpenCode's "Instructions from: <path>" blocks are untagged; the OpenCode adapter
+  // hands excerpt the user's own text part, so they never arrive here.
   const line = body
     .split("\n")
     .map((l) => l.trim())
-    .find((l) => l.length > 0 && !/^[`#>|\-*=_]{3,}$/.test(l))
+    .find((l) => l.length > 0 && !/^[`#>|\-*=_]{3,}$/.test(l) && !/^Instructions from:/i.test(l))
   if (!line) return undefined
   let out = line.replace(/\s+/g, " ")
   for (const re of SECRET_PATTERNS) out = out.replace(re, (m) => (m.includes(":") || m.includes("=") ? m.replace(/([:=]\s*["']?)[^\s"']+/, "$1***") : "***"))

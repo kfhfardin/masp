@@ -108,6 +108,10 @@ class OpenCodeRig implements Rig {
     return existsSync(join(this.home, ".masp", "opencode", "index.js")) && existsSync(join(this.home, ".masp", "opencode", "package.json"))
   }
 
+  toolsConfigured(): boolean {
+    return this.adapterFilesPresent()   // the tools live inside the plugin
+  }
+
   async adapterActive(): Promise<boolean> {
     const oc = await this.restart()
     await oc.activateLocation(this.projectA)

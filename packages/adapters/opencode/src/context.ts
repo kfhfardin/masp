@@ -29,12 +29,15 @@ export function buildSystemPart(
   return out
 }
 
+// OpenCode folds harness material (loaded AGENTS.md "Instructions from: …" blocks, system reminders) into the
+// user turn as text parts ahead of the user's own words, which are the last text part. Take that one.
 export function lastUserText(messages: readonly MessageLike[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!
     if (m.role !== "user") continue
-    const text = m.content.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text as string).join("\n")
-    if (text.trim()) return text
+    const texts = m.content.filter((p) => p.type === "text" && typeof p.text === "string" && (p.text as string).trim()).map((p) => p.text as string)
+    const own = [...texts].reverse().find((t) => !/^\s*Instructions from:/i.test(t) && !/^\s*<system-reminder>/i.test(t))
+    if (own) return own
   }
   return undefined
 }

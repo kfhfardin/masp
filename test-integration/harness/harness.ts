@@ -48,6 +48,9 @@ export interface Rig {
   adapterFilesPresent(): boolean
   // After `masp setup`: bring the platform up on what setup wrote and report whether the adapter is live.
   adapterActive(): Promise<boolean>
+  // Box 2 D7 through setup: does the platform now reach MainSpace's tools? (OpenCode: in process, so always true
+  // once the plugin is active; Claude Code: the `masp` MCP entry points at serverUrl/mcp.)
+  toolsConfigured(serverUrl: string): boolean
 
   close(): Promise<void>
 }

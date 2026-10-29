@@ -30,6 +30,7 @@ for (const h of harnesses) {
       const text = rig.configText()
       expect(text).toContain("keep me")                                   // the foreign entry survived
       expect(rig.ourEntries()).toBe(1)
+      expect(rig.toolsConfigured(`http://127.0.0.1:${port}`)).toBe(true)  // Box 2 D7: the discovery tools are reachable
       const again = rig.masp("setup", "--platform", h.platform, "--port", String(port), "--no-service", "--no-restart", "--no-open")
       expect(again.code).toBe(0)
       expect(rig.configText()).toBe(text)                                 // idempotent

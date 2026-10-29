@@ -31,11 +31,25 @@ class ClaudeCodeRig implements Rig {
     this.projectB = join(this.home, "proj2")
     this.configDir = join(this.home, ".claude")
     for (const p of [this.projectA, this.projectB, this.configDir]) mkdirSync(p, { recursive: true })
+    // A fake `claude`: answers --version, and `mcp add|get|remove` against a JSON file, the two things setup and
+    // doctor use. A Node script behind a thin shim so it behaves the same on every OS.
     const bin = join(this.home, "bin")
     mkdirSync(bin)
-    if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo ${FAKE_VERSION} (Claude Code)\r\n`)
+    const script = join(bin, "fake-claude.mjs")
+    writeFileSync(script, `
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+const file = ${JSON.stringify(join(bin, "mcp.json"))}
+const read = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {})
+const [cmd, sub, ...rest] = process.argv.slice(2)
+if (cmd === "--version") { console.log("${FAKE_VERSION} (Claude Code)"); process.exit(0) }
+if (cmd === "mcp" && sub === "get") { const s = read()[rest[0]]; if (!s) { console.error("No MCP server found with name: " + rest[0]); process.exit(1) } console.log(rest[0] + ":\\n  Scope: User\\n  Type: http\\n  URL: " + s.url); process.exit(0) }
+if (cmd === "mcp" && sub === "add") { const name = rest.filter((a) => !a.startsWith("-") && a !== "http" && a !== "user")[0]; const url = rest[rest.length - 1]; const all = read(); all[name] = { url }; writeFileSync(file, JSON.stringify(all)); console.log("Added HTTP MCP server " + name); process.exit(0) }
+if (cmd === "mcp" && sub === "remove") { const all = read(); delete all[rest[0]]; writeFileSync(file, JSON.stringify(all)); process.exit(0) }
+console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); process.exit(2)
+`)
+    if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@"${process.execPath}" "${script}" %*\r\n`)
     else {
-      writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "${FAKE_VERSION} (Claude Code)"\n`)
+      writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`)
       chmodSync(join(bin, "claude"), 0o755)
     }
     this.env = {
@@ -162,6 +176,13 @@ class ClaudeCodeRig implements Rig {
 
   adapterFilesPresent(): boolean {
     return existsSync(join(this.home, ".masp", "claude-code", "hook.js")) && existsSync(join(this.home, ".masp", "claude-code", "meta.json"))
+  }
+
+  toolsConfigured(serverUrl: string): boolean {
+    const file = join(this.home, "bin", "mcp.json")
+    if (!existsSync(file)) return false
+    const all = JSON.parse(readFileSync(file, "utf8")) as Record<string, { url: string }>
+    return all.masp?.url === `${serverUrl.replace(/\/+$/, "")}/mcp`
   }
 
   // Claude Code reads hooks per session; "active" means the six entries point at an existing hook file.

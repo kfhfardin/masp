@@ -9,8 +9,8 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 | packages/shared | 223 | 0 (schemas only, no core functions) | n/a |
 | packages/adapter-core | 481 | 3 | 160 (shared by every adapter: tested once) |
 | packages/adapters/opencode | 503 | 4 | 126 |
-| packages/adapters/claude-code | 439 | 2 | 220 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 2208 | 8 | 276 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/adapters/claude-code | 481 | 2 | 241 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
+| packages/mainspace | 2261 | 8 | 283 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -118,7 +118,7 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | Box 2: `GET /v1/roster`, `GET /v1/agents?active_only`, `POST /v1/agents/{id}/describe` | I21 | passing |
 | Box 2: adapter duty D6 (roster in context) on both platforms | I22 | approved, building |
 | Box 2: adapter duty D7 (tools bound to the session) on both platforms | I23 | approved, building |
-| Box 2: setup writes the Claude Code MCP entry; doctor checks it | I16, to extend | planned |
+| Box 2: setup writes the Claude Code MCP entry (`claude mcp add`); doctor checks it and `/v1/roster` | I16 | passing |
 | Box 2: dashboard active table, now, summary and space facet | I8 | passing (renders from `/v1/roster`; asserted by I8b's page checks) |
 | Box 2: the real products | M2 (manual) | approved, after step 5 |
 | plugin: live registration on `session.created` | I9 | passing |

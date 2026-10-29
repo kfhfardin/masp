@@ -20,6 +20,10 @@ describe("buildSystemPart", () => {
     expect(d.part?.text.split("\n")[0]).toBe('[MASP] You are @opencode-7f3a (agt_me) on OpenCode, in space "app" (C:/src/app).')
     expect(d.workingOn).toBe("now add a regression test")
     expect(buildSystemPart({ tools, messages: [user("now add a regression test")] }, "agt_me", view, "now add a regression test").workingOn).toBeUndefined()
+
+    // Harness material folded into the user turn is not the user's work.
+    const folded = { role: "user" as const, content: [{ type: "text", text: "Instructions from: C:\\repo\\AGENTS.md\n# rules…" }, { type: "text", text: "<system-reminder>\nx\n</system-reminder>" }, { type: "text", text: "ship the roster" }] }
+    expect(buildSystemPart({ tools, messages: [folded] }, "agt_me", view, undefined).workingOn).toBe("ship the roster")
   })
 
   it("auxiliary requests (no tools) get nothing; no table means no part but still the work line; shareWork off reports nothing", () => {
