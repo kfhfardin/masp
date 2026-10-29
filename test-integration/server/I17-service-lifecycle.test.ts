@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { freePort, waitFor } from "./helpers/server.js"
+import { freePort, waitFor } from "../helpers/server.js"
 
 // Runs on whichever OS the test runs on. Everything is redirected to a temp home so no real startup entry,
 // launchd agent or systemd unit is touched: HOME/USERPROFILE, APPDATA (Windows), XDG_CONFIG_HOME (Linux).

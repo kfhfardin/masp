@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { LOCAL_PRINCIPAL_ID } from "@masp/shared"
+import { LOCAL_PRINCIPAL_ID, PLATFORMS, Platform } from "@masp/shared"
 import { configFromEnv, isLoopback, type LogLevel } from "./config.js"
 import { SqliteRepository } from "./db/sqlite.js"
 import { createApp } from "./server.js"
@@ -21,11 +21,12 @@ const ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 }
 
 const USAGE = `masp ${VERSION}
 
-  masp setup [--server URL] [--port N] [--no-service] [--no-restart] [--no-open]
-      Install the OpenCode plugin, configure OpenCode, start MainSpace as a login service, open the dashboard.
+  masp setup [--platform ${PLATFORMS.join("|")}] [--server URL] [--port N] [--no-service] [--no-restart] [--no-open]
+      Install and configure the adapter for every detected platform (or the one given), start MainSpace as a
+      login service, open the dashboard.
   masp serve
       Run MainSpace in the foreground (MASP_PORT, MASP_HOST, MASP_DATA_DIR, MASP_LOG_LEVEL).
-  masp doctor [--server URL]
+  masp doctor [--platform ${PLATFORMS.join("|")}] [--server URL]
       Check every piece of a working install.
   masp service install|uninstall|status [--port N]
       Manage the login service on its own.
@@ -41,6 +42,13 @@ async function main(argv: string[]): Promise<number> {
   const command = argv[0] ?? "help"
   const port = Number(flag(argv, "--port") ?? process.env.MASP_PORT ?? 8787)
   const server = (flag(argv, "--server") ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "")
+  const platformFlag = flag(argv, "--platform")
+  const platforms = Platform.safeParse(platformFlag)
+  if (platformFlag !== undefined && !platforms.success) {
+    console.error(`--platform must be one of ${PLATFORMS.join(", ")}, got ${platformFlag}`)
+    return 2
+  }
+  const only = platforms.success ? platforms.data : undefined
 
   switch (command) {
     case "--version":
@@ -56,12 +64,13 @@ async function main(argv: string[]): Promise<number> {
       return setup({
         server,
         port,
+        only,
         service: !argv.includes("--no-service"),
         restart: !argv.includes("--no-restart"),
         open: !argv.includes("--no-open"),
       })
     case "doctor":
-      return doctor({ server })
+      return doctor({ server, only })
     case "service": {
       const sub = argv[1]
       if (sub === "install") { const r = installService({ port }); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }

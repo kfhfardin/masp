@@ -23,7 +23,7 @@ jobs:
       - run: npm run build
 
   integration-server:
-    name: integration I1-I8 (real masp serve, no OpenCode)
+    name: integration server/ (real masp serve, no agent platform)
     runs-on: ubuntu-latest
     needs: check
     steps:
@@ -34,14 +34,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx vitest run --project integration I1- I2- I3- I4- I5- I6- I7- I8- I15- I17-
+      - run: npx vitest run --project integration test-integration/server
 
-  integration-plugin:
-    name: integration I9-I14 (plugin inside a real OpenCode)
+  integration-opencode:
+    name: integration adapters/ [opencode] + opencode/ (inside a real OpenCode)
     runs-on: ubuntu-latest
     needs: check
     # OpenCode is started from the pinned @opencode/cli dev dependency; first run on a fresh runner may pull its
     # runtime pieces. Kept separate so a platform hiccup here does not mask a server regression.
+    env:
+      MASP_HARNESSES: opencode
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,7 +52,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx vitest run --project integration I9- I10- I11- I12- I13- I14- I16- I18-
+      - run: npx vitest run --project integration test-integration/adapters test-integration/opencode
 
   docker:
     name: docker image builds and answers /healthz

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { startServer, type RunningServer } from "./helpers/server.js"
+import { startServer, type RunningServer } from "../helpers/server.js"
 
 let server: RunningServer
 

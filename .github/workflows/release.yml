@@ -39,7 +39,7 @@ jobs:
             V=$(node -p "require('./$p/package.json').version")
             [ "$V" = "$TAG" ] || { echo "$p is $V but tag is $TAG"; exit 1; }
           done
-      - run: npx vitest run --project integration I1- I2- I3- I4- I5- I6- I7- I8- I15- I17-
+      - run: npx vitest run --project integration test-integration/server
 
   packages:
     name: publish to GitHub Packages (private)

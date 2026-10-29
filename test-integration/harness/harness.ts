@@ -1,0 +1,56 @@
+// The one place platform knowledge lives in test-integration/. An adapter duty test (test-integration/adapters/)
+// is written against this interface and runs once per harness; the harness turns each abstract step into the
+// platform's real mechanism (LLD §13.2). Nothing under src/ may import this.
+import type { Platform } from "@masp/shared"
+
+export interface HostSession {
+  // The platform's native id: an OpenCode ses_…, a Claude Code session UUID or subagent agent_id.
+  id: string
+  directory: string
+}
+
+export interface Seed {
+  title: string
+  parent?: HostSession | undefined
+  directory?: string | undefined
+}
+
+export interface AdapterHarness {
+  readonly platform: Platform
+  // False when the platform runtime this harness needs is absent on this machine; its runs are skipped.
+  available(): boolean
+  // A fresh, isolated HOME. Nothing is installed or running yet.
+  open(): Promise<Rig>
+}
+
+export interface Rig {
+  readonly home: string
+  readonly projectA: string
+  readonly projectB: string
+
+  // Sessions that exist before the adapter is installed: what backfill must find. Resolved in order.
+  seed(seeds: Seed[]): Promise<HostSession[]>
+  // D5 done directly (not through the CLI): adapter configured against serverUrl and the platform ready to emit
+  // events for projectA (plus any extra directories). Idempotent; restarts the platform if needed.
+  install(serverUrl: string, opts?: { activate?: string[] }): Promise<void>
+
+  // What the user or the platform does.
+  openSession(title: string, directory?: string): Promise<HostSession>     // D1 signal
+  spawnSubagent(parent: HostSession, title: string): Promise<HostSession>  // D1 signal with a parent
+  act(s: HostSession): Promise<void>                                       // D3 signal
+  rename(s: HostSession, title: string): Promise<void>                     // the title path
+
+  // The setup duty, through the real CLI against this rig's HOME.
+  seedForeignConfig(): void                                                // something that is not ours and must survive setup
+  configText(): string                                                     // the platform's config file as it is now
+  ourEntries(): number                                                     // how many MASP entries that config holds
+  masp(...args: string[]): { code: number; out: string }
+  adapterFilesPresent(): boolean
+  // After `masp setup`: bring the platform up on what setup wrote and report whether the adapter is live.
+  adapterActive(): Promise<boolean>
+
+  close(): Promise<void>
+}
+
+// Normalise a directory for comparison across OS path styles.
+export const normDir = (p: string) => p.replace(/\\/g, "/").toLowerCase()

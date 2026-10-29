@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
 import { userInfo } from "node:os"
-import { get, post, registerBody, startServer, type RunningServer } from "./helpers/server.js"
+import { get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
 
 let server: RunningServer
 

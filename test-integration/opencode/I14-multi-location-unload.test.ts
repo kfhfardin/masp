@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
-import { findOpenCode, makeHome, removeHome, startOpenCode, type OpenCodeHome, type RunningOpenCode } from "./helpers/opencode.js"
-import { get, startCountingProxy, startServer, waitFor, type RunningServer } from "./helpers/server.js"
+import { findOpenCode, makeHome, removeHome, startOpenCode, type OpenCodeHome, type RunningOpenCode } from "../helpers/opencode.js"
+import { get, startCountingProxy, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
 const skip = !findOpenCode()
 let server: RunningServer

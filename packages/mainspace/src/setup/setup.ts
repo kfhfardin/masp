@@ -1,15 +1,18 @@
 import { execFile } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
+import type { Platform } from "@masp/shared"
 import { upsertOpenCodeConfig } from "./config.js"
 import { findOpenCode, openCodeVersion, restartOpenCode, supportsBackfill } from "./opencode.js"
-import { openCodeConfigFile } from "./paths.js"
+import { openCodeConfigDir, openCodeConfigFile } from "./paths.js"
 import { installPlugin } from "./plugin.js"
 import { installService, startDetached } from "./service.js"
 
 export interface SetupOptions {
   server: string
   port: number
+  // One platform, or every platform detected on this machine.
+  only?: Platform | undefined
   service: boolean
   restart: boolean
   open: boolean
@@ -17,28 +20,23 @@ export interface SetupOptions {
   log?: (line: string) => void
 }
 
+type Say = (line: string) => void
+
+// Which platforms are present here. A platform counts as detected when its CLI or its config directory exists;
+// --platform forces one regardless (so a fresh machine can be prepared before the platform is installed).
+export function detectPlatforms(env: NodeJS.ProcessEnv = process.env): Platform[] {
+  const out: Platform[] = []
+  if (findOpenCode(env) || existsSync(openCodeConfigDir(env))) out.push("opencode")
+  return out
+}
+
 export async function setup(opts: SetupOptions): Promise<number> {
   const env = opts.env ?? process.env
-  const say = opts.log ?? ((l: string) => console.log(l))
+  const say: Say = opts.log ?? ((l) => console.log(l))
   const local = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(opts.server)
+  const platforms = opts.only ? [opts.only] : detectPlatforms(env)
 
-  // 1. plugin to a stable path
-  const pluginDir = installPlugin(env)
-  say(`✓ plugin installed        ${pluginDir}`)
-
-  // 2. opencode.jsonc, preserving everything else
-  const file = openCodeConfigFile(env)
-  const before = existsSync(file) ? readFileSync(file, "utf8") : undefined
-  const after = upsertOpenCodeConfig(before, { pluginPath: pluginDir, server: opts.server })
-  if (after !== before) {
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, after)
-    say(`✓ OpenCode configured     ${file}${before ? " (existing settings kept)" : " (created)"}`)
-  } else {
-    say(`✓ OpenCode configured     ${file} (already up to date)`)
-  }
-
-  // 3. MainSpace itself, only when it is meant to run on this machine
+  // 1. MainSpace itself, only when it is meant to run on this machine
   if (local) {
     if (await healthy(opts.server)) {
       say(`✓ MainSpace already running at ${opts.server}`)
@@ -58,22 +56,13 @@ export async function setup(opts: SetupOptions): Promise<number> {
     say(`• using remote MainSpace  ${opts.server}${(await healthy(opts.server)) ? " (reachable)" : " (not reachable from here right now)"}`)
   }
 
-  // 4. OpenCode
-  const bin = findOpenCode(env)
-  if (!bin) {
-    say(`! OpenCode CLI not found; restart OpenCode yourself so it loads the plugin`)
-  } else {
-    const version = openCodeVersion(bin)
-    if (!supportsBackfill(version, env)) {
-      say(`• OpenCode ${version ?? "?"} registers new threads live; existing history is backfilled once its background service is running (or on OpenCode 2.2.0+)`)
-    }
-    if (opts.restart) {
-      const r = restartOpenCode(bin)
-      say(r.ok ? `✓ OpenCode restarted      plugin loads on the next thread` : `! OpenCode restart failed (${r.output}); restart it yourself`)
-    }
+  // 2. one adapter per platform
+  if (platforms.length === 0) say(`! no supported agent platform found on this machine (OpenCode, Claude Code); nothing to configure`)
+  for (const p of platforms) {
+    if (p === "opencode") setupOpenCode(opts, env, say)
   }
 
-  // 5. the dashboard
+  // 3. the dashboard
   if (opts.open && local) {
     openBrowser(opts.server)
     say(`✓ opening ${opts.server}/`)
@@ -81,6 +70,36 @@ export async function setup(opts: SetupOptions): Promise<number> {
     say(`→ dashboard: ${opts.server}/`)
   }
   return 0
+}
+
+function setupOpenCode(opts: SetupOptions, env: NodeJS.ProcessEnv, say: Say): void {
+  const pluginDir = installPlugin(env)
+  say(`✓ OpenCode plugin         ${pluginDir}`)
+
+  const file = openCodeConfigFile(env)
+  const before = existsSync(file) ? readFileSync(file, "utf8") : undefined
+  const after = upsertOpenCodeConfig(before, { pluginPath: pluginDir, server: opts.server })
+  if (after !== before) {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, after)
+    say(`✓ OpenCode configured     ${file}${before ? " (existing settings kept)" : " (created)"}`)
+  } else {
+    say(`✓ OpenCode configured     ${file} (already up to date)`)
+  }
+
+  const bin = findOpenCode(env)
+  if (!bin) {
+    say(`! OpenCode CLI not found; restart OpenCode yourself so it loads the plugin`)
+    return
+  }
+  const version = openCodeVersion(bin)
+  if (!supportsBackfill(version, env)) {
+    say(`• OpenCode ${version ?? "?"} registers new threads live; existing history is backfilled once its background service is running (or on OpenCode 2.2.0+)`)
+  }
+  if (opts.restart) {
+    const r = restartOpenCode(bin)
+    say(r.ok ? `✓ OpenCode restarted      plugin loads on the next thread` : `! OpenCode restart failed (${r.output}); restart it yourself`)
+  }
 }
 
 async function healthy(base: string): Promise<boolean> {

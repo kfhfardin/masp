@@ -1,0 +1,134 @@
+// The OpenCode harness: drives a real OpenCode service (pinned @opencode/cli) with the plugin loaded by path.
+import { execFileSync } from "node:child_process"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { parse } from "jsonc-parser"
+import { findOpenCode, makeHome, removeHome, startOpenCode, type OpenCodeHome, type RunningOpenCode } from "../helpers/opencode.js"
+import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
+
+const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
+
+class OpenCodeRig implements Rig {
+  readonly home: string
+  readonly projectA: string
+  readonly projectB: string
+  private oc: RunningOpenCode | undefined
+  private readonly env: NodeJS.ProcessEnv
+
+  constructor(private readonly h: OpenCodeHome) {
+    this.home = h.home
+    this.projectA = h.project
+    this.projectB = h.project2
+    this.env = { ...process.env, HOME: h.home, USERPROFILE: h.home, XDG_CONFIG_HOME: join(h.home, ".config"), MASP_DATA_DIR: join(h.home, ".masp") }
+  }
+
+  private async running(): Promise<RunningOpenCode> {
+    if (!this.oc) this.oc = await startOpenCode(this.h)
+    return this.oc
+  }
+
+  private async restart(): Promise<RunningOpenCode> {
+    await this.oc?.stop()
+    this.oc = undefined
+    return this.running()
+  }
+
+  async seed(seeds: Seed[]): Promise<HostSession[]> {
+    // Before install the config has no plugin, so these sessions are history, not live registrations.
+    if (!existsSync(join(this.h.configDir, "opencode.jsonc"))) this.h.writeEmptyConfig()
+    const oc = await this.running()
+    const out: HostSession[] = []
+    for (const s of seeds) {
+      const directory = s.directory ?? this.projectA
+      const created = await oc.createSession(s.title, s.parent?.id, directory)
+      out.push({ id: created.id, directory })
+      await new Promise((r) => setTimeout(r, 20)) // distinct time.created, so "oldest first" is observable
+    }
+    return out
+  }
+
+  async install(serverUrl: string, opts?: { activate?: string[] }): Promise<void> {
+    this.h.writePluginConfig(serverUrl)
+    const oc = await this.restart()
+    for (const dir of [this.projectA, ...(opts?.activate ?? [])]) await oc.activateLocation(dir)
+  }
+
+  async openSession(title: string, directory = this.projectA): Promise<HostSession> {
+    const oc = await this.running()
+    const s = await oc.createSession(title, undefined, directory)
+    return { id: s.id, directory }
+  }
+
+  async spawnSubagent(parent: HostSession, title: string): Promise<HostSession> {
+    const oc = await this.running()
+    const s = await oc.createSession(title, parent.id, parent.directory)
+    return { id: s.id, directory: parent.directory }
+  }
+
+  // The cheapest session event OpenCode emits without a model call is session.renamed, and only for a changed
+  // title: toggle a marker on the current title. The plugin reports it as activity (with the title).
+  async act(s: HostSession): Promise<void> {
+    const oc = await this.running()
+    const current = ((await oc.listSessions(s.directory)).find((x) => x.id === s.id) as { title?: string } | undefined)?.title ?? ""
+    await oc.renameSession(s.id, current.endsWith(" ·") ? current.slice(0, -2) : current + " ·", s.directory)
+  }
+
+  async rename(s: HostSession, title: string): Promise<void> {
+    await (await this.running()).renameSession(s.id, title, s.directory)
+  }
+
+  seedForeignConfig(): void {
+    writeFileSync(join(this.h.configDir, "opencode.jsonc"), `{
+  "$schema": "https://opencode.ai/config.json",
+  // keep me
+  "mcp": { "servers": { "other": { "type": "remote", "url": "https://example.invalid/mcp", }, }, },
+}
+`)
+  }
+
+  configText(): string {
+    return readFileSync(join(this.h.configDir, "opencode.jsonc"), "utf8")
+  }
+
+  ourEntries(): number {
+    const cfg = parse(this.configText(), [], { allowTrailingComma: true }) as { plugins?: (string | { package: string })[] }
+    return (cfg.plugins ?? []).filter((p) => /[\\/]\.masp[\\/]opencode\/?$/.test((typeof p === "string" ? p : p.package).replace(/\\/g, "/"))).length
+  }
+
+  masp(...args: string[]): { code: number; out: string } {
+    try {
+      return { code: 0, out: execFileSync(process.execPath, [CLI, ...args], { env: this.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) }
+    } catch (e) {
+      const err = e as { status: number; stdout: string }
+      return { code: err.status, out: err.stdout }
+    }
+  }
+
+  adapterFilesPresent(): boolean {
+    return existsSync(join(this.home, ".masp", "opencode", "index.js")) && existsSync(join(this.home, ".masp", "opencode", "package.json"))
+  }
+
+  async adapterActive(): Promise<boolean> {
+    const oc = await this.restart()
+    await oc.activateLocation(this.projectA)
+    const masp = (await oc.pluginState(this.projectA)).data.find((p) => p.id === "masp") as
+      | { source: { type: string; path: string }; state: { status: string } }
+      | undefined
+    return (
+      masp?.source.type === "local" &&
+      masp.source.path.replace(/\\/g, "/").toLowerCase() === join(this.home, ".masp", "opencode").replace(/\\/g, "/").toLowerCase() &&
+      masp.state.status === "active"
+    )
+  }
+
+  async close(): Promise<void> {
+    await this.oc?.stop()
+    removeHome(this.h)
+  }
+}
+
+export const opencode: AdapterHarness = {
+  platform: "opencode",
+  available: () => Boolean(findOpenCode()),
+  open: async () => new OpenCodeRig(makeHome()),
+}
