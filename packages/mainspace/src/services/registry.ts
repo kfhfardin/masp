@@ -3,6 +3,7 @@ import {
   agentID,
   type AgentPublic,
   type EventPublic,
+  type Platform,
   type RegisterRequest,
   type RegisterResponse,
 } from "@masp/shared"
@@ -211,6 +212,7 @@ export class RegistryService {
         threads: counts.threads ?? 0,
         subagents: counts.subagents ?? 0,
         history: counts.backfill ?? 0,
+        by_platform: counts.by_platform,
       },
     }
   }
@@ -221,7 +223,14 @@ export interface PrincipalPublic {
   display_name: string
   kind: "human"
   created_at: number
-  agents: { total: number; online: number; threads: number; subagents: number; history: number }
+  agents: {
+    total: number
+    online: number
+    threads: number
+    subagents: number
+    history: number
+    by_platform: Partial<Record<Platform, { total: number; online: number }>>
+  }
 }
 
 function toExisting(row: AgentRow): RegisterResponse {

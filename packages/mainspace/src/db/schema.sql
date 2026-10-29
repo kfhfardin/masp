@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS agent (
 );
 CREATE INDEX IF NOT EXISTS agent_host_created_idx ON agent(host_created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS agent_last_seen_idx ON agent(last_seen DESC, id DESC);
+CREATE INDEX IF NOT EXISTS agent_platform_idx ON agent(platform, last_seen DESC, id DESC);
 CREATE INDEX IF NOT EXISTS agent_parent_idx ON agent(parent_agent_id);
 CREATE INDEX IF NOT EXISTS agent_host_parent_idx ON agent(platform, host_parent_session_id)
   WHERE parent_agent_id IS NULL AND host_parent_session_id IS NOT NULL;

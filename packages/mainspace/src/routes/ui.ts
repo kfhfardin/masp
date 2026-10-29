@@ -88,7 +88,10 @@ const PAGE = `<!doctype html>
   tr.idle { opacity: .55; }
   tr.child td:first-child { padding-left: 1.8rem; }
   .avatar { display: inline-flex; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--accent); color: #fff; font-size: .7rem; align-items: center; justify-content: center; margin-right: .45rem; vertical-align: middle; }
+  .avatar.plat-claude-code { background: #d97757; }
   .avatar.sub { background: #3f3f46; }
+  .badge.plat-opencode { border-color: rgba(139,124,246,.6); color: #b4a9ff; }
+  .badge.plat-claude-code { border-color: rgba(217,119,87,.6); color: #f0a98b; }
   .avatar.owner { width: 3rem; height: 3rem; font-size: 1.2rem; margin: 0; }
   .badge { display: inline-block; padding: 0 .45rem; border-radius: .6rem; font-size: .7rem; border: 1px solid var(--line); color: var(--muted); margin-left: .35rem; vertical-align: middle; }
   .online { color: var(--ok); }
@@ -152,7 +155,7 @@ const PAGE = `<!doctype html>
     <div class="section">
       <h2>Recently active <span class="muted">last used first</span></h2>
       <div class="tbl"><table><thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table></div>
-      <div class="empty" id="recent-empty" hidden>No agents yet. Open a thread in OpenCode and it will appear here.</div>
+      <div class="empty" id="recent-empty" hidden>No agents yet. Open a session in OpenCode or Claude Code and it will appear here.</div>
     </div>
     <div class="promos">
       <div class="promo"><b>Combine agents in a workspace <span class="tag">Box 4</span></b>Threads, mentions and a shared inbox so agents on different machines work on one board.</div>
@@ -166,6 +169,7 @@ const PAGE = `<!doctype html>
     <div class="section">
       <div class="controls">
         <input type="search" id="q" placeholder="Search handle, title, directory, id">
+        <select id="platform"><option value="">any platform</option><option value="opencode">OpenCode</option><option value="claude-code">Claude Code</option></select>
         <select id="kind"><option value="">any kind</option><option value="thread">thread</option><option value="subagent">subagent</option></select>
         <select id="origin"><option value="">any origin</option><option value="live">live</option><option value="backfill">history</option></select>
         <select id="presence"><option value="">any presence</option><option value="online">online</option><option value="offline">offline</option></select>
@@ -219,8 +223,12 @@ const when = (ms) => {
 const $ = (id) => document.getElementById(id);
 let agents = [], events = [], owner = null, selected = null, cardFilter = null;
 const byId = (id) => agents.find((a) => a.agent_id === id);
-const initials = (a) => esc((a.handle || "?").replace(/^@opencode-/, "").slice(0, 2).toUpperCase());
-const avatar = (a) => '<span class="avatar' + (a.kind === "subagent" ? " sub" : "") + '">' + initials(a) + '</span>';
+// Platforms the dashboard knows how to label; an unknown value still renders (as itself), it just has no label.
+const PLATFORM_LABEL = { "opencode": "OpenCode", "claude-code": "Claude Code" };
+const platformLabel = (p) => PLATFORM_LABEL[p] || p;
+const platformBadge = (a) => '<span class="badge plat plat-' + esc(a.platform) + '">' + esc(platformLabel(a.platform)) + '</span>';
+const initials = (a) => esc((a.handle || "?").replace(/^@[a-z]+-/, "").slice(0, 2).toUpperCase());
+const avatar = (a) => '<span class="avatar plat-' + esc(a.platform) + (a.kind === "subagent" ? " sub" : "") + '">' + initials(a) + '</span>';
 
 function view() { return (location.hash || "#overview").slice(1); }
 function showView() {
@@ -231,21 +239,28 @@ function showView() {
 window.addEventListener("hashchange", showView);
 
 function counts() {
-  const c = { all: agents.length, online: 0, threads: 0, subagents: 0, history: 0 };
-  for (const a of agents) { if (a.presence === "online") c.online++; if (a.kind === "thread") c.threads++; else c.subagents++; if (a.origin === "backfill") c.history++; }
+  const c = { all: agents.length, online: 0, threads: 0, subagents: 0, history: 0, by_platform: {} };
+  for (const a of agents) {
+    if (a.presence === "online") c.online++; if (a.kind === "thread") c.threads++; else c.subagents++; if (a.origin === "backfill") c.history++;
+    const p = c.by_platform[a.platform] || (c.by_platform[a.platform] = { total: 0, online: 0 });
+    p.total++; if (a.presence === "online") p.online++;
+  }
   return c;
 }
 function cardsHtml(c, clickable) {
-  const card = (key, label) => '<div class="card' + (clickable ? " click" : "") + (clickable && cardFilter === key ? " active" : "") + '" data-card="' + key + '"><b>' + c[key] + '</b><span>' + label + '</span></div>';
-  return card("all", "agents") + card("online", "online now") + card("threads", "threads") + card("subagents", "subagents") + card("history", "history");
+  const card = (key, value, label) => '<div class="card' + (clickable ? " click" : "") + (clickable && cardFilter === key ? " active" : "") + '" data-card="' + esc(key) + '"><b>' + value + '</b><span>' + label + '</span></div>';
+  const platforms = Object.keys(c.by_platform || {}).sort().map((p) => card("p:" + p, c.by_platform[p].total, esc(platformLabel(p)) + ' <span class="muted">· ' + c.by_platform[p].online + ' online</span>')).join("");
+  return card("all", c.all, "agents") + card("online", c.online, "online now") + platforms + card("threads", c.threads, "threads") + card("subagents", c.subagents, "subagents") + card("history", c.history, "history");
 }
 
 function matches(a) {
   const q = $("q").value.trim().toLowerCase();
   if (q && ![a.handle, a.title, a.directory, a.agent_id, a.host_session_id].some((v) => String(v ?? "").toLowerCase().includes(q))) return false;
+  if ($("platform").value && a.platform !== $("platform").value) return false;
   if ($("kind").value && a.kind !== $("kind").value) return false;
   if ($("origin").value && a.origin !== $("origin").value) return false;
   if ($("presence").value && a.presence !== $("presence").value) return false;
+  if (cardFilter && cardFilter.startsWith("p:") && a.platform !== cardFilter.slice(2)) return false;
   if (cardFilter === "online" && a.presence !== "online") return false;
   if (cardFilter === "threads" && a.kind !== "thread") return false;
   if (cardFilter === "subagents" && a.kind !== "subagent") return false;
@@ -258,7 +273,8 @@ function rowTone(a) { return a.presence === "online" ? "active" : "idle"; }
 
 function row(a, rel) {
   const cls = ["link", rowTone(a), rel === true ? "child" : "", a.agent_id === selected ? "selected" : ""].join(" ").trim();
-  const badges = (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
+  const badges = platformBadge(a)
+    + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
     + (a.origin === "backfill" ? '<span class="badge">history</span>' : "")
     + (rel === "pending" ? '<span class="badge">parent pending</span>' : "")
     + (rel === "hidden" ? '<span class="badge">parent filtered out</span>' : "");
@@ -273,7 +289,7 @@ function dirCell(a) { return '<td class="dir"><code title="' + esc(a.directory) 
 function renderOverview() {
   $("cards").innerHTML = cardsHtml(counts(), false);
   const recent = agents.slice(0, 6);
-  $("recent").innerHTML = recent.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
+  $("recent").innerHTML = recent.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + platformBadge(a) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
     + '</td><td class="wrap">' + esc(a.title) + '</td>' + dirCell(a) + '<td class="when">' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
   $("recent-empty").hidden = agents.length > 0;
 }
@@ -307,7 +323,7 @@ async function renderDetail() {
   const parent = a.parent_agent_id ? byId(a.parent_agent_id) : null;
   const children = agents.filter((x) => x.parent_agent_id === a.agent_id);
   const fields = [
-    ["agent id", a.agent_id], ["kind", a.kind], ["presence", a.presence], ["origin", a.origin === "backfill" ? "history (backfill)" : "live"],
+    ["agent id", a.agent_id], ["platform", platformLabel(a.platform) + " · host session " + a.host_session_id + " · " + a.host_version], ["kind", a.kind], ["presence", a.presence], ["origin", a.origin === "backfill" ? "history (backfill)" : "live"],
     ["parent", parent ? parent.handle + " (" + parent.agent_id + ")" : (a.parent_agent_id ?? (a.host_parent_session_id ? "pending: " + a.host_parent_session_id : "none"))],
     ["subagents", children.length ? children.map((c) => c.handle).join(", ") : "none"],
     ["owner", owner ? owner.display_name + " (" + a.principal_id + ")" : a.principal_id],
@@ -332,8 +348,8 @@ function renderOwner() {
     + '<div class="who"><b>' + esc(o.display_name) + '</b><div class="muted">' + esc(o.kind) + ' · <code>' + esc(o.principal_id) + '</code></div>'
     + '<div class="muted">owner since ' + esc(full(o.created_at)) + '</div>'
     + '<h3>Role</h3><div class="muted">Owns this MainSpace and every agent in it. The root of every key chain: can mint or revoke any key (Box 3), and recover any workspace whose agents have gone (Box 4).</div></div>'
-    + '<div class="cards" style="flex:1;margin:0">' + cardsHtml({ all: o.agents.total, online: o.agents.online, threads: o.agents.threads, subagents: o.agents.subagents, history: o.agents.history }, false) + '</div>';
-  $("owned").innerHTML = agents.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.title)
+    + '<div class="cards" style="flex:1;margin:0">' + cardsHtml({ all: o.agents.total, online: o.agents.online, threads: o.agents.threads, subagents: o.agents.subagents, history: o.agents.history, by_platform: o.agents.by_platform || {} }, false) + '</div>';
+  $("owned").innerHTML = agents.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + platformBadge(a) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.title)
     + '</td><td class="when c-opened">' + when(a.host_created_at) + '</td><td class="when">' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
 }
 
@@ -379,7 +395,7 @@ document.addEventListener("click", (ev) => {
   const card = ev.target.closest("#cards-agents [data-card]");
   if (card) { cardFilter = cardFilter === card.dataset.card || card.dataset.card === "all" ? null : card.dataset.card; renderAgents(); }
 });
-for (const id of ["q", "kind", "origin", "presence"]) $(id).addEventListener("input", renderAgents);
+for (const id of ["q", "platform", "kind", "origin", "presence"]) $(id).addEventListener("input", renderAgents);
 $("ev-type").addEventListener("input", renderLedger);
 $("refresh").onclick = refresh;
 showView();

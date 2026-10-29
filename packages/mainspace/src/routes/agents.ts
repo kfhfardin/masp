@@ -1,5 +1,5 @@
 import { Hono } from "hono"
-import { ActivityRequest, AgentKind, Origin, Presence, RegisterRequest } from "@masp/shared"
+import { ActivityRequest, AgentKind, Origin, Platform, Presence, RegisterRequest } from "@masp/shared"
 import { InvalidCursor } from "../db/repository.js"
 import type { RegistryService } from "../services/registry.js"
 
@@ -19,12 +19,14 @@ export function agentsRoutes(registry: RegistryService): Hono {
     const kind = AgentKind.safeParse(q.kind)
     const origin = Origin.safeParse(q.origin)
     const presence = Presence.safeParse(q.presence)
+    const platform = Platform.safeParse(q.platform)
     try {
       const { agents, next_cursor } = registry.list({
         limit,
         cursor: q.cursor,
         directory: q.directory,
         parent_agent_id: q.parent_agent_id,
+        platform: platform.success ? platform.data : undefined,
         kind: kind.success ? kind.data : undefined,
         origin: origin.success ? origin.data : undefined,
         presence: presence.success ? presence.data : undefined,

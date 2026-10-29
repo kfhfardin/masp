@@ -40,10 +40,20 @@ export interface EventRow extends NewEvent {
   seq: number
 }
 
+export interface AgentCounts {
+  total: number
+  online: number
+  threads: number
+  subagents: number
+  backfill: number
+  by_platform: Partial<Record<Platform, { total: number; online: number }>>
+}
+
 export interface ListAgentsOptions {
   limit: number
   cursor?: string | undefined
   directory?: string | undefined
+  platform?: Platform | undefined
   kind?: AgentKind | undefined
   origin?: Origin | undefined
   // Presence is derived: online means last_seen >= presence_cutoff. The service supplies the cutoff.
@@ -91,7 +101,7 @@ export interface Repository {
   transaction<T>(fn: () => T): T
   ensurePrincipal(id: string, displayName: string, now: number): void
   getPrincipal(id: string): PrincipalRow | undefined
-  countAgents(principalID: string, presenceCutoff: number): { total: number; online: number; threads: number; subagents: number; backfill: number }
+  countAgents(principalID: string, presenceCutoff: number): AgentCounts
   findAgentByHostSession(platform: Platform, hostSessionID: string): AgentRow | undefined
   insertAgent(row: AgentRow): void
   linkWaitingChildren(platform: Platform, hostSessionID: string, parentAgentID: string): AgentRow[]

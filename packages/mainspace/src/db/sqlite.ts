@@ -6,6 +6,7 @@ import type { Platform } from "@masp/shared"
 import {
   UniqueViolation,
   decodeCursor,
+  type AgentCounts,
   type AgentRow,
   type EventRow,
   type ListAgentsOptions,
@@ -51,8 +52,8 @@ export class SqliteRepository implements Repository {
     return this.db.prepare("SELECT * FROM principal WHERE id = ?").get(id) as PrincipalRow | undefined
   }
 
-  countAgents(principalID: string, presenceCutoff: number): { total: number; online: number; threads: number; subagents: number; backfill: number } {
-    return this.db
+  countAgents(principalID: string, presenceCutoff: number): AgentCounts {
+    const totals = this.db
       .prepare(
         `SELECT COUNT(*) AS total,
                 SUM(last_seen >= ?) AS online,
@@ -61,7 +62,13 @@ export class SqliteRepository implements Repository {
                 SUM(origin = 'backfill') AS backfill
          FROM agent WHERE principal_id = ?`,
       )
-      .get(presenceCutoff, principalID) as { total: number; online: number; threads: number; subagents: number; backfill: number }
+      .get(presenceCutoff, principalID) as Omit<AgentCounts, "by_platform">
+    const rows = this.db
+      .prepare(`SELECT platform, COUNT(*) AS total, SUM(last_seen >= ?) AS online FROM agent WHERE principal_id = ? GROUP BY platform`)
+      .all(presenceCutoff, principalID) as { platform: Platform; total: number; online: number }[]
+    const by_platform: AgentCounts["by_platform"] = {}
+    for (const r of rows) by_platform[r.platform] = { total: r.total, online: r.online ?? 0 }
+    return { ...totals, by_platform }
   }
 
   touchAgent(id: string, at: number, title?: string): void {
@@ -128,6 +135,7 @@ export class SqliteRepository implements Repository {
     const where: string[] = []
     const params: unknown[] = []
     if (opts.directory !== undefined) { where.push("directory = ?"); params.push(opts.directory) }
+    if (opts.platform !== undefined) { where.push("platform = ?"); params.push(opts.platform) }
     if (opts.kind !== undefined) { where.push("kind = ?"); params.push(opts.kind) }
     if (opts.origin !== undefined) { where.push("origin = ?"); params.push(opts.origin) }
     if (opts.presence !== undefined && opts.presence_cutoff !== undefined) {
