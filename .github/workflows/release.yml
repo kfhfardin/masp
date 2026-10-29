@@ -1,6 +1,6 @@
 # Tag a release and three PRIVATE artifacts ship from one commit, all tied to this repository's visibility:
 #   git tag v0.1.0 && git push origin v0.1.0
-#     -> GitHub Packages (npm): @kfhfardin/masp and @kfhfardin/opencode-masp
+#     -> GitHub Packages (npm): @kfhfardin/masp, @kfhfardin/opencode-masp and @kfhfardin/claude-code-masp
 #     -> GHCR: ghcr.io/kfhfardin/masp:<version>, :<major.minor>, :latest
 #     -> a GitHub Release with the two .tgz tarballs
 #
@@ -35,7 +35,7 @@ jobs:
       - name: tag must match package versions
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          for p in packages/mainspace packages/adapters/opencode; do
+          for p in packages/mainspace packages/adapters/opencode packages/adapters/claude-code; do
             V=$(node -p "require('./$p/package.json').version")
             [ "$V" = "$TAG" ] || { echo "$p is $V but tag is $TAG"; exit 1; }
           done
@@ -61,10 +61,14 @@ jobs:
       - run: npm publish -w packages/adapters/opencode
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm publish -w packages/adapters/claude-code
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: |
           mkdir -p tarballs
           npm pack -w packages/mainspace --pack-destination tarballs
           npm pack -w packages/adapters/opencode --pack-destination tarballs
+          npm pack -w packages/adapters/claude-code --pack-destination tarballs
       - uses: actions/upload-artifact@v4
         with:
           name: tarballs
@@ -119,10 +123,9 @@ jobs:
             Private release. You need read access to this repository and a GitHub token with `read:packages`; see DEPLOY.md.
 
             ```bash
-            npx @kfhfardin/masp@${{ steps.v.outputs.version }} serve
-            ```
-            ```jsonc
-            { "plugins": ["@kfhfardin/opencode-masp@${{ steps.v.outputs.version }}"] }   // ~/.config/opencode/opencode.jsonc
+            gh release download v${{ steps.v.outputs.version }} -R ${{ github.repository }} -p 'kfhfardin-masp-*.tgz'
+            npm i -g ./kfhfardin-masp-${{ steps.v.outputs.version }}.tgz
+            masp setup     # OpenCode and Claude Code adapters, MainSpace as a login service, dashboard
             ```
             ```bash
             docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/${{ github.repository_owner }}/masp:${{ steps.v.outputs.version }}

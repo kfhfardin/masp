@@ -19,8 +19,8 @@ MASP is distributed **privately** for now: the only prerequisite is **read acces
 Three lines, using the GitHub CLI you already have (`gh auth login` once if you have never used it). They are the same in PowerShell, bash and zsh:
 
 ```bash
-gh release download v0.3.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm i -g ./kfhfardin-masp-0.3.1.tgz
+gh release download v0.4.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.4.0.tgz
 masp setup
 ```
 

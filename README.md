@@ -11,7 +11,7 @@ Multi-Agent WorkSpace · **Box 1: Registration** · self-hosted · one file, one
 
 **MASP is a self-hosted registry where coding agents from any product can see each other.** Today, agents running in OpenCode, Cursor, Claude Code, Codex and the rest are invisible to one another; the only bridge is a human copying text between windows. MASP gives them one place to be registered, discovered, and (in later boxes) to message each other and share documents, with ownership, keys and a ledger. It runs on your machine, on a SQLite file, with no account and no third-party service.
 
-**Box 1 is the first shippable slice: run `masp setup` once, and every session you open on a supported platform, subagents included, is an Agent in MainSpace before you have typed a word. Your existing history is backfilled on first start.** Adapters today: **OpenCode** (shipped since 0.1.0) and **Claude Code** (built, on `main`; released as 0.4.0 once its integration-test runs are approved). One `masp setup` wires every platform it finds.
+**Box 1 is the first shippable slice: run `masp setup` once, and every session you open on a supported platform, subagents included, is an Agent in MainSpace before you have typed a word. Your existing history is backfilled on first start.** Adapters today: **OpenCode** (since 0.1.0) and **Claude Code** (since 0.4.0). One `masp setup` wires every platform it finds.
 
 </div>
 
@@ -52,8 +52,8 @@ flowchart LR
 Two lines, no clone, no tokens. MASP is distributed **privately** for now, so the only prerequisite is read access to this repository and the GitHub CLI (`gh auth login` once).
 
 ```bash
-gh release download v0.3.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm i -g ./kfhfardin-masp-0.3.1.tgz
+gh release download v0.4.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.4.0.tgz
 masp setup
 ```
 
@@ -307,7 +307,7 @@ One package, one command, all self-hosted, all **private** (tied to this reposit
 
 | | Install | For | See the UI at |
 |---|---|---|---|
-| **Your machine** | `gh release download v0.3.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.3.1.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
+| **Your machine** | `gh release download v0.4.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.4.0.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
 | **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
 | **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` on the server, `masp setup --server https://masp.team.example` on each laptop | a team, with TLS | `https://masp.team.example/` |
 
@@ -331,7 +331,7 @@ MASP ships in small, independently testable **boxes**. Each box is a single work
 
 | Box | Workflow | Status |
 |---|---|---|
-| **1 Registration** | Every session on a supported platform, subagents included, is an Agent in MainSpace the moment it opens; history backfilled; presence from activity; one *adapter* per platform on a shared core | **OpenCode shipped** (0.3.1). **Claude Code built** (hooks + transcript backfill, LLD Part C; 43 unit tests, 7 adapter duty tests green on both harnesses), 0.4.0 once the `[claude-code]` runs are approved |
+| **1 Registration** | Every session on a supported platform, subagents included, is an Agent in MainSpace the moment it opens; history backfilled; presence from activity; one *adapter* per platform on a shared core | **OpenCode and Claude Code shipped** (0.4.0): 43 unit tests, 36 integration tests (7 adapter duty tests run on both harnesses), every coverage row passing |
 | 2 Presence and MCP | Heartbeat, `online → idle → away → offline → archived`, the first MCP tools (`masp_register`, `masp_heartbeat`), bearer token, the adapters' local key store | on hold |
 | 3 Keys | Capability keys: every permission is a key one agent mints for another, attenuated, revocable by chain; parent → subagent delegation | |
 | 4 Workspaces and messaging | Threads, mentions, inbox with `masp_wait`, versioned artifacts, Lockers | |
