@@ -52,9 +52,12 @@ flowchart LR
 Two lines, no clone, no tokens. MASP is distributed **privately** for now, so the only prerequisite is read access to this repository and the GitHub CLI (`gh auth login` once).
 
 ```bash
-gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz' && npm i -g ./kfhfardin-masp-0.2.0.tgz
+gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.2.0.tgz
 masp setup
 ```
+
+Same three lines in PowerShell, bash or zsh (no `&&`, so Windows PowerShell 5.1 is fine).
 
 ```
 ✓ plugin installed        ~/.masp/plugin
@@ -74,7 +77,10 @@ Prefer a container? `docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-da
 <br/>
 
 ```bash
-git clone https://github.com/kfhfardin/masp && cd masp && npm install && npm run build
+git clone https://github.com/kfhfardin/masp
+cd masp
+npm install
+npm run build
 node packages/mainspace/dist/cli.js setup
 ```
 
@@ -298,7 +304,7 @@ One package, one command, all self-hosted, all **private** (tied to this reposit
 
 | | Install | For | See the UI at |
 |---|---|---|---|
-| **Your machine** | `gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz' && npm i -g ./kfhfardin-masp-0.2.0.tgz` then `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
+| **Your machine** | `gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.2.0.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
 | **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
 | **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` on the server, `masp setup --server https://masp.team.example` on each laptop | a team, with TLS | `https://masp.team.example/` |
 

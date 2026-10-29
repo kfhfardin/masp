@@ -4,7 +4,7 @@ How to run MainSpace without cloning the repository, and how you (or an agent) s
 
 | | Install | Best for | UI at |
 |---|---|---|---|
-| **Your machine** | `gh release download … && npm i -g …` then `masp setup` | One developer, one machine | `http://127.0.0.1:8787/` (opens by itself) |
+| **Your machine** | `gh release download …`, `npm i -g …`, `masp setup` | One developer, one machine | `http://127.0.0.1:8787/` (opens by itself) |
 | **Docker (GHCR)** | `docker run … ghcr.io/kfhfardin/masp` | A VM, a NAS, a homelab, anyone without Node | `http://127.0.0.1:8787/` on the host, or via SSH tunnel |
 | **Docker Compose + Caddy** | `docker compose up -d` | A team: TLS, one shared MainSpace | `https://masp.team.example/` |
 
@@ -16,10 +16,11 @@ MASP is distributed **privately** for now: the only prerequisite is **read acces
 
 ## 1. Your machine (single developer)
 
-Two lines, using the GitHub CLI you already have (`gh auth login` once if you have never used it):
+Three lines, using the GitHub CLI you already have (`gh auth login` once if you have never used it). They are the same in PowerShell, bash and zsh:
 
 ```bash
-gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz' && npm i -g ./kfhfardin-masp-0.2.0.tgz
+gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.2.0.tgz
 masp setup
 ```
 
@@ -169,7 +170,8 @@ Rules that hold at every surface: the response never contains an agent key or it
 
 ```bash
 # bump both package versions to the same number, commit, then:
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 `.github/workflows/release.yml` verifies the tag matches both `package.json` versions, runs the gates and the server integration tests, then publishes `@kfhfardin/masp` (server + dashboard + bundled plugin + `setup`) and `@kfhfardin/opencode-masp` (the plugin alone, for people who prefer to reference it by name) to **GitHub Packages**, pushes `ghcr.io/kfhfardin/masp:{version,major.minor,latest}` for amd64 and arm64, and creates a GitHub Release whose tarballs are what `gh release download` fetches. All of it stays private with the repository. No secrets to configure; everything uses the built-in `GITHUB_TOKEN`.

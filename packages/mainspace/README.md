@@ -5,7 +5,8 @@ MainSpace, the server half of [MASP](https://github.com/kfhfardin/masp): a self-
 Distributed privately: you need read access to the repository.
 
 ```bash
-gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz' && npm i -g ./kfhfardin-masp-0.2.0.tgz
+gh release download v0.2.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.2.0.tgz
 masp setup          # plugin into ~/.masp/plugin, opencode.jsonc edited, login service started, OpenCode restarted, dashboard opened
 ```
 
