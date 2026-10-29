@@ -1,8 +1,8 @@
 # MASP Box 1: Low-Level Design, OpenCode Registration
 
-**Document 4 of 4** | Status: Draft v0.5 | Date: 2026-10-28
+**Document 4 of 4** | Status: Draft v0.6 | Date: 2026-10-29
 Companion documents: [01-viability-and-upgrade.md](01-viability-and-upgrade.md) (F-01, F-21, F-22, REG-7, OPS-8), [02-design-architecture.md](02-design-architecture.md), [03-high-level-design.md](03-high-level-design.md) (§17.1 testing rules). Where this document is more specific than the HLD, this document wins for Box 1.
-Changes: v0.2 subagent sessions are registered as Agents with `parent_agent_id`; v0.3 all pre-existing sessions are backfilled on first start, and the ledger separates `agent.registered` (recorded) from `agent.online` (alive); v0.4 test plan rewritten to the project testing rules (seven unit tests on named core functions, three integration tests pending approval, `TESTING.md` registry, `AGENTS.md` per code path) and a coverage matrix requiring one approved integration test per unique API path and operation; v0.5 integration tests split into ten single-purpose tests (I1–I8 server-only, I9–I10 with OpenCode), I11–I14 deferred to the next round; measured code/test ratios recorded.
+Changes: v0.2 subagent sessions are registered as Agents with `parent_agent_id`; v0.3 all pre-existing sessions are backfilled on first start, and the ledger separates `agent.registered` (recorded) from `agent.online` (alive); v0.4 test plan rewritten to the project testing rules (seven unit tests on named core functions, three integration tests pending approval, `TESTING.md` registry, `AGENTS.md` per code path) and a coverage matrix requiring one approved integration test per unique API path and operation; v0.5 integration tests split into ten single-purpose tests (I1–I8 server-only, I9–I10 with OpenCode), I11–I14 deferred to the next round; measured code/test ratios recorded; v0.6 (as built and released, 0.2.1) spike results recorded in §7.4, including the HTTP-API backfill fallback for OpenCode runtimes without `session.list`, plugin hot-reload on file change, and location activation; `masp setup` / `doctor` / `service` and the bundled plugin (I15–I17) added; all 17 integration tests approved and passing.
 
 ---
 
@@ -486,6 +486,7 @@ Rules:
 - **No directory filter on backfill.** A global plugin is loaded once per open location; each instance's backfill lists everything, and the second instance's attempts return `200` from the server. The live path keeps the directory filter so a single `session.created` is sent once, not once per instance.
 - **Backfilled Agents are `presence: offline`** with `origin: backfill`, so the page can show history without pretending old threads are active. Opening one of them later in OpenCode fires nothing in Box 1 (there is no `session.created` for a resumed session); Box 2's presence tracking takes over from there.
 - If `ctx.session.list` fails part-way, the pass stops, `backfillDone` is not written, and the next start retries from the beginning; already-registered sessions are skipped, so retrying is safe.
+- On runtimes without `ctx.session.list` (OpenCode < 2.2.0) the listing comes from the background service's own `GET /api/session` instead, using the registration file it writes (`~/.local/state/opencode/service.json`); the rest of the pass is identical. If neither is available, backfill logs one warning and live registration continues.
 
 ### 6.4 Registration job state machine (plugin side)
 
@@ -556,7 +557,7 @@ The ledger separates two facts that a single "registered" event would blur:
 | Event | Fact it records | Written when | `actor` | `subject` | Payload |
 |---|---|---|---|---|---|
 | `agent.registered` | **MainSpace now has a record for this session.** Says nothing about whether it is alive now | Every registration, both origins | `prn_local` (the Principal, on whose behalf the plugin acts) | the new Agent | `origin`, `kind`, `parent_agent_id`, host ids, `handle`, `directory`, `host_version`, **`alive_from`** (= `host_created_at`, when the session began in OpenCode), **`last_seen`** (now for live; `host_updated_at` for backfill) |
-| `agent.online` | **This session is alive right now.** | Live registrations only, in the same transaction, immediately after `agent.registered`. Box 2 also writes it on every later offline → online transition | the Agent itself (`agt_…`) — it is the Agent that came alive, not the Principal | the same Agent | `at`, `via` (`session.created` in Box 1; `heartbeat`, `resume` in Box 2) |
+| `agent.online` | **This session is alive right now.** | Live registrations, in the same transaction, immediately after `agent.registered`; and (since 0.3.0) every time an activity report takes the Agent from offline to online | the Agent itself (`agt_…`) — it is the Agent that came alive, not the Principal | the same Agent | `at`, `via` (`session.created`, `activity`; `heartbeat`, `resume` in Box 2) |
 | `agent.parent_linked` | A subagent registered before its parent was later linked to it | Parent registration, for each waiting child | `prn_local` | the child Agent | `parent_agent_id` |
 
 Reading the ledger for one thread therefore tells the whole story:
@@ -567,7 +568,9 @@ Reading the ledger for one thread therefore tells the whole story:
 | Found in history on first install | `agent.registered {origin: backfill, alive_from: T₀, last_seen: T₁}` only | Recorded now; it was alive from T₀ to roughly T₁; it is **not** alive now. The absence of `agent.online` is the statement |
 | Historic thread the user later resumes (Box 2) | the above, then `agent.online {at: T₂, via: resume}` | Came back to life at T₂ |
 
-The `AGENT` row mirrors this: `created_at` is when MainSpace recorded it, `host_created_at` is when the session began, `last_seen` is the last moment MASP knows it was alive, `first_online_at` is the first `agent.online` (null for backfilled Agents until Box 2 observes them), and `presence` is the current answer. The row is the summary; the events are the evidence.
+The `AGENT` row mirrors this: `created_at` is when MainSpace recorded it, `host_created_at` is when the session began, `last_seen` is the last moment MASP knows it was alive, `first_online_at` is the first `agent.online` (null for backfilled Agents until they are seen active). The row is the summary; the events are the evidence.
+
+**Presence (0.3.0).** Presence is derived at read time: `online` when `last_seen >= now − active window` (`MASP_ACTIVE_WINDOW_MIN`, default 10 minutes), else `offline`; the stored `presence` column is a write-time snapshot and is never read as truth. `last_seen` is kept fresh by the plugin, which subscribes to OpenCode's session activity events (`session.execution.*`, `session.step.ended`, `session.inbox.enqueued`, `session.usage.updated`, `session.idle`, `session.status`) and sends at most one `POST /v1/agents/{id}/activity` per session per 30 seconds. `RegistryService.touch` moves `last_seen` forward (never back) and writes `agent.online {via: "activity"}` only on the offline → online transition. Backfilled sessions carry OpenCode's own `time.updated` as `last_seen`, so a session that was working minutes before install shows online immediately. This pulls a small slice of Box 2's presence forward; heartbeat-based `idle`/`away`/`archived` states remain Box 2.
 
 ### 6.7 Handle generation (plugin side)
 
@@ -856,6 +859,17 @@ export default Plugin.define({
 ```
 
 Three details to confirm in the first implementation spike, because the public docs state the event type names but not every payload shape: (1) the property on the `session.created` event that carries the session id, (2) the exact shape of `ctx.session.list` paging (`items` and `cursor.next` are used below as in the docs' example), and (3) that `ctx.session.list` without a `directory` returns sessions from every project, which backfill relies on. `SessionWatcher.sessionIDFrom(event)` and `Backfill.pages()` are the only places that touch these shapes.
+
+**Spike results (recorded 2026-10-28/29, against `@opencode/plugin` 2.2.0, `@opencode/cli` 2.2.0 and the desktop-bundled CLI 2.0.28):**
+
+| Question | Answer | Consequence in code |
+|---|---|---|
+| (1) event payload | `event.data.sessionID`, `event.data.parentID?`, `event.data.location.directory` | `SessionWatcher` reads `event.data` |
+| (2) paging shape | `{ data: SessionInfo[], cursor: { next?: string \| null } }`, not `items` | `Backfill.listAll` follows `cursor.next` |
+| (3) all projects | Yes: omitting `directory` lists every project; the `archived` flag is accepted | Two passes (default and `archived: true`), deduplicated by id |
+| (4) found later: `ctx.session.list` is **absent** on OpenCode < 2.2.0 (the desktop app bundles 2.0.28) | The plugin runs inside OpenCode's background service, whose HTTP API `GET /api/session?limit&cursor&archived` returns the same shape for every project, with Basic auth `opencode:<password>`; the service's `url` and `password` are in `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`) | `lister.ts` provides `httpSessionLister`; `Backfill` uses `ctx.session.list` when present, else this fallback, else reports `BackfillUnsupported`. Verified on 2.0.28: 42 historical sessions across 3 projects, all 22 subagents linked |
+| (5) found later: OpenCode watches a loaded plugin's entry file and **reloads the plugin when it changes** | A `masp setup` that copies a newer bundle into `~/.masp/plugin` takes effect without restarting OpenCode; the reloaded plugin runs drain → backfill → watch again, which is idempotent | No code change; documented so an upgrade is not followed by an unnecessary restart |
+| (6) found later: a location's plugin runtime loads when the location is **activated** (project opened in the TUI/desktop, or `GET /api/plugin?location[directory]=…`), not when a session is created over the API | Sessions created before the plugin loaded fire no `session.created`; only backfill covers them, which is why (4) matters on older runtimes | Integration tests activate explicitly (`helpers/opencode.ts`) |
 
 ### 7.5 Watcher (`watcher.ts`)
 
