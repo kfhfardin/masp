@@ -45,9 +45,9 @@ Each test is one path or one operation. S-tests (I1–I8) start a real `masp ser
 | I12 | test-integration/I12-plugin-subagent.test.ts | Create a session, then a child session with `parentID`; second row `kind: subagent` linked to the first | Proves the `session.created` event really carries `parentID` for OpenCode subagents and the plugin forwards it | A5 | approved | owner / 2026-10-28 |
 | I13 | test-integration/I13-plugin-backfill-projects.test.ts | Seed a parent+child in project A and a session in project B before install; install; activate A only; all three backfilled, child linked, directories correct | Proves `ctx.session.list` without `directory` spans projects and that oldest-first ordering registers a parent before its child | A5b A9 | approved | owner / 2026-10-28 |
 | I14 | test-integration/I14-plugin-multi-location.test.ts | Two activated locations; one session in A → exactly one `POST` (counted by a proxy); remove the plugin from config → a new session produces no `POST` | Proves the per-location filter stops duplicate registrations across plugin instances and that unload stops the watcher | — | approved | owner / 2026-10-28 |
-| I15 | test-integration/I15-principal.test.ts | `GET /v1/principal` → 200 with `principal_id: prn_local`, the OS username as `display_name`, and agent counts that match two registered agents (one subagent, one backfill) | The Owner view of the dashboard is built on this path; it is the only read of the `principal` table and the only aggregate query in Box 1 | — | pending | — |
-| I16 | test-integration/I16-setup-configures-opencode.test.ts | Run the built `masp setup --no-service --no-restart --no-open` against a temp HOME; the plugin files land in `~/.masp/plugin`, `opencode.jsonc` gains exactly the MASP entry; start an isolated OpenCode with that config; it loads the plugin from that path (`source: local`) and a new session registers live. Then `masp doctor` exits 0 | This is the install path everyone uses from now on. Unit tests cover the config edit; only this proves OpenCode accepts the bundled copy at the path setup writes, which is what removes the second npm package and the `.npmrc` dependency for the plugin | — | pending | — |
-| I17 | test-integration/I17-service-lifecycle.test.ts | On the CI runner's OS: `masp service install --port N` → `/healthz` answers and `service status` is `running`; `service uninstall` → stopped and `not installed`; nothing left in the user's startup location | The service installer is the only code that writes outside `~/.masp` and the OpenCode config, and the only code that differs per OS; it was broken on Windows (elevation) in its first version and only a real run shows that | — | pending | — |
+| I15 | test-integration/I15-principal.test.ts | `GET /v1/principal` → 200 with `principal_id: prn_local`, the OS username as `display_name`, and agent counts that match two registered agents (one subagent, one backfill) | The Owner view of the dashboard is built on this path; it is the only read of the `principal` table and the only aggregate query in Box 1 | — | approved | owner / 2026-10-29 |
+| I16 | test-integration/I16-setup-configures-opencode.test.ts | Run the built `masp setup --no-service --no-restart --no-open` against a temp HOME; the plugin files land in `~/.masp/plugin`, `opencode.jsonc` gains exactly the MASP entry; start an isolated OpenCode with that config; it loads the plugin from that path (`source: local`) and a new session registers live. Then `masp doctor` exits 0 | This is the install path everyone uses from now on. Unit tests cover the config edit; only this proves OpenCode accepts the bundled copy at the path setup writes, which is what removes the second npm package and the `.npmrc` dependency for the plugin | — | approved | owner / 2026-10-29 |
+| I17 | test-integration/I17-service-lifecycle.test.ts | On the CI runner's OS: `masp service install --port N` → `/healthz` answers and `service status` is `running`; `service uninstall` → stopped and `not installed`; nothing left in the user's startup location | The service installer is the only code that writes outside `~/.masp` and the OpenCode config, and the only code that differs per OS; it was broken on Windows (elevation) in its first version and only a real run shows that | — | approved | owner / 2026-10-29 |
 
 ## Coverage matrix (T5): every unique API path and operation
 
@@ -66,10 +66,10 @@ Each test is one path or one operation. S-tests (I1–I8) start a real `masp ser
 | `GET /v1/agents/{agent_id}` 404 | I7 | passing |
 | `GET /v1/events` default, `since`, `type`, `subject_id` | I8 | passing |
 | `GET /` | I8 | passing |
-| `GET /v1/principal` | I15 | pending approval |
-| cli: `masp setup` installs plugin and edits `opencode.jsonc`; OpenCode loads the bundled plugin | I16 | pending approval |
-| cli: `masp doctor` exit codes | I16 | pending approval |
-| cli: `masp service install / status / uninstall` | I17 | pending approval |
+| `GET /v1/principal` | I15 | passing |
+| cli: `masp setup` installs plugin and edits `opencode.jsonc`; OpenCode loads the bundled plugin | I16 | passing |
+| cli: `masp doctor` exit codes | I16 | passing |
+| cli: `masp service install / status / uninstall` | I17 | passing |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |
@@ -78,4 +78,4 @@ Each test is one path or one operation. S-tests (I1–I8) start a real `masp ser
 | plugin: live event for another location ignored | I14 | passing |
 | plugin: unload stops the watcher | I14 | passing |
 
-Every unique API path and operation in Box 1 is covered by an approved, passing integration test, except `GET /v1/principal` (I15) and the `masp setup` / `doctor` / `service` commands (I16, I17), whose tests are proposed and awaiting approval. All three were verified by hand against isolated homes before release 0.2.0.
+Every unique API path and operation in Box 1, including the `masp setup` / `doctor` / `service` commands, is covered by an approved, passing integration test. Nothing is pending or deferred.
