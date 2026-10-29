@@ -89,25 +89,32 @@ export function registerBody(over: Partial<RegisterRequest> = {}): RegisterReque
 export async function startCountingProxy(target: string): Promise<{ url: string; posts: () => number; stop(): Promise<void> }> {
   const { createServer: createHttpServer } = await import("node:http")
   let count = 0
+  // The plugin's dispatch long-poll (GET /v1/dispatches?wait=) can be parked here when the test stops MainSpace;
+  // the upstream fetch then fails and must become a 502, not an unhandled rejection in the test process.
   const proxy = createHttpServer(async (req, res) => {
     if (req.method === "POST" && req.url?.startsWith("/v1/agents")) count++
     const chunks: Buffer[] = []
     for await (const c of req) chunks.push(c as Buffer)
-    const upstream = await fetch(target + (req.url ?? "/"), {
-      method: req.method,
-      headers: { "content-type": req.headers["content-type"] ?? "application/json" },
-      body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks),
-    })
-    res.statusCode = upstream.status
-    res.setHeader("content-type", upstream.headers.get("content-type") ?? "application/json")
-    res.end(Buffer.from(await upstream.arrayBuffer()))
+    try {
+      const upstream = await fetch(target + (req.url ?? "/"), {
+        method: req.method,
+        headers: { "content-type": req.headers["content-type"] ?? "application/json" },
+        body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks),
+      })
+      res.statusCode = upstream.status
+      res.setHeader("content-type", upstream.headers.get("content-type") ?? "application/json")
+      res.end(Buffer.from(await upstream.arrayBuffer()))
+    } catch {
+      if (!res.headersSent) res.statusCode = 502
+      res.end()
+    }
   })
   const port = await freePort()
   await new Promise<void>((r) => proxy.listen(port, "127.0.0.1", r))
   return {
     url: `http://127.0.0.1:${port}`,
     posts: () => count,
-    stop: () => new Promise((r) => proxy.close(() => r())),
+    stop: () => new Promise((r) => { proxy.closeAllConnections(); proxy.close(() => r()) }),
   }
 }
 

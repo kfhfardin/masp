@@ -59,9 +59,10 @@ export class DispatchPoller {
     await this.running?.catch(() => {})
   }
 
-  // One poll round: fetch (long-poll), deliver each. Exposed for the unit test; `start` loops it.
+  // One poll round: fetch (long-poll), deliver each. Exposed for the unit test; `start` loops it. A poll cut by
+  // stop() or by the server going away is "could not ask", never a thrown error.
   async once(): Promise<number> {
-    const list = await this.deps.client.pending({ platform: this.deps.platform, wait: this.deps.waitS ?? 25, signal: this.abort.signal })
+    const list = await this.deps.client.pending({ platform: this.deps.platform, wait: this.deps.waitS ?? 25, signal: this.abort.signal }).catch(() => undefined)
     if (list === undefined) return -1
     let delivered = 0
     for (const d of list) {
