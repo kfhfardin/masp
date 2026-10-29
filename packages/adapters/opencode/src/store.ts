@@ -19,7 +19,25 @@ export class PluginStore implements AdapterStore {
   }
 
   setAgent(sessionID: string, rec: AgentRecord): Promise<void> {
+    this.byAgent.set(rec.agentID, sessionID)
     return this.storage.set(AGENTS + sessionID, { agentID: rec.agentID, registeredAt: rec.registeredAt, ...(rec.meta ? { meta: rec.meta } : {}) })
+  }
+
+  // Box 6 Part 1: which of this plugin's sessions is an agent (dispatches arrive by agent id). Filled by setAgent
+  // and, for records written before this process started, by one scan of agents/ on first miss.
+  private readonly byAgent = new Map<string, string>()
+  private scanned = false
+  async findSession(agentID: string): Promise<string | undefined> {
+    const hit = this.byAgent.get(agentID)
+    if (hit || this.scanned) return hit
+    this.scanned = true
+    let after: string | undefined
+    do {
+      const page = await this.storage.scan({ prefix: AGENTS, after, limit: 100 })
+      for (const { key, value } of page.entries) if (isAgentRecord(value)) this.byAgent.set(value.agentID, key.slice(AGENTS.length))
+      after = page.next
+    } while (after)
+    return this.byAgent.get(agentID)
   }
 
   async getPending(sessionID: string): Promise<RegisterRequest | undefined> {

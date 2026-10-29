@@ -30,11 +30,17 @@ export interface UserPromptInput extends HookInputBase {
   prompt?: string | undefined
 }
 
-export interface OtherInput extends HookInputBase {
-  hook_event_name: "Stop" | "SessionEnd" | (string & {})
+export interface StopInput extends HookInputBase {
+  hook_event_name: "Stop"
+  // True when this Stop follows a block from a Stop hook (verified 2.1.312): never block again.
+  stop_hook_active?: boolean | undefined
 }
 
-export type HookInput = SessionStartInput | SubagentInput | UserPromptInput | OtherInput
+export interface OtherInput extends HookInputBase {
+  hook_event_name: "SessionEnd" | (string & {})
+}
+
+export type HookInput = SessionStartInput | SubagentInput | UserPromptInput | StopInput | OtherInput
 
 // What the scanner distils from one transcript file (LLD §8.5).
 export interface TranscriptSummary {

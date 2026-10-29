@@ -5,8 +5,9 @@ import { HOOK_EVENTS, maspHookEvents, upsertClaudeSettings } from "../src/setup/
 const opts = { hookPath: "C:\\Users\\ana\\.masp\\claude-code\\hook.js", nodePath: "C:\\Program Files\\nodejs\\node.exe" }
 const asyncOurs = { type: "command", command: opts.nodePath, args: [opts.hookPath], async: true, timeout: 20 }
 const syncOurs = { type: "command", command: opts.nodePath, args: [opts.hookPath], timeout: 20 }
-// SessionStart and UserPromptSubmit inject context, so they run synchronously; the others never delay Claude.
-const oursFor = (ev: string) => (ev === "SessionStart" || ev === "UserPromptSubmit" ? syncOurs : asyncOurs)
+// SessionStart and UserPromptSubmit inject context and Stop may block with a dispatch, so they run synchronously;
+// the others never delay Claude.
+const oursFor = (ev: string) => (ev === "SessionStart" || ev === "UserPromptSubmit" || ev === "Stop" ? syncOurs : asyncOurs)
 const ours = asyncOurs
 const read = (text: string) => parse(text, [], { allowTrailingComma: true }) as { hooks: Record<string, { matcher?: string; hooks: unknown[] }[]>; [k: string]: unknown }
 
@@ -32,7 +33,7 @@ describe("upsertClaudeSettings", () => {
     const doc = read(out)
     expect(doc.permissions).toEqual({ allow: ["Bash(git *)"] })
     expect(doc.hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "./block-rm.sh" }] }])
-    expect(doc.hooks.Stop).toEqual([{ hooks: [{ type: "command", command: "say done" }] }, { hooks: [ours] }])   // appended after the foreign one
+    expect(doc.hooks.Stop).toEqual([{ hooks: [{ type: "command", command: "say done" }] }, { hooks: [syncOurs] }])   // appended after the foreign one
     for (const ev of HOOK_EVENTS.filter((e) => e !== "Stop")) expect(doc.hooks[ev]).toEqual([{ hooks: [oursFor(ev)] }])
     expect(out).toContain('"permissions": { "allow": ["Bash(git *)"] }')                                          // untouched bytes
     expect(maspHookEvents(out).sort()).toEqual([...HOOK_EVENTS].sort())

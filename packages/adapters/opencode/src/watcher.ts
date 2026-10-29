@@ -20,7 +20,7 @@ export const ACTIVITY_EVENTS = [
 export interface WatcherHandlers {
   onCreated(data: SessionCreatedEvent["data"]): void
   onRenamed(sessionID: string, title: string): void
-  onActivity(sessionID: string): void
+  onActivity(sessionID: string, type: string): void
 }
 
 export class SessionWatcher {
@@ -41,7 +41,7 @@ export class SessionWatcher {
             if (!sessionID) continue
             if (event.type === "session.created") handlers.onCreated((event as SessionCreatedEvent).data)
             else if (event.type === "session.renamed") handlers.onRenamed(sessionID, (event as SessionRenamedEvent).data.title)
-            else handlers.onActivity(sessionID)
+            else handlers.onActivity(sessionID, event.type)
           }
         } catch (e) {
           if (signal.aborted) return

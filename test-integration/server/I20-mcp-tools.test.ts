@@ -29,7 +29,7 @@ const call = async (name: string, args: Record<string, unknown>) => {
 
 it("I20a: the MCP server lists the three discovery tools and answers whoami and agents (all, and active only)", async () => {
   const tools = await client.listTools()
-  expect(tools.tools.map((t) => t.name).sort()).toEqual(["masp_agents", "masp_describe", "masp_whoami"])
+  expect(tools.tools.map((t) => t.name).sort()).toEqual(["masp_ack", "masp_agents", "masp_describe", "masp_inbox", "masp_whoami"])
 
   const me = await call("masp_whoami", { agent_id: a })
   expect(me.isError).toBeFalsy()

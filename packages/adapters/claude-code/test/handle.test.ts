@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { RegisterRequest } from "@masp/shared"
-import { ActivityReporter, RegistrationQueue, RosterClient, silentLogger, type ActivityClient, type AdapterStore, type AgentRecord, type RegisterClient } from "@masp/adapter-core"
+import type { Dispatch } from "@masp/shared"
+import { ActivityReporter, RegistrationQueue, RosterClient, silentLogger, type ActivityClient, type AdapterStore, type AgentRecord, type DispatchClient, type RegisterClient } from "@masp/adapter-core"
 import { ClaudeRequestBuilder } from "../src/builder.js"
 import { HookDispatcher } from "../src/dispatch.js"
 
@@ -43,8 +44,22 @@ function rig(opts: { heads?: Record<string, string[]>; serverUp?: boolean; roste
     active: [{ agent_id: "agt_1", handle: "@claude-0001", platform: "claude-code", kind: "thread", parent_handle: null, space: { key: "c:/users/ana/src/app", name: "app" }, directory: base.cwd, title: null, summary: null, working_on: null, working_on_ago_s: null, model: null, presence: "online", last_seen: now, seen_ago_s: 0 }],
   }), { status: 200, headers: { etag: `W/"${etag}"` } })) as unknown as typeof fetch
   const roster = opts.roster === false ? undefined : new RosterClient({ base: "http://x", fetchImpl, cacheMs: 0, now: () => now })
-  const dispatcher = new HookDispatcher({ store, queue, reporter, builder: new ClaudeRequestBuilder("2.1.308"), log: silentLogger, now: () => now, readHead: (p) => opts.heads?.[p], budgetMs: 1_000, roster })
-  return { dispatcher, store, registered, activity, tick: (ms: number) => { now += ms }, now: () => now, bump: () => { etag++ } }
+  // A fake dispatch client: pending dispatches for agt_1 queued by `send()`, claimed once.
+  const pendingList: Dispatch[] = []
+  const claimed: [string, string][] = []
+  const dispatchClient: DispatchClient = {
+    pending: async ({ agentID }) => pendingList.filter((d) => d.agent_id === agentID),
+    delivered: async (id, _a, via) => {
+      const i = pendingList.findIndex((d) => d.dispatch_id === id)
+      if (i < 0) return { kind: "already", via: "tool.inbox" }
+      const [d] = pendingList.splice(i, 1)
+      claimed.push([id, via])
+      return { kind: "ok", value: { ...d!, state: "delivered", delivered_via: via } }
+    },
+  }
+  const send = (id: string, text: string) => pendingList.push({ dispatch_id: id, agent_id: "agt_1", agent_handle: "@claude-0001", sender: "prn_local", sender_name: "ana", text, mode: "queue", state: "pending", created_at: now, delivered_at: null, delivered_via: null, acknowledged_at: null, ack_note: null })
+  const dispatcher = new HookDispatcher({ store, queue, reporter, builder: new ClaudeRequestBuilder("2.1.308"), log: silentLogger, now: () => now, readHead: (p) => opts.heads?.[p], budgetMs: 1_000, roster, dispatch: dispatchClient, wakeBudget: 2 })
+  return { dispatcher, store, registered, activity, claimed, send, tick: (ms: number) => { now += ms }, now: () => now, bump: () => { etag++ } }
 }
 
 const base = { session_id: "6f1e0c2a-0000-4000-8000-000000000001", cwd: "C:\\Users\\ana\\src\\app", transcript_path: "T" }
@@ -121,6 +136,32 @@ describe("HookDispatcher.handle", () => {
     const compact = await r.dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "compact" })
     expect(compact?.additionalContext).toBeDefined()                                         // context rebuilt: always injected
     expect(await rig({ roster: false }).dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "startup" })).toBeUndefined()
+  })
+
+  it("Box 6: pending dispatches ride on the sync hooks as context (claimed first), and Stop blocks within the wake budget, never when stop_hook_active", async () => {
+    const r = rig()
+    await r.dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "startup" })
+    r.send("dsp_1", "move the OAuth callback")
+    const p = await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "hi" })
+    expect(p?.additionalContext).toContain("[MASP dispatch dsp_1 from the owner (ana)")       // table unchanged, dispatch alone
+    expect(p?.additionalContext).toContain("move the OAuth callback")
+    expect(r.claimed).toEqual([["dsp_1", "claude-code.context"]])
+    expect(await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })).toBeUndefined()      // nothing pending now
+
+    r.send("dsp_2", "then run the suite")
+    const stop = await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })
+    expect(stop).toMatchObject({ decision: "block" })
+    expect(stop?.reason).toContain("dsp_2")
+    expect(r.claimed.at(-1)).toEqual(["dsp_2", "claude-code.stop"])
+    r.send("dsp_3", "and this")
+    expect(await r.dispatcher.handle({ ...base, hook_event_name: "Stop", stop_hook_active: true })).toBeUndefined()   // never twice in a row
+    expect(r.claimed).toHaveLength(2)                                                            // dsp_3 still pending
+    expect((await r.dispatcher.handle({ ...base, hook_event_name: "Stop" }))?.decision).toBe("block")   // second wake of the budget
+    r.send("dsp_4", "over budget")
+    expect(await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })).toBeUndefined()      // budget 2 spent: stays pending
+    expect((await r.store.getAgent(base.session_id))!.meta!.wakes).toHaveLength(2)
+    const next = await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "back" })
+    expect(next?.additionalContext).toContain("dsp_4")                                            // delivered at the next prompt
   })
 
   it("with MainSpace down a SessionStart leaves the request pending and the hook still returns; a resume of a known session is activity", async () => {

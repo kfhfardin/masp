@@ -52,7 +52,36 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
     },
   }
 
-  return [whoami, agents, describe]
+  // Box 6 Part 1: the agent's dispatches and the loop closure, same shapes as /mcp.
+  const inbox: ToolInfoLike = {
+    name: "masp_inbox",
+    description: DISCOVERY_TOOLS.masp_inbox.description.replace(" Pass your agent_id from the [MASP] line in your context.", ""),
+    input: DISCOVERY_TOOLS.masp_inbox.input.omit({ agent_id: true }),
+    execute: async (input, ctx) => {
+      const id = await self(ctx.sessionID)
+      if (!id) return { output: notRegistered, content: JSON.stringify(notRegistered) }
+      const parsed = DISCOVERY_TOOLS.masp_inbox.input.omit({ agent_id: true }).safeParse(input ?? {})
+      const args = parsed.success ? parsed.data : { state: "pending" as const, limit: 20 }
+      const out = await deps.client.inbox(id, args.state, args.limit)
+      return { output: out, content: JSON.stringify(out, null, 2) }
+    },
+  }
+
+  const ack: ToolInfoLike = {
+    name: "masp_ack",
+    description: DISCOVERY_TOOLS.masp_ack.description.replace(" and your agent_id from the [MASP] line", ""),
+    input: DISCOVERY_TOOLS.masp_ack.input.omit({ agent_id: true }),
+    execute: async (input, ctx) => {
+      const id = await self(ctx.sessionID)
+      if (!id) return { output: notRegistered, content: JSON.stringify(notRegistered) }
+      const parsed = DISCOVERY_TOOLS.masp_ack.input.omit({ agent_id: true }).safeParse(input ?? {})
+      if (!parsed.success) return { output: { error: "VALIDATION", issues: parsed.error.issues }, content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
+      const out = await deps.client.ack(parsed.data.dispatch_id, id, parsed.data.note)
+      return { output: out, content: JSON.stringify(out, null, 2) }
+    },
+  }
+
+  return [whoami, agents, describe, inbox, ack]
 }
 
 export function registerTools(editor: ToolEditorLike, tools: ToolInfoLike[]): void {

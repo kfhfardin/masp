@@ -89,6 +89,21 @@ class OpenCodeRig implements Rig {
     return undefined
   }
 
+  // The latest synthetic message the plugin put on the session (D8), through the service API.
+  async lastModelInput(s: HostSession): Promise<string | undefined> {
+    const oc = await this.running()
+    const res = await fetch(`${oc.baseUrl}/api/session/${encodeURIComponent(s.id)}/message?location[directory]=${encodeURIComponent(s.directory)}&limit=20`, { headers: oc.headers })
+    if (!res.ok) return undefined
+    const body = (await res.json()) as { data?: { type: string; payload?: { text?: string }; text?: string; content?: { type: string; text?: string }[] }[] }
+    const synthetic = (body.data ?? []).filter((m) => m.type === "synthetic")
+    const text = (m: (typeof synthetic)[number]) => m.payload?.text ?? m.text ?? m.content?.find((c) => c.type === "text")?.text
+    return synthetic.map(text).find((t) => t !== undefined)
+  }
+
+  async finishTurn(): Promise<undefined> {
+    return undefined
+  }
+
   // The real in-process tool handler, bound to the session, through the plugin's RPC.
   async callTool(s: HostSession, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
     const oc = await this.running()

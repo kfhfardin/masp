@@ -1,5 +1,5 @@
 import type { RosterView } from "@masp/shared"
-import { excerpt, renderContext } from "@masp/adapter-core"
+import { DISPATCH_FRAME_PREFIX, excerpt, renderContext } from "@masp/adapter-core"
 import type { MessageLike, SessionContextLike, SystemPartLike } from "./types.js"
 
 export interface ContextDecision {
@@ -36,7 +36,7 @@ export function lastUserText(messages: readonly MessageLike[]): string | undefin
     const m = messages[i]!
     if (m.role !== "user") continue
     const texts = m.content.filter((p) => p.type === "text" && typeof p.text === "string" && (p.text as string).trim()).map((p) => p.text as string)
-    const own = [...texts].reverse().find((t) => !/^\s*Instructions from:/i.test(t) && !/^\s*<system-reminder>/i.test(t))
+    const own = [...texts].reverse().find((t) => !/^\s*Instructions from:/i.test(t) && !/^\s*<system-reminder>/i.test(t) && !t.trimStart().startsWith(DISPATCH_FRAME_PREFIX))
     if (own) return own
   }
   return undefined

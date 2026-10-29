@@ -115,6 +115,23 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     return ctx
   }
 
+  async lastModelInput(s: HostSession): Promise<string | undefined> {
+    return this.lastContext.get(s.id)
+  }
+
+  // A turn ends: the Stop hook (synchronous) may block with pending dispatches as the reason.
+  async finishTurn(s: HostSession, stopHookActive = false): Promise<{ blocked: boolean; reason?: string }> {
+    const out = this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "Stop", stop_hook_active: stopHookActive })
+    const line = out.split("\n").find((l) => l.startsWith("{"))
+    if (!line) return { blocked: false }
+    const parsed = JSON.parse(line) as { decision?: string; reason?: string }
+    if (parsed.decision === "block" && parsed.reason) {
+      this.lastContext.set(s.id, parsed.reason)
+      return { blocked: true, reason: parsed.reason }
+    }
+    return { blocked: false }
+  }
+
   // Claude Code reaches the tools over MCP with the agent_id from its identity line: the harness does the same.
   async callTool(s: HostSession, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
     const agents = JSON.parse(readFileSync(join(this.home, ".masp", "claude-code", "agents.json"), "utf8")) as Record<string, { agentID: string }>

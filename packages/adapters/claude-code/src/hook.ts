@@ -17,6 +17,7 @@ interface Meta {
   server?: string
   hostVersion?: string
   roster?: { enabled?: boolean; maxLines?: number; shareWork?: boolean }
+  dispatch?: { enabled?: boolean; wakeBudget?: number }
 }
 
 function home(env: NodeJS.ProcessEnv): string {
@@ -96,12 +97,16 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       roster: rosterOn ? new RosterClient({ base: server, timeoutMs: 3_000, log, cacheMs: 0 }) : undefined,
       rosterMaxLines: meta.roster?.maxLines,
       shareWork: meta.roster?.shareWork,
+      dispatch: meta.dispatch?.enabled === false ? undefined : client,
+      wakeBudget: meta.dispatch?.wakeBudget,
     })
     const out = await dispatcher.handle(input)
     await queue.idle(5_000)
     // The only stdout this script ever produces: documented hook JSON, on the events Claude Code reads it from.
     if (out?.additionalContext && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: out.additionalContext } }) + "\n")
+    } else if (out?.decision === "block" && input.hook_event_name === "Stop") {
+      process.stdout.write(JSON.stringify({ decision: "block", reason: out.reason }) + "\n")
     }
   } catch (e) {
     log.error("hook failed", e)

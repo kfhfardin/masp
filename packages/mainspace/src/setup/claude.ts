@@ -76,8 +76,9 @@ const FORMAT: ModificationOptions = { formattingOptions: { insertSpaces: true, t
 // Returns the new text of settings.json with exactly one MASP handler on each hook event, leaving every other
 // byte as it was (other hooks, permissions, env, comments). A missing or empty file becomes a minimal document.
 // Only a synchronous hook's stdout reaches the model, so the two events that inject the active table run
-// synchronously (LLD 05 §8.1); the rest stay async so they never delay Claude.
-export const SYNC_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "UserPromptSubmit"])
+// synchronously (LLD 05 §8.1), and Stop, whose block continues a turn with a pending dispatch (LLD 06 §8.2);
+// the rest stay async so they never delay Claude.
+export const SYNC_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "UserPromptSubmit", "Stop"])
 
 function handlerFor(opts: ClaudeHookOptions, event: string) {
   return SYNC_EVENTS.has(event)
@@ -143,7 +144,7 @@ export function installClaudeHook(env: NodeJS.ProcessEnv = process.env): string 
 export function writeClaudeMeta(env: NodeJS.ProcessEnv, meta: { server: string; hostVersion: string | undefined }): void {
   const dir = adapterInstallDir("claude-code", env)
   mkdirSync(dir, { recursive: true })
-  const previous = readClaudeMeta(env) as { roster?: unknown } | undefined
+  const previous = readClaudeMeta(env) as { roster?: unknown; dispatch?: unknown } | undefined
   writeFileSync(
     join(dir, "meta.json"),
     JSON.stringify(
@@ -152,6 +153,7 @@ export function writeClaudeMeta(env: NodeJS.ProcessEnv, meta: { server: string; 
         hostVersion: meta.hostVersion ?? "unknown",
         hookPath: join(dir, "hook.js"),
         roster: previous?.roster ?? { enabled: true, maxLines: 25, shareWork: true },
+        dispatch: previous?.dispatch ?? { enabled: true, wakeBudget: 3 },
       },
       null,
       2,

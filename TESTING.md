@@ -7,10 +7,10 @@ Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
 | packages/shared | 305 | 0 (schemas only, no core functions) | n/a |
-| packages/adapter-core | 482 | 3 | 161 (shared by every adapter: tested once) |
-| packages/adapters/opencode | 534 | 4 | 134 |
-| packages/adapters/claude-code | 481 | 2 | 241 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 2641 | 10 | 264 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/adapter-core | 634 | 5 | 127 (shared by every adapter: tested once) |
+| packages/adapters/opencode | 641 | 5 | 128 |
+| packages/adapters/claude-code | 533 | 3 | 178 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
+| packages/mainspace | 2642 | 10 | 264 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -37,7 +37,9 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/adapters/opencode/test/build.test.ts | RegistrationBuilder.build |
 | packages/adapters/opencode/test/backfillRun.test.ts | Backfill.run (native list and HTTP fallback) |
 | packages/adapters/opencode/test/buildSystemPart.test.ts | buildSystemPart |
-| packages/adapters/claude-code/test/handle.test.ts | HookDispatcher.handle |
+| packages/adapters/opencode/test/decideDelivery.test.ts | decideDelivery (and SessionStatusMap, makeDeliverer) |
+| packages/adapters/claude-code/test/handle.test.ts | HookDispatcher.handle (incl. dispatch context and the Stop wake) |
+| packages/adapters/claude-code/test/stopDecision.test.ts | stopDecision |
 | packages/adapters/claude-code/test/summarize.test.ts | transcript.summarize (and titleFrom, transcriptID) |
 
 ## Integration tests (T5, T6) — each requires owner approval before the file is created
@@ -132,7 +134,7 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | Box 2: the real products | M2 (manual) | performed 2026-10-29, both directions |
 | Box 6 Part 1: `POST /v1/agents/{id}/dispatches`, `GET /v1/dispatches` (+ `wait`), `POST /v1/dispatches/{id}/delivered`, `POST /v1/dispatches/{id}/ack`, `GET /v1/agents/{id}/dispatches` | I24 | passing |
 | Box 6 Part 1: `masp_inbox`, `masp_ack` over `/mcp` | I25 | passing |
-| Box 6 Part 1: adapter duty D8 (deliver) on both platforms | I26 | approved, building |
+| Box 6 Part 1: adapter duty D8 (deliver) on both platforms | I26 | passing |
 | Box 6 Part 1: `masp send`, `masp dispatches` | I27 | approved, building |
 | Box 6 Part 1: dashboard Send box and Dispatches view | I8, to extend | planned |
 | Box 6 Part 1: the real products | M3 (manual) | approved, after step 5 |

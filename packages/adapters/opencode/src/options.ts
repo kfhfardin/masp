@@ -16,8 +16,10 @@ const Schema = z
       })
       .strict()
       .default({}),
-    // Box 2: masp_whoami / masp_agents / masp_describe as in-process tools.
+    // Box 2: masp_whoami / masp_agents / masp_describe as in-process tools (Box 6 adds masp_inbox / masp_ack).
     tools: z.object({ enabled: z.boolean().default(true) }).strict().default({}),
+    // Box 6 Part 1: deliver dispatches to this plugin's sessions through session.synthetic.
+    dispatch: z.object({ enabled: z.boolean().default(true), pollWaitS: z.number().int().min(1).max(60).default(25) }).strict().default({}),
   })
   .strict()
 

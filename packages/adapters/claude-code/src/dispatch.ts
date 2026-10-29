@@ -1,7 +1,9 @@
-import { excerpt, renderContext, type ActivityReporter, type AdapterStore, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
+import { claimAndDeliver, excerpt, renderContext, type ActivityReporter, type AdapterStore, type DispatchClient, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
+import type { Dispatch } from "@masp/shared"
 import type { ClaudeRequestBuilder } from "./builder.js"
 import { firstTimestampFrom, titleFrom } from "./transcript.js"
-import type { HookInput, SessionStartInput, SubagentInput, UserPromptInput } from "./types.js"
+import type { HookInput, SessionStartInput, StopInput, SubagentInput, UserPromptInput } from "./types.js"
+import { DEFAULT_WAKE_BUDGET, stopDecision } from "./wake.js"
 
 export interface DispatchDeps {
   store: AdapterStore
@@ -19,11 +21,17 @@ export interface DispatchDeps {
   roster?: RosterClient | undefined
   rosterMaxLines?: number | undefined
   shareWork?: boolean | undefined
+  // Box 6 Part 1 (LLD 06 §8): pending dispatches delivered as context on the sync hooks, or by blocking Stop.
+  dispatch?: DispatchClient | undefined
+  wakeBudget?: number | undefined
 }
 
 // What the hook prints for Claude Code, if anything: `additionalContext` reaches the model on the sync events.
 export interface HookOutput {
   additionalContext?: string
+  // Stop only: block the stop so Claude continues the turn with `reason` as its input (LLD 06 §8.2).
+  decision?: "block"
+  reason?: string
 }
 
 // One hook event in, the right registration or activity report out (LLD 04 §8.4), plus the Box 2 context
@@ -64,11 +72,14 @@ export class HookDispatcher {
         await this.deps.reporter.report(input.session_id, undefined, { workingOn })
         return this.context(input.session_id, { force: false })
       }
-      case "Stop":
+      case "Stop": {
+        await this.ensureSession(input)
+        await this.deps.reporter.report(input.session_id, await this.discoverTitle(input))
+        return this.wake(input as StopInput)
+      }
       case "SessionEnd": {
         await this.ensureSession(input)
-        const title = input.hook_event_name === "Stop" ? await this.discoverTitle(input) : undefined
-        await this.deps.reporter.report(input.session_id, title, { force: input.hook_event_name === "SessionEnd" })
+        await this.deps.reporter.report(input.session_id, undefined, { force: true })
         return undefined
       }
       default:
@@ -77,16 +88,44 @@ export class HookDispatcher {
     }
   }
 
-  // The active table for this session, only when it changed since the last injection (A21), unless forced.
+  // The active table for this session, only when it changed since the last injection (A21), unless forced;
+  // then any pending dispatches, each claimed (delivered, once) before it is printed (LLD 06 §8.1).
   private async context(sessionID: string, opts: { force: boolean }): Promise<HookOutput | undefined> {
-    if (!this.deps.roster) return undefined
     const rec = await this.deps.store.getAgent(sessionID)
     if (!rec) return undefined
-    const view = await this.deps.roster.get({ force: true })
-    if (!view) return undefined
-    if (!opts.force && rec.meta?.rosterEtag === view.etag) return undefined
-    await this.deps.store.setAgent(sessionID, { ...rec, meta: { ...rec.meta, rosterEtag: view.etag } })
-    return { additionalContext: renderContext(view, rec.agentID, { maxLines: this.deps.rosterMaxLines }) }
+    const parts: string[] = []
+    if (this.deps.roster) {
+      const view = await this.deps.roster.get({ force: true })
+      if (view && (opts.force || rec.meta?.rosterEtag !== view.etag)) {
+        await this.deps.store.setAgent(sessionID, { ...rec, meta: { ...rec.meta, rosterEtag: view.etag } })
+        parts.push(renderContext(view, rec.agentID, { maxLines: this.deps.rosterMaxLines }))
+      }
+    }
+    for (const d of await this.pendingFor(rec.agentID)) {
+      await claimAndDeliver(this.deps.dispatch!, d, "claude-code.context", async (text) => { parts.push(text) }, this.deps.log)
+    }
+    return parts.length ? { additionalContext: parts.join("\n\n") } : undefined
+  }
+
+  private async pendingFor(agentID: string): Promise<Dispatch[]> {
+    if (!this.deps.dispatch) return []
+    return (await this.deps.dispatch.pending({ agentID })) ?? []
+  }
+
+  // Stop (LLD 06 §8.2): a session finishing a turn is continued with its pending dispatches as the reason, within
+  // the wake budget and never when this Stop is itself the result of a block.
+  private async wake(input: StopInput): Promise<HookOutput | undefined> {
+    const rec = await this.deps.store.getAgent(input.session_id)
+    if (!rec || !this.deps.dispatch) return undefined
+    const pending = await this.pendingFor(rec.agentID)
+    const wakes = Array.isArray(rec.meta?.wakes) ? (rec.meta.wakes as number[]) : []
+    const decision = stopDecision(pending, wakes, input.stop_hook_active === true, this.now(), this.deps.wakeBudget ?? DEFAULT_WAKE_BUDGET)
+    if (decision.kind === "continue") return undefined
+    const claimed: string[] = []
+    for (const d of pending) await claimAndDeliver(this.deps.dispatch, d, "claude-code.stop", async (text) => { claimed.push(text) }, this.deps.log)
+    if (claimed.length === 0) return undefined
+    await this.deps.store.setAgent(input.session_id, { ...rec, meta: { ...rec.meta, wakes: decision.wakes } })
+    return { decision: "block", reason: claimed.join("\n\n") }
   }
 
   private async known(id: string): Promise<boolean> {

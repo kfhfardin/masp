@@ -47,7 +47,15 @@ export interface Rig {
   prompt(s: HostSession, text: string): Promise<string | undefined>
   // Box 2 D7: call a discovery tool the way this platform's model would (OpenCode: the in-process tool bound to
   // the session; Claude Code: MCP with the session's agent_id). Returns the tool's structured output.
-  callTool(s: HostSession, name: "masp_whoami" | "masp_agents" | "masp_describe", input: Record<string, unknown>): Promise<Record<string, unknown>>
+  callTool(s: HostSession, name: "masp_whoami" | "masp_agents" | "masp_describe" | "masp_inbox" | "masp_ack", input: Record<string, unknown>): Promise<Record<string, unknown>>
+
+  // Box 6 Part 1, duty D8. What the platform last put in front of the session's model through its delivery
+  // channel, when observable (OpenCode: the latest synthetic message on the session, read through the service
+  // API; Claude Code: the last printed additionalContext or Stop reason). `finishTurn` is the moment a Claude
+  // Code turn ends (the Stop hook, with `stopHookActive` for the follow-up); on OpenCode delivery needs no turn
+  // boundary, so it is a no-op returning undefined.
+  lastModelInput(s: HostSession): Promise<string | undefined>
+  finishTurn(s: HostSession, stopHookActive?: boolean): Promise<{ blocked: boolean; reason?: string } | undefined>
 
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup

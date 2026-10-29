@@ -1,8 +1,9 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { buildSystemPart } from "./context.js"
+import { SessionStatusMap, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
@@ -53,11 +54,15 @@ export default Plugin.define({
 
     // 3. live: every new session from now on, subagents included (REG-7); plus activity so presence stays true
     const activity = new ActivityReporter({ client, store, log })
+    const statuses = new SessionStatusMap()
     const watcher = new SessionWatcher(host, log)
     watcher.start({
       onCreated: (data) => void considerLive(data.sessionID).catch((e) => log.warn(`could not consider ${data.sessionID}`, e)),
       onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),
-      onActivity: (sessionID) => void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e)),
+      onActivity: (sessionID, type) => {
+        statuses.note(sessionID, type)
+        void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e))
+      },
     })
 
     // 4. Box 2, D6: the identity line and the active table in every primary request's system prompt, and the
@@ -92,10 +97,22 @@ export default Plugin.define({
       }
     } else if (options.tools.enabled) log.warn("this OpenCode has no tool.transform; masp tools are not available in process (OpenCode 2.2.0+ needed)")
 
+    // 6. Box 6 Part 1, D8: dispatches for this plugin's sessions, long-polled and delivered through
+    //    session.synthetic (LLD 06 §7). Sessions another plugin instance registered are left to it.
+    let poller: DispatchPoller | undefined
+    if (options.dispatch.enabled) {
+      poller = new DispatchPoller({
+        client, log, platform: "opencode", waitS: options.dispatch.pollWaitS,
+        deliver: makeDeliverer({ host, client, statuses, findSession: (id) => store.findSession(id), log }),
+      })
+      poller.start()
+    }
+
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
     return () => {
       watcher.stop()
       queue.stop()
+      void poller?.stop()
       for (const r of registrations) void r.dispose().catch(() => {})
     }
   },
