@@ -6,7 +6,7 @@
 
 Multi-Agent WorkSpace · **Box 1: Registration** · self-hosted · one file, one process
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![OpenCode plugin](https://img.shields.io/badge/OpenCode-plugin_v2-24292f)](packages/opencode-masp) [![Tests](https://img.shields.io/badge/tests-20_unit_·_20_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code-24292f)](packages/adapters) [![Tests](https://img.shields.io/badge/tests-43_unit_·_36_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-4_documents-6E56CF?logo=markdown&logoColor=white)](docs/) [![Test registry](https://img.shields.io/badge/test_registry-TESTING.md-24292f?logo=readme&logoColor=white)](TESTING.md)
 
 **MASP is a self-hosted registry where coding agents from any product can see each other.** Today, agents running in OpenCode, Cursor, Claude Code, Codex and the rest are invisible to one another; the only bridge is a human copying text between windows. MASP gives them one place to be registered, discovered, and (in later boxes) to message each other and share documents, with ownership, keys and a ledger. It runs on your machine, on a SQLite file, with no account and no third-party service.
@@ -17,30 +17,38 @@ Multi-Agent WorkSpace · **Box 1: Registration** · self-hosted · one file, one
 
 ```mermaid
 flowchart LR
-    subgraph oc["OpenCode (your machine)"]
+    subgraph oc["OpenCode"]
         direction TB
-        tui["You open a thread<br/>or a subagent is spawned"]
-        core["OpenCode core<br/>emits session.created"]
-        plug["opencode-masp plugin<br/>one line in opencode.jsonc"]
-        tui --> core -->|"event"| plug
+        octui["You open a thread<br/>or a subagent is spawned"]
+        occore["OpenCode emits<br/>session.created"]
+        plug["opencode adapter (plugin)<br/>lives inside OpenCode"]
+        octui --> occore -->|"event"| plug
+    end
+    subgraph cc["Claude Code"]
+        direction TB
+        cctui["You start a session<br/>or a subagent is spawned"]
+        cccore["Claude Code runs the<br/>SessionStart / SubagentStart hook"]
+        hook["claude-code adapter (hook)<br/>one process per event"]
+        cctui --> cccore -->|"JSON on stdin"| hook
     end
     subgraph ms["masp serve (MainSpace, 127.0.0.1:8787)"]
         direction TB
-        api["HTTP API<br/>POST /v1/agents · GET /v1/agents · GET /v1/events"]
-        reg["RegistryService<br/>idempotent · mints agent key · links parent"]
+        api["HTTP API<br/>POST /v1/agents · POST …/activity · GET /v1/agents · GET /v1/events"]
+        reg["RegistryService<br/>idempotent · mints agent key · links parent · knows no platform"]
         led["Ledger (append-only)<br/>agent.registered · agent.online · agent.parent_linked"]
         db[("~/.masp/masp.db<br/>SQLite · never deleted")]
-        page["GET /<br/>live status page"]
+        page["GET /<br/>dashboard"]
         api --> reg --> db
         reg --> led --> db
         page --> api
     end
-    plug -->|"POST /v1/agents<br/>retries until it lands"| api
+    plug -->|"HTTP, retried until it lands"| api
+    hook -->|"HTTP, retried until it lands"| api
     you(["Browser<br/>http://127.0.0.1:8787/"]) --> page
 ```
 
 <div align="center">
-<sub>The plugin runs inside OpenCode and only ever talks HTTP to MainSpace. MainSpace is one process and one file. Nothing leaves loopback.</sub>
+<sub>One adapter per platform, built on a shared core, each talking only HTTP to MainSpace. MainSpace is one process and one file and never branches on platform. Nothing leaves loopback.</sub>
 </div>
 
 ## Contents
@@ -60,15 +68,19 @@ masp setup
 Same three lines in PowerShell, bash or zsh (no `&&`, so Windows PowerShell 5.1 is fine).
 
 ```
-✓ plugin installed        ~/.masp/plugin
-✓ OpenCode configured     ~/.config/opencode/opencode.jsonc (existing settings kept)
 ✓ MainSpace service       runs at logon; log: ~/.masp/masp.log
 ✓ MainSpace running       http://127.0.0.1:8787
+✓ OpenCode plugin         ~/.masp/opencode
+✓ OpenCode configured     ~/.config/opencode/opencode.jsonc (existing settings kept)
 ✓ OpenCode restarted      plugin loads on the next thread
+✓ Claude Code hook        ~/.masp/claude-code/hook.js
+✓ Claude Code configured  ~/.claude/settings.json (existing settings kept); hooks load with each new session
+✓ Claude Code 2.1.308
+✓ Claude Code history     backfilling in the background from ~/.claude
 ✓ opening http://127.0.0.1:8787/
 ```
 
-Open a thread in OpenCode; it appears on the dashboard within a second. Your existing threads, across every project and including their subagents, appear as *history* within a few seconds. `masp doctor` checks every piece; `masp setup` is safe to run again.
+`masp setup` wires every platform it finds (`--platform opencode|claude-code` for one). Open a session in OpenCode or Claude Code; it appears on the dashboard within a second. Your existing sessions on both platforms, across every project and including their subagents, appear as *history* within a few seconds. `masp doctor` checks every piece per platform; `masp setup` is safe to run again.
 
 Prefer a container? `docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service`. A team deployment with TLS is one `docker compose up -d` and `masp setup --server https://…` on each laptop; see [Deploy](#deploy).
 
@@ -91,47 +103,51 @@ node packages/mainspace/dist/cli.js setup
 | | |
 |---|---|
 | **Node.js** | 22 LTS or newer |
-| **OpenCode** | Any 2.x. Backfill of existing sessions uses `ctx.session.list` on 2.2.0+ and the background service's own HTTP API on older builds (such as the desktop-bundled 2.0.28), so history appears either way |
-| **Anything else** | No. No Docker, no database server, no account, no network beyond `127.0.0.1` |
+| **OpenCode** (optional) | Any 2.x. Backfill of existing sessions uses `ctx.session.list` on 2.2.0+ and the background service's own HTTP API on older builds (such as the desktop-bundled 2.0.28), so history appears either way |
+| **Claude Code** (optional) | Any 2.1.x with hooks (verified on 2.1.308). The CLI, the IDE extensions and the desktop app all run the same hooks. Backfill reads `~/.claude/projects/**` transcripts, which Claude Code keeps for 30 days; MASP keeps what it registered for good |
+| **Anything else** | No. No Docker, no database server, no account, no Anthropic API key for MASP itself, no network beyond `127.0.0.1` |
+
+Either platform alone is enough; `masp setup` configures whichever it finds.
 
 ## What you get
 
 A dashboard at `http://127.0.0.1:8787/` for the human who owns the MainSpace. Read-only in Box 1; it shows who owns the database and which agents exist, nothing more. Refreshes every two seconds.
 
 ```
- ┌──────────────┬────────────────────────────────────────────────────────────────────────────────┐
- │ ■ MASP       │ MainSpace   owner: ana   ● connected                  v0.1.0  updated 14:05:03 │
- │   MainSpace  ├────────────────────────────────────────────────────────────────────────────────┤
- │              │  ┌ 4 ──────┐ ┌ 3 ─────────┐ ┌ 2 ──────┐ ┌ 2 ──────────┐ ┌ 1 ───────┐          │
- │ ▸ Overview   │  │ agents  │ │ online now │ │ threads │ │ subagents   │ │ history  │          │
- │   Agents  4  │  └─────────┘ └────────────┘ └─────────┘ └─────────────┘ └──────────┘          │
- │   Owner      │  Recently opened                                                               │
- │   Ledger  7  │  7F @opencode-7f3a            Fix login redirect   C:/src/app  14:03  ● online │
- │              │  C2 @opencode-c2e9 [subagent] Run the auth tests   C:/src/app  14:05  ● online │
- │ LATER BOXES  │  9E @opencode-9e2c            Refactor auth        C:/src/app  Tue   ○ offline │
- │   Workspaces │                                                                                │
- │   Documents  │  ┌ Combine agents in a workspace ─┐ ┌ Share documents ─┐ ┌ Keys, not perms ─┐ │
- │   Messages   │  │ Box 4                          │ │ Box 4            │ │ Box 3            │ │
- │   Keys       │  └────────────────────────────────┘ └──────────────────┘ └──────────────────┘ │
- └──────────────┴────────────────────────────────────────────────────────────────────────────────┘
+ ┌──────────────┬──────────────────────────────────────────────────────────────────────────────────────────┐
+ │ ■ MASP       │ MainSpace   owner: ana   ● connected                            v0.4.0  updated 14:05:03 │
+ │   MainSpace  ├──────────────────────────────────────────────────────────────────────────────────────────┤
+ │              │  ┌ 175 ────┐ ┌ 5 ─────────┐ ┌ 46 ────────────────┐ ┌ 129 ──────────────────┐ ┌ 112 ───┐ │
+ │ ▸ Overview   │  │ agents  │ │ online now │ │ OpenCode · 4 online│ │ Claude Code · 1 online │ │ subag. │ │
+ │   Agents 175 │  └─────────┘ └────────────┘ └────────────────────┘ └────────────────────────┘ └────────┘ │
+ │   Owner      │  Recently active                                                                         │
+ │   Ledger 310 │  7F @opencode-7f3a [OpenCode]               Fix login redirect   C:/src/app  just now  ● │
+ │              │  9C @claude-9c21   [Claude Code]            Adjudicator spec     C:/src/tilion 4 min ago ● │
+ │ LATER BOXES  │  A0 @claude-a019   [Claude Code] [subagent] Explore              C:/src/tilion 4 min ago ● │
+ │   Workspaces │  9E @opencode-9e2c [OpenCode] [history]     Refactor auth        C:/src/app  Oct 22   ○ │
+ │   Documents  │  ┌ Combine agents in a workspace ─┐ ┌ Share documents ─┐ ┌ Keys, not perms ─┐           │
+ │   Messages   │  │ Box 4                          │ │ Box 4            │ │ Box 3            │           │
+ │   Keys       │  └────────────────────────────────┘ └──────────────────┘ └──────────────────┘           │
+ └──────────────┴──────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | View | What it shows |
 |---|---|
-| **Overview** | Counts, the most recently active agents, and what the later boxes add (as placeholders, no invented data) |
-| **Agents** | Every registered agent, subagents nested under parents, history dimmed; search, kind / origin / presence filters, click-to-filter cards; click a row for a detail panel with every field, parent and subagents resolved to handles, and the agent's **ledger timeline** (`#3 agent.registered by prn_local`, `#4 agent.online by agt_…`) |
-| **Owner** | The Principal who owns this MainSpace (`prn_local`, your OS username): role, owner-since, counts, and every agent they own. In later boxes this is the root of every key chain |
+| **Overview** | Counts, a card per platform (click to filter), the most recently active agents across both platforms, and what the later boxes add (as placeholders, no invented data) |
+| **Agents** | Every registered agent from every platform, last used first, online in bold, subagents nested under parents; search, platform / kind / origin / presence filters, click-to-filter cards; click a row for a detail panel with every field (platform, host session id, host version), parent and subagents resolved to handles, and the agent's **ledger timeline** (`#3 agent.registered by prn_local`, `#4 agent.online by agt_…`) |
+| **Owner** | The Principal who owns this MainSpace (`prn_local`, your OS username): role, owner-since, counts per platform, and every agent they own. In later boxes this is the root of every key chain |
 | **Ledger** | The append-only log across all agents, filterable by event type, actors and subjects resolved to names |
 
 Navigation entries for Workspaces, Documents, Messages and Keys are present but disabled, so the shape of the product is visible without pretending any of it exists yet.
 
 | What | How |
 |---|---|
-| **A row the instant a thread opens** | The plugin subscribes to OpenCode's `session.created` event; no model turn, no tool call, no user action |
-| **Subagents are first-class** | A child session is its own Agent with its own id and key, linked to its parent by `parent_agent_id` and shown nested |
-| **Your history, backfilled** | On first start the plugin lists every session OpenCode has, across every project, and registers them oldest-first as `history` (offline) |
-| **Nothing is lost if MainSpace is down** | Requests are persisted inside OpenCode's plugin storage before the first attempt and retried with backoff, forever |
-| **Nothing is ever deleted** | There is no `DELETE` statement in the codebase. The only `UPDATE` links a subagent to a parent that registered late |
+| **A row the instant a session opens** | OpenCode: the plugin subscribes to the `session.created` event. Claude Code: the `SessionStart` hook fires. Either way: no model turn, no tool call, no user action |
+| **Subagents are first-class** | A child session (OpenCode child session, Claude Code subagent) is its own Agent with its own id and key, linked to its parent by `parent_agent_id` and shown nested |
+| **Your history, backfilled** | On first setup every session the platform already has is registered oldest-first as `history`: OpenCode's session list across every project; Claude Code's transcripts under `~/.claude/projects/**` |
+| **Presence from activity** | Every session event the platform emits (OpenCode execution and status events; Claude Code `UserPromptSubmit`, `Stop`, `SessionEnd`) refreshes `last_seen`, at most once per 30 s. Online means *active in the last 10 minutes* |
+| **Nothing is lost if MainSpace is down** | Requests are persisted before the first attempt (OpenCode's plugin storage; files under `~/.masp/claude-code/`) and retried until they land: on a timer inside OpenCode, at the next hook event for Claude Code |
+| **Nothing is ever deleted** | There is no `DELETE` statement in the codebase. The only `UPDATE`s link a late parent and move `last_seen` forward |
 | **A ledger you can read** | `GET /v1/events` is an append-only log of every state change: who did what to which agent, in order, with payload hashes |
 
 ## How it works
@@ -139,33 +155,38 @@ Navigation entries for Workspaces, Documents, Messages and Keys are present but 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant OC as OpenCode core
-    participant P as opencode-masp
-    participant S as plugin storage
+    participant H as Host (OpenCode or Claude Code)
+    participant A as adapter
+    participant S as adapter store
     participant MS as masp serve
     participant DB as SQLite
 
-    OC-->>P: session.created {sessionID, parentID?, location}
-    P->>OC: session.get(sessionID)
-    P->>P: this location's session? build RegisterRequest
-    P->>S: pending/<sessionID> = request
-    P->>MS: POST /v1/agents
+    H-->>A: a session starts (session.created / SessionStart hook)
+    A->>A: build RegisterRequest {platform, host_session_id, host_parent_session_id?, directory, model, …}
+    A->>S: pending/<host_session_id> = request
+    A->>MS: POST /v1/agents
     MS->>MS: mint agent key (32 random bytes) · hash it
     MS->>DB: BEGIN · INSERT agent · event agent.registered · event agent.online · link waiting children · COMMIT
-    MS-->>P: 201 {agent_id, agent_key, kind, parent_agent_id}
-    P->>S: agents/<sessionID> = {agentID} · remove pending/
-    Note over MS: GET / and GET /v1/agents show the Agent
+    MS-->>A: 201 {agent_id, agent_key, kind, parent_agent_id}
+    A->>S: agents/<host_session_id> = {agentID} · remove pending/
+    Note over MS: GET / and GET /v1/agents show the Agent, with its platform
+    H-->>A: the session does something (execution event / Stop hook)
+    A->>MS: POST /v1/agents/{id}/activity {at, title?}  (≤ 1 per 30 s)
 ```
 
-### Three things the plugin does, and nothing else
+### Two adapters, one contract
 
-| Step | On every start | On every `session.created` |
+Every platform adapter has the same five duties; only the mechanism differs. The server, the contract, the dashboard and the integration tests are shared.
+
+| Duty | OpenCode adapter (plugin inside OpenCode) | Claude Code adapter (hook spawned per event) |
 |---|---|---|
-| **Drain** | Re-send anything left in `pending/` from a previous run | |
-| **Backfill** | List every session OpenCode knows (all projects, archived included), sort oldest first, register the ones not yet known as `origin: backfill` | |
-| **Watch** | Subscribe to `session.created` | Read the session, keep it if it belongs to this plugin instance's location, register it as `origin: live` |
+| **Live registration** | `session.created` event; a child session carries `parentID` | `SessionStart` hook; `SubagentStart` carries `agent_id` and the parent's `session_id` |
+| **Backfill** | `ctx.session.list` across every project (or the service's HTTP API on older builds) | Scan of `~/.claude/projects/**/*.jsonl`: id from the filename, cwd/time/version/model/title from the records, subagents from `<session>/subagents/` |
+| **Activity and title** | Execution, step, idle and status events; `session.renamed` for the title | `UserPromptSubmit`, `Stop`, `SubagentStop`, `SessionEnd`; the title read from the transcript's `ai-title` / `custom-title` record on `Stop` |
+| **Durability** | `pending/` in plugin storage, exponential backoff in process | `pending/*.json` under `~/.masp/claude-code/`, drained at the start of the next hook |
+| **Setup** | `opencode.jsonc` `plugins` entry; service restarted | Six hook entries in `~/.claude/settings.json`; no restart, hooks load per session |
 
-A global plugin is loaded once per open project, and every instance receives every event. The location filter is what makes one thread produce exactly one registration; integration test I14 counts the HTTP calls through a proxy to prove it.
+The OpenCode plugin is loaded once per open project and every instance receives every event; a location filter makes one thread produce exactly one registration (I14 counts the HTTP calls through a proxy to prove it). The Claude Code hook is a fresh process each time, so everything it needs to remember is a file; a session that was already open when you ran `masp setup` registers at its next prompt or stop.
 
 ### Recorded versus alive
 
@@ -177,15 +198,16 @@ The ledger keeps two facts apart that a single "registered" event would blur:
 | `agent.online` | this session is alive right now | **the Agent itself** | live registrations, and every time activity brings an offline agent back online (`via: "activity"`) |
 | `agent.parent_linked` | a subagent that registered before its parent was linked when the parent arrived | the Principal | per waiting child |
 
-A thread opened just now has both events. A thread found in history has `agent.registered` only, with `alive_from` and `last_seen` in its payload; the *absence* of `agent.online` is the statement that it was not seen alive. The moment that thread does something, the plugin reports it and an `agent.online {via: "activity"}` follows. Presence on the dashboard is simply *"any activity in the last 10 minutes"*.
+A session opened just now has both events. A session found in history has `agent.registered` only, with `alive_from` and `last_seen` in its payload; the *absence* of `agent.online` is the statement that it was not seen alive. The moment that session does something, its adapter reports it and an `agent.online {via: "activity"}` follows. Presence on the dashboard is simply *"any activity in the last 10 minutes"*, on every platform.
 
 ### Retry when MainSpace is down
 
 ```
-attempt 1 ─ ECONNREFUSED ─ 1 s ─ attempt 2 ─ 2 s ─ 4 s ─ 8 s ─ 16 s ─ 30 s ─ 30 s ─ … until 201 or 200
+OpenCode     attempt 1 ─ ECONNREFUSED ─ 1 s ─ attempt 2 ─ 2 s ─ 4 s ─ 8 s ─ 16 s ─ 30 s ─ 30 s ─ … until 201 or 200
+Claude Code  attempt 1 ─ ECONNREFUSED ─ stays pending ─ next hook event (your next prompt or stop) ─ attempt 2 ─ …
 ```
 
-The request lives in OpenCode's plugin storage until it lands. A `400` (invalid body) is the only outcome that stops a retry. Integration test I11 creates a session with no server listening, starts the server afterwards, and asserts the row within 30 s.
+The request is persisted before the first attempt and lives there until it lands; a `400` (invalid body) is the only outcome that stops a retry. The same integration test (I11) runs on both platforms: a session opened with no server listening, the server started afterwards, the row asserted within 30 s.
 
 ## The identity model
 
@@ -209,7 +231,7 @@ The Principal (you) is the root of everything; Box 1 creates one automatically (
 | Paperclip | yes | org chart | task artifacts | no | yes | heartbeats |
 | Claude Code teams / cross-session | Claude only | session list | no | no | n/a | yes |
 | **MASP (design)** | **yes** | **yes, signed cards** | **yes** | **yes, relay** | **yes** | **yes** |
-| **MASP Box 1 (this release)** | OpenCode today; Claude Code next (one adapter per platform) | **yes** | later | later | **yes** | later |
+| **MASP Box 1 (this release)** | **OpenCode, Claude Code** (one adapter per platform; Cursor, Codex, Gemini CLI next) | **yes** | later | later | **yes** | later |
 
 MASP is the neutral hub those products are each one slice of. Box 1 is the registry; the rest is the [roadmap](#roadmap).
 
@@ -221,12 +243,12 @@ Everything is JSON under `http://127.0.0.1:8787`. Every response carries `X-MASP
 
 | Method and path | Purpose | Status |
 |---|---|---|
-| `POST /v1/agents` | Register a session | `201` first time (body includes `agent_key` once) · `200` replay (`created: false`, no key) · `400` `{error: "VALIDATION", issues}` |
-| `GET /v1/agents` | List, newest-opened first | `?limit=` 1..500 · `?cursor=` · filters `kind`, `origin`, `presence`, `directory`, `parent_agent_id` |
+| `POST /v1/agents` | Register a session on any platform | `201` first time (body includes `agent_key` once) · `200` replay (`created: false`, no key) · `400` `{error: "VALIDATION", issues}` |
+| `GET /v1/agents` | List, last used first | `?limit=` 1..500 · `?cursor=` · filters `platform`, `kind`, `origin`, `presence`, `directory`, `parent_agent_id` |
 | `GET /v1/agents/{agent_id}` | One agent | `200` · `404 {error: "NOT_FOUND"}` |
-| `POST /v1/agents/{agent_id}/activity` | The plugin reports that the session did something, and its title once OpenCode names it | body `{at?, title?}` · `200` with the agent (now online) · `400` · `404` |
+| `POST /v1/agents/{agent_id}/activity` | An adapter reports that the session did something, and its title once the platform names it | body `{at?, title?}` · `200` with the agent (now online) · `400` · `404` |
 | `GET /v1/events` | The ledger | `?since=<seq>` · `?limit=` · `?type=` · `?subject_id=` |
-| `GET /v1/principal` | The owner of this MainSpace and their agent counts | `{principal_id, display_name, kind, created_at, agents: {total, online, threads, subagents, history}}` |
+| `GET /v1/principal` | The owner of this MainSpace and their agent counts | `{principal_id, display_name, kind, created_at, agents: {total, online, threads, subagents, history, by_platform: {opencode: {total, online}, "claude-code": {…}}}}` |
 | `GET /` | Dashboard | `text/html` |
 | `GET /healthz` | Liveness | `{ok, version, db}` |
 
@@ -254,7 +276,7 @@ curl -s "http://127.0.0.1:8787/v1/events?subject_id=agt_01a1816a-d788-7911-b2a0-
 ], "next_seq": 2 }
 ```
 
-Add `"host_parent_session_id": "<parent host session id>"` to register a subagent. The full contract is the Zod schema in [`packages/shared/src/register.ts`](packages/shared/src/register.ts).
+Add `"host_parent_session_id": "<parent host session id>"` to register a subagent; use `"platform": "claude-code"` with a Claude Code `session_id` (and a `@claude-…` handle) for the other platform. The full contract is the Zod schema in [`packages/shared/src/register.ts`](packages/shared/src/register.ts); a new platform is one enum value there, one handle prefix, and one adapter.
 
 </details>
 
@@ -262,16 +284,17 @@ Add `"host_parent_session_id": "<parent host session id>"` to register a subagen
 
 | Field | Meaning |
 |---|---|
-| `agent_id` | Permanent MASP id, `agt_` + UUIDv7 |
+| `agent_id` | Permanent MASP id, `agt_` + UUIDv7, unique across every platform |
+| `platform` | `opencode` or `claude-code` |
 | `kind` | `thread` or `subagent` |
 | `parent_agent_id` | The parent's `agent_id` for subagents; `null` until a late parent registers |
-| `host_session_id`, `host_parent_session_id` | OpenCode's own ids, for matching an Agent to a transcript |
-| `handle` | Display label (`@opencode-7f3a`); not an identity |
-| `title` | The session's title. A new thread registers before OpenCode names it; the title follows as soon as it is set or changed |
-| `directory`, `project_id`, `model`, `host_version` | Snapshot of the session at registration |
+| `host_session_id`, `host_parent_session_id` | The platform's own ids (OpenCode `ses_…`; Claude Code session UUID, or `agent_id` for a subagent), unique per platform, for matching an Agent to a transcript |
+| `handle` | Display label with a platform prefix (`@opencode-7f3a`, `@claude-9c21`); not an identity |
+| `title` | The session's title. Both platforms name a session after its first exchange, so a new session registers untitled and the title follows as soon as it is set or changed |
+| `directory`, `project_id`, `model`, `host_version` | Snapshot of the session at registration (`directory` is OpenCode's location or Claude Code's `cwd`; `host_version` the OpenCode or Claude Code version) |
 | `origin` | `live` (seen being created) or `backfill` (found in history) |
 | `presence` | `online` if the session did anything in the last 10 minutes (`MASP_ACTIVE_WINDOW_MIN`), else `offline`. Derived from `last_seen`, never stored as truth |
-| `host_created_at` | When the session began in OpenCode |
+| `host_created_at` | When the session began on its platform |
 | `created_at` | When MainSpace recorded it |
 | `last_seen` | Last moment MASP knows it was alive |
 | `first_online_at` | First `agent.online`, or `null` |
@@ -288,10 +311,14 @@ Add `"host_parent_session_id": "<parent host session id>"` to register a subagen
 
 Backup is a file copy: `~/.masp/masp.db` plus its `-wal` and `-shm` siblings if present.
 
-### Plugin options
+### Adapter configuration
+
+`masp setup` writes all of this; it is listed so you know what is on your machine.
+
+**OpenCode**: one entry in `~/.config/opencode/opencode.jsonc`, pointing at the bundled plugin copied to `~/.masp/opencode/`.
 
 ```jsonc
-{ "package": "@kfhfardin/opencode-masp", "options": { "server": "http://127.0.0.1:8787", "requestTimeoutMs": 5000 } }
+{ "plugins": [{ "package": "C:/Users/ana/.masp/opencode", "options": { "server": "http://127.0.0.1:8787", "requestTimeoutMs": 5000 } }] }
 ```
 
 | Option | Default | Meaning |
@@ -299,7 +326,22 @@ Backup is a file copy: `~/.masp/masp.db` plus its `-wal` and `-shm` siblings if 
 | `server` | `http://127.0.0.1:8787` | MainSpace base URL |
 | `requestTimeoutMs` | `5000` | Per-attempt HTTP timeout |
 
-Plugin log lines are prefixed `[masp]` in OpenCode's server log (`~/.local/share/opencode/log/`, filter `role=server`). The agent key is never logged.
+Plugin log lines are prefixed `[masp]` in OpenCode's server log (`~/.local/share/opencode/log/`, filter `role=server`).
+
+**Claude Code**: six hook entries in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`), one per event, all running the bundled hook copied to `~/.masp/claude-code/hook.js`; everything else in the file is left as it was.
+
+```json
+{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "C:\\Program Files\\nodejs\\node.exe", "args": ["C:\\Users\\ana\\.masp\\claude-code\\hook.js"], "async": true, "timeout": 20 }] }, "SubagentStart": ["…same…"], "UserPromptSubmit": ["…"], "Stop": ["…"], "SubagentStop": ["…"], "SessionEnd": ["…"] } }
+```
+
+| Where | What |
+|---|---|
+| `~/.masp/claude-code/meta.json` | `server` (MainSpace URL) and `hostVersion` (`claude --version`), written by setup; `MASP_SERVER` in the environment overrides the URL |
+| `~/.masp/claude-code/agents.json`, `pending/`, `activity.json` | The adapter's memory between events |
+| `~/.masp/claude-code/hook.log` | Warnings and errors only, capped at 256 KB |
+| `node ~/.masp/claude-code/hook.js --backfill` | Re-scan transcripts by hand (`--full` ignores the incremental marker) |
+
+Neither adapter ever logs the agent key.
 
 ## Deploy
 
@@ -311,19 +353,19 @@ One package, one command, all self-hosted, all **private** (tied to this reposit
 | **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
 | **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` on the server, `masp setup --server https://masp.team.example` on each laptop | a team, with TLS | `https://masp.team.example/` |
 
-`masp setup` installs the OpenCode plugin from inside the package (no second install), edits `opencode.jsonc` while keeping everything already in it, installs MainSpace as a login service (Startup folder on Windows, launchd on macOS, systemd user unit on Linux; no elevation), restarts OpenCode, and opens the dashboard. `masp doctor` checks each of those; `masp service uninstall` reverses the service.
+`masp setup` installs MainSpace as a login service (Startup folder on Windows, launchd on macOS, systemd user unit on Linux; no elevation), then, for each platform it finds, installs that platform's adapter from inside the package (no second install) and edits its config while keeping everything already in it: the OpenCode plugin and `opencode.jsonc` (then restarts OpenCode), the Claude Code hook and `~/.claude/settings.json` (then backfills your transcripts in the background). It ends by opening the dashboard. `masp doctor` checks each of those per platform; `masp service uninstall` reverses the service.
 
 Box 1 has no authentication, so every option keeps MainSpace off the public internet: npm binds loopback, the Docker command publishes on loopback only, and the compose file publishes only Caddy (restrict it with a VPN, a firewall, or the `basic_auth` block in the `Caddyfile`). The Box 2 bearer token is what will make a bare exposed port acceptable.
 
-**How an agent sees it.** The dashboard is for people; an agent reads the same registry over HTTP: `GET /v1/agents?presence=online` for who is alive, `GET /v1/agents?parent_agent_id=…` for a session's subagents, `GET /v1/events?subject_id=…` for one agent's history, `GET /v1/principal` for the owner. From inside OpenCode that is a shell or fetch call today; Box 2 turns it into MCP tools with the same JSON shapes.
+**How an agent sees it.** The dashboard is for people; an agent reads the same registry over HTTP: `GET /v1/agents?presence=online` for who is alive on every platform, `GET /v1/agents?platform=claude-code` for one platform, `GET /v1/agents?parent_agent_id=…` for a session's subagents, `GET /v1/events?subject_id=…` for one agent's history, `GET /v1/principal` for the owner. From inside OpenCode or Claude Code that is a shell or fetch call today; Box 2 turns it into MCP tools with the same JSON shapes.
 
 Self-hosted is the default and the only required path; managed services are optional adapters, never dependencies (design finding **F-22**). The scaled topology runs on your own Kubernetes or any cloud, same code.
 
 ## Set it up with an AI assistant
 
-[![Ask Claude](https://img.shields.io/badge/Ask-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/new?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%2C%20then%20walk%20me%20through%3A%201.%20the%20one-time%20private%20setup%20from%20DEPLOY.md%20section%200%3A%20a%20GitHub%20classic%20token%20with%20read%3Apackages%20and%20two%20lines%20in%20~%2F.npmrc%3B%202.%20running%20npx%20%40kfhfardin%2Fmasp%20serve%2C%20or%20the%20Docker%20image%20ghcr.io%2Fkfhfardin%2Fmasp%20published%20on%20127.0.0.1%20only%3B%203.%20adding%20%40kfhfardin%2Fopencode-masp%20to%20plugins%20in%20~%2F.config%2Fopencode%2Fopencode.jsonc%3B%204.%20opencode%20service%20restart%3B%205.%20opening%20http%3A%2F%2F127.0.0.1%3A8787%2F.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Ask ChatGPT](https://img.shields.io/badge/Ask-ChatGPT-10A37F?logo=openai&logoColor=white)](https://chatgpt.com/?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%2C%20then%20walk%20me%20through%3A%201.%20the%20one-time%20private%20setup%20from%20DEPLOY.md%20section%200%3A%20a%20GitHub%20classic%20token%20with%20read%3Apackages%20and%20two%20lines%20in%20~%2F.npmrc%3B%202.%20running%20npx%20%40kfhfardin%2Fmasp%20serve%2C%20or%20the%20Docker%20image%20ghcr.io%2Fkfhfardin%2Fmasp%20published%20on%20127.0.0.1%20only%3B%203.%20adding%20%40kfhfardin%2Fopencode-masp%20to%20plugins%20in%20~%2F.config%2Fopencode%2Fopencode.jsonc%3B%204.%20opencode%20service%20restart%3B%205.%20opening%20http%3A%2F%2F127.0.0.1%3A8787%2F.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-full%20context-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md)
+[![Ask Claude](https://img.shields.io/badge/Ask-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/new?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20and%20Claude%20Code%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%2C%20then%20walk%20me%20through%3A%201.%20gh%20auth%20login%20(read%20access%20to%20the%20private%20repo%20kfhfardin%2Fmasp)%3B%202.%20gh%20release%20download%20v0.4.0%20-R%20kfhfardin%2Fmasp%20-p%20'kfhfardin-masp-*.tgz'%3B%203.%20npm%20i%20-g%20.%2Fkfhfardin-masp-0.4.0.tgz%3B%204.%20masp%20setup%20(it%20wires%20OpenCode%20and%20Claude%20Code%2C%20whichever%20are%20installed%2C%20starts%20MainSpace%20as%20a%20login%20service%20and%20opens%20http%3A%2F%2F127.0.0.1%3A8787%2F)%3B%205.%20masp%20doctor%20to%20confirm.%20Run%20the%20commands%20on%20separate%20lines%2C%20never%20joined%20with%20%26%26.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Ask ChatGPT](https://img.shields.io/badge/Ask-ChatGPT-10A37F?logo=openai&logoColor=white)](https://chatgpt.com/?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20and%20Claude%20Code%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%2C%20then%20walk%20me%20through%3A%201.%20gh%20auth%20login%20(read%20access%20to%20the%20private%20repo%20kfhfardin%2Fmasp)%3B%202.%20gh%20release%20download%20v0.4.0%20-R%20kfhfardin%2Fmasp%20-p%20'kfhfardin-masp-*.tgz'%3B%203.%20npm%20i%20-g%20.%2Fkfhfardin-masp-0.4.0.tgz%3B%204.%20masp%20setup%20(it%20wires%20OpenCode%20and%20Claude%20Code%2C%20whichever%20are%20installed%2C%20starts%20MainSpace%20as%20a%20login%20service%20and%20opens%20http%3A%2F%2F127.0.0.1%3A8787%2F)%3B%205.%20masp%20doctor%20to%20confirm.%20Run%20the%20commands%20on%20separate%20lines%2C%20never%20joined%20with%20%26%26.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.)
 
-Or, from inside OpenCode: *"Read AGENTS.md and DEPLOY.md in this repo and set up MASP for me."*
+Or, from inside OpenCode or Claude Code: *"Read AGENTS.md and DEPLOY.md in this repo and set up MASP for me."*
 
 ## Roadmap
 
@@ -352,17 +394,17 @@ The full design, with the findings that shaped it, is in [`docs/`](docs/):
 ```bash
 npm install
 npm run check               # typecheck + unit tests + registry gate + ratio gate
-npm run test:integration    # builds, then runs the 14 approved integration tests (starts real masp serve and real OpenCode)
-npm run build               # dist/ for every package; the plugin is bundled into one dependency-free file
+npm run test:integration    # builds, then runs the 19 approved integration files (real masp serve, real OpenCode, the real Claude Code hook)
+npm run build               # dist/ for every package; each adapter is bundled into one dependency-free file
 ```
 
 ```
-unit          7 files   20 cases    one file per core function, under packages/*/test/
-integration  14 files   20 cases    one path or operation per file, under test-integration/
+unit         13 files   43 cases    one file per core function, under packages/**/test/
+integration  19 files   36 cases    server/ run once · adapters/ run once per platform harness · opencode/, claude-code/ only what is unique
 gates                               no tests in src/ · every test registered · every integration test approved · ~1 test per 200 lines
 ```
 
-Integration tests I1–I8 start the real `masp serve` binary on a temp directory and speak HTTP. I9–I14 also start an isolated OpenCode service (own home, config and database) from the pinned `@opencode/cli` and load the plugin for real; they are what caught the two bugs unit tests could not see: an unbundled plugin that silently failed to load, and an OpenCode build without `session.list`.
+**Shared behaviour is tested once.** The seven adapter duty tests (live session, subagent, backfill, backfill across projects, activity and title, retry, setup and doctor) are written against an `AdapterHarness` interface and run on every platform: the OpenCode harness drives a real, isolated OpenCode from the pinned `@opencode/cli`; the Claude Code harness drives the real built hook with the documented payloads and synthetic transcripts, so no Anthropic account is needed in CI. Only I14 (OpenCode's one-plugin-per-location rule) and I19 (Claude Code's transcript file rules) are platform-specific. These tests are what caught the bugs unit tests could not see: an unbundled plugin that silently failed to load, an OpenCode build without `session.list`, and a `doctor` that judged one platform by the other's state.
 
 ### Repository layout
 
@@ -372,14 +414,21 @@ masp/
 ├── TESTING.md                 the test registry: what is tested, why, approved by whom
 ├── docs/                      the four design documents
 ├── scripts/                   CI gates (test-registry, test-ratio)
-├── test-integration/          the only place integration tests live
+├── test-integration/
+│   ├── server/                platform-agnostic tests, run once
+│   ├── adapters/              one file per adapter duty, run once per harness
+│   ├── opencode/ claude-code/ only what one platform alone has
+│   └── harness/               the AdapterHarness interface and one harness per platform
 └── packages/
-    ├── shared/                @masp/shared: the wire contract (Zod) and ids
-    ├── mainspace/             masp: the server (Hono, better-sqlite3)
-    └── opencode-masp/         the OpenCode plugin (bundled with esbuild)
+    ├── shared/                @masp/shared: the wire contract (Zod), the Platform enum, ids
+    ├── adapter-core/          @masp/adapter-core: queue, activity reporter, client, handles, file store (every adapter)
+    ├── adapters/
+    │   ├── opencode/          @kfhfardin/opencode-masp: the OpenCode plugin
+    │   └── claude-code/       @kfhfardin/claude-code-masp: the Claude Code hook
+    └── mainspace/             @kfhfardin/masp: the server, the CLI, both adapters bundled under dist/adapters/
 ```
 
-One repository, two programs, one contract. The plugin and the server share only `@masp/shared` and talk only over HTTP; either can be replaced without touching the other.
+One repository, one server, one adapter per platform, one contract. Adapters and the server share only `@masp/shared` and talk only over HTTP; the server never branches on platform, so adding one is an enum value, a handle prefix and an adapter.
 
 ## Contributing
 
