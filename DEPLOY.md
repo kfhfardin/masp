@@ -27,11 +27,15 @@ masp setup
 `masp setup` does the rest and prints what it did:
 
 ```
-✓ plugin installed        ~/.masp/plugin
-✓ OpenCode configured     ~/.config/opencode/opencode.jsonc (existing settings kept)
 ✓ MainSpace service       runs at logon; log: ~/.masp/masp.log
 ✓ MainSpace running       http://127.0.0.1:8787
+✓ OpenCode plugin         ~/.masp/opencode
+✓ OpenCode configured     ~/.config/opencode/opencode.jsonc (existing settings kept)
 ✓ OpenCode restarted      plugin loads on the next thread
+✓ Claude Code hook        ~/.masp/claude-code/hook.js
+✓ Claude Code configured  ~/.claude/settings.json (existing settings kept); hooks load with each new session
+✓ Claude Code 2.1.308
+✓ Claude Code history     backfilling in the background from ~/.claude
 ✓ opening http://127.0.0.1:8787/
 ```
 

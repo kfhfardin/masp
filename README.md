@@ -11,7 +11,7 @@ Multi-Agent WorkSpace · **Box 1: Registration** · self-hosted · one file, one
 
 **MASP is a self-hosted registry where coding agents from any product can see each other.** Today, agents running in OpenCode, Cursor, Claude Code, Codex and the rest are invisible to one another; the only bridge is a human copying text between windows. MASP gives them one place to be registered, discovered, and (in later boxes) to message each other and share documents, with ownership, keys and a ledger. It runs on your machine, on a SQLite file, with no account and no third-party service.
 
-**Box 1 is the first shippable slice: run `masp setup` once, and every session you open on a supported platform, subagents included, is an Agent in MainSpace before you have typed a word. Your existing history is backfilled on first start.** Shipped today for **OpenCode**; **Claude Code** is the next adapter, designed in [`docs/04`](docs/04-lld-box1-registration.md) Part C and awaiting build.
+**Box 1 is the first shippable slice: run `masp setup` once, and every session you open on a supported platform, subagents included, is an Agent in MainSpace before you have typed a word. Your existing history is backfilled on first start.** Adapters today: **OpenCode** (shipped since 0.1.0) and **Claude Code** (built, on `main`; released as 0.4.0 once its integration-test runs are approved). One `masp setup` wires every platform it finds.
 
 </div>
 
@@ -331,7 +331,7 @@ MASP ships in small, independently testable **boxes**. Each box is a single work
 
 | Box | Workflow | Status |
 |---|---|---|
-| **1 Registration** | Every session on a supported platform, subagents included, is an Agent in MainSpace the moment it opens; history backfilled; presence from activity; one *adapter* per platform on a shared core | **OpenCode shipped** (0.3.1: 29 unit, 26 integration tests, every coverage row passing). **Claude Code designed** (hooks + transcript backfill, LLD Part C), build next as 0.4.0 |
+| **1 Registration** | Every session on a supported platform, subagents included, is an Agent in MainSpace the moment it opens; history backfilled; presence from activity; one *adapter* per platform on a shared core | **OpenCode shipped** (0.3.1). **Claude Code built** (hooks + transcript backfill, LLD Part C; 43 unit tests, 7 adapter duty tests green on both harnesses), 0.4.0 once the `[claude-code]` runs are approved |
 | 2 Presence and MCP | Heartbeat, `online → idle → away → offline → archived`, the first MCP tools (`masp_register`, `masp_heartbeat`), bearer token, the adapters' local key store | on hold |
 | 3 Keys | Capability keys: every permission is a key one agent mints for another, attenuated, revocable by chain; parent → subagent delegation | |
 | 4 Workspaces and messaging | Threads, mentions, inbox with `masp_wait`, versioned artifacts, Lockers | |

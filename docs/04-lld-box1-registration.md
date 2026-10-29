@@ -777,7 +777,9 @@ Each step is one commit that compiles and passes; the order keeps `main` releasa
 
 | Step | Output | Done when |
 |---|---|---|
-| 0 | This LLD v1.0; `TESTING.md` rows I19–I22 and M1 proposed; docs 01–03, README, `AGENTS.md` aligned | Owner approves the rows |
+Status 2026-10-29: steps 0–5 are on `main` (commits `a697737`, `0308a95`, `d7f6862`, `2b680b0`, `0d237ed`, `d989ea5`); the Claude Code harness is built and validated locally (9/9; 18/18 with both harnesses) and held behind the approval gate; step 6 waits for the owner's approval of the `[claude-code]` runs, I19 and M1; step 7 follows.
+
+| 0 | This LLD v1.0; `TESTING.md` rows and M1 proposed; docs 01–03, README, `AGENTS.md` aligned | Owner approves the rows |
 | 1 | `@masp/shared`: `Platform` enum, `HANDLE_PREFIX`; server: `platform` filter, `by_platform` counts, index; dashboard platform facet; I7/I8 extended | `npm run check` green; existing rows unaffected |
 | 2 | `@masp/adapter-core` extracted from the OpenCode plugin (`queue`, `client`, `activity`, `handle`, `AdapterStore`) plus the generic `FileStore`; `packages/opencode-masp` → `packages/adapters/opencode` importing it; bundle paths `dist/adapters/opencode/` | All 18 integration tests green; plugin behaviour unchanged |
 | 3 | Tests regrouped: `server/`; `adapters/` with the `AdapterHarness` interface and the OpenCode harness (I9–I13, I16, I18 rewritten against the harness, same assertions); `opencode/I14`; gate walks recursively and checks the harness column; CI selects harnesses per job | CI green with one harness |

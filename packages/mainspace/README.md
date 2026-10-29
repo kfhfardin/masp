@@ -7,7 +7,7 @@ Distributed privately: you need read access to the repository.
 ```bash
 gh release download v0.3.1 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
 npm i -g ./kfhfardin-masp-0.3.1.tgz
-masp setup          # plugin into ~/.masp/plugin, opencode.jsonc edited, login service started, OpenCode restarted, dashboard opened
+masp setup          # adapters into ~/.masp/<platform>/, opencode.jsonc and ~/.claude/settings.json edited, login service started, OpenCode restarted, dashboard opened
 ```
 
 | Command | What it does |
