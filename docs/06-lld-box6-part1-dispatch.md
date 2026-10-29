@@ -14,7 +14,7 @@ The structure follows LLD 05: Part A is platform-agnostic and complete without a
 
 ## 1. Scope
 
-A **dispatch** is one message from MainSpace to one Agent. In Part 1 the sender is the owner of this MainSpace (`prn_local`), writing from the dashboard, the CLI (`masp send`) or `POST /v1/agents/{id}/dispatches`. The agent gets it inside its session, framed as coming from the owner through MASP (not as the user's own words), starts or continues a turn on it when its host allows, and closes the loop with `masp_ack`. Every dispatch is kept forever with its state; an undelivered one is visible to humans until it lands.
+A **dispatch** is one message from MainSpace to one Agent. In Part 1 the sender is the MainSpace's Principal (`prn_local`), writing from the dashboard, the CLI (`masp send`) or `POST /v1/agents/{id}/dispatches`. On a single-user MainSpace that Principal is at once the **owner** of every agent and the **administrator** of the box; the design keeps the two apart (§1.1, §15), and Part 1 grants only what an owner has: a Principal dispatches to agents it owns. The agent gets it inside its session, framed as coming from the owner through MASP (not as the user's own words), starts or continues a turn on it when its host allows, and closes the loop with `masp_ack`. Every dispatch is kept forever with its state; an undelivered one is visible to humans until it lands.
 
 In scope:
 
@@ -35,7 +35,9 @@ Out of scope (later parts): agents as senders, replies, threads, mentions, broad
 | Term | Meaning |
 |---|---|
 | Dispatch | One message from a sender to one Agent, with a lifecycle. `dsp_` + UUIDv7. |
-| Sender | In Part 1, always `prn_local` (the owner). The column exists so Part 2 can put an `agt_` id in it. |
+| Sender | A Principal id, in Part 1 always `prn_local`. The column holds any id so that Part 2 can put an `agt_` in it and a team MainSpace another `prn_`. |
+| Owner | The Principal whose session created an Agent (HLD §4). Owning an Agent is what permits dispatching to it. |
+| Administrator | A Principal **role**, not a kind of sender: the operator of a team MainSpace, able to see and dispatch to agents it does not own. Does not exist in Part 1 (loopback, one Principal); defined in Box 3 with its visibility rules (§15). Nothing here may assume operator = owner, except the single-user default. |
 | Pending | Created, not yet in front of the model. Visible to the agent through `masp_inbox` and to humans. |
 | Delivered | An adapter put it in front of the model through a host channel (`delivered_via` says which), or the agent read it with `masp_inbox`. Happens once. |
 | Acknowledged | The agent called `masp_ack` with an optional note. The owner sees the outcome. |
@@ -328,7 +330,8 @@ A Claude Code session that is idle at the prompt is not woken; its dispatch wait
 
 ## 11. Security notes
 
-- Loopback, single owner: the sender is `prn_local` without proof. Box 3 binds `send` to the owner key and `delivered`/`ack` to the agent key; the shapes here already carry `agent_id` so that binding is a check, not a redesign.
+- Loopback, single Principal: the sender is `prn_local` without proof. Box 3 binds `send` to the owner key and `delivered`/`ack` to the agent key; the shapes here already carry `agent_id` and `sender` so that binding is a check, not a redesign.
+- Ownership, not operation, is the authority to dispatch. Running the server process does not by itself permit putting work in front of an agent; on a team MainSpace that needs the administrator role (§15), which is a Principal-level grant with its own visibility rules. Part 1 writes no code path that an administrator would reuse without a check.
 - The framing is the whole defence against a dispatch being taken as the user's words (A13, SEC-2): sender, channel and "not from the user" are stated on both ends of the body; the body is untouched.
 - A dispatch body can contain anything the owner typed; MASP never interprets it, logs only its hash and length, and shows it in full only on the dashboard and to the receiving agent.
 - Wake costs tokens: OpenCode starts a turn per dispatch to an idle session (that is the feature); Claude Code is bounded by `wakeBudget`. `masp send` prints "will start a turn" when the target is idle.
@@ -391,3 +394,5 @@ A Claude Code session that is idle at the prompt is not woken; its dispatch wait
 | 2 Agent → agent | `masp_send { to, text }` from a session; `sender = agt_…`; replies (`in_reply_to`), threads, `@mentions` resolved against active handles; the framing names the sending agent and its space; rate limits per sender | The same `dispatch` table and D8; Box 3 keys bind the sender |
 | 3 Wake-up | Claude Code: `SessionStart` persists `CLAUDE_CODE_MESSAGING_SOCKET`/`_TOKEN` (0600); a detached per-session courier long-polls and posts to the socket, so an idle session starts a turn without the user; OpenCode already wakes | §8.3; LLD 05 Appendix A spikes (message JSON, Windows named pipe, own-child verification) |
 | 4 Relay | MainSpace as an A2A v1.0 server: Agent Cards from the directory, tasks mapped to dispatches, remote MainSpaces | Box 3 (auth) and Box 4 (spaces as task scopes) |
+
+**The administrator role (Box 3, recorded here because dispatch is where it first matters).** A team MainSpace has several Principals. Each sees and dispatches to its own agents. An **administrator** is a Principal holding an administrator grant, claimed like any key from the MainSpace's root: it may see every agent and every dispatch, and dispatch to agents it does not own. The role has security consequences the key design must settle, not Part 1: (1) *visibility*: what a non-administrator Principal sees of other Principals' agents (nothing, handles only, or the active table as today), and whether an administrator's dispatch to someone else's agent is visible to that agent's owner (it must be: the owner's ledger shows it, with the administrator as actor); (2) *framing*: the receiving agent is told the dispatch came from an administrator, not its owner, so it can weigh it against its owner's instructions; (3) *scope*: an administrator grant is attenuable and revocable by chain like every key, and never implies reading a dispatch's content from another Principal's agents beyond the ledger's hash and length unless the grant says so; (4) *audit*: every use of the role is a ledger event with the administrator as actor. Until Box 3, `prn_local` is owner and administrator at once and nothing distinguishes the two.
