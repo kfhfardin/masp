@@ -13,8 +13,12 @@ What every platform adapter shares, so a duty is implemented once (LLD §1.2, §
 - `src/log.ts` — `Logger` interface, `consoleLogger(prefix)`, `silentLogger`. Not core.
 - `src/roster.ts` — Box 2 (LLD 05): `renderContext(view, selfID)` renders the identity line, the active table (`now:` / `says:` / `seen`), the counts, the tools and the provenance rule, identically for every platform (**core**); `excerpt(text)` turns the work an agent was given into one bounded, secret-masked line (**core**, tested with `renderContext`); `RosterClient` fetches `GET /v1/roster` with an etag and a short cache and never throws. `MainSpaceClient` gains `describe`, `agents` (`GET /v1/directory`) and `whoami` for adapters that serve the tools in process.
 
+- `src/dispatch.ts` — Box 6 Part 1 (LLD 06): `frameDispatch` renders the text the model sees (sender, id, time, verbatim body, provenance and the `masp_ack` instruction), identically on every platform (**core**); `DispatchPoller` is the long-poll loop for adapters with a long-lived process (`once` per round, backoff on a failed poll, `stop` aborts the parked request) (**core**); `claimAndDeliver` does report-then-deliver around a host channel (a `409` means someone else delivered it: put nothing). `MainSpaceClient` implements `DispatchClient` (`pending` with `wait=`, `delivered`) plus `inbox` / `ack` for in-process tools.
+
 ## Core functions (the only unit-test targets)
 - `RegistrationQueue.attempt` → `test/attempt.test.ts` (both retry modes)
+- `frameDispatch` (with `frameDispatches`) → `test/frameDispatch.test.ts`
+- `DispatchPoller.once` (with the loop and `claimAndDeliver`) → `test/pollerOnce.test.ts`
 - `ActivityReporter.report` → `test/report.test.ts` (titles and new work lines bypass the throttle; the last work line is remembered in the record's `meta`)
 - `renderContext` (with `excerpt`) → `test/renderContext.test.ts`
 

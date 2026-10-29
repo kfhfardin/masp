@@ -31,6 +31,8 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/adapter-core/test/attempt.test.ts | RegistrationQueue.attempt (timer and next-drain retry modes) |
 | packages/adapter-core/test/report.test.ts | ActivityReporter.report (titles and work lines unthrottled) |
 | packages/adapter-core/test/renderContext.test.ts | renderContext (and excerpt) |
+| packages/adapter-core/test/frameDispatch.test.ts | frameDispatch (and frameDispatches) |
+| packages/adapter-core/test/pollerOnce.test.ts | DispatchPoller.once (and the loop, claimAndDeliver) |
 | packages/adapters/opencode/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
 | packages/adapters/opencode/test/build.test.ts | RegistrationBuilder.build |
 | packages/adapters/opencode/test/backfillRun.test.ts | Backfill.run (native list and HTTP fallback) |
