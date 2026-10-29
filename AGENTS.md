@@ -16,7 +16,7 @@ One repository, one server, one adapter per platform, one contract:
 
 Adapters and the server share **only** `@masp/shared` and talk **only** over HTTP (`POST /v1/agents`, `POST /v1/agents/{id}/activity`). Never import one into the other. The server never branches on platform: a new platform is one enum value, one handle prefix and one adapter (LLD §1.2, the five adapter duties).
 
-Shipped scope is **Box 1** (`docs/04-lld-box1-registration.md`): registration on every supported platform. **Box 2, agent discovery** (`docs/05-lld-box2-discovery.md`) is designed and awaits the owner's approval before any code: the roster in context, `masp_whoami` / `masp_agents` / `masp_describe` (in-process in OpenCode, MCP in Claude Code), self-set handle and summary, active-only visibility. Until then: no MCP, no spaces table, no messaging, no keys beyond the agent key, no auth, loopback only, SQLite only. Do not add features from later boxes.
+Shipped scope is **Box 1** (`docs/04-lld-box1-registration.md`): registration on every supported platform. **Box 2, discovery and messaging** (`docs/05-lld-box2-discovery.md`) is designed and awaits the owner's approval before any code: the active table in context and the full directory, `masp_whoami` / `masp_agents` / `masp_describe` / `masp_send` / `masp_inbox` (in-process in OpenCode, MCP in Claude Code), self-set handle and summary, messages delivered into the receiving session with wake-up (courier per platform). Until then: no MCP, no `message` table, no spaces table, no keys beyond the agent key, no auth, loopback only, SQLite only. Do not add features from later boxes.
 
 ## Non-negotiable design rules
 
