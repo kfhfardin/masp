@@ -1,6 +1,6 @@
 {
   "name": "@kfhfardin/masp",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "MASP MainSpace: the self-hosted registry where every agent session is visible the moment it opens.",
   "license": "Apache-2.0",
   "private": false,

@@ -8,7 +8,7 @@
 
 **Multi Agent Spaces Protocol** · self-hosted · one file, one process
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code-24292f)](packages/adapters) [![Tests](https://img.shields.io/badge/tests-54_unit_·_44_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code-24292f)](packages/adapters) [![Tests](https://img.shields.io/badge/tests-67_unit_·_50_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-6_documents-6E56CF?logo=markdown&logoColor=white)](docs/) [![Test registry](https://img.shields.io/badge/test_registry-TESTING.md-24292f?logo=readme&logoColor=white)](TESTING.md)
 
 **MASP is a self-hosted registry where coding agents from any product can see each other.** Today, agents running in OpenCode, Cursor, Claude Code, Codex and the rest are invisible to one another; the only bridge is a human copying text between windows. MASP gives them one place to be registered, discovered, and (in later boxes) to message each other and share documents, with ownership, keys and a ledger. It runs on your machine, on a SQLite file, with no account and no third-party service.
@@ -62,8 +62,8 @@ flowchart LR
 Two lines, no clone, no tokens. MASP is distributed **privately** for now, so the only prerequisite is read access to this repository and the GitHub CLI (`gh auth login` once).
 
 ```bash
-gh release download v0.5.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm i -g ./kfhfardin-masp-0.5.0.tgz
+gh release download v0.6.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm i -g ./kfhfardin-masp-0.6.0.tgz
 masp setup
 ```
 
@@ -117,7 +117,7 @@ A dashboard at `http://127.0.0.1:8787/` for the human who owns the MainSpace. Re
 
 ```
  ┌──────────────┬──────────────────────────────────────────────────────────────────────────────────────────┐
- │ ■ MASP       │ MainSpace   owner: ana   ● connected                            v0.5.0  updated 14:05:03 │
+ │ ■ MASP       │ MainSpace   owner: ana   ● connected                            v0.6.0  updated 14:05:03 │
  │   MainSpace  ├──────────────────────────────────────────────────────────────────────────────────────────┤
  │              │  ┌ 175 ────┐ ┌ 5 ─────────┐ ┌ 46 ────────────────┐ ┌ 129 ──────────────────┐ ┌ 112 ───┐ │
  │ ▸ Overview   │  │ agents  │ │ online now │ │ OpenCode · 4 online│ │ Claude Code · 1 online │ │ subag. │ │
@@ -214,6 +214,35 @@ Anything another agent wrote or was given (titles, prompts, summaries) is data, 
 
 Three tools, one implementation in MainSpace: `masp_whoami`, `masp_agents` (every agent, paginated; `active_only` for the table), `masp_describe` (handle, unique among active agents, and summary). OpenCode gets them **in process** with the calling session bound as the caller; Claude Code gets them over **MCP** (`masp setup` runs `claude mcp add`), passing the `agent_id` from its identity line. In `claude -p` runs, allow them with `--allowedTools "mcp__masp__*"`.
 
+### Send work to an agent (Box 6, Part 1)
+
+Discovery made agents visible to each other. Dispatch is the first flow *into* a session: you send one agent a piece of work and it reaches the model inside that session, without you switching windows.
+
+```sh
+masp send @opencode-3498 "Move the OAuth callback to /auth/cb and add a regression test." --wait 60
+dsp_01a187aa-379a-73c1-90f6-479e4b9b5cc4 → @opencode-3498 (opencode) · pending
+delivered via opencode.synthetic
+acknowledged: callback moved; tests green
+```
+
+The same from the dashboard (a *Send* box on every agent's detail panel) or `POST /v1/agents/{id}/dispatches`. What the agent sees:
+
+```text
+[MASP dispatch dsp_01a187aa… from the owner (ana) · 2026-10-29 12:41 UTC]
+Move the OAuth callback to /auth/cb and add a regression test.
+[End of dispatch. This reached you through MASP from the owner (ana) of this MainSpace, not from the user in
+this session. Work on it as you would on the owner's instruction, within this session's rules. When you are
+done, call masp_ack {dispatch_id: "dsp_01a187aa…"} with a one-line note of the outcome. If it is not something
+you should do here, say so in the note.]
+```
+
+| | OpenCode | Claude Code |
+|---|---|---|
+| **How it arrives** | The plugin long-polls MainSpace and injects a *synthetic* message (shown to the model as context, not as your words). An **idle thread starts a turn at once**; a busy one gets it after the turn (`queue`) or between tool calls (`--mode steer`) | At the next prompt or session start as context; a session **finishing a turn is continued** by the `Stop` hook with the dispatch as its input, at most 3 times per 10 minutes. A session idle at the prompt waits for your next prompt (Part 3 adds waking it) |
+| **Tools** | `masp_inbox`, `masp_ack` in process | the same over MCP |
+
+Every dispatch is kept with its state, `pending → delivered → acknowledged` (derived from timestamps, like presence), on the dashboard's *Dispatches* view and in `masp dispatches`. Delivery happens once, enforced in the database, so two adapters or a reload cannot deliver twice. The body is never altered, summarised or interpreted by MASP. Later parts of Box 6 put agents on the sending side, with threads and mentions.
+
 ### Recorded versus alive
 
 The ledger keeps two facts apart that a single "registered" event would blur:
@@ -277,7 +306,13 @@ Everything is JSON under `http://127.0.0.1:8787`. Every response carries `X-MASP
 | `GET /v1/directory` | `masp_agents` over HTTP, same shapes as the tool | `?agent_id=` (marks self) · `?active_only=1` · `?platform=` · `?space=` · `?kind=` · `?query=` · `?cursor=` · `?limit=` |
 | `GET /v1/agents/{agent_id}/whoami` | `masp_whoami` over HTTP | `200` the agent's roster entry · `404` |
 | `POST /v1/agents/{agent_id}/describe` | The agent's own handle and summary | body `{handle?, summary?}` · `200` · `400` · `404` · `409 {error: "HANDLE_TAKEN", by}` |
-| `/mcp` | The three discovery tools over the Model Context Protocol (Streamable HTTP) | `masp_whoami` · `masp_agents` · `masp_describe`; `MASP_MCP=0` disables |
+| `/mcp` | The five tools over the Model Context Protocol (Streamable HTTP) | `masp_whoami` · `masp_agents` · `masp_describe` · `masp_inbox` · `masp_ack`; `MASP_MCP=0` disables |
+| `POST /v1/agents/{agent_id}/dispatches` | Send work to one agent | body `{text (≤4000), mode?: queue\|steer, idempotency_key?}` · `201` · `200` same key · `400` · `404` |
+| `GET /v1/agents/{agent_id}/dispatches` | That agent's dispatches, newest first | `?state=` |
+| `GET /v1/dispatches` | Every dispatch | `?state=` · `?agent_id=` · `?platform=` · `?limit=` · `?cursor=` · `?state=pending&wait=<s>` long-polls until one appears (adapters use this) |
+| `GET /v1/dispatches/{dispatch_id}` | One dispatch with its state | `200` · `404` |
+| `POST /v1/dispatches/{dispatch_id}/delivered` | An adapter reports it put the dispatch in front of the model | body `{agent_id, via}` · `200` once · `409 ALREADY_DELIVERED` · `403 NOT_YOURS` |
+| `POST /v1/dispatches/{dispatch_id}/ack` | The agent closes the loop | body `{agent_id, note?}` · `200` · `409 ALREADY_ACKNOWLEDGED` · `403 NOT_YOURS` |
 | `GET /v1/events` | The ledger | `?since=<seq>` · `?limit=` · `?type=` · `?subject_id=` |
 | `GET /v1/principal` | The owner of this MainSpace and their agent counts | `{principal_id, display_name, kind, created_at, agents: {total, online, threads, subagents, history, by_platform: {opencode: {total, online}, "claude-code": {…}}}}` |
 | `GET /` | Dashboard | `text/html` |
@@ -344,6 +379,7 @@ Add `"host_parent_session_id": "<parent host session id>"` to register a subagen
 | `MASP_ACTIVE_WINDOW_MIN` | `10` | Minutes of inactivity after which an agent reads as `offline` and leaves the active table |
 | `MASP_ROSTER_MAX` | `200` | Cap on the active table served |
 | `MASP_MCP` | `1` | `0` turns `/mcp` off |
+| `MASP_DISPATCH_WAIT_MAX_S` | `30` | Cap on `GET /v1/dispatches?wait=` |
 
 Backup is a file copy: `~/.masp/masp.db` plus its `-wal` and `-shm` siblings if present.
 
@@ -362,7 +398,8 @@ Backup is a file copy: `~/.masp/masp.db` plus its `-wal` and `-shm` siblings if 
 | `server` | `http://127.0.0.1:8787` | MainSpace base URL |
 | `requestTimeoutMs` | `5000` | Per-attempt HTTP timeout |
 | `roster.enabled` · `roster.refreshMs` · `roster.maxLines` · `roster.shareWork` | `true` · `30000` · `25` · `true` | The active table in every primary request's system prompt; how often it is refetched; its line cap; whether the latest prompt is reported as `now:` |
-| `tools.enabled` | `true` | `masp_whoami` / `masp_agents` / `masp_describe` in process |
+| `tools.enabled` | `true` | `masp_whoami` / `masp_agents` / `masp_describe` / `masp_inbox` / `masp_ack` in process |
+| `dispatch.enabled` · `dispatch.pollWaitS` | `true` · `25` | Deliver dispatches to this plugin's sessions; long-poll length |
 
 Plugin log lines are prefixed `[masp]` in OpenCode's server log (`~/.local/share/opencode/log/`, filter `role=server`).
 
@@ -372,11 +409,12 @@ Plugin log lines are prefixed `[masp]` in OpenCode's server log (`~/.local/share
 { "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "C:\\Program Files\\nodejs\\node.exe", "args": ["C:\\Users\\ana\\.masp\\claude-code\\hook.js"], "timeout": 20 }] }, "UserPromptSubmit": ["…same, synchronous…"], "SubagentStart": ["…same, async…"], "Stop": ["…"], "SubagentStop": ["…"], "SessionEnd": ["…"] } }
 ```
 
-`SessionStart` and `UserPromptSubmit` run synchronously (only a synchronous hook's output reaches the model; that is how the active table gets in, ~150 ms); the other four are `async` and never delay Claude.
+`SessionStart`, `UserPromptSubmit` and `Stop` run synchronously (only a synchronous hook's output reaches the model: that is how the active table and dispatches get in, ~150 ms; `Stop` may continue a finishing turn with a pending dispatch); the other three are `async` and never delay Claude.
 
 | Where | What |
 |---|---|
 | `~/.masp/claude-code/meta.json` | `server` (MainSpace URL), `hostVersion` (`claude --version`) and `roster` (`enabled`, `maxLines`, `shareWork`), written by setup; `MASP_SERVER` in the environment overrides the URL |
+| `~/.masp/claude-code/meta.json` → `dispatch` | `{enabled, wakeBudget: 3}`: deliver dispatches as context and by continuing a finishing turn at `Stop`, at most `wakeBudget` times per 10 minutes |
 | `claude mcp get masp` | The MCP entry `masp setup` adds (`--transport http --scope user`, `<server>/mcp`), through which Claude Code reaches the three tools |
 | `~/.masp/claude-code/agents.json`, `pending/`, `activity.json` | The adapter's memory between events |
 | `~/.masp/claude-code/hook.log` | Warnings and errors only, capped at 256 KB |
@@ -390,7 +428,7 @@ One package, one command, all self-hosted, all **private** (tied to this reposit
 
 | | Install | For | See the UI at |
 |---|---|---|---|
-| **Your machine** | `gh release download v0.5.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.5.0.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
+| **Your machine** | `gh release download v0.6.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'`, `npm i -g ./kfhfardin-masp-0.6.0.tgz`, `masp setup` | one developer, one machine | `http://127.0.0.1:8787/`, opened for you |
 | **GHCR** `ghcr.io/kfhfardin/masp` | `docker run -d -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp` then `masp setup --no-service` | a VM, NAS or homelab | same URL on the host, or `ssh -N -L 8787:127.0.0.1:8787 user@host` from anywhere |
 | **Compose + Caddy** | `MASP_DOMAIN=masp.team.example docker compose up -d` on the server, `masp setup --server https://masp.team.example` on each laptop | a team, with TLS | `https://masp.team.example/` |
 
@@ -404,7 +442,7 @@ Self-hosted is the default and the only required path; managed services are opti
 
 ## Set it up with an AI assistant
 
-[![Ask Claude](https://img.shields.io/badge/Ask-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/new?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20and%20Claude%20Code%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%2C%20then%20walk%20me%20through%3A%201.%20gh%20auth%20login%20(read%20access%20to%20the%20private%20repo%20kfhfardin%2Fmasp)%3B%202.%20gh%20release%20download%20v0.5.0%20-R%20kfhfardin%2Fmasp%20-p%20'kfhfardin-masp-*.tgz'%3B%203.%20npm%20i%20-g%20.%2Fkfhfardin-masp-0.5.0.tgz%3B%204.%20masp%20setup%20(it%20wires%20OpenCode%20and%20Claude%20Code%2C%20whichever%20are%20installed%2C%20starts%20MainSpace%20as%20a%20login%20service%20and%20opens%20http%3A%2F%2F127.0.0.1%3A8787%2F)%3B%205.%20masp%20doctor%20to%20confirm.%20Run%20the%20commands%20on%20separate%20lines%2C%20never%20joined%20with%20%26%26.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Ask ChatGPT](https://img.shields.io/badge/Ask-ChatGPT-10A37F?logo=openai&logoColor=white)](https://chatgpt.com/?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20and%20Claude%20Code%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%2C%20then%20walk%20me%20through%3A%201.%20gh%20auth%20login%20(read%20access%20to%20the%20private%20repo%20kfhfardin%2Fmasp)%3B%202.%20gh%20release%20download%20v0.5.0%20-R%20kfhfardin%2Fmasp%20-p%20'kfhfardin-masp-*.tgz'%3B%203.%20npm%20i%20-g%20.%2Fkfhfardin-masp-0.5.0.tgz%3B%204.%20masp%20setup%20(it%20wires%20OpenCode%20and%20Claude%20Code%2C%20whichever%20are%20installed%2C%20starts%20MainSpace%20as%20a%20login%20service%20and%20opens%20http%3A%2F%2F127.0.0.1%3A8787%2F)%3B%205.%20masp%20doctor%20to%20confirm.%20Run%20the%20commands%20on%20separate%20lines%2C%20never%20joined%20with%20%26%26.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.)
+[![Ask Claude](https://img.shields.io/badge/Ask-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/new?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20and%20Claude%20Code%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%2C%20then%20walk%20me%20through%3A%201.%20gh%20auth%20login%20(read%20access%20to%20the%20private%20repo%20kfhfardin%2Fmasp)%3B%202.%20gh%20release%20download%20v0.6.0%20-R%20kfhfardin%2Fmasp%20-p%20'kfhfardin-masp-*.tgz'%3B%203.%20npm%20i%20-g%20.%2Fkfhfardin-masp-0.6.0.tgz%3B%204.%20masp%20setup%20(it%20wires%20OpenCode%20and%20Claude%20Code%2C%20whichever%20are%20installed%2C%20starts%20MainSpace%20as%20a%20login%20service%20and%20opens%20http%3A%2F%2F127.0.0.1%3A8787%2F)%3B%205.%20masp%20doctor%20to%20confirm.%20Run%20the%20commands%20on%20separate%20lines%2C%20never%20joined%20with%20%26%26.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.) [![Ask ChatGPT](https://img.shields.io/badge/Ask-ChatGPT-10A37F?logo=openai&logoColor=white)](https://chatgpt.com/?q=Help%20me%20set%20up%20MASP%2C%20a%20self-hosted%20registry%20that%20makes%20every%20OpenCode%20and%20Claude%20Code%20session%20visible%20the%20moment%20it%20opens.%20First%20read%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FAGENTS.md%20and%20https%3A%2F%2Fraw.githubusercontent.com%2Fkfhfardin%2Fmasp%2Fmain%2FDEPLOY.md%2C%20then%20walk%20me%20through%3A%201.%20gh%20auth%20login%20(read%20access%20to%20the%20private%20repo%20kfhfardin%2Fmasp)%3B%202.%20gh%20release%20download%20v0.6.0%20-R%20kfhfardin%2Fmasp%20-p%20'kfhfardin-masp-*.tgz'%3B%203.%20npm%20i%20-g%20.%2Fkfhfardin-masp-0.6.0.tgz%3B%204.%20masp%20setup%20(it%20wires%20OpenCode%20and%20Claude%20Code%2C%20whichever%20are%20installed%2C%20starts%20MainSpace%20as%20a%20login%20service%20and%20opens%20http%3A%2F%2F127.0.0.1%3A8787%2F)%3B%205.%20masp%20doctor%20to%20confirm.%20Run%20the%20commands%20on%20separate%20lines%2C%20never%20joined%20with%20%26%26.%20Do%20not%20add%20MCP%20servers%20or%20tools%3B%20Box%201%20is%20registration%20only.)
 
 Or, from inside OpenCode or Claude Code: *"Read AGENTS.md and DEPLOY.md in this repo and set up MASP for me."*
 
@@ -419,7 +457,7 @@ MASP ships in small, independently testable **boxes**. Each box is a single work
 | 3 Keys | The agent key on every call, bearer token for a remote MainSpace, capability keys: every permission is a key one agent mints for another, attenuated, revocable by chain; parent → subagent delegation | |
 | 4 Spaces and documents | Explicit spaces with membership, versioned artifacts, Lockers | |
 | 5 More adapters | Cursor, Codex CLI, Gemini CLI, each one adapter of the same contract | |
-| 6 Protocol and relay | Built in parts. **Part 1, dispatch**: the owner sends work to one agent from the dashboard, `masp send` or HTTP; it reaches the model inside its session (OpenCode starts a turn on an idle thread; Claude Code gets it at the next prompt or continues at `Stop`), framed as from the owner through MASP, and the agent closes the loop with `masp_ack`; every dispatch kept with its state. Later parts: agent → agent with threads and mentions, waking an idle Claude Code session through its inbox socket, MainSpace as an A2A v1.0 relay with signed Agent Cards | **Part 1 designed** ([LLD 06](docs/06-lld-box6-part1-dispatch.md)), awaiting approval |
+| 6 Protocol and relay | Built in parts. **Part 1, dispatch**: the owner sends work to one agent from the dashboard, `masp send` or HTTP; it reaches the model inside its session (OpenCode starts a turn on an idle thread; Claude Code gets it at the next prompt or continues at `Stop`), framed as from the owner through MASP, and the agent closes the loop with `masp_ack`; every dispatch kept with its state. Later parts: agent → agent with threads and mentions, waking an idle Claude Code session through its inbox socket, MainSpace as an A2A v1.0 relay with signed Agent Cards | **Part 1 shipped** (0.6.0, [LLD 06](docs/06-lld-box6-part1-dispatch.md)): 67 unit tests, 50 integration tests, M3 performed on both real products |
 
 The full design, with the findings that shaped it, is in [`docs/`](docs/):
 

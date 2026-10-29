@@ -1,6 +1,6 @@
 # MASP Box 6, Part 1: Low-Level Design, Dispatch (MainSpace → Agent)
 
-**Document 6** | Status: v0.2, approved for implementation (owner, 2026-10-29) | Date: 2026-10-29
+**Document 6** | Status: v1.0, as built and released (0.6.0) | Date: 2026-10-29
 
 Box 6 (protocol and relay) is built in parts. This is **Part 1: dispatch**, the one direction that does not exist yet: MainSpace sends information to an Agent, the Agent receives it inside its session, works on it, and reports back. Boxes 1 and 2 only ever carried information *out of* sessions (registration, activity, descriptions) and *lists* into them (the active table). Nothing yet puts a piece of work in front of one specific agent.
 
@@ -376,6 +376,8 @@ A Claude Code session that is idle at the prompt is not woken; its dispatch wait
 `POST /v1/agents/{id}/dispatches`, `GET /v1/dispatches` (+ `wait`), `POST /v1/dispatches/{id}/delivered`, `POST /v1/dispatches/{id}/ack`, `GET /v1/agents/{id}/dispatches`, `masp_inbox`, `masp_ack`, D8 per harness, `masp send`, `masp dispatches`, dashboard *Dispatches* view (I8 extended).
 
 ## 14. Delivery plan (0.6.0)
+
+Status: all steps done on 2026-10-29 (commits `847fd8d`, `8fd0bfa`, `c93b434`, `dae593f`, `8d7ea1d`); released as 0.6.0. 67 unit tests, 50 integration tests on both harnesses, M3 performed with the real Claude Code and the real OpenCode. One finding during M3, recorded in the OpenCode adapter's `AGENTS.md`: on the Code Mode runtime in-process tools need a declared namespace and JSON-Schema inputs to reach the model at all.
 
 | Step | Output | Done when |
 |---|---|---|
