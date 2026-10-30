@@ -48,20 +48,23 @@ for (const h of harnesses) {
       let table = await roster()
       expect(table.active.map((e) => e.agent_id)).toEqual(expect.arrayContaining([rowA.agent_id, rowB.agent_id]))
 
-      // A is given work: the line shows in the table B gets next, with an age.
+      // A is given work: the line shows in the table B gets next, with an age. The window is 3 s here, and a repeated
+      // identical prompt is throttled as ordinary activity, so each time A must be fresh in the table it is given a
+      // new line of work (a new work line is never throttled) and the table is read right after.
       await rig.prompt(a, "move the OAuth callback to /auth/cb and add a regression test")
       await waitFor(async () => (await agentOf(a.id)).working_on === "move the OAuth callback to /auth/cb and add a regression test", 10_000, "A's work line")
-      const blockAfterWork = await rig.prompt(b, "what is everyone doing?")
       table = await roster()
       const aEntry = table.active.find((e) => e.agent_id === rowA.agent_id)!
       expect(aEntry.working_on).toBe("move the OAuth callback to /auth/cb and add a regression test")
       expect(aEntry.working_on_ago_s).toBeLessThan(30)
+      const blockAfterWork = await rig.prompt(b, "what is everyone doing?")
       if (blockAfterWork !== undefined) expect(blockAfterWork).toContain("now: move the OAuth callback to /auth/cb and add a regression test")
 
-      // A describes itself: visible to B next.
+      // A describes itself: visible to B next (describe itself is not activity, by design, so A is given work again).
       await rig.callTool(a, "masp_describe", { summary: "moving the OAuth callback; tests next" })
-      table = await roster()
-      expect(table.active.find((e) => e.agent_id === rowA.agent_id)!.summary).toBe("moving the OAuth callback; tests next")
+      expect((await agentOf(a.id)).summary).toBe("moving the OAuth callback; tests next")
+      await rig.prompt(a, "now write the regression test")
+      await waitFor(async () => (await roster()).active.find((e) => e.agent_id === rowA.agent_id)?.summary === "moving the OAuth callback; tests next", 10_000, "A's summary in the table")
       const blockAfterSummary = await rig.prompt(b, "and now?")
       if (blockAfterSummary !== undefined) expect(blockAfterSummary).toContain("says: moving the OAuth callback; tests next")
 
