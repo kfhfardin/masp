@@ -12,6 +12,8 @@ import { mcpRoutes } from "./routes/mcp.js"
 import { createApp } from "./server.js"
 import { DiscoveryService } from "./services/discovery.js"
 import { DispatchService } from "./services/dispatch.js"
+import { lazySecretKey } from "./services/secret.js"
+import { SubspaceService } from "./services/subspace.js"
 import { Ledger } from "./services/ledger.js"
 import { RegistryService } from "./services/registry.js"
 import { doctor } from "./setup/doctor.js"
@@ -133,7 +135,8 @@ function serveForever(): number {
   const registry = new RegistryService(repo, ledger, Date.now, config.activeWindowMin * 60_000)
   const discovery = new DiscoveryService(repo, ledger, registry, Date.now, config.activeWindowMin * 60_000, config.rosterMax)
   const dispatch = new DispatchService(repo, ledger, Date.now, () => safeUsername())
-  const app = createApp({ registry, discovery, dispatch, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS })
+  const subspaces = new SubspaceService(repo, ledger, dispatch, lazySecretKey(process.env, config.dataDir), Date.now, config.activeWindowMin * 60_000, () => safeUsername(), { members: config.subspaceMaxMembers, message: config.messageMax })
+  const app = createApp({ registry, discovery, dispatch, subspaces, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, subspaces, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

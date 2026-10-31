@@ -6,6 +6,7 @@ import {
   type CreateDispatchRequest,
   type DeliveredVia,
   type Dispatch,
+  type DispatchKind,
   type DispatchState,
   type Platform,
 } from "@masp/shared"
@@ -53,7 +54,8 @@ export class DispatchService {
     private readonly principalName: () => string = () => "owner",
   ) {}
 
-  create(agentID: string, req: CreateDispatchRequest, sender: string = LOCAL_PRINCIPAL_ID): { dispatch: Dispatch; created: boolean } | undefined {
+  // Box 6 Part 2 adds `via`: the kind of dispatch and what it refers to; the owner's dispatches stay kind `owner`.
+  create(agentID: string, req: CreateDispatchRequest, sender: string = LOCAL_PRINCIPAL_ID, via: { kind: DispatchKind; subspace_id?: string | undefined; ref?: string | undefined } = { kind: "owner" }): { dispatch: Dispatch; created: boolean } | undefined {
     const agent = this.repo.getAgent(agentID)
     if (!agent) return undefined
     const now = this.clock()
@@ -68,6 +70,9 @@ export class DispatchService {
         sender,
         text: req.text,
         mode: req.mode,
+        kind: via.kind,
+        subspace_id: via.subspace_id ?? null,
+        ref: via.ref ?? null,
         idempotency_key: req.idempotency_key ?? null,
         created_seq: this.repo.nextDispatchSeq(),
         created_at: now,
@@ -83,11 +88,15 @@ export class DispatchService {
         subject_kind: "dispatch",
         subject_id: r.id,
         now,
-        payload: { agent_id: agentID, mode: req.mode, text_hash: "sha256:" + createHash("sha256").update(req.text).digest("hex"), length: req.text.length },
+        payload: { agent_id: agentID, mode: req.mode, kind: via.kind, ...(via.subspace_id ? { subspace_id: via.subspace_id, ref: via.ref } : {}), text_hash: "sha256:" + createHash("sha256").update(req.text).digest("hex"), length: req.text.length },
       })
       return { row: r, created: true }
     })
-    if (row.created) for (const w of [...this.waiters]) w(row.row)
+    if (row.created) queueMicrotask(() => {
+      if (this.waiters.size === 0) return
+      // A subspace fan-out may be nested in an outer transaction which subsequently rolls back.
+      if (this.repo.getDispatch(row.row.id)) for (const w of [...this.waiters]) w(row.row)
+    })
     return { dispatch: this.toPublic(row.row), created: row.created }
   }
 
@@ -171,6 +180,23 @@ export class DispatchService {
     })
   }
 
+  // masp_subspace_read: the caller asked for the thread, so the pending message dispatches for that subspace are
+  // delivered (tool.read) rather than pushed again.
+  deliverPendingFor(agentID: string, subspaceID: string, via: DeliveredVia, messageIDs: string[]): number {
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      let n = 0
+      for (const r of this.repo.listDispatches({ limit: 500, agent_id: agentID, subspace_id: subspaceID, state: "pending" })) {
+        if (!r.ref || !messageIDs.includes(r.ref)) continue
+        if (this.repo.markDelivered(r.id, now, via)) {
+          this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: r.id, now, payload: { via } })
+          n++
+        }
+      }
+      return n
+    })
+  }
+
   // masp_inbox: the agent's own view; reading pending ones delivers them.
   inbox(agentID: string, state: "pending" | "all", limit: number): { dispatches: Dispatch[]; pending: number } | undefined {
     if (!this.repo.getAgent(agentID)) return undefined
@@ -191,6 +217,11 @@ export class DispatchService {
 
   private toPublic(r: DispatchRow): Dispatch {
     const agent = this.repo.getAgent(r.agent_id)
+    const room = r.subspace_id ? this.repo.getSubspace(r.subspace_id) : undefined
+    const membership = room ? this.repo.getMember(room.id, r.agent_id) : undefined
+    const member = membership && membership.ended_at === null
+    const sender = this.repo.getAgent(r.sender)
+    const message = room && r.ref ? this.repo.getMessage(r.ref) : undefined
     return {
       dispatch_id: r.id,
       agent_id: r.agent_id,
@@ -199,6 +230,17 @@ export class DispatchService {
       sender_name: r.sender === LOCAL_PRINCIPAL_ID ? this.principalName() : r.sender,
       text: r.text,
       mode: r.mode,
+      kind: r.kind,
+      subspace_id: r.subspace_id,
+      ref: r.ref,
+      ...(room ? { subspace: {
+        purpose: room.purpose, seq: message?.seq ?? null,
+        sender_handle: sender?.handle ?? (r.sender === LOCAL_PRINCIPAL_ID ? this.principalName() : r.sender),
+        sender_platform: sender?.platform ?? null, sender_space: sender?.directory ?? null,
+        members: this.repo.listMembers(room.id).filter((m) => m.ended_at === null).map((m) => this.repo.getAgent(m.member)?.handle ?? m.member),
+        fields: member ? this.repo.listFields(room.id).map((f) => ({ name: f.name, value: JSON.parse(f.value) as unknown })) : [],
+        secrets_waiting: member ? this.repo.listSecrets(room.id).filter((s) => s.taken_at === null && (s.for_member === r.agent_id || s.for_member === "*")).map((s) => s.name) : [],
+      } } : {}),
       state: dispatchState(r),
       created_at: r.created_at,
       delivered_at: r.delivered_at,

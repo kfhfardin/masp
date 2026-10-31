@@ -4,6 +4,7 @@
 The `masp setup`, `masp doctor` and `masp service` commands: everything that turns an installed `@kfhfardin/masp` into a running MainSpace plus a configured adapter on every detected platform (OpenCode, Claude Code), without hand-editing files. Touches the user's machine (config files, `~/.masp/<platform>/`, login service), so it is deliberately small and every write is idempotent. One section per platform; `--platform` limits to one.
 
 ## Layout
+- Part 2: `doctor.ts` reports whether the secret key is provided through the environment or stored locally, validates its length and Unix permission bits, and reports lazy creation when absent. Windows uses inherited directory ACLs; Unix mode is not an ACL guarantee there.
 - `paths.ts` — home, data dir (`~/.masp`), OpenCode config path, `adapterInstallDir(platform)` (`~/.masp/<platform>/`), `bundledAdapterDir(platform)` (`dist/adapters/<platform>/`). Not core.
 - `setup.ts`, `doctor.ts` — orchestration and reporting: MainSpace first, then `setupOpenCode` / `setupClaudeCode`, `doctorOpenCode` / `doctorClaudeCode`; `detectPlatforms`. Not core.
 - OpenCode: `config.ts` — `upsertOpenCodeConfig` (**core**); `plugin.ts` — copies the bundled plugin to `~/.masp/opencode/`; `opencode.ts` — find the binary, version, restart, backfill support.

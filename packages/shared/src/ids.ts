@@ -5,6 +5,11 @@ export const ID_PREFIX = {
   agent: "agt_",
   event: "evt_",
   dispatch: "dsp_",
+  subspace: "sub_",
+  message: "msg_",
+  secret: "sec_",
+  invitation: "inv_",
+  request: "req_",
 } as const
 
 // UUIDv7: 48-bit unix ms timestamp, version nibble 7, 74 random bits. Sorts by creation time.
@@ -30,6 +35,26 @@ export function eventID(): string {
 
 export function dispatchID(): string {
   return ID_PREFIX.dispatch + uuidv7()
+}
+
+export function subspaceID(): string {
+  return ID_PREFIX.subspace + uuidv7()
+}
+
+export function messageID(): string {
+  return ID_PREFIX.message + uuidv7()
+}
+
+export function secretID(): string {
+  return ID_PREFIX.secret + uuidv7()
+}
+
+export function invitationID(): string {
+  return ID_PREFIX.invitation + uuidv7()
+}
+
+export function requestID(): string {
+  return ID_PREFIX.request + uuidv7()
 }
 
 export function isAgentID(s: unknown): s is string {

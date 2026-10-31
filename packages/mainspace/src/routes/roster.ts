@@ -1,9 +1,10 @@
 import { Hono } from "hono"
 import { AgentsInput } from "@masp/shared"
 import type { DiscoveryService } from "../services/discovery.js"
+import type { SubspaceService } from "../services/subspace.js"
 
 // GET /v1/roster: the active table (LLD 05 §5.2). ETag so adapters poll cheaply.
-export function rosterRoutes(discovery: DiscoveryService): Hono {
+export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceService): Hono {
   const r = new Hono()
   r.get("/", (c) => {
     const q = c.req.query()
@@ -12,12 +13,22 @@ export function rosterRoutes(discovery: DiscoveryService): Hono {
       windowMin: windowMin !== undefined && Number.isFinite(windowMin) && windowMin > 0 ? windowMin : undefined,
       space: q.space,
     })
-    c.header("ETag", view.etag)
+    // Box 6 Part 2: a per-agent section (subspaces, invitations) when agent_id is given; it is part of the etag so
+    // a change in the caller's rooms refreshes the block, while the shared table stays shared.
+    const section = q.agent_id ? subspaces.contextFor(q.agent_id) : undefined
+    const etag = section ? view.etag.replace(/"$/, "-" + fingerprint(section) + '"') : view.etag
+    c.header("ETag", etag)
     c.header("Cache-Control", "no-cache")
-    if (c.req.header("if-none-match") === view.etag) return c.body(null, 304)
-    return c.json(view)
+    if (c.req.header("if-none-match") === etag) return c.body(null, 304)
+    return c.json(section ? { ...view, etag, subspaces: section } : view)
   })
   return r
+}
+
+function fingerprint(section: unknown): string {
+  let h = 0
+  for (const ch of JSON.stringify(section)) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  return h.toString(16)
 }
 
 // GET /v1/directory: masp_agents over plain HTTP, same input and output shapes as the tool, for adapters that serve

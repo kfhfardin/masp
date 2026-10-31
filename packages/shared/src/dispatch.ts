@@ -12,7 +12,12 @@ export const DispatchState = z.enum(["pending", "delivered", "acknowledged"])
 export type DispatchState = z.infer<typeof DispatchState>
 
 // Which host channel put the dispatch in front of the model.
-export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "tool.inbox", "tool.ack"])
+// Box 6 Part 2: what kind of dispatch; a `message` carries a subspace message (ref = msg_… id), an `invitation` or
+// `request` a join flow (ref = inv_ / req_ id), `system` a subspace notice. Framed by kind on the adapter side.
+export const DispatchKind = z.enum(["owner", "message", "invitation", "request", "system"])
+export type DispatchKind = z.infer<typeof DispatchKind>
+
+export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "tool.inbox", "tool.ack", "tool.read"])
 export type DeliveredVia = z.infer<typeof DeliveredVia>
 
 export const Dispatch = z.object({
@@ -23,6 +28,15 @@ export const Dispatch = z.object({
   sender_name: z.string(),
   text: z.string(),
   mode: DispatchMode,
+  kind: DispatchKind.optional(),
+  subspace_id: z.string().nullable().optional(),
+  ref: z.string().nullable().optional(),
+  subspace: z.object({
+    purpose: z.string(), seq: z.number().int().nullable(),
+    sender_handle: z.string(), sender_platform: z.string().nullable(), sender_space: z.string().nullable(),
+    members: z.array(z.string()), fields: z.array(z.object({ name: z.string(), value: z.unknown() })),
+    secrets_waiting: z.array(z.string()),
+  }).optional(),
   state: DispatchState,
   created_at: z.number().int(),
   delivered_at: z.number().int().nullable(),
@@ -59,7 +73,7 @@ export const DispatchListResponse = z.object({
 export type DispatchListResponse = z.infer<typeof DispatchListResponse>
 
 export function dispatchState(row: { delivered_at: number | null; acknowledged_at: number | null }): DispatchState {
-  if (row.acknowledged_at) return "acknowledged"
-  if (row.delivered_at) return "delivered"
+  if (row.acknowledged_at !== null) return "acknowledged"
+  if (row.delivered_at !== null) return "delivered"
   return "pending"
 }

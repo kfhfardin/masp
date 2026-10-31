@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Platform } from "@masp/shared"
 import { HOOK_EVENTS, claudeHookPath, claudeLastLogError, claudeMcpConfigured, claudePendingCount, claudeSettingsFile, claudeVersion, findClaude, maspHookEvents, readClaudeMeta } from "./claude.js"
@@ -50,6 +50,14 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
   const svc = serviceStatus(env)
   svc === "not installed" ? r.note(`login service not installed (masp service install)`) : r.ok(`login service ${svc}`)
   r.note(`data directory ${dataDir(env)}`)
+  const secretPath = join(dataDir(env), "secret.key")
+  if (env.MASP_SECRET_KEY) {
+    Buffer.from(env.MASP_SECRET_KEY, "base64url").length === 32 ? r.ok("subspace secret key supplied by environment") : r.bad("MASP_SECRET_KEY must encode 32 bytes")
+  } else if (existsSync(secretPath)) {
+    const valid = Buffer.from(readFileSync(secretPath, "utf8").trim(), "base64url").length === 32
+    const privateMode = process.platform === "win32" || (statSync(secretPath).mode & 0o077) === 0
+    valid && privateMode ? r.ok("subspace secret key present (Windows access follows directory ACLs)") : r.bad("subspace secret key has invalid length or non-private permissions")
+  } else r.note("subspace secret key will be created on first secret use")
 
   const platforms = opts.only ? [opts.only] : detectPlatforms(env)
   if (platforms.length === 0) r.bad(`no supported agent platform found on this machine (OpenCode, Claude Code)`)

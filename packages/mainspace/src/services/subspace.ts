@@ -1,0 +1,614 @@
+import { createHash } from "node:crypto"
+import {
+  LOCAL_PRINCIPAL_ID,
+  SUBSPACE_MAX_MEMBERS,
+  MESSAGE_TEXT_MAX,
+  SECRET_VALUE_MAX,
+  invitationID,
+  messageID,
+  requestID,
+  secretID,
+  spaceOf,
+  subspaceID,
+  type AccessRequest,
+  type Field,
+  type FieldSetRequest,
+  type Invitation,
+  type MemberRef,
+  type Message,
+  type OpenSubspaceRequest,
+  type Relation,
+  type SayRequest,
+  type SecretPutRequest,
+  type SecretRef,
+  type SubspaceSummary,
+  type SubspaceView,
+  type SharedFile,
+} from "@masp/shared"
+import type { AgentRow, FieldRow, InvitationRow, MemberRow, MessageRow, Repository, RequestRow, SecretRow, SubspaceRow } from "../db/repository.js"
+import type { DispatchService } from "./dispatch.js"
+import type { Ledger } from "./ledger.js"
+import type { SecretKey } from "./secret.js"
+import { fileReferences } from "./shared-files.js"
+
+export class SubspaceError extends Error {
+  constructor(readonly code: string, readonly status: number, readonly extra: Record<string, unknown> = {}) {
+    super(code)
+  }
+}
+const err = (code: string, status: number, extra?: Record<string, unknown>) => new SubspaceError(code, status, extra)
+
+export const RATE_LIMIT_PER_WINDOW = 30
+export const RATE_WINDOW_MS = 10 * 60_000
+export const DENIED_RETRY_MS = 10 * 60_000
+
+// Box 6 Part 2 (LLD 07): every agent-to-agent communication is a subspace. The room, its members, the thread,
+// typed fields, once-only secrets, invitations and access requests. Delivery to members is through Part 1's
+// dispatches (kind message / invitation / request / system), so the adapters do not change. Nothing here knows a
+// platform. Every write has its ledger event in the same transaction; nothing is deleted.
+export class SubspaceService {
+  constructor(
+    private readonly repo: Repository,
+    private readonly ledger: Ledger,
+    private readonly dispatch: DispatchService,
+    private readonly secrets: SecretKey,
+    private readonly clock: () => number = Date.now,
+    private readonly activeWindowMs: number = 10 * 60_000,
+    private readonly principalName: () => string = () => "owner",
+    private readonly limits: { members: number; message: number } = { members: SUBSPACE_MAX_MEMBERS, message: MESSAGE_TEXT_MAX },
+  ) {}
+
+  // ---- open, list, read
+
+  open(req: OpenSubspaceRequest): { subspace: SubspaceSummary; created: boolean } {
+    const creator = this.agent(req.agent_id)
+    if (!clean(req.purpose)) throw err("VALIDATION", 400)
+    const now = this.clock()
+    if (req.idempotency_key) {
+      const existing = this.repo.findSubspaceByIdempotency(creator.id, req.idempotency_key)
+      if (existing) return { subspace: this.summary(existing, creator.id), created: false }
+    }
+    const members = this.resolveMany(req.members, { activeOnly: true })
+    const unique = [...new Map(members.map((m) => [m.id, m])).values()].filter((m) => m.id !== creator.id)
+    if (unique.some((m) => m.id === LOCAL_PRINCIPAL_ID)) throw err("MEMBER_UNKNOWN", 400, { unknown: [LOCAL_PRINCIPAL_ID] })
+    if (unique.length + 1 > this.limits.members) throw err("TOO_MANY_MEMBERS", 400, { max: this.limits.members })
+    const row: SubspaceRow = { id: subspaceID(), purpose: clean(req.purpose), created_by: creator.id, space_key: spaceOf(creator.directory).key, created_at: now, closed_at: null, close_note: null, idempotency_key: req.idempotency_key ?? null }
+    this.repo.transaction(() => {
+      this.repo.insertSubspace(row)
+      this.repo.insertMember({ subspace_id: row.id, member: creator.id, role: "owner", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
+      this.repo.insertMember({ subspace_id: row.id, member: LOCAL_PRINCIPAL_ID, role: "observer", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
+      this.ledger.append({ type: "subspace.opened", actor: creator.id, subject_kind: "subspace", subject_id: row.id, now, payload: { purpose: row.purpose, space_key: row.space_key, members: unique.length } })
+      for (const m of unique) {
+        this.repo.insertMember({ subspace_id: row.id, member: m.id, role: "member", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
+        this.ledger.append({ type: "subspace.member_added", actor: creator.id, subject_kind: "subspace", subject_id: row.id, now, payload: { member: m.id, role: "member", via: "open" } })
+      }
+      const text = `${creator.handle} opened this subspace for: ${row.purpose}` + (unique.length ? ` · members: ${unique.map((m) => m.handle).join(", ")}` : "") + ". You may leave with masp_subspace_leave."
+      this.system(row, text, now, unique.map((m) => m.id))
+      if (req.fields) for (const [name, f] of Object.entries(req.fields)) this.setField(row, creator, name, f.type, f.value, now, false)
+    })
+    return { subspace: this.summary(this.repo.getSubspace(row.id)!, creator.id), created: true }
+  }
+
+  list(callerID: string | undefined, scope: "mine" | "all", state: "open" | "closed" | "all", limit = 100, cursor?: string): SubspaceSummary[] {
+    const rows = this.repo.listSubspaces({ state: state === "all" ? undefined : state, member: scope === "mine" ? callerID : undefined, limit, cursor })
+    return rows.map((r) => this.summary(r, callerID))
+  }
+
+  listPage(callerID: string | undefined, scope: "mine" | "all", state: "open" | "closed" | "all", limit = 100, cursor?: string): { subspaces: SubspaceSummary[]; next_cursor: string | null } {
+    const found = this.list(callerID, scope, state, limit + 1, cursor)
+    const subspaces = found.slice(0, limit)
+    return { subspaces, next_cursor: found.length > limit ? subspaces.at(-1)!.subspace_id : null }
+  }
+
+  // The member's view, or the existence view with NOT_MEMBER for a non-member (LLD 07 §6.6a).
+  read(id: string, callerID: string, sinceSeq = 0, limit = 50): SubspaceView {
+    const row = this.subspace(id)
+    const m = this.repo.getMember(id, callerID)
+    if (!m) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, callerID), hint: "masp_subspace_request" })
+    const maxSeq = m.ended_at !== null ? (m.ended_seq ?? 0) : undefined
+    const messages = this.repo.listMessages(id, sinceSeq, limit, maxSeq)
+    const last = messages[messages.length - 1]
+    if (m.ended_at === null) {
+      this.repo.transaction(() => {
+        if (last && last.seq > m.last_read_seq) {
+          this.repo.advanceRead(id, callerID, last.seq)
+          this.ledger.append({ type: "subspace.read", actor: callerID, subject_kind: "subspace", subject_id: id, now: this.clock(), payload: { through_seq: last.seq } })
+        }
+        if (callerID !== LOCAL_PRINCIPAL_ID) this.dispatch.deliverPendingFor(callerID, id, "tool.read", messages.map((m) => m.id))
+      })
+    }
+    return {
+      ...this.summary(this.repo.getSubspace(id)!, callerID),
+      fields: m.ended_at === null ? this.repo.listFields(id).map((f) => this.field(f)) : [],
+      messages: messages.map((x) => this.message(x)),
+      secrets: m.ended_at === null ? this.repo.listSecrets(id).map((s) => this.secretRef(s)) : [],
+      invitations: m.ended_at === null && (m.role === "owner" || m.role === "observer") ? this.repo.listInvitations(id).map((i) => this.invitation(i)) : [],
+      requests: m.ended_at === null && (m.role === "owner" || m.role === "observer") ? this.repo.listRequests(id).map((r) => this.requestView(r)) : [],
+      next_seq: maxSeq !== undefined ? maxSeq + 1 : this.repo.nextMessageSeq(id),
+      shared_files: this.sharedFiles(id, callerID),
+    }
+  }
+
+  sharedFiles(id: string, callerID: string): SharedFile[] {
+    const row = this.subspace(id)
+    const member = this.repo.getMember(id, callerID)
+    if (!member) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, callerID) })
+    const max = member.ended_at === null ? undefined : member.ended_seq ?? 0
+    const files = new Map<string, SharedFile>()
+    for (const message of this.repo.listMessages(id, 0, Number.MAX_SAFE_INTEGER, max)) {
+      if (message.kind !== "say") continue
+      for (const file of fileReferences(message.text)) files.set(file.path, { ...file, message_id: message.id, shared_by: this.handleOf(message.sender), shared_at: message.created_at })
+    }
+    return [...files.values()].reverse()
+  }
+
+  // What the Box 2 context block needs: the caller's open subspaces with unread and waiting secrets, pending
+  // invitations and (for owners) pending requests, and how many subspaces exist.
+  contextFor(agentID: string): { mine: { subspace_id: string; purpose: string; others: string[]; unread: number; secrets_waiting: string[]; owner: boolean; requests_pending: number }[]; invited: { subspace_id: string; purpose: string; by: string }[]; total: number } {
+    const mine = this.repo.listMembershipsOf(agentID).map((m) => {
+      const s = this.repo.getSubspace(m.subspace_id)!
+      if (s.closed_at !== null) return undefined
+      const members = this.repo.listMembers(s.id).filter((x) => x.ended_at === null && x.member !== agentID && x.member !== LOCAL_PRINCIPAL_ID)
+      return {
+        subspace_id: s.id,
+        purpose: s.purpose,
+        others: members.map((x) => this.handleOf(x.member)),
+        unread: Math.max(0, this.repo.nextMessageSeq(s.id) - 1 - m.last_read_seq),
+        secrets_waiting: this.repo.listSecrets(s.id).filter((x) => x.taken_at === null && (x.for_member === agentID || x.for_member === "*") && x.put_by !== agentID).map((x) => x.name),
+        owner: m.role === "owner",
+        requests_pending: m.role === "owner" ? this.repo.listRequests(s.id).filter((r) => r.answered_at === null).length : 0,
+      }
+    }).filter((x): x is NonNullable<typeof x> => x !== undefined)
+    const invited = this.repo.listInvitationsFor(agentID).map((i) => ({ subspace_id: i.subspace_id, purpose: this.repo.getSubspace(i.subspace_id)!.purpose, by: this.handleOf(i.invited_by) }))
+    return { mine, invited, total: this.repo.listSubspaces({ state: "open", limit: 10_000 }).length }
+  }
+
+  // ---- say, fields, secrets
+
+  say(id: string, req: SayRequest): Message {
+    const row = this.openSubspace(id)
+    const sender = this.member(row, req.agent_id)
+    if (!req.text.trim() || req.text.length > this.limits.message) throw err("VALIDATION", 400, { max: this.limits.message })
+    const now = this.clock()
+    if (req.idempotency_key) {
+      const existing = this.repo.findMessageByIdempotency(sender.member, req.idempotency_key)
+      if (existing) {
+        if (existing.subspace_id !== id) throw err("IDEMPOTENCY_CONFLICT", 409)
+        return this.message(existing)
+      }
+    }
+    if (sender.member !== LOCAL_PRINCIPAL_ID && this.repo.countRecentMessages(id, sender.member, now - RATE_WINDOW_MS) >= RATE_LIMIT_PER_WINDOW) throw err("RATE", 429, { per: RATE_LIMIT_PER_WINDOW, window_min: RATE_WINDOW_MS / 60_000 })
+    const to = req.to ? [...new Set(this.resolveMany(req.to, { activeOnly: false }).map((a) => a.id))] : undefined
+    if (to) for (const t of to) if (!this.isActiveMember(id, t)) throw err("NOT_MEMBER", 400, { member: t })
+    return this.repo.transaction(() => {
+      const msg: MessageRow = { id: messageID(), subspace_id: id, seq: this.repo.nextMessageSeq(id), sender: sender.member, kind: "say", text: req.text, to_members: to ? JSON.stringify(to) : null, idempotency_key: req.idempotency_key ?? null, created_at: now }
+      this.repo.insertMessage(msg)
+      this.repo.advanceRead(id, sender.member, msg.seq)
+      this.ledger.append({ type: "subspace.message", actor: sender.member, subject_kind: "subspace", subject_id: id, now, payload: { message_id: msg.id, seq: msg.seq, kind: "say", to: to ?? null, text_hash: hash(req.text), length: req.text.length } })
+      this.fanOut(row, msg, to)
+      return this.message(msg)
+    })
+  }
+
+  fieldSet(id: string, name: string, req: FieldSetRequest): Field {
+    const row = this.openSubspace(id)
+    if (req.agent_id === LOCAL_PRINCIPAL_ID) throw err("NOT_MEMBER", 403)
+    const setter = this.agent(req.agent_id)
+    this.member(row, setter.id)
+    const operation = `field:${id}:${name}`
+    const previous = req.idempotency_key ? this.repo.getSubspaceReceipt(setter.id, operation, req.idempotency_key) : undefined
+    if (previous) return JSON.parse(previous) as Field
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      const result = this.setField(row, setter, name, req.type, req.value, now, true)
+      if (req.idempotency_key) this.repo.insertSubspaceReceipt(setter.id, operation, req.idempotency_key, JSON.stringify(result))
+      return result
+    })
+  }
+
+  secretPut(id: string, req: SecretPutRequest): SecretRef {
+    const row = this.openSubspace(id)
+    if (req.agent_id === LOCAL_PRINCIPAL_ID) throw err("NOT_FOR_YOU", 403)
+    const putter = this.agent(req.agent_id)
+    this.member(row, putter.id)
+    if (Buffer.byteLength(req.value, "utf8") > SECRET_VALUE_MAX) throw err("VALIDATION", 400, { max_bytes: SECRET_VALUE_MAX })
+    const operation = `secret:${id}:${req.name}`
+    const previous = req.idempotency_key ? this.repo.getSubspaceReceipt(putter.id, operation, req.idempotency_key) : undefined
+    if (previous) return JSON.parse(previous) as SecretRef
+    const forMember = req.for === "*" ? "*" : this.resolve(req.for).id
+    if (forMember !== "*" && !this.isActiveMember(id, forMember)) throw err("NOT_MEMBER", 400, { member: forMember })
+    if (forMember === LOCAL_PRINCIPAL_ID) throw err("NOT_FOR_OBSERVER", 400)
+    if (this.repo.findSecret(id, req.name, forMember)) throw err("EXISTS", 409, { name: req.name, for: forMember })
+    const now = this.clock()
+    const srow: SecretRow = { id: secretID(), subspace_id: id, name: req.name, for_member: forMember, put_by: putter.id, ciphertext: this.secrets.encrypt(id, req.name, req.value), put_at: now, taken_by: null, taken_at: null }
+    return this.repo.transaction(() => {
+      this.repo.insertSecret(srow)
+      this.ledger.append({ type: "subspace.secret_put", actor: putter.id, subject_kind: "subspace", subject_id: id, now, payload: { secret_id: srow.id, name: req.name, for: forMember } })
+      const text = `${putter.handle} put a secret named "${req.name}" for ${forMember === "*" ? "any member" : this.handleOf(forMember)}: take it once with masp_secret_take {subspace_id: "${id}", name: "${req.name}"}.`
+      this.system(row, text, now, forMember === "*" ? this.recipients(id, putter.id) : [forMember])
+      const result = this.secretRef(srow)
+      if (req.idempotency_key) this.repo.insertSubspaceReceipt(putter.id, operation, req.idempotency_key, JSON.stringify(result))
+      return result
+    })
+  }
+
+  // Once only: the conditional UPDATE must change a row before anything is decrypted.
+  secretTake(id: string, name: string, agentID: string): { name: string; value: string } {
+    const row = this.openSubspace(id)
+    if (agentID === LOCAL_PRINCIPAL_ID) throw err("NOT_FOR_YOU", 403)
+    const taker = this.agent(agentID)
+    this.member(row, taker.id)
+    const mine = this.repo.findSecret(id, name, taker.id) ?? this.repo.findSecret(id, name, "*")
+    if (!mine) {
+      const any = this.repo.listSecrets(id).filter((s) => s.name === name)
+      if (any.length === 0) throw err("NOT_FOUND", 404)
+      const taken = any.find((s) => s.taken_at !== null && (s.for_member === taker.id || s.for_member === "*"))
+      if (taken) throw err("TAKEN", 409, { by: taken.taken_by, at: taken.taken_at })
+      throw err("NOT_FOR_YOU", 403)
+    }
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      if (!this.repo.takeSecret(mine.id, taker.id, now)) throw err("TAKEN", 409)
+      const value = this.secrets.decrypt(id, name, this.repo.readCiphertext(mine.id)!)
+      this.ledger.append({ type: "subspace.secret_taken", actor: taker.id, subject_kind: "subspace", subject_id: id, now, payload: { secret_id: mine.id, name } })
+      return { name, value }
+    })
+  }
+
+  // ---- invitations and requests (LLD 07 §6.6b)
+
+  invite(id: string, ownerID: string, agentRef: string, note?: string): Invitation {
+    const row = this.openSubspace(id)
+    const owner = this.owner(row, ownerID)
+    const target = this.resolve(agentRef)
+    if (this.isActiveMember(id, target.id)) throw err("ALREADY_MEMBER", 409)
+    if (this.repo.findPendingInvitation(id, target.id)) throw err("PENDING", 409)
+    const now = this.clock()
+    const inv: InvitationRow = { id: invitationID(), subspace_id: id, agent_id: target.id, invited_by: owner.member, note: note ? clean(note) : null, created_at: now, answered_at: null, answer: null, answer_note: null }
+    return this.repo.transaction(() => {
+      this.repo.insertInvitation(inv)
+      this.ledger.append({ type: "subspace.invited", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { invitation_id: inv.id, agent: target.id } })
+      const members = this.repo.listMembers(id).filter((m) => m.ended_at === null && m.member !== LOCAL_PRINCIPAL_ID).map((m) => this.handleOf(m.member))
+      const text = `${this.handleOf(owner.member)}, owner of subspace ${id} "${row.purpose}", invites you to join${inv.note ? ": " + inv.note : ""}. Members: ${members.join(", ")}. Answer with masp_subspace_accept {subspace_id: "${id}"} or masp_subspace_decline {subspace_id: "${id}"}.`
+      this.dispatch.create(target.id, { text, mode: "queue" }, owner.member, { kind: "invitation", subspace_id: id, ref: inv.id })
+      return this.invitation(inv)
+    })
+  }
+
+  answerInvitation(id: string, agentID: string, answer: "accept" | "decline", note?: string): { subspace?: SubspaceSummary; invitation: Invitation } {
+    const row = this.subspace(id)
+    const inv = this.repo.findPendingInvitation(id, agentID)
+    if (!inv) throw err("NOT_PENDING", 409)
+    if (row.closed_at !== null) throw err("CLOSED", 409)
+    const now = this.clock()
+    const agent = this.agent(agentID)
+    return this.repo.transaction(() => {
+      this.repo.answerInvitation(inv.id, now, answer === "accept" ? "accepted" : "declined", note ? clean(note) : null)
+      const after = { ...inv, answered_at: now, answer: answer === "accept" ? "accepted" : "declined", answer_note: note ? clean(note) : null }
+      if (answer === "decline") {
+        this.ledger.append({ type: "subspace.invitation_declined", actor: agentID, subject_kind: "subspace", subject_id: id, now, payload: { invitation_id: inv.id } })
+        return { invitation: this.invitation(after) }
+      }
+      this.ledger.append({ type: "subspace.invitation_accepted", actor: agentID, subject_kind: "subspace", subject_id: id, now, payload: { invitation_id: inv.id } })
+      this.join(row, agent, inv.invited_by, "invitation", now)
+      return { subspace: this.summary(row, agentID), invitation: this.invitation(after) }
+    })
+  }
+
+  request(id: string, agentID: string, note: string): AccessRequest {
+    const row = this.openSubspace(id)
+    const agent = this.agent(agentID)
+    if (!clean(note)) throw err("VALIDATION", 400)
+    if (this.isActiveMember(id, agent.id)) throw err("ALREADY_MEMBER", 409)
+    if (this.repo.findPendingRequest(id, agent.id)) throw err("PENDING", 409)
+    const now = this.clock()
+    const last = this.repo.lastAnsweredRequest(id, agent.id)
+    if (last?.answer === "denied" && last.answered_at !== null && now - last.answered_at < DENIED_RETRY_MS) throw err("DENIED_RECENTLY", 429, { retry_after_s: Math.ceil((DENIED_RETRY_MS - (now - last.answered_at)) / 1000) })
+    const r: RequestRow = { id: requestID(), subspace_id: id, agent_id: agent.id, note: clean(note), created_at: now, answered_at: null, answer: null, answered_by: null, reason: null }
+    return this.repo.transaction(() => {
+      this.repo.insertRequest(r)
+      this.ledger.append({ type: "subspace.access_requested", actor: agent.id, subject_kind: "subspace", subject_id: id, now, payload: { request_id: r.id } })
+      const text = `${agent.handle} asks to join your subspace ${id} "${row.purpose}": ${r.note}. Answer with masp_subspace_approve {subspace_id: "${id}", agent: "${agent.handle}"} or masp_subspace_deny {subspace_id: "${id}", agent: "${agent.handle}", reason}.`
+      this.dispatch.create(row.created_by, { text, mode: "queue" }, agent.id, { kind: "request", subspace_id: id, ref: r.id })
+      return this.requestView(r)
+    })
+  }
+
+  answerRequest(id: string, ownerID: string, agentRef: string, answer: "approve" | "deny", reason?: string): { subspace?: SubspaceSummary; request: AccessRequest } {
+    const row = this.subspace(id)
+    const owner = this.owner(row, ownerID)
+    const target = this.resolve(agentRef)
+    const r = this.repo.findPendingRequest(id, target.id)
+    if (!r) throw err("NOT_PENDING", 409)
+    if (row.closed_at !== null) throw err("CLOSED", 409)
+    const now = this.clock()
+    const cleanReason = reason ? clean(reason) : null
+    return this.repo.transaction(() => {
+      this.repo.answerRequest(r.id, now, answer === "approve" ? "approved" : "denied", owner.member, cleanReason)
+      const after = { ...r, answered_at: now, answer: answer === "approve" ? "approved" : "denied", answered_by: owner.member, reason: cleanReason }
+      if (answer === "deny") {
+        this.ledger.append({ type: "subspace.access_denied", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { request_id: r.id, agent: target.id, reason: cleanReason } })
+        this.dispatch.create(target.id, { text: `Your request to join subspace ${id} "${row.purpose}" was denied by ${this.handleOf(owner.member)}${cleanReason ? ": " + cleanReason : ""}.`, mode: "queue" }, owner.member, { kind: "system", subspace_id: id, ref: r.id })
+        return { request: this.requestView(after) }
+      }
+      this.ledger.append({ type: "subspace.access_approved", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { request_id: r.id, agent: target.id } })
+      this.join(row, target, owner.member, "request", now)
+      return { subspace: this.summary(row, target.id), request: this.requestView(after) }
+    })
+  }
+
+  // ---- leave, remove, close (LLD 07 §6.7, §6.8)
+
+  leave(id: string, agentID: string, note?: string): SubspaceSummary {
+    const row = this.subspace(id)
+    const m = this.member(row, agentID)
+    if (m.role === "owner") throw err("OWNER_CANNOT_LEAVE", 409)
+    if (m.role === "observer") throw err("NOT_MEMBER", 403)
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      const seq = this.repo.nextMessageSeq(id) - (row.closed_at !== null ? 1 : 0)
+      this.repo.endMember(id, agentID, now, agentID, "left", seq)
+      this.ledger.append({ type: "subspace.member_left", actor: agentID, subject_kind: "subspace", subject_id: id, now, payload: { member: agentID, note: note ? clean(note) : null } })
+      if (row.closed_at === null) this.system(row, `${this.handleOf(agentID)} left${note ? ": " + clean(note) : ""}.`, now, this.recipients(id, agentID))
+      return this.summary(row, agentID)
+    })
+  }
+
+  remove(id: string, ownerID: string, memberRef: string, reason: string): SubspaceSummary {
+    const row = this.openSubspace(id)
+    const owner = this.owner(row, ownerID)
+    const target = this.resolve(memberRef)
+    const m = this.repo.getMember(id, target.id)
+    if (!m || m.ended_at !== null) throw err("ENDED", 409)
+    if (m.role === "observer") throw err("CANNOT_REMOVE_OBSERVER", 409)
+    if (m.role === "owner") throw err("NOT_MEMBER", 400)
+    const cleanReason = clean(reason)
+    if (!cleanReason) throw err("REASON", 400)
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      const seq = this.repo.nextMessageSeq(id)
+      this.repo.endMember(id, target.id, now, owner.member, cleanReason, seq)
+      this.ledger.append({ type: "subspace.member_removed", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { member: target.id, reason: cleanReason } })
+      // Everyone, the removed member included (its last delivery).
+      this.system(row, `${this.handleOf(owner.member)} removed ${target.handle}: ${cleanReason}.`, now, [...this.recipients(id, owner.member), target.id])
+      return this.summary(row, owner.member)
+    })
+  }
+
+  close(id: string, ownerID: string, note?: string): SubspaceSummary {
+    const row = this.subspace(id)
+    const owner = this.owner(row, ownerID)
+    if (row.closed_at !== null) throw err("CLOSED", 409)
+    const now = this.clock()
+    const cleanNote = note ? clean(note) : null
+    return this.repo.transaction(() => {
+      this.system(row, `${this.handleOf(owner.member)} closed this subspace${cleanNote ? ": " + cleanNote : ""}.`, now, this.recipients(id, owner.member))
+      this.repo.closeSubspace(id, now, cleanNote)
+      for (const invitation of this.repo.listInvitations(id).filter((i) => i.answered_at === null)) {
+        this.repo.answerInvitation(invitation.id, now, "withdrawn", null)
+        this.ledger.append({ type: "subspace.invitation_withdrawn", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { invitation_id: invitation.id } })
+      }
+      for (const request of this.repo.listRequests(id).filter((r) => r.answered_at === null)) {
+        this.repo.answerRequest(request.id, now, "withdrawn", owner.member, null)
+        this.ledger.append({ type: "subspace.access_withdrawn", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { request_id: request.id } })
+      }
+      this.ledger.append({ type: "subspace.closed", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { note: cleanNote, messages: this.repo.countMessages(id) } })
+      return this.summary(this.repo.getSubspace(id)!, owner.member)
+    })
+  }
+
+  // ---- internals
+
+  private join(row: SubspaceRow, agent: { id: string; handle: string }, by: string, via: "invitation" | "request", now: number): void {
+    const existing = this.repo.getMember(row.id, agent.id)
+    if (existing && existing.ended_at === null) return
+    if (this.repo.listMembers(row.id).filter((m) => m.ended_at === null && m.role !== "observer").length >= this.limits.members) throw err("TOO_MANY_MEMBERS", 400, { max: this.limits.members })
+    // Rejoining appends a new membership generation; ended memberships remain intact.
+    this.repo.insertMember({ subspace_id: row.id, member: agent.id, role: "member", added_by: by, added_via: via, added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
+    this.ledger.append({ type: "subspace.member_added", actor: by, subject_kind: "subspace", subject_id: row.id, now, payload: { member: agent.id, role: "member", via } })
+    this.system(row, `${agent.handle} joined (${via === "invitation" ? "invited by" : "approved by"} ${this.handleOf(by)}).`, now, this.recipients(row.id, ""))
+  }
+
+  private setField(row: SubspaceRow, setter: { id: string; handle: string }, name: string, type: Field["type"], value: unknown, now: number, deliver: boolean): Field {
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) throw err("FIELD_NAME", 400, { name })
+    const encoded = validateField(type, value, (id) => this.isActiveMember(row.id, id))
+    const frow: FieldRow = { subspace_id: row.id, name, type, value: encoded, set_by: setter.id, set_at: now }
+    this.repo.upsertField(frow)
+    this.ledger.append({ type: "subspace.field_set", actor: setter.id, subject_kind: "subspace", subject_id: row.id, now, payload: { name, type, value_hash: hash(encoded) } })
+    const msg: MessageRow = { id: messageID(), subspace_id: row.id, seq: this.repo.nextMessageSeq(row.id), sender: setter.id, kind: "field", text: `${name} = ${renderValue(type, encoded)}`, to_members: null, idempotency_key: null, created_at: now }
+    this.repo.insertMessage(msg)
+    this.repo.advanceRead(row.id, setter.id, msg.seq)
+    if (deliver) this.fanOut(row, msg, undefined)
+    return this.field(frow)
+  }
+
+  private system(row: SubspaceRow, text: string, now: number, recipients: string[]): void {
+    const msg: MessageRow = { id: messageID(), subspace_id: row.id, seq: this.repo.nextMessageSeq(row.id), sender: LOCAL_PRINCIPAL_ID, kind: "system", text, to_members: null, idempotency_key: null, created_at: now }
+    this.repo.insertMessage(msg)
+    this.ledger.append({ type: "subspace.message", actor: LOCAL_PRINCIPAL_ID, subject_kind: "subspace", subject_id: row.id, now, payload: { message_id: msg.id, seq: msg.seq, kind: "system", text_hash: hash(text), length: text.length } })
+    for (const r of recipients) this.dispatch.create(r, { text, mode: "queue" }, LOCAL_PRINCIPAL_ID, { kind: "system", subspace_id: row.id, ref: msg.id })
+  }
+
+  // One Part 1 dispatch per recipient: every active member but the sender and the observer, or the `to` list.
+  private fanOut(row: SubspaceRow, msg: MessageRow, to: string[] | undefined): void {
+    const recipients = to ?? this.recipients(row.id, msg.sender)
+    for (const r of recipients) if (r !== msg.sender && r !== LOCAL_PRINCIPAL_ID) this.dispatch.create(r, { text: msg.text, mode: "queue" }, msg.sender, { kind: "message", subspace_id: row.id, ref: msg.id })
+  }
+
+  private recipients(subspaceID: string, except: string): string[] {
+    return this.repo.listMembers(subspaceID).filter((m) => m.ended_at === null && m.member !== except && m.member !== LOCAL_PRINCIPAL_ID).map((m) => m.member)
+  }
+
+  private isActiveMember(subspaceID: string, id: string): boolean {
+    const m = this.repo.getMember(subspaceID, id)
+    return Boolean(m && m.ended_at === null)
+  }
+
+  private subspace(id: string): SubspaceRow {
+    const row = this.repo.getSubspace(id)
+    if (!row) throw err("NOT_FOUND", 404)
+    return row
+  }
+
+  private openSubspace(id: string): SubspaceRow {
+    const row = this.subspace(id)
+    if (row.closed_at !== null) throw err("CLOSED", 409)
+    return row
+  }
+
+  private member(row: SubspaceRow, id: string): MemberRow {
+    const m = this.repo.getMember(row.id, id)
+    if (!m || m.ended_at !== null) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, id), hint: "masp_subspace_request" })
+    return m
+  }
+
+  private owner(row: SubspaceRow, id: string): MemberRow {
+    const m = this.repo.getMember(row.id, id)
+    if (!m || m.role !== "owner") throw err("NOT_OWNER", 403)
+    return m
+  }
+
+  private agent(id: string): AgentRow {
+    const a = this.repo.getAgent(id)
+    if (!a) throw err("NOT_FOUND", 404, { agent_id: id })
+    return a
+  }
+
+  // @handle → the active agent using it (else the one agent that ever did); agt_… → itself.
+  private resolve(ref: string): { id: string; handle: string; active: boolean } {
+    if (ref === LOCAL_PRINCIPAL_ID) return { id: ref, handle: this.principalName(), active: true }
+    const cutoff = this.clock() - this.activeWindowMs
+    if (ref.startsWith("agt_")) {
+      const a = this.agent(ref)
+      return { id: a.id, handle: a.handle, active: a.last_seen >= cutoff }
+    }
+    const handle = ref.startsWith("@") ? ref : "@" + ref
+    const active = this.repo.findActiveByHandle(handle, cutoff)
+    if (active) return { id: active.id, handle: active.handle, active: true }
+    const all = this.repo.listAgents({ limit: 500 }).filter((a) => a.handle === handle)
+    if (all.length === 1) return { id: all[0]!.id, handle, active: false }
+    throw err("MEMBER_UNKNOWN", 400, { unknown: [ref], hint: all.length > 1 ? "ambiguous handle; pass an agt_ id" : "no agent has this handle; masp_agents lists them" })
+  }
+
+  private resolveMany(refs: string[], opts: { activeOnly: boolean }): { id: string; handle: string }[] {
+    const unknown: string[] = []
+    const out: { id: string; handle: string }[] = []
+    for (const ref of refs) {
+      try {
+        const r = this.resolve(ref)
+        if (opts.activeOnly && !r.active) unknown.push(ref)
+        else out.push(r)
+      } catch (e) {
+        if (e instanceof SubspaceError && e.code === "MEMBER_UNKNOWN") unknown.push(ref)
+        else throw e
+      }
+    }
+    if (unknown.length) throw err("MEMBER_UNKNOWN", 400, { unknown, hint: opts.activeOnly ? "members named at open must be active now; masp_agents {active_only: true} lists them" : "unknown agent" })
+    return out
+  }
+
+  private handleOf(id: string): string {
+    if (id === LOCAL_PRINCIPAL_ID) return `the owner (${this.principalName()})`
+    return this.repo.getAgent(id)?.handle ?? id
+  }
+
+  private presenceOf(id: string): "online" | "offline" | null {
+    if (id === LOCAL_PRINCIPAL_ID) return null
+    const a = this.repo.getAgent(id)
+    return a ? (a.last_seen >= this.clock() - this.activeWindowMs ? "online" : "offline") : null
+  }
+
+  private memberRef(m: MemberRow): MemberRef {
+    return { id: m.member, handle: this.handleOf(m.member), role: m.role, presence: this.presenceOf(m.member), added_via: m.added_via, added_at: m.added_at, ended_at: m.ended_at, end_reason: m.end_reason }
+  }
+
+  private summary(row: SubspaceRow, callerID: string | undefined): SubspaceSummary {
+    const members = this.repo.listMembers(row.id)
+    const owner = members.find((m) => m.role === "owner")!
+    let relation: Relation = "none"
+    let unread: number | null = null
+    if (callerID) {
+      const me = members.find((m) => m.member === callerID)
+      if (me && me.ended_at === null) {
+        relation = me.role
+        unread = Math.max(0, this.repo.nextMessageSeq(row.id) - 1 - me.last_read_seq)
+      } else if (me) relation = "ended"
+      else if (this.repo.findPendingInvitation(row.id, callerID)) relation = "invited"
+      else if (this.repo.findPendingRequest(row.id, callerID)) relation = "requested"
+    }
+    return {
+      subspace_id: row.id,
+      purpose: row.purpose,
+      owner: this.memberRef(owner),
+      members: members.map((m) => this.memberRef(m)),
+      state: row.closed_at !== null ? "closed" : "open",
+      space_key: row.space_key,
+      created_at: row.created_at,
+      closed_at: row.closed_at,
+      close_note: relation === "none" || relation === "invited" || relation === "requested" || relation === "ended" ? null : row.close_note,
+      message_count: this.repo.countMessages(row.id),
+      relation,
+      unread,
+    }
+  }
+
+  private message(m: MessageRow): Message {
+    return { message_id: m.id, subspace_id: m.subspace_id, seq: m.seq, sender: m.sender, sender_handle: m.kind === "system" ? "MASP" : this.handleOf(m.sender), kind: m.kind, text: m.text, to: m.to_members ? (JSON.parse(m.to_members) as string[]) : null, created_at: m.created_at, files: m.kind === "say" ? fileReferences(m.text) : [] }
+  }
+
+  private field(f: FieldRow): Field {
+    return { name: f.name, type: f.type, value: JSON.parse(f.value) as unknown, set_by: f.set_by, set_by_handle: this.handleOf(f.set_by), set_at: f.set_at }
+  }
+
+  private secretRef(s: Omit<SecretRow, "ciphertext">): SecretRef {
+    return { secret_id: s.id, name: s.name, for: s.for_member, put_by: s.put_by, put_at: s.put_at, state: s.taken_at !== null ? "taken" : "waiting", taken_by: s.taken_by, taken_at: s.taken_at }
+  }
+
+  private invitation(i: InvitationRow): Invitation {
+    return { invitation_id: i.id, subspace_id: i.subspace_id, agent_id: i.agent_id, agent_handle: this.handleOf(i.agent_id), invited_by: i.invited_by, note: i.note, created_at: i.created_at, state: (i.answer ?? "pending") as Invitation["state"], answered_at: i.answered_at, answer_note: i.answer_note }
+  }
+
+  private requestView(r: RequestRow): AccessRequest {
+    return { request_id: r.id, subspace_id: r.subspace_id, agent_id: r.agent_id, agent_handle: this.handleOf(r.agent_id), note: r.note, created_at: r.created_at, state: (r.answer ?? "pending") as AccessRequest["state"], answered_at: r.answered_at, reason: r.reason }
+  }
+}
+
+const hash = (s: string) => "sha256:" + createHash("sha256").update(s).digest("hex")
+const clean = (s: string) => s.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "").replace(/\s+/g, " ").trim()
+
+// Validate a field value against its type; returns the JSON encoding stored on the row.
+export function validateField(type: Field["type"], value: unknown, isMember: (id: string) => boolean): string {
+  const bad = (why: string) => err("TYPE", 400, { type, why })
+  switch (type) {
+    case "text":
+      if (typeof value !== "string") throw bad("expected a string")
+      if (value.length > 2000) throw bad("max 2000 chars")
+      return JSON.stringify(value)
+    case "number":
+      if (typeof value !== "number" || !Number.isFinite(value)) throw bad("expected a finite number")
+      return JSON.stringify(value)
+    case "bool":
+      if (typeof value !== "boolean") throw bad("expected true or false")
+      return JSON.stringify(value)
+    case "json": {
+      const s = JSON.stringify(value)
+      if (s === undefined || Buffer.byteLength(s, "utf8") > 8192) throw bad("expected JSON of at most 8 KB")
+      return s
+    }
+    case "agent":
+      if (typeof value !== "string" || !value.startsWith("agt_") || !isMember(value)) throw bad("expected the agt_ id of a member")
+      return JSON.stringify(value)
+    case "url":
+      if (typeof value !== "string") throw bad("expected an http(s) URL")
+      try {
+        const url = new URL(value)
+        if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("protocol")
+      } catch { throw bad("expected an http(s) URL") }
+      return JSON.stringify(value)
+  }
+}
+
+export function renderValue(type: Field["type"], encoded: string): string {
+  const v = JSON.parse(encoded) as unknown
+  return type === "text" || type === "url" || type === "agent" ? String(v) : encoded
+}

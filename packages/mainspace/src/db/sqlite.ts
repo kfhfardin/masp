@@ -10,6 +10,13 @@ import {
   type AgentRow,
   type DispatchRow,
   type EventRow,
+  type FieldRow,
+  type InvitationRow,
+  type MemberRow,
+  type MessageRow,
+  type RequestRow,
+  type SecretRow,
+  type SubspaceRow,
   type ListAgentsOptions,
   type ListDispatchesOptions,
   type ListEventsOptions,
@@ -79,13 +86,120 @@ export class SqliteRepository implements Repository {
       CREATE UNIQUE INDEX IF NOT EXISTS dispatch_idem_idx ON dispatch(sender, idempotency_key) WHERE idempotency_key IS NOT NULL;
       UPDATE schema_version SET version = 3 WHERE version < 3;
     `)
+    this.migrateV4()
+  }
+
+  // Schema v4 (Box 6 Part 2): subspaces. Dispatches gain a kind so one delivery path carries owner work, subspace
+  // messages, invitations and requests.
+  private migrateV4(): void {
+    const have = new Set((this.db.prepare(`PRAGMA table_info(dispatch)`).all() as { name: string }[]).map((c) => c.name))
+    if (!have.has("kind")) this.db.exec(`ALTER TABLE dispatch ADD COLUMN kind TEXT NOT NULL DEFAULT 'owner'`)
+    if (!have.has("subspace_id")) this.db.exec(`ALTER TABLE dispatch ADD COLUMN subspace_id TEXT`)
+    if (!have.has("ref")) this.db.exec(`ALTER TABLE dispatch ADD COLUMN ref TEXT`)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS subspace (
+        id              TEXT PRIMARY KEY,
+        purpose         TEXT NOT NULL,
+        created_by      TEXT NOT NULL REFERENCES agent(id),
+        space_key       TEXT NOT NULL,
+        created_at      INTEGER NOT NULL,
+        closed_at       INTEGER,
+        close_note      TEXT,
+        idempotency_key TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS subspace_idem_idx ON subspace(created_by, idempotency_key) WHERE idempotency_key IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS subspace_receipt (
+        actor TEXT NOT NULL, operation TEXT NOT NULL, key TEXT NOT NULL, result TEXT NOT NULL,
+        PRIMARY KEY (actor, operation, key)
+      );
+      CREATE TABLE IF NOT EXISTS subspace_member (
+        subspace_id   TEXT NOT NULL REFERENCES subspace(id),
+        member        TEXT NOT NULL,
+        generation    INTEGER NOT NULL,
+        role          TEXT NOT NULL,
+        added_by      TEXT NOT NULL,
+        added_via     TEXT NOT NULL DEFAULT 'open',
+        added_at      INTEGER NOT NULL,
+        last_read_seq INTEGER NOT NULL DEFAULT 0,
+        ended_at      INTEGER,
+        ended_by      TEXT,
+        end_reason    TEXT,
+        ended_seq     INTEGER,
+        PRIMARY KEY (subspace_id, member, generation)
+      );
+      CREATE INDEX IF NOT EXISTS subspace_member_of_idx ON subspace_member(member);
+      CREATE TABLE IF NOT EXISTS subspace_message (
+        id              TEXT PRIMARY KEY,
+        subspace_id     TEXT NOT NULL REFERENCES subspace(id),
+        seq             INTEGER NOT NULL,
+        sender          TEXT NOT NULL,
+        kind            TEXT NOT NULL,
+        text            TEXT NOT NULL,
+        to_members      TEXT,
+        idempotency_key TEXT,
+        created_at      INTEGER NOT NULL,
+        UNIQUE (subspace_id, seq)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS subspace_message_idem_idx ON subspace_message(sender, idempotency_key) WHERE idempotency_key IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS subspace_field (
+        subspace_id TEXT NOT NULL REFERENCES subspace(id),
+        name        TEXT NOT NULL,
+        type        TEXT NOT NULL,
+        value       TEXT NOT NULL,
+        set_by      TEXT NOT NULL,
+        set_at      INTEGER NOT NULL,
+        PRIMARY KEY (subspace_id, name)
+      );
+      CREATE TABLE IF NOT EXISTS subspace_secret (
+        id          TEXT PRIMARY KEY,
+        subspace_id TEXT NOT NULL REFERENCES subspace(id),
+        name        TEXT NOT NULL,
+        for_member  TEXT NOT NULL,
+        put_by      TEXT NOT NULL,
+        ciphertext  BLOB NOT NULL,
+        put_at      INTEGER NOT NULL,
+        taken_by    TEXT,
+        taken_at    INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS subspace_secret_idx ON subspace_secret(subspace_id, name, for_member, taken_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS subspace_secret_waiting_idx ON subspace_secret(subspace_id, name, for_member) WHERE taken_at IS NULL;
+      CREATE TABLE IF NOT EXISTS subspace_invitation (
+        id          TEXT PRIMARY KEY,
+        subspace_id TEXT NOT NULL REFERENCES subspace(id),
+        agent_id    TEXT NOT NULL,
+        invited_by  TEXT NOT NULL,
+        note        TEXT,
+        created_at  INTEGER NOT NULL,
+        answered_at INTEGER,
+        answer      TEXT,
+        answer_note TEXT
+      );
+      CREATE INDEX IF NOT EXISTS subspace_invitation_idx ON subspace_invitation(subspace_id, agent_id, answered_at);
+      CREATE INDEX IF NOT EXISTS subspace_invitation_for_idx ON subspace_invitation(agent_id, answered_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS subspace_invitation_pending_idx ON subspace_invitation(subspace_id, agent_id) WHERE answered_at IS NULL;
+      CREATE TABLE IF NOT EXISTS subspace_request (
+        id          TEXT PRIMARY KEY,
+        subspace_id TEXT NOT NULL REFERENCES subspace(id),
+        agent_id    TEXT NOT NULL,
+        note        TEXT NOT NULL,
+        created_at  INTEGER NOT NULL,
+        answered_at INTEGER,
+        answer      TEXT,
+        answered_by TEXT,
+        reason      TEXT
+      );
+      CREATE INDEX IF NOT EXISTS subspace_request_idx ON subspace_request(subspace_id, agent_id, answered_at);
+      CREATE INDEX IF NOT EXISTS subspace_request_for_idx ON subspace_request(agent_id, answered_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS subspace_request_pending_idx ON subspace_request(subspace_id, agent_id) WHERE answered_at IS NULL;
+      UPDATE schema_version SET version = 4 WHERE version < 4;
+    `)
   }
 
   insertDispatch(row: DispatchRow): void {
     this.db
       .prepare(
-        `INSERT INTO dispatch (id, agent_id, sender, text, mode, idempotency_key, created_seq, created_at, delivered_at, delivered_via, acknowledged_at, ack_note)
-         VALUES (@id, @agent_id, @sender, @text, @mode, @idempotency_key, @created_seq, @created_at, NULL, NULL, NULL, NULL)`,
+        `INSERT INTO dispatch (id, agent_id, sender, text, mode, kind, subspace_id, ref, idempotency_key, created_seq, created_at, delivered_at, delivered_via, acknowledged_at, ack_note)
+         VALUES (@id, @agent_id, @sender, @text, @mode, @kind, @subspace_id, @ref, @idempotency_key, @created_seq, @created_at, NULL, NULL, NULL, NULL)`,
       )
       .run(row)
   }
@@ -111,6 +225,8 @@ export class SqliteRepository implements Repository {
     if (opts.state === "pending") where.push(`d.delivered_at IS NULL`)
     else if (opts.state === "delivered") where.push(`d.delivered_at IS NOT NULL AND d.acknowledged_at IS NULL`)
     else if (opts.state === "acknowledged") where.push(`d.acknowledged_at IS NOT NULL`)
+    if (opts.kind) { where.push(`d.kind = ?`); params.push(opts.kind) }
+    if (opts.subspace_id) { where.push(`d.subspace_id = ?`); params.push(opts.subspace_id) }
     if (opts.since !== undefined) { where.push(`d.created_seq > ?`); params.push(opts.since) }
     if (opts.before_seq !== undefined) { where.push(`d.created_seq < ?`); params.push(opts.before_seq) }
     const order = opts.order === "asc" ? "ASC" : "DESC"
@@ -126,6 +242,174 @@ export class SqliteRepository implements Repository {
 
   acknowledgeDispatch(id: string, at: number, note: string | null): boolean {
     return this.db.prepare(`UPDATE dispatch SET acknowledged_at = ?, ack_note = ? WHERE id = ? AND acknowledged_at IS NULL`).run(at, note, id).changes === 1
+  }
+
+  // Box 6 Part 2: subspaces.
+  getSubspaceReceipt(actor: string, operation: string, key: string): string | undefined {
+    return (this.db.prepare(`SELECT result FROM subspace_receipt WHERE actor = ? AND operation = ? AND key = ?`).get(actor, operation, key) as { result: string } | undefined)?.result
+  }
+
+  insertSubspaceReceipt(actor: string, operation: string, key: string, result: string): void {
+    this.db.prepare(`INSERT INTO subspace_receipt (actor, operation, key, result) VALUES (?, ?, ?, ?)`).run(actor, operation, key, result)
+  }
+
+  insertSubspace(row: SubspaceRow): void {
+    this.db.prepare(`INSERT INTO subspace (id, purpose, created_by, space_key, created_at, closed_at, close_note, idempotency_key) VALUES (@id, @purpose, @created_by, @space_key, @created_at, NULL, NULL, @idempotency_key)`).run(row)
+  }
+
+  getSubspace(id: string): SubspaceRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace WHERE id = ?`).get(id) as SubspaceRow | undefined
+  }
+
+  findSubspaceByIdempotency(creator: string, key: string): SubspaceRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace WHERE created_by = ? AND idempotency_key = ?`).get(creator, key) as SubspaceRow | undefined
+  }
+
+  listSubspaces(opts: { state?: "open" | "closed" | undefined; member?: string | undefined; limit: number; cursor?: string | undefined }): SubspaceRow[] {
+    const where: string[] = []
+    const params: unknown[] = []
+    if (opts.state === "open") where.push(`s.closed_at IS NULL`)
+    else if (opts.state === "closed") where.push(`s.closed_at IS NOT NULL`)
+    if (opts.member) { where.push(`EXISTS (SELECT 1 FROM subspace_member m WHERE m.subspace_id = s.id AND m.member = ? AND m.ended_at IS NULL)`); params.push(opts.member) }
+    if (opts.cursor) { where.push(`s.id < ?`); params.push(opts.cursor) }
+    params.push(opts.limit)
+    return this.db.prepare(`SELECT s.* FROM subspace s ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY s.id DESC LIMIT ?`).all(...params) as SubspaceRow[]
+  }
+
+  closeSubspace(id: string, at: number, note: string | null): boolean {
+    return this.db.prepare(`UPDATE subspace SET closed_at = ?, close_note = ? WHERE id = ? AND closed_at IS NULL`).run(at, note, id).changes === 1
+  }
+
+  insertMember(row: MemberRow): void {
+    this.db.prepare(`INSERT INTO subspace_member (subspace_id, member, generation, role, added_by, added_via, added_at, last_read_seq, ended_at, ended_by, end_reason, ended_seq) VALUES (@subspace_id, @member, (SELECT COALESCE(MAX(generation), 0) + 1 FROM subspace_member WHERE subspace_id = @subspace_id AND member = @member), @role, @added_by, @added_via, @added_at, @last_read_seq, NULL, NULL, NULL, NULL)`).run(row)
+  }
+
+  getMember(subspaceID: string, member: string): MemberRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace_member WHERE subspace_id = ? AND member = ? ORDER BY generation DESC LIMIT 1`).get(subspaceID, member) as MemberRow | undefined
+  }
+
+  listMembers(subspaceID: string): MemberRow[] {
+    return this.db.prepare(`SELECT m.* FROM subspace_member m WHERE subspace_id = ? AND generation = (SELECT MAX(generation) FROM subspace_member x WHERE x.subspace_id = m.subspace_id AND x.member = m.member) ORDER BY added_at, member`).all(subspaceID) as MemberRow[]
+  }
+
+  listMembershipsOf(member: string): MemberRow[] {
+    return this.db.prepare(`SELECT * FROM subspace_member WHERE member = ? AND ended_at IS NULL`).all(member) as MemberRow[]
+  }
+
+  endMember(subspaceID: string, member: string, at: number, by: string, reason: string, seq: number): boolean {
+    return this.db.prepare(`UPDATE subspace_member SET ended_at = ?, ended_by = ?, end_reason = ?, ended_seq = ? WHERE subspace_id = ? AND member = ? AND ended_at IS NULL`).run(at, by, reason, seq, subspaceID, member).changes === 1
+  }
+
+  advanceRead(subspaceID: string, member: string, seq: number): void {
+    this.db.prepare(`UPDATE subspace_member SET last_read_seq = MAX(last_read_seq, ?) WHERE subspace_id = ? AND member = ? AND ended_at IS NULL`).run(seq, subspaceID, member)
+  }
+
+  insertMessage(row: MessageRow): void {
+    this.db.prepare(`INSERT INTO subspace_message (id, subspace_id, seq, sender, kind, text, to_members, idempotency_key, created_at) VALUES (@id, @subspace_id, @seq, @sender, @kind, @text, @to_members, @idempotency_key, @created_at)`).run(row)
+  }
+
+  nextMessageSeq(subspaceID: string): number {
+    return (this.db.prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM subspace_message WHERE subspace_id = ?`).get(subspaceID) as { n: number }).n
+  }
+
+  getMessage(id: string): MessageRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace_message WHERE id = ?`).get(id) as MessageRow | undefined
+  }
+
+  listMessages(subspaceID: string, sinceSeq: number, limit: number, maxSeq?: number): MessageRow[] {
+    return this.db.prepare(`SELECT * FROM subspace_message WHERE subspace_id = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?`).all(subspaceID, sinceSeq, maxSeq ?? Number.MAX_SAFE_INTEGER, limit) as MessageRow[]
+  }
+
+  countMessages(subspaceID: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ?`).get(subspaceID) as { n: number }).n
+  }
+
+  findMessageByIdempotency(sender: string, key: string): MessageRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace_message WHERE sender = ? AND idempotency_key = ?`).get(sender, key) as MessageRow | undefined
+  }
+
+  countRecentMessages(subspaceID: string, sender: string, since: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ? AND sender = ? AND kind = 'say' AND created_at >= ?`).get(subspaceID, sender, since) as { n: number }).n
+  }
+
+  upsertField(row: FieldRow): void {
+    this.db.prepare(`INSERT INTO subspace_field (subspace_id, name, type, value, set_by, set_at) VALUES (@subspace_id, @name, @type, @value, @set_by, @set_at)
+      ON CONFLICT (subspace_id, name) DO UPDATE SET type = excluded.type, value = excluded.value, set_by = excluded.set_by, set_at = excluded.set_at`).run(row)
+  }
+
+  listFields(subspaceID: string): FieldRow[] {
+    return this.db.prepare(`SELECT * FROM subspace_field WHERE subspace_id = ? ORDER BY name`).all(subspaceID) as FieldRow[]
+  }
+
+  insertSecret(row: SecretRow): void {
+    this.db.prepare(`INSERT INTO subspace_secret (id, subspace_id, name, for_member, put_by, ciphertext, put_at, taken_by, taken_at) VALUES (@id, @subspace_id, @name, @for_member, @put_by, @ciphertext, @put_at, NULL, NULL)`).run(row)
+  }
+
+  // The untaken secret under this name for this addressee, if any.
+  findSecret(subspaceID: string, name: string, forMember: string): Omit<SecretRow, "ciphertext"> | undefined {
+    return this.db.prepare(`SELECT id, subspace_id, name, for_member, put_by, put_at, taken_by, taken_at FROM subspace_secret WHERE subspace_id = ? AND name = ? AND for_member = ? AND taken_at IS NULL ORDER BY put_at DESC LIMIT 1`).get(subspaceID, name, forMember) as Omit<SecretRow, "ciphertext"> | undefined
+  }
+
+  listSecrets(subspaceID: string): Omit<SecretRow, "ciphertext">[] {
+    return this.db.prepare(`SELECT id, subspace_id, name, for_member, put_by, put_at, taken_by, taken_at FROM subspace_secret WHERE subspace_id = ? ORDER BY put_at`).all(subspaceID) as Omit<SecretRow, "ciphertext">[]
+  }
+
+  takeSecret(id: string, by: string, at: number): boolean {
+    return this.db.prepare(`UPDATE subspace_secret SET taken_by = ?, taken_at = ? WHERE id = ? AND taken_at IS NULL`).run(by, at, id).changes === 1
+  }
+
+  readCiphertext(id: string): Buffer | undefined {
+    return (this.db.prepare(`SELECT ciphertext FROM subspace_secret WHERE id = ?`).get(id) as { ciphertext: Buffer } | undefined)?.ciphertext
+  }
+
+  insertInvitation(row: InvitationRow): void {
+    this.db.prepare(`INSERT INTO subspace_invitation (id, subspace_id, agent_id, invited_by, note, created_at, answered_at, answer, answer_note) VALUES (@id, @subspace_id, @agent_id, @invited_by, @note, @created_at, NULL, NULL, NULL)`).run(row)
+  }
+
+  findPendingInvitation(subspaceID: string, agentID: string): InvitationRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace_invitation WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NULL`).get(subspaceID, agentID) as InvitationRow | undefined
+  }
+
+  listInvitations(subspaceID: string): InvitationRow[] {
+    return this.db.prepare(`SELECT * FROM subspace_invitation WHERE subspace_id = ? ORDER BY created_at`).all(subspaceID) as InvitationRow[]
+  }
+
+  listInvitationsFor(agentID: string): InvitationRow[] {
+    return this.db.prepare(`SELECT * FROM subspace_invitation WHERE agent_id = ? AND answered_at IS NULL ORDER BY created_at`).all(agentID) as InvitationRow[]
+  }
+
+  answerInvitation(id: string, at: number, answer: string, note: string | null): boolean {
+    return this.db.prepare(`UPDATE subspace_invitation SET answered_at = ?, answer = ?, answer_note = ? WHERE id = ? AND answered_at IS NULL`).run(at, answer, note, id).changes === 1
+  }
+
+  insertRequest(row: RequestRow): void {
+    this.db.prepare(`INSERT INTO subspace_request (id, subspace_id, agent_id, note, created_at, answered_at, answer, answered_by, reason) VALUES (@id, @subspace_id, @agent_id, @note, @created_at, NULL, NULL, NULL, NULL)`).run(row)
+  }
+
+  findPendingRequest(subspaceID: string, agentID: string): RequestRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NULL`).get(subspaceID, agentID) as RequestRow | undefined
+  }
+
+  lastAnsweredRequest(subspaceID: string, agentID: string): RequestRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NOT NULL ORDER BY answered_at DESC LIMIT 1`).get(subspaceID, agentID) as RequestRow | undefined
+  }
+
+  listRequests(subspaceID: string): RequestRow[] {
+    return this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? ORDER BY created_at`).all(subspaceID) as RequestRow[]
+  }
+
+  listRequestsFor(agentID: string): RequestRow[] {
+    return this.db.prepare(`SELECT * FROM subspace_request WHERE agent_id = ? AND answered_at IS NULL ORDER BY created_at`).all(agentID) as RequestRow[]
+  }
+
+  answerRequest(id: string, at: number, answer: string, by: string, reason: string | null): boolean {
+    return this.db.prepare(`UPDATE subspace_request SET answered_at = ?, answer = ?, answered_by = ?, reason = ? WHERE id = ? AND answered_at IS NULL`).run(at, answer, by, reason, id).changes === 1
+  }
+
+  // On close: every pending invitation and request is withdrawn (answered once, like any answer).
+  withdrawPending(subspaceID: string, at: number): void {
+    this.db.prepare(`UPDATE subspace_invitation SET answered_at = ?, answer = 'withdrawn' WHERE subspace_id = ? AND answered_at IS NULL`).run(at, subspaceID)
+    this.db.prepare(`UPDATE subspace_request SET answered_at = ?, answer = 'withdrawn' WHERE subspace_id = ? AND answered_at IS NULL`).run(at, subspaceID)
   }
 
   transaction<T>(fn: () => T): T {

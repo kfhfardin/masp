@@ -16,6 +16,8 @@ export interface Config {
   mcp: boolean
   // Box 6 Part 1: cap on GET /v1/dispatches?wait=
   dispatchWaitMaxS: number
+  subspaceMaxMembers: number
+  messageMax: number
 }
 
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"]
@@ -33,6 +35,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
   if (!Number.isFinite(activeWindowMin) || activeWindowMin <= 0) {
     throw new Error(`MASP_ACTIVE_WINDOW_MIN must be a positive number of minutes, got ${env.MASP_ACTIVE_WINDOW_MIN}`)
   }
+  const subspaceMaxMembers = Number(env.MASP_SUBSPACE_MAX_MEMBERS ?? 16)
+  if (!Number.isInteger(subspaceMaxMembers) || subspaceMaxMembers < 1 || subspaceMaxMembers > 16) throw new Error("MASP_SUBSPACE_MAX_MEMBERS must be an integer in 1..16")
+  const messageMax = Number(env.MASP_MESSAGE_MAX ?? 16000)
+  if (!Number.isInteger(messageMax) || messageMax < 1 || messageMax > 16000) throw new Error("MASP_MESSAGE_MAX must be an integer in 1..16000")
   return {
     host: env.MASP_HOST ?? "127.0.0.1",
     port,
@@ -43,6 +49,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     rosterMax: Math.min(1000, Math.max(1, Number(env.MASP_ROSTER_MAX ?? 200) || 200)),
     mcp: env.MASP_MCP !== "0",
     dispatchWaitMaxS: Math.min(120, Math.max(0, Number(env.MASP_DISPATCH_WAIT_MAX_S ?? 30) || 30)),
+    subspaceMaxMembers,
+    messageMax,
   }
 }
 

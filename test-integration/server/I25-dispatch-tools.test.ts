@@ -24,7 +24,7 @@ const call = async (name: string, args: Record<string, unknown>) =>
 const send = async (agent: string, text: string) => (await (await fetch(`${server.baseUrl}/v1/agents/${agent}/dispatches`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })).json()).dispatch_id as string
 
 it("I25: masp_inbox shows the caller's dispatches and delivers them; masp_ack closes one with a note; another agent's ack is refused", async () => {
-  expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual(["masp_ack", "masp_agents", "masp_describe", "masp_inbox", "masp_whoami"])
+  expect((await client.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(["masp_ack", "masp_agents", "masp_describe", "masp_inbox", "masp_whoami"]))
   const d1 = await send(a, "move the OAuth callback")
   const d2 = await send(a, "then run the suite")
   const other = await send(b, "for b only")

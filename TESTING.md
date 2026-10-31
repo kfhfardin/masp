@@ -2,15 +2,21 @@
 
 Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks this file against the test files on disk; `npm run test:ratio` fills the line counts.
 
+LLD 07 verification: the owner approved I28–I32, existing integration updates and M4 on 2026-10-31. All 81 unit tests and 57 integration cases pass, including schema-v3 upgrade/restart, HTTP/MCP subspace flows, secret contention/restart, shared-file reveal and both adapter harnesses. I20/I25 expect twenty-one tools; I8 checks the new UI. M4 passed with isolated real OpenCode and Claude Code sessions and a dashboard post. The local 8787 service is upgraded to packaged 0.7.0, with a pre-upgrade database backup; the temporary 8788/8789 servers and their override configurations have been removed. This does not publish a release.
+
+Existing subspace unit files cover directed-recipient deduplication, cross-room idempotency conflicts, configured size limits, full-room invitation rollback, Principal/observer separation and failed-decryption rollback. I28 verifies HTTP query validation and configured member limits. The OpenCode harness uses a loopback model stub, captures the actual model request, and never depends on a hosted model's replies.
+
 ## Real code (T3)
+
+UI refinement: dark SubSpaces sidebar, message bubbles, inline field/secret-status messages, fixed composer, draft/scroll preservation and mobile back navigation. Browser verification covers desktop and a 390px embedded viewport; I8 checks the updated document.
 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
-| packages/shared | 347 | 0 (schemas only, no core functions) | n/a |
-| packages/adapter-core | 634 | 5 | 127 (shared by every adapter: tested once) |
-| packages/adapters/opencode | 644 | 5 | 129 |
+| packages/shared | 696 | 0 (schemas only, no core functions) | n/a |
+| packages/adapter-core | 697 | 6 | 116 (shared by every adapter: tested once) |
+| packages/adapters/opencode | 684 | 5 | 137 |
 | packages/adapters/claude-code | 533 | 3 | 178 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 2791 | 10 | 279 (the dashboard HTML in `routes/ui.ts`, the MCP route and the OS-specific service installers have no core functions; they are integration-tested) |
+| packages/mainspace | 4225 | 18 | 235 (dashboard and transports verified by approved integrations and M4) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -28,10 +34,19 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/active.test.ts | DiscoveryService.active (and directory, whoami) |
 | packages/mainspace/test/dispatchCreate.test.ts | DispatchService.create (and list, pending, waitForPending) |
 | packages/mainspace/test/markDelivered.test.ts | DispatchService.markDelivered (and acknowledge, inbox) |
+| packages/mainspace/test/subspaceOpen.test.ts | SubspaceService.open |
+| packages/mainspace/test/subspaceSay.test.ts | SubspaceService.say (and paginated read receipts) |
+| packages/mainspace/test/fieldSet.test.ts | SubspaceService.fieldSet |
+| packages/mainspace/test/fileReferences.test.ts | fileReferences (explicit labeled local paths) |
+| packages/mainspace/test/revealFileLocation.test.ts | revealFileLocation (file-manager arguments and path validation) |
+| packages/mainspace/test/secretTake.test.ts | SubspaceService.secretTake (put, encryption and metadata isolation) |
+| packages/mainspace/test/membershipEnd.test.ts | SubspaceService.leave (and owner removal, read cutoff, rejoin) |
+| packages/mainspace/test/subspaceJoin.test.ts | SubspaceService.invite (and access requests, answers, closure) |
 | packages/adapter-core/test/attempt.test.ts | RegistrationQueue.attempt (timer and next-drain retry modes) |
 | packages/adapter-core/test/report.test.ts | ActivityReporter.report (titles and work lines unthrottled) |
 | packages/adapter-core/test/renderContext.test.ts | renderContext (and excerpt) |
 | packages/adapter-core/test/frameDispatch.test.ts | frameDispatch (and frameDispatches) |
+| packages/adapter-core/test/frameMessage.test.ts | frameMessage (peer provenance and room reply path) |
 | packages/adapter-core/test/pollerOnce.test.ts | DispatchPoller.once (and the loop, claimAndDeliver) |
 | packages/adapters/opencode/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
 | packages/adapters/opencode/test/build.test.ts | RegistrationBuilder.build |
@@ -78,13 +93,19 @@ Each test is one path or one operation. S-tests (I1–I8, I15, I17, I22) start a
 | I26 | test-integration/adapters/I26-dispatch-deliver.test.ts | Per harness, duty D8: a dispatch to an idle A reaches A's model through the platform's channel with the framed text (OpenCode: a new user message on the session, read through the service API; Claude Code: `additionalContext` at the next prompt, and a `Stop` block within the wake budget, no block when `stop_hook_active`); the registry reads `delivered` with the right `via` and `dispatch.delivered` has A as actor; a dispatch to a session this adapter does not own stays pending; with two pollers only one delivers | Box 6 Part 1. The generic delivery duty on both platforms: the proof that MainSpace → agent works end to end without a model | A25 A26 A27 A29 A30 | approved | owner / 2026-10-29 |
 | I27 | test-integration/server/I27-cli-send.test.ts | `masp send @handle "text"` and `masp dispatches --pending` against a running server: handle resolution (active first, then directory), the ambiguity error, `--wait` following a dispatch to delivered | Box 6 Part 1. The owner's command-line face | A32 | approved | owner / 2026-10-29 |
 | M3 | (manual, owner's machine, no file) | From the dashboard, send to an idle real OpenCode thread: it starts a turn, works, calls `masp_ack`; send to a real Claude Code session mid-task: it continues at `Stop` with the dispatch; the notes show on the dashboard | Box 6 Part 1 with the real products and real models. **Performed 2026-10-29, Claude Code 2.1.312, OpenCode 2.0.28 (desktop), masp 0.6.0 on main**: (1) a `claude -p` session was given a slow counting task; a dispatch created mid-turn was delivered at its `Stop` (`via: claude-code.stop`), the model continued, answered `FOLLOWUP` and called `masp_ack` with the note `done`; the ledger shows `dispatch.created` by `prn_local`, `dispatch.delivered` and `dispatch.acknowledged` by the agent. (2) `masp send @opencode-3498 … --wait 90` to an idle real OpenCode thread: `delivered via opencode.synthetic`, the thread started a turn, answered `ROUNDTRIP` and called the in-process `masp_ack`; the CLI printed `acknowledged: acked from OpenCode`. Along the way M3 found that on the Code Mode runtime the in-process tools never reached the model without a declared namespace and JSON-Schema inputs (fixed in the same step) | A25 A27 A28 A32 | approved | owner / 2026-10-29 |
-| I28 | test-integration/server/I28-subspace-http.test.ts | `POST /v1/subspaces` (201, MEMBER_UNKNOWN, cap, idempotency), `…/messages` (201, 403 NOT_MEMBER, 409 CLOSED, `to`), `GET /v1/subspaces/{id}` (order, since_seq, marks the caller's message dispatches delivered via tool.read, unread), `PUT …/fields/{name}` (each of the six types, 400 TYPE), `…/invitations` and `…/answer` (owner only, accept/decline once, the invitee's dispatch), `…/requests` and `…/answer` (any non-member, approve/deny once with reason, denied-recently), a non-member's read gives the existence view and 403 for content, `?scope=all` with the caller's relation, `…/leave` and `…/remove` (reason required, owner only, an ended member refused and reading up to its seq, a member quiet past the window still a member and still receiving), `…/close` (once, then 409), `GET /v1/subspaces`; ledger actors; no message text in events | Box 6 Part 2 (LLD 07 §13.2). The HTTP faces of `SubspaceService` | A33 A34 A36 A37 A40 A43 A44 | pending | — |
-| I29 | test-integration/server/I29-secret-http.test.ts | `POST …/secrets` (201, 409 EXISTS), `…/secrets/{name}/take` once (200), then 409 TAKEN with by and at, 403 NOT_FOR_YOU, `*` first-come, the observer refused; the value absent from every list, event and dashboard payload; `secret.key` created 0600 | Box 6 Part 2. The secret path has one job: the value goes to one place, once | A38 A39 A43 | pending | — |
-| I30 | test-integration/server/I30-subspace-tools.test.ts | The sixteen tools over `/mcp` from three agents: A opens with B; C sees it exists (`scope: all`) and requests, A approves; a round trip A → B → C → A; A invites D who declines; a field; a secret put by A and taken by B; close | Box 6 Part 2. The tool path is what Claude Code uses | A33 A34 A36 A37 A38 A39 A40 | pending | — |
-| I31 | test-integration/adapters/I31-subspace-deliver.test.ts | Per harness, duty D9: A opens a subspace with B; B's channel carries the framed open message and then A's say, framed as from A in the subspace (not the user); B's context block lists the subspace with unread and the waiting secret name; B's read marks delivered; two pending messages arrive as one frame; A invites C and C's channel carries the framed invitation, C accepts through its tool binding and receives the next say | Box 6 Part 2. The conversation duty on both platforms: the proof that agent → agent works end to end without a model | A35 A41 | pending | — |
-| M4 | (manual, owner's machine, no file) | A real OpenCode thread opens a subspace with a real Claude Code session, sets a field, puts a secret; Claude Code answers through `masp_subspace_say` and takes the secret; the owner posts from the dashboard; both threads see the exchange in their blocks; the owner never sees the value | Box 6 Part 2 with the real products and real models | A35 A38 A39 A41 A42 | pending | — |
+| I28 | test-integration/server/I28-subspace-http.test.ts | Subspace HTTP lifecycle: open/idempotency/cap; ordered messages and directed delivery; paginated reads/receipts; public existence and member content; six field types; owner invitations and access approvals/denials; leave/removal/history cutoff; offline membership; close; ledger actors | HTTP faces of SubspaceService, including schema migration and validation | A33 A34 A36 A37 A40 A43 A44 A45 A46 A47 A48 A49 A50 A51 A52 A53 A54 | approved | owner / 2026-10-31 |
+| I29 | test-integration/server/I29-secret-http.test.ts | Encrypted put, duplicate rejection, take once under concurrent requests, wrong recipient/observer refusal, wildcard first-come, no plaintext in lists/events/dispatches, key-file permissions and restart persistence | The secret goes to the authorized recipient once | A38 A39 A43 | approved | owner / 2026-10-31 |
+| I30 | test-integration/server/I30-subspace-tools.test.ts | Sixteen tools over MCP: open/read/say/list/fields/secrets, invitation accept/decline, access request approve/deny, leave/remove/close, multi-agent round trip | Real MCP transport and service binding | A33 A34 A36 A37 A38 A39 A40 | approved | owner / 2026-10-31 |
+| I31 | test-integration/adapters/I31-subspace-deliver.test.ts | Both platform harnesses: open/say delivery, peer framing, per-session room context and secret names, read receipts, batched messages, invitation acceptance and subsequent delivery | Real adapter D9 paths without a model | A35 A41 | approved | owner / 2026-10-31 |
+| M4 | (manual, owner's machine, no file) | Real OpenCode/Claude Code room exchange, field and synthetic secret, dashboard owner post, model context, no secret value in dashboard | Performed 2026-10-31 on isolated MainSpace port 8789. Room sub_01a19153-41ba-7163-9f06-ee87e5409189: OpenCode opened it, set status=ready, put a synthetic secret and posted OC_M4_READY; Claude Code session 500e1325-5df6-4020-9d54-ab081fefe760 read the field, took the secret and posted CC_M4_CONFIRMED. The dashboard owner form posted a message; Claude replied UI_OWNER_POST_RECEIVED. DOM checks showed the reply, taken-secret metadata, no plaintext secret and no horizontal overflow. Claude's initial quota failure was retried successfully after the owner confirmed restored access. | A35 A38 A39 A41 A42 | approved | owner / 2026-10-31 |
 
 ### Adapter duty tests run per harness (0.4.0, LLD §13.2–13.3)
+
+Additional integration proposal (file is not created until approved):
+
+| id | file | exercises | why it must exist | proves | status | approved by / date |
+|---|---|---|---|---|---|---|
+| I32 | test-integration/server/I32-shared-file-location.test.ts | POST /v1/subspaces/{id}/files/reveal: same-origin requirement, only paths referenced by visible room messages, unavailable file errors, OS reveal invocation; Shared panel exact label/path and secret-value exclusion | New local file-manager operation requested after I28–I31 approval | shared-file location UI | approved | owner / 2026-10-31 |
 
 The adapter rows above (I9, I10, I11, I12, I13, I16, I18) are written once against the `AdapterHarness` interface in `test-integration/adapters/`; the same file runs as `I<n> [opencode]` and `I<n> [claude-code]`. Their assertions do not change. What the owner approves here is the second harness on each existing row; there is no separate "Claude Code live registration" test, no separate retry, backfill or setup test, so nothing is tested twice.
 
@@ -143,12 +164,13 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | Box 6 Part 1: `masp send`, `masp dispatches` | I27 | approved, building |
 | Box 6 Part 1: dashboard Send box and Dispatches view | I8 | passing (page checks) |
 | Box 6 Part 1: the real products | M3 (manual) | performed 2026-10-29, both platforms |
-| Box 6 Part 2: `POST /v1/subspaces`, `GET /v1/subspaces`, `GET /v1/subspaces/{id}`, `…/messages`, `…/members`, `…/fields/{name}`, `…/invitations`, `…/invitations/answer`, `…/requests`, `…/requests/answer`, `…/leave`, `…/remove`, `…/close`, `GET /v1/roster?agent_id=` | I28 | pending approval |
-| Box 6 Part 2: `…/secrets`, `…/secrets/{name}/take` | I29 | pending approval |
-| Box 6 Part 2: the sixteen subspace tools over `/mcp` | I30 | pending approval |
-| Box 6 Part 2: adapter duty D9 (converse) on both platforms | I31 | pending approval |
-| Box 6 Part 2: dashboard Subspaces view, observer post | I8, to extend | planned |
-| Box 6 Part 2: the real products | M4 (manual) | pending approval |
+| Box 6 Part 2: `POST /v1/subspaces`, `GET /v1/subspaces`, `GET /v1/subspaces/{id}`, `…/messages`, `…/fields/{name}`, `…/invitations`, `…/invitations/answer`, `…/requests`, `…/requests/answer`, `…/leave`, `…/remove`, `…/close`, `GET /v1/roster?agent_id=` | I28, I31 | passing |
+| Box 6 Part 2: `…/secrets`, `…/secrets/{name}/take` | I29 | passing |
+| Box 6 Part 2: the sixteen subspace tools over `/mcp` | I30 | passing |
+| Box 6 Part 2: adapter duty D9 (converse) on both platforms | I31 | passing |
+| Box 6 Part 2: dashboard Subspaces view, observer post | I8, M4 | passing (page checks and real browser form) |
+| Box 6 Part 2: the real products | M4 (manual) | performed 2026-10-31 |
+| Shared local-file references and POST /v1/subspaces/{id}/files/reveal | I32 | passing; parser and OS arguments also unit-tested |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |
@@ -157,4 +179,4 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | plugin: live event for another location ignored | I14 | passing |
 | plugin: unload stops the watcher | I14 | passing |
 
-Every unique API path and operation in 0.4.0, on both platforms, including the `masp setup` / `doctor` / `service` commands, the activity path and the platform facet, is covered by an approved, passing integration test. The adapter duty rows run on every harness. Box 2 (agent discovery, LLD 05) is covered the same way: I20–I21 on the server, I22–I23 once per harness, M2 performed on both real products. M1 is the one check still half-done (its title/subagent half follows the owner's next interactive Claude Code session). Box 6 Part 1 (dispatch, LLD 06) is covered the same way: I24, I25, I27 on the server, I26 once per harness, M3 performed on both real products. The rows marked `pending approval` and `planned` belong to **Box 6 Part 2, subspaces** (LLD 07); no file exists for them.
+The approved automated integration suite covers registration, discovery, dispatch and local subspaces across both adapters. I28–I31 are approved and passing; M4 has been performed with real OpenCode and Claude Code sessions and the dashboard. M1's historical title/subagent manual half remains outstanding; the automated checks and M2–M4 results are recorded separately above.

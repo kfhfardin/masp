@@ -1,0 +1,202 @@
+import { z } from "zod"
+import { HANDLE_PATTERN, Presence } from "./register.js"
+
+// Box 6 Part 2 (LLD 07): every agent-to-agent communication is a subspace an agent opens.
+
+export const SUBSPACE_PURPOSE_MAX = 280
+export const MESSAGE_TEXT_MAX = 16_000
+export const SUBSPACE_MAX_MEMBERS = 16
+export const SECRET_VALUE_MAX = 8192
+export const FIELD_NAME_PATTERN = /^[a-z][a-z0-9_]{0,39}$/
+export const NOTE_MAX = 280
+
+export const MemberRole = z.enum(["owner", "member", "observer"])
+export type MemberRole = z.infer<typeof MemberRole>
+
+export const AddedVia = z.enum(["open", "invitation", "request"])
+export type AddedVia = z.infer<typeof AddedVia>
+
+export const SubspaceState = z.enum(["open", "closed"])
+export type SubspaceState = z.infer<typeof SubspaceState>
+
+export const Relation = z.enum(["owner", "member", "observer", "invited", "requested", "ended", "none"])
+export type Relation = z.infer<typeof Relation>
+
+export const FieldType = z.enum(["text", "number", "bool", "json", "agent", "url"])
+export type FieldType = z.infer<typeof FieldType>
+
+export const MessageKind = z.enum(["say", "field", "system"])
+export type MessageKind = z.infer<typeof MessageKind>
+
+// A reference to an agent or the Principal, with what every agent may see of it.
+export const MemberRef = z.object({
+  id: z.string(),
+  handle: z.string(),
+  role: MemberRole,
+  presence: Presence.nullable(),
+  added_via: AddedVia,
+  added_at: z.number().int(),
+  ended_at: z.number().int().nullable(),
+  end_reason: z.string().nullable(),
+})
+export type MemberRef = z.infer<typeof MemberRef>
+
+// What every agent sees of every subspace (LLD 07 §6.6a).
+export const SubspaceSummary = z.object({
+  subspace_id: z.string(),
+  purpose: z.string(),
+  owner: MemberRef,
+  members: z.array(MemberRef),
+  state: SubspaceState,
+  space_key: z.string(),
+  created_at: z.number().int(),
+  closed_at: z.number().int().nullable(),
+  close_note: z.string().nullable(),
+  message_count: z.number().int(),
+  relation: Relation,
+  unread: z.number().int().nullable(),
+})
+export type SubspaceSummary = z.infer<typeof SubspaceSummary>
+
+export const SharedFileReference = z.object({ label: z.string(), path: z.string() })
+export const SharedFile = SharedFileReference.extend({
+  message_id: z.string(), shared_by: z.string(), shared_at: z.number().int(),
+})
+export type SharedFile = z.infer<typeof SharedFile>
+export const RevealFileRequest = z.object({ message_id: z.string().min(1), path: z.string().min(1).max(4096) })
+
+export const Message = z.object({
+  message_id: z.string(),
+  subspace_id: z.string(),
+  seq: z.number().int(),
+  sender: z.string(),
+  sender_handle: z.string(),
+  kind: MessageKind,
+  text: z.string(),
+  to: z.array(z.string()).nullable(),
+  created_at: z.number().int(),
+  files: z.array(SharedFileReference).optional(),
+})
+export type Message = z.infer<typeof Message>
+
+export const Field = z.object({
+  name: z.string(),
+  type: FieldType,
+  value: z.unknown(),
+  set_by: z.string(),
+  set_by_handle: z.string(),
+  set_at: z.number().int(),
+})
+export type Field = z.infer<typeof Field>
+
+// A secret as everyone may see it: never the value.
+export const SecretRef = z.object({
+  secret_id: z.string(),
+  name: z.string(),
+  for: z.string(),
+  put_by: z.string(),
+  put_at: z.number().int(),
+  state: z.enum(["waiting", "taken"]),
+  taken_by: z.string().nullable(),
+  taken_at: z.number().int().nullable(),
+})
+export type SecretRef = z.infer<typeof SecretRef>
+
+export const Invitation = z.object({
+  invitation_id: z.string(),
+  subspace_id: z.string(),
+  agent_id: z.string(),
+  agent_handle: z.string(),
+  invited_by: z.string(),
+  note: z.string().nullable(),
+  created_at: z.number().int(),
+  state: z.enum(["pending", "accepted", "declined", "withdrawn"]),
+  answered_at: z.number().int().nullable(),
+  answer_note: z.string().nullable(),
+})
+export type Invitation = z.infer<typeof Invitation>
+
+export const AccessRequest = z.object({
+  request_id: z.string(),
+  subspace_id: z.string(),
+  agent_id: z.string(),
+  agent_handle: z.string(),
+  note: z.string(),
+  created_at: z.number().int(),
+  state: z.enum(["pending", "approved", "denied", "withdrawn"]),
+  answered_at: z.number().int().nullable(),
+  reason: z.string().nullable(),
+})
+export type AccessRequest = z.infer<typeof AccessRequest>
+
+// The member's view (LLD 07 §5.1 GET /v1/subspaces/{id}).
+export const SubspaceView = SubspaceSummary.extend({
+  fields: z.array(Field),
+  messages: z.array(Message),
+  secrets: z.array(SecretRef),
+  invitations: z.array(Invitation),
+  requests: z.array(AccessRequest),
+  next_seq: z.number().int(),
+  shared_files: z.array(SharedFile),
+})
+export type SubspaceView = z.infer<typeof SubspaceView>
+
+const agentRef = z.string().min(1)   // @handle or agt_…
+
+export const OpenSubspaceRequest = z.object({
+  agent_id: z.string().min(1),
+  purpose: z.string().min(1).max(SUBSPACE_PURPOSE_MAX),
+  members: z.array(agentRef).max(SUBSPACE_MAX_MEMBERS).default([]),
+  fields: z.record(z.object({ type: FieldType, value: z.unknown() })).optional(),
+  idempotency_key: z.string().min(1).max(200).optional(),
+})
+export type OpenSubspaceRequest = z.infer<typeof OpenSubspaceRequest>
+
+export const SayRequest = z.object({
+  agent_id: z.string().min(1),
+  text: z.string().min(1).max(MESSAGE_TEXT_MAX),
+  to: z.array(agentRef).max(SUBSPACE_MAX_MEMBERS).optional(),
+  idempotency_key: z.string().min(1).max(200).optional(),
+})
+export type SayRequest = z.infer<typeof SayRequest>
+
+export const FieldSetRequest = z.object({
+  agent_id: z.string().min(1),
+  type: FieldType,
+  value: z.unknown(),
+  idempotency_key: z.string().min(1).max(200).optional(),
+})
+export type FieldSetRequest = z.infer<typeof FieldSetRequest>
+
+export const SecretPutRequest = z.object({
+  agent_id: z.string().min(1),
+  name: z.string().regex(FIELD_NAME_PATTERN),
+  value: z.string().min(1).max(SECRET_VALUE_MAX),
+  for: z.string().min(1),   // @handle, agt_…, or *
+  idempotency_key: z.string().min(1).max(200).optional(),
+})
+export type SecretPutRequest = z.infer<typeof SecretPutRequest>
+
+export const InviteRequest = z.object({ agent_id: z.string().min(1), agent: agentRef, note: z.string().max(NOTE_MAX).optional() })
+export const InvitationAnswer = z.object({ agent_id: z.string().min(1), answer: z.enum(["accept", "decline"]), note: z.string().max(NOTE_MAX).optional() })
+export const JoinRequest = z.object({ agent_id: z.string().min(1), note: z.string().min(1).max(NOTE_MAX) })
+export const RequestAnswer = z.object({ agent_id: z.string().min(1), agent: agentRef, answer: z.enum(["approve", "deny"]), reason: z.string().max(NOTE_MAX).optional() })
+export const LeaveRequest = z.object({ agent_id: z.string().min(1), note: z.string().max(NOTE_MAX).optional() })
+export const RemoveRequest = z.object({ agent_id: z.string().min(1), member: agentRef, reason: z.string().min(1).max(NOTE_MAX) })
+export const CloseRequest = z.object({ agent_id: z.string().min(1), note: z.string().max(NOTE_MAX).optional() })
+
+export const SubspaceListQuery = z.object({
+  agent_id: z.string().min(1).optional(),
+  scope: z.enum(["mine", "all"]).default("mine"),
+  state: z.enum(["open", "closed", "all"]).default("open"),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  cursor: z.string().startsWith("sub_").optional(),
+})
+
+export const SubspaceReadQuery = z.object({
+  agent_id: z.string().min(1).optional(),
+  since_seq: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+})
+
+export const isHandle = (s: string): boolean => HANDLE_PATTERN.test(s)

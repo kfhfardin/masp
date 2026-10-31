@@ -1,4 +1,4 @@
-import type { AgentKind, DispatchMode, DispatchState, Origin, Platform, Presence } from "@masp/shared"
+import type { AddedVia, AgentKind, DispatchKind, DispatchMode, DispatchState, FieldType, MemberRole, MessageKind, Origin, Platform, Presence } from "@masp/shared"
 
 export interface AgentRow {
   id: string
@@ -128,6 +128,47 @@ export interface Repository {
   listDispatches(opts: ListDispatchesOptions): DispatchRow[]
   markDelivered(id: string, at: number, via: string): boolean
   acknowledgeDispatch(id: string, at: number, note: string | null): boolean
+  // Box 6 Part 2: subspaces. UPDATEs: field upsert, last_read_seq forward, ended_at once, answered_at once, taken_at
+  // once, closed_at once. Secret ciphertext is read by one method only.
+  insertSubspace(row: SubspaceRow): void
+  getSubspaceReceipt(actor: string, operation: string, key: string): string | undefined
+  insertSubspaceReceipt(actor: string, operation: string, key: string, result: string): void
+  getSubspace(id: string): SubspaceRow | undefined
+  findSubspaceByIdempotency(creator: string, key: string): SubspaceRow | undefined
+  listSubspaces(opts: { state?: "open" | "closed" | undefined; member?: string | undefined; limit: number; cursor?: string | undefined }): SubspaceRow[]
+  closeSubspace(id: string, at: number, note: string | null): boolean
+  insertMember(row: MemberRow): void
+  getMember(subspaceID: string, member: string): MemberRow | undefined
+  listMembers(subspaceID: string): MemberRow[]
+  listMembershipsOf(member: string): MemberRow[]
+  endMember(subspaceID: string, member: string, at: number, by: string, reason: string, seq: number): boolean
+  advanceRead(subspaceID: string, member: string, seq: number): void
+  insertMessage(row: MessageRow): void
+  getMessage(id: string): MessageRow | undefined
+  nextMessageSeq(subspaceID: string): number
+  listMessages(subspaceID: string, sinceSeq: number, limit: number, maxSeq?: number): MessageRow[]
+  countMessages(subspaceID: string): number
+  findMessageByIdempotency(sender: string, key: string): MessageRow | undefined
+  countRecentMessages(subspaceID: string, sender: string, since: number): number
+  upsertField(row: FieldRow): void
+  listFields(subspaceID: string): FieldRow[]
+  insertSecret(row: SecretRow): void
+  findSecret(subspaceID: string, name: string, forMember: string): Omit<SecretRow, "ciphertext"> | undefined
+  listSecrets(subspaceID: string): Omit<SecretRow, "ciphertext">[]
+  takeSecret(id: string, by: string, at: number): boolean
+  readCiphertext(id: string): Buffer | undefined
+  insertInvitation(row: InvitationRow): void
+  findPendingInvitation(subspaceID: string, agentID: string): InvitationRow | undefined
+  listInvitations(subspaceID: string): InvitationRow[]
+  listInvitationsFor(agentID: string): InvitationRow[]
+  answerInvitation(id: string, at: number, answer: string, note: string | null): boolean
+  insertRequest(row: RequestRow): void
+  findPendingRequest(subspaceID: string, agentID: string): RequestRow | undefined
+  lastAnsweredRequest(subspaceID: string, agentID: string): RequestRow | undefined
+  listRequests(subspaceID: string): RequestRow[]
+  listRequestsFor(agentID: string): RequestRow[]
+  answerRequest(id: string, at: number, answer: string, by: string, reason: string | null): boolean
+  withdrawPending(subspaceID: string, at: number): void
   health(): boolean
   close(): void
 }
@@ -138,6 +179,9 @@ export interface DispatchRow {
   sender: string
   text: string
   mode: DispatchMode
+  kind: DispatchKind
+  subspace_id: string | null
+  ref: string | null
   idempotency_key: string | null
   created_seq: number
   created_at: number
@@ -147,11 +191,95 @@ export interface DispatchRow {
   ack_note: string | null
 }
 
+export interface SubspaceRow {
+  id: string
+  purpose: string
+  created_by: string
+  space_key: string
+  created_at: number
+  closed_at: number | null
+  close_note: string | null
+  idempotency_key: string | null
+}
+
+export interface MemberRow {
+  subspace_id: string
+  member: string
+  role: MemberRole
+  added_by: string
+  added_via: AddedVia
+  added_at: number
+  last_read_seq: number
+  ended_at: number | null
+  ended_by: string | null
+  end_reason: string | null
+  ended_seq: number | null
+}
+
+export interface MessageRow {
+  id: string
+  subspace_id: string
+  seq: number
+  sender: string
+  kind: MessageKind
+  text: string
+  to_members: string | null
+  idempotency_key: string | null
+  created_at: number
+}
+
+export interface FieldRow {
+  subspace_id: string
+  name: string
+  type: FieldType
+  value: string
+  set_by: string
+  set_at: number
+}
+
+export interface SecretRow {
+  id: string
+  subspace_id: string
+  name: string
+  for_member: string
+  put_by: string
+  ciphertext: Buffer
+  put_at: number
+  taken_by: string | null
+  taken_at: number | null
+}
+
+export interface InvitationRow {
+  id: string
+  subspace_id: string
+  agent_id: string
+  invited_by: string
+  note: string | null
+  created_at: number
+  answered_at: number | null
+  answer: string | null
+  answer_note: string | null
+}
+
+export interface RequestRow {
+  id: string
+  subspace_id: string
+  agent_id: string
+  note: string
+  created_at: number
+  answered_at: number | null
+  answer: string | null
+  answered_by: string | null
+  reason: string | null
+}
+
 export interface ListDispatchesOptions {
   limit: number
   agent_id?: string | undefined
   platform?: Platform | undefined
   state?: DispatchState | undefined
+  kind?: DispatchKind | undefined
+  subspace_id?: string | undefined
   since?: number | undefined        // created_seq > since
   before_seq?: number | undefined   // created_seq < before (keyset, newest first)
   order?: "asc" | "desc" | undefined

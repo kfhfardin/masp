@@ -3,6 +3,8 @@
 ## Purpose
 The wire contract between the MainSpace server and every plugin or shim, plus id helpers. Zod schemas are the single definition of every request and response; both sides validate against the same object.
 
+Part 2 adds `subspace.ts` (existence/content views, typed fields, secret metadata, join requests) and `subspace-tools.ts` (sixteen tools and their JSON Schema catalog definitions). Dispatches carry optional room metadata; rosters may carry a caller-specific subspace section. Neither public view contains secret values.
+
 ## Core functions (the only unit-test targets)
 None. This package is schemas and three-line helpers. It is exercised by every server and plugin test that parses a request or response.
 

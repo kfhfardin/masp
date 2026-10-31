@@ -1,0 +1,37 @@
+import { expect, it } from "vitest"
+import { fixture } from "./subspace-fixture.js"
+
+it("fans out to offline members and advances read receipts only for the page actually read", () => {
+  const f = fixture()
+  try {
+    const id = f.open()
+    f.rooms.read(id, f.b)
+    f.tick(31 * 24 * 60 * 60_000)
+    const first = f.rooms.say(id, { agent_id: f.a, text: "first", idempotency_key: "say-1" })
+    const second = f.rooms.say(id, { agent_id: f.a, text: "second" })
+    expect(f.rooms.say(id, { agent_id: f.a, text: "first", idempotency_key: "say-1" }).message_id).toBe(first.message_id)
+    expect(f.dispatch.pending({ agent_id: f.b })).toHaveLength(2)
+    const page = f.rooms.read(id, f.b, first.seq - 1, 1)
+    expect(page.messages.map(m => m.text)).toEqual(["first"])
+    expect(page.unread).toBe(1)
+    expect(f.dispatch.pending({ agent_id: f.b }).map(d => d.ref)).toEqual([second.message_id])
+    expect(() => f.rooms.say(id, { agent_id: f.c, text: "intrusion" })).toThrow("NOT_MEMBER")
+    expect(f.events().filter(e => e.type === "subspace.message").every(e => !JSON.stringify(e.payload).includes('"text":'))).toBe(true)
+    f.rooms.close(id, f.a)
+    expect(() => f.rooms.say(id, { agent_id: f.b, text: "late" })).toThrow("CLOSED")
+  } finally { f.repo.close() }
+})
+
+it("deduplicates directed recipients and rejects cross-room retries and oversized messages", () => {
+  const f = fixture({ members: 16, message: 20 })
+  try {
+    const id = f.open(), other = f.open()
+    f.rooms.read(id, f.b)
+    f.rooms.read(other, f.b)
+    f.rooms.say(id, { agent_id: f.a, text: "one delivery", to: [f.b, f.b], idempotency_key: "same-key" })
+    expect(f.dispatch.pending({ agent_id: f.b })).toHaveLength(1)
+    expect(() => f.rooms.say(other, { agent_id: f.a, text: "wrong room", idempotency_key: "same-key" })).toThrow("IDEMPOTENCY_CONFLICT")
+    expect(() => f.rooms.say(id, { agent_id: f.a, text: "x".repeat(21) })).toThrow("VALIDATION")
+    expect(() => f.rooms.say(id, { agent_id: f.a, text: "   " })).toThrow("VALIDATION")
+  } finally { f.repo.close() }
+})

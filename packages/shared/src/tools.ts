@@ -33,6 +33,15 @@ export const RosterView = z.object({
   window_min: z.number(),
   total_agents: z.number().int(),
   active: z.array(RosterEntry),
+  subspaces: z.object({
+    total: z.number().int(),
+    mine: z.array(z.object({
+      subspace_id: z.string(), purpose: z.string(), others: z.array(z.string()),
+      unread: z.number().int(), secrets_waiting: z.array(z.string()),
+      owner: z.boolean(), requests_pending: z.number().int(),
+    })),
+    invited: z.array(z.object({ subspace_id: z.string(), purpose: z.string(), by: z.string() })),
+  }).optional(),
 })
 export type RosterView = z.infer<typeof RosterView>
 

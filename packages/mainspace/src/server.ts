@@ -5,15 +5,18 @@ import { healthRoutes } from "./routes/health.js"
 import { principalRoutes } from "./routes/principal.js"
 import { dispatchesRoutes } from "./routes/dispatches.js"
 import { directoryRoutes, rosterRoutes } from "./routes/roster.js"
+import { subspacesRoutes } from "./routes/subspaces.js"
 import { uiRoutes } from "./routes/ui.js"
 import type { DiscoveryService } from "./services/discovery.js"
 import type { DispatchService } from "./services/dispatch.js"
+import type { SubspaceService } from "./services/subspace.js"
 import type { RegistryService } from "./services/registry.js"
 
 export interface AppDeps {
   registry: RegistryService
   discovery: DiscoveryService
   dispatch: DispatchService
+  subspaces: SubspaceService
   version: string
   dispatchWaitMaxS?: number | undefined
   log?: (line: Record<string, unknown>) => void
@@ -21,7 +24,7 @@ export interface AppDeps {
   mcp?: Hono | undefined
 }
 
-export function createApp({ registry, discovery, dispatch, version, log, mcp, dispatchWaitMaxS }: AppDeps): Hono {
+export function createApp({ registry, discovery, dispatch, subspaces, version, log, mcp, dispatchWaitMaxS }: AppDeps): Hono {
   const app = new Hono()
 
   app.use("*", async (c, next) => {
@@ -37,7 +40,8 @@ export function createApp({ registry, discovery, dispatch, version, log, mcp, di
 
   app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30))
-  app.route("/v1/roster", rosterRoutes(discovery))
+  app.route("/v1/roster", rosterRoutes(discovery, subspaces))
+  app.route("/v1/subspaces", subspacesRoutes(subspaces))
   app.route("/v1/directory", directoryRoutes(discovery))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
