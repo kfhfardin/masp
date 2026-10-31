@@ -2,7 +2,7 @@
 
 The OpenCode adapter for [MASP](https://github.com/kfhfardin/masp): automatic session/subagent registration, history backfill, activity and roster context, 22 in-process tools, SubSpace delivery and native permission prompts in the requesting thread.
 
-**Checkout status:** the native-consent/authentication extension is tested locally and not yet published or deployed; the installed baseline is 0.7.0. See the [release-status summary](https://github.com/kfhfardin/masp#implementation-and-release-status).
+**Checkout status:** 0.8.0 is the prepared native-consent/authentication release candidate; it is not yet published or deployed. The installed baseline is 0.7.0. See the [release-status summary](https://github.com/kfhfardin/masp#implementation-and-release-status).
 
 ## Install
 

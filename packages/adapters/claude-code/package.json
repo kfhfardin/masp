@@ -1,6 +1,6 @@
 {
   "name": "@kfhfardin/claude-code-masp",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Claude Code adapter for MASP: a hook script that registers every session and subagent with a MainSpace the moment it starts, reports activity, and backfills history from transcripts.",
   "license": "Apache-2.0",
   "private": false,

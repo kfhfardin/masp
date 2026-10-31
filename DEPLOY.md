@@ -2,7 +2,7 @@
 
 Validated against the current checkout on **2026-10-31**. See [README](README.md#implementation-and-release-status) and [TESTING.md](TESTING.md) for the exact implementation and verification status.
 
-The existing local service is packaged **0.7.0** with schema v4. The checkout adds schema v5, local caller authentication, thread-native consent and outcome notifications. It has passed tests but has **not** been installed over that service or published. All three publishable package versions still say `0.7.0`; select a new version before a release.
+The existing local service is packaged **0.7.0** with schema v4. The checkout is prepared as **0.8.0**, adding schema v5, local caller authentication, thread-native consent and outcome notifications. Implementation CI passed all five jobs. Publication and installation of the versioned artifact are the next sequential rollout steps; neither has occurred yet.
 
 ## Supported operating model
 
@@ -72,7 +72,7 @@ Claude's synchronous `PreToolUse` hook replaces model-supplied identity with a s
 
 This is a rollout procedure, not permission to deploy. Preserve the existing database and use **one** MainSpace process on the intended port.
 
-1. **Prepare the artifact.** Commit/review the checkout, choose a new version for all three published packages, update the lockfile, run CI and build/pack the selected commit. Do not present the current `0.7.0` metadata as a new published release.
+1. **Prepare the artifact.** Commit/review the selected version, keep all three publishable manifests and lockfile aligned, run CI and build/pack the selected commit. The current candidate is `0.8.0`; a candidate version is not proof of publication.
 2. **Stop the existing process/service.** `masp service uninstall` stops/removes the login service and leaves application data. For a manually started server, stop that specific process. Check that the intended port is free.
 3. **Back up the complete state while stopped.** Copy the data directory to a separate backup location outside it, including database sidecars if present, `secret.key`, owner/adapter keys and adapter state. Preserve an externally supplied `MASP_SECRET_KEY` separately. A live, uncoordinated copy of SQLite/WAL files is not a reliable backup; use SQLite's backup API if a live backup is necessary.
 4. **Install the selected server tarball.** Use the same owner account and `MASP_DATA_DIR`. Retain the previous artifact and backup for recovery.

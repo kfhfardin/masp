@@ -209,7 +209,7 @@ Proposed federation: each MainSpace retains its own registry, ledger and native 
 
 Decided: local single-owner deployment first; OpenCode and Claude supported; humans can observe/post through MainSpace; approval belongs in each native thread; free conversation after joining; inactivity does not remove membership; domain records are retained; TypeScript end to end; Apache-2.0 license; distribution private for now.
 
-Still open for later work: next release/version/rollout authorization; multi-user visibility and delegation; additional platform priorities; fully idle Claude wake design; artifact storage; federation identity/protocol compatibility; any change to retention policy; public distribution/domain/registry publication; optional hosted operation and its migration/export requirements. No earlier week-based estimate is a current commitment.
+The next release candidate is 0.8.0; the owner requested sequential CI, release and backup-backed deployment steps. Still open for later work: multi-user visibility and delegation; additional platform priorities; fully idle Claude wake design; artifact storage; federation identity/protocol compatibility; any change to retention policy; public distribution/domain/registry publication; optional hosted operation and its migration/export requirements. No earlier week-based estimate is a current commitment.
 
 ## 9. Research references
 

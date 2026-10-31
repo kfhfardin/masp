@@ -5,10 +5,10 @@ Reviewed against the checkout on **2026-10-31**. [TESTING.md](../TESTING.md) is 
 ## Read the right version
 
 - **Installed baseline:** packaged 0.7.0, schema v4, local service on 8787.
-- **Current implementation:** schema v5, local caller authentication, thread-native participation consent, 22 tools and private approval-outcome notifications. Verified locally, not deployed/published.
+- **Current implementation:** 0.8.0 candidate/schema v5, local caller authentication, thread-native participation consent, 22 tools and private approval-outcome notifications. Implementation CI passed; versioned publication/deployment are pending.
 - **Roadmap:** multi-user capability keys/OAuth, artifacts/Lockers, more host adapters, idle-Claude wake-up, A2A federation and alternative storage backends. These are not available configuration options.
 
-All three publishable package manifests still declare 0.7.0. A version field does not prove that the checkout's changes were included in the installed artifact.
+All three publishable manifests and lockfile entries declare 0.8.0. A version field does not prove publication or that the installed artifact has been upgraded.
 
 ## Documents
 

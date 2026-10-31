@@ -7,7 +7,7 @@ masp setup --platform claude-code
 masp doctor --platform claude-code
 ```
 
-Use a selected published server version. The current checkout's schema-v5 consent/authentication work is tested locally but not yet published or installed over the 0.7.0 baseline.
+Use a selected published server version. The 0.8.0/schema-v5 consent/authentication candidate is tested but not yet published or installed over the 0.7.0 baseline.
 
 ## What it installs
 

@@ -242,7 +242,7 @@ Core targets and unit files are listed in service/adapter AGENTS.md and TESTING.
 
 ## 14. Delivery status
 
-SubSpaces are installed locally in the 0.7.0 baseline. The checkout's consent/authentication/notification extension has passed 88 unit cases, 64 integration cases and M5 but is not installed or published. Versioning, reviewed commits, CI and authorized rollout remain separate steps. See TESTING.md for dated historical evidence rather than treating old case totals as current.
+SubSpaces are installed locally in the 0.7.0 baseline. The 0.8.0 candidate's consent/authentication/notification extension has passed 88 unit cases, 64 integration cases and M5; implementation CI also passed all five jobs. The versioned release and installation are the next sequential steps. See TESTING.md for dated evidence rather than treating old case totals as current.
 
 ## 15. Why the room is the communication unit
 

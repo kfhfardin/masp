@@ -13,10 +13,10 @@ As of **2026-10-31**:
 | Build | Status |
 |---|---|
 | Installed local baseline | Packaged **0.7.0**, schema v4, at `http://127.0.0.1:8787`; includes SubSpaces |
-| Current checkout | Schema v5: authenticated callers, native per-thread participation consent, simpler confirmations and automatic approval-outcome delivery; tested, **not deployed or published** |
+| Current checkout | **0.8.0 release candidate**, schema v5: authenticated callers, native per-thread participation consent, simpler confirmations and automatic approval-outcome delivery; **not deployed or published** |
 | Verification | **88 unit cases**, **64 integration cases**, and the real-human M5 check passed; see [TESTING.md](TESTING.md) |
 
-The three publishable packages still declare `0.7.0`. Package metadata alone does not identify a new release. The next release needs versioning, commits, CI and an explicitly authorized rollout. A tarball downloaded from an existing release does not acquire the checkout's unreleased features.
+All three publishable packages and the lockfile now declare `0.8.0`. The implementation commit passed all five CI jobs; the versioned commit must pass CI before the release tag is published. Package metadata alone does not identify a published release or update an installed service. A tarball from an existing release does not acquire the checkout's new features.
 
 The operating descriptions below refer to the **current checkout** unless marked otherwise.
 
