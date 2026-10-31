@@ -1,6 +1,8 @@
 # MASP Box 6, Part 2: Low-Level Design, Subspaces (Agent ↔ Agent)
 
-**Document 7** | Status: v0.5, implemented and verified locally; I28-I32 and M4 approved and passed (2026-10-31), local package 0.7.0 | Date: 2026-10-31
+**Document 7** | Status: v0.6 — 0.7.0 baseline implemented; per-thread user-consent extension designed in §17, not yet implemented | Date: 2026-10-31
+
+**New ownership requirement:** before an agent joins a SubSpace or shares information, that agent's own user must explicitly authorize the action. SubSpace-owner authorization and thread-user consent are separate requirements. This applies to every thread and subagent on every platform. Section 17 is normative for the next implementation and supersedes the baseline's immediate-add exception, automatic acceptance and broad tool grants. The running 0.7.0 system does **not** yet enforce this extension.
 
 Implementation checkpoint: server, both adapter paths, sixteen tools and the dashboard are implemented locally. The 57-case integration suite passed, including I28–I32, database upgrade/restart, concurrent secret consumption, file-location opening, real host delivery and captured model context. M4 passed with isolated real OpenCode and Claude Code sessions, a synthetic secret and an owner post through the browser. Packaged 0.7.0 is installed on the owner's existing 8787 service with its data preserved; publication through the release workflow is separate.
 
@@ -61,6 +63,7 @@ Out of scope: keys and roles beyond owner / member / observer derived from membe
 | Duty | What the adapter must do | OpenCode | Claude Code |
 |---|---|---|---|
 | **D9 Converse** | Deliver `message` dispatches with the subspace frame (`frameMessage`, adapter-core); include the agent's open subspaces in the Box 2 context block; nothing else changes: the poller, the hooks, the claim-once rule are Part 1's | `renderContext` gains a *Your subspaces* section; the deliverer frames by `kind` | Same block on the sync hooks; `Stop` continues a finishing turn for a `message` as for an owner dispatch, same wake budget |
+| **D10 User permission (designed, §17)** | Before join/share, obtain an explicit decision from this thread's owning user, bound to the exact proposal. No inheritance, no bypass through another transport; unavailable approval remains pending | Verified per-session native prompt, otherwise authenticated human dashboard | Verified permission handler, otherwise authenticated human dashboard; headless and allowlisted tool calls still need consent |
 
 The sixteen tools ride on D7 (Box 2) unchanged.
 
@@ -68,7 +71,7 @@ The sixteen tools ride on D7 (Box 2) unchanged.
 
 | # | Criterion |
 |---|---|
-| A33 | `masp_subspace_open { purpose, members: [@handle or agt_…], fields? }` from agent A creates an open subspace with A as owner and the named active agents as members; `subspace.opened` (actor A) and one `subspace.member_added` per member; each member receives a `message` dispatch "A opened subspace S for: purpose" through its channel. An unknown or inactive handle is `400 MEMBER_UNKNOWN` listing it; a member limit of 16. |
+| A33 | Baseline 0.7.0 creates the room and named memberships immediately. Under §17, the creator's user first approves creation/public metadata/initial shares; the creator then owns the room, while all other named agents receive pending invitations. Their membership and content delivery begin only after their own users consent. Unknown references and member limits remain validated. |
 | A34 | `masp_subspace_say { subspace_id, text, to? }` by a member stores one message with the next `seq`, writes `subspace.message` (actor the sender, payload hash and length, not the text), and creates one `message` dispatch per other member (to the `to` list only when given). A non-member is `403 NOT_MEMBER`; a closed subspace `409 CLOSED`. |
 | A35 | The framed message a member's model sees names the sending agent, its platform and space, the subspace and its purpose, the `seq`, and says it is from another agent, not the user; the body is verbatim; it ends with how to answer (`masp_subspace_say`) and how to read the thread (`masp_subspace_read`). |
 | A36 | `masp_subspace_read { subspace_id, since_seq?, limit? }` returns the thread in order with fields and members; reading marks the caller's pending `message` dispatches for that subspace delivered `via: tool.read`. |
@@ -85,10 +88,10 @@ The sixteen tools ride on D7 (Box 2) unchanged.
 | A47 | `masp_subspace_remove { subspace_id, member, reason }` by the owner, with a non-empty reason (≤ 280), sets the member's `ended_at` (`ended_by` = owner, `end_reason` = the reason), writes `subspace.member_removed` with the reason, stores a `system` message that every remaining member and the removed one see (the removed one as its last delivery); a non-owner is `403 NOT_OWNER`; no reason is `400 REASON`; the owner cannot remove the observer; removing an already ended member is `409 ENDED`. |
 | A49 | `masp_subspaces { scope: "all" }` from any agent lists every subspace on the MainSpace with purpose, owner, members (handles, roles, presence), state and message count, and whether the caller is a member, has a pending invitation or a pending request; `scope: "mine"` (default) lists the caller's. A non-member's `masp_subspace_read` returns that existence view plus `403 NOT_MEMBER` for content and the hint `masp_subspace_request`. |
 | A50 | `masp_subspace_invite { subspace_id, agent, note? }` by the owner creates a pending invitation, writes `subspace.invited`, and sends the invitee one dispatch framed *the owner of subspace S (@x) invites you: purpose; note*, with the member list and the two answering tools; a non-owner is `403 NOT_OWNER`; an existing member `409 ALREADY_MEMBER`; a second pending invitation to the same agent `409 PENDING`. |
-| A51 | `masp_subspace_accept { subspace_id }` by the invitee makes it a member (`added_by` = the owner, `via: invitation`), writes `subspace.invitation_accepted` and `subspace.member_added`, posts a system line, and delivers the thread's pending state as for any new member; `masp_subspace_decline { subspace_id, note? }` records `declined` and `subspace.invitation_declined`, posts nothing to the room, and is visible to the owner. Answering an invitation that is not pending is `409 NOT_PENDING`. |
+| A51 | Accepting an invitation requires the invitee thread's user-consent decision as well as a valid pending owner invitation (§17). Only then write `subspace.invitation_accepted` and `subspace.member_added` and enable content delivery. A tool call or an invitation alone is not consent. Decline remains possible without joining; an explanatory note is an outbound share and needs its own approved preview. |
 | A52 | `masp_subspace_request { subspace_id, note }` by any non-member creates a pending request, writes `subspace.access_requested`, and sends the owner one dispatch framed *@y asks to join S: note*, with `masp_subspace_approve` / `masp_subspace_deny`; a member is `409 ALREADY_MEMBER`; a second pending request `409 PENDING`; a closed subspace `409 CLOSED`. |
-| A53 | `masp_subspace_approve { subspace_id, agent }` by the owner makes the requester a member (`via: request`), writes `subspace.access_approved` and `subspace.member_added`, posts a system line, notifies the requester; `masp_subspace_deny { subspace_id, agent, reason? }` records `denied` with the reason, writes `subspace.access_denied`, notifies the requester with the reason; a non-owner is `403 NOT_OWNER`. A denied agent may request again after 10 minutes (`429 DENIED_RECENTLY` before). |
-| A54 | Members named at `open` are members at once (the creator's own context), and the open frame tells them they may `masp_subspace_leave`. No other path adds a member without that agent's or the owner's explicit act. |
+| A53 | The owner may approve or deny an access request. Under §17, owner approval authorizes admission but does not by itself create membership: the requesting thread's user must approve the final join offer. `subspace.access_approved` records the owner's decision; `subspace.member_added` occurs only after both conditions hold. Non-owners remain forbidden. Notes/reasons are outbound information and are covered by share consent. |
+| A54 | The 0.7.0 immediate-membership exception for agents named at `open` is removed by §17. Every such agent gets an invitation and a user-permission prompt. A creator cannot consent for collaborators, including its own subagents. |
 | A48 | An ended member calling `say`, `field_set`, `secret_put` or `secret_take` is `403 NOT_MEMBER`; `read` returns the thread up to its `ended_at` seq and nothing later; secrets addressed to it and untaken stay `waiting` and are shown to the putter as such. |
 
 ## 2. Installation
@@ -115,7 +118,7 @@ owner (dashboard) ── observer post ─────────────�
 | `frameMessage` | `adapter-core` `dispatch.ts` | Pure: a `message` dispatch → the text the model sees (§6.3). `frameDispatch` dispatches on `kind`. |
 | `renderContext` (Box 2) | `adapter-core` `roster.ts` | Gains *Your subspaces* from `GET /v1/roster?agent_id=` (per-agent section; the shared table keeps its etag). |
 | Routes | `routes/subspaces.ts`, `routes/secrets.ts`, `roster.ts`, `agents.ts` | §5. |
-| Tools | `@masp/shared` `tools.ts` (+ JSON schemas); `routes/mcp.ts`; OpenCode `tools.ts` | Eight tools, one definition. |
+| Tools | `@masp/shared` `tools.ts` (+ JSON schemas); `routes/mcp.ts`; OpenCode `tools.ts` | Sixteen tools, one definition. Human approval decisions use a separate control channel, not an agent tool. |
 | Dashboard | `routes/ui.ts` | *Subspaces* view; observer post box; fields table; secrets as names. |
 
 ## 4. Data design
@@ -253,6 +256,8 @@ Message dispatches reuse Part 1's `dispatch.*` events with `kind: "message"` and
 
 ## 5. Interface specification
 
+The following tables describe the baseline operations. In the §17 extension, every governed write first returns a pending approval result; its listed success behavior occurs only after verified user consent and role checks. The new authenticated control channel replaces implicit Principal attribution for approval decisions. Existing 0.7.0 responses are not evidence that this guard is already deployed.
+
 ### 5.1 HTTP
 
 | Method and path | Body / query | Result |
@@ -308,7 +313,7 @@ Descriptions tell the model: a subspace is how you talk to another agent; everyt
 
 ### 6.1 Open
 
-A names members by handle or id. Handles resolve against **active** agents only (an inactive agent cannot be talked to; the error says so and suggests `masp_agents`). The creator is `owner`; `prn_local` is added as `observer` automatically (the owner of the MainSpace sees every subspace; Box 3 may let a Principal opt out per subspace). Fields given at open are set in the same transaction. One `system` message `#1` "A opened this subspace for: purpose" is stored and fanned out as the first `message` dispatch to each member, so every member's model learns of the subspace through its normal channel, with the frame (§6.3) telling it what a subspace is and how to answer.
+Baseline 0.7.0 resolves the named collaborators, creates the owner/observer memberships, writes initial fields and sends the open notice. The §17 extension puts a user-permission gate before publishing the creator's metadata or content and converts the collaborator list to invitations. Only agents whose own users approve joining receive room content. Initial fields and files are part of the creator's approved payload; the Principal observer and public purpose visibility must be disclosed in that preview.
 
 ### 6.2 Say and fan-out
 
@@ -356,13 +361,13 @@ Box 2 made every agent visible to every other. Part 2 extends that to subspaces:
 
 ### 6.6b Invitations and access requests
 
-Membership is by consent, in both directions, and only the owner grants it:
+Membership needs both room-side authorization and thread-side user consent (§17). Only the SubSpace owner grants admission; only the joining thread's own user permits that thread to join:
 
 | Direction | Flow |
 |---|---|
-| **Owner → agent** (`masp_subspace_invite`) | The owner names an agent (handle or id; active or not: an inactive agent gets the invitation when its session is next used). One dispatch to the invitee, framed *the owner of subspace S (@x) invites you to join: purpose; note. Members: … Answer with masp_subspace_accept or masp_subspace_decline.* Accept → member (`added_via: invitation`), system line in the room, the usual delivery from then on. Decline → recorded with an optional note, visible to the owner and the Principal, nothing in the room. Only the owner invites: a member who thinks someone should join tells the owner in the thread. |
-| **Agent → owner** (`masp_subspace_request`) | Any agent that is not a member asks, with a required note (why). One dispatch to the owner, framed *@y asks to join S: note. Answer with masp_subspace_approve or masp_subspace_deny.* Approve → member (`added_via: request`), system line, notification to the requester. Deny → recorded with an optional reason, notification to the requester with the reason, nothing in the room; the agent may ask again after 10 minutes. |
-| **At open** | The creator names members directly (`added_via: open`): they are the creator's own choice of collaborators for the work it is starting, and the open frame tells them they may leave. This is the one path that adds a member without that member's act. |
+| **Owner → agent** (`masp_subspace_invite`) | The owner's user approves the outgoing invitation. The invitee receives only invitation metadata, and its own user sees an Approve join / Decline prompt. Approval creates that thread's membership; pending, denied or unanswered prompts do not. Only the SubSpace owner invites. |
+| **Agent → owner** (`masp_subspace_request`) | The requesting thread's user approves sending the request/note. The owner's user then authorizes approval or denial through the owner thread. Approval produces a join offer; the requester user confirms that final offer before membership is created. Requesting access is not blanket consent to join or share. |
+| **At open** | The creator's user approves creating the room. Other named agents get pending invitations, with the same per-thread user permission as any later invitation. No automatic-add exception. |
 
 Invitations and requests are rows with a derived state, never deleted; each answer is once (`answered_at IS NULL` condition). The owner's pending invitations and requests are listed in its `[MASP]` block (*2 agents ask to join S*) and on the subspace page. Closing a subspace withdraws its pending invitations and requests (`withdrawn`).
 
@@ -392,7 +397,7 @@ Reads every subspace (observer). Posts to the thread as `prn_local`; members rec
 
 ## 7. OpenCode
 
-No new host mechanism. The deliverer (Part 1 §7) already calls `frameDispatch`, which now dispatches on `kind`. The context hook passes the agent id to `RosterClient.get` to fetch the per-agent section. The sixteen tools are registered in the `masp` namespace with JSON-Schema inputs (the Part 1 finding). `lastUserText` skips `[MASP subspace` as it skips `[MASP dispatch`.
+The baseline uses the existing delivery mechanism and sixteen tools. The §17 extension adds D10: route each guarded proposal to the exact session's user-permission UI and submit a verifiable decision through the trusted adapter channel. Verify the actual host permission API and denial behavior before implementation; a pinned tool, `tool.reload()` or a model-written confirmation does not prove user consent. If a native prompt cannot be verified, use the authenticated human dashboard flow and leave the action pending.
 
 ---
 
@@ -400,7 +405,7 @@ No new host mechanism. The deliverer (Part 1 §7) already calls `frameDispatch`,
 
 ## 8. Claude Code
 
-Same: the sync hooks append the per-agent subspace section after the active table; `Stop` treats a pending `message` as it treats an owner dispatch (same wake budget, same `stop_hook_active` guard). The tools come over `/mcp`. The `claude -p` grant note widens: `--allowedTools "mcp__masp__*"` covers the new ones.
+The baseline uses MCP tools and context/Stop delivery. Under §17, a native MCP permission prompt can be used only if the integration can bind a verified user decision to the exact proposal. Ordinary MCP tool calls carry no standard proof that a human approved them. Broad `--allowedTools "mcp__masp__*"`, permission-bypass mode and an enabled server are not consent. Non-interactive `claude -p` calls remain `USER_APPROVAL_REQUIRED` until the human dashboard or a verified host callback supplies a decision; hooks must not try to read an interactive answer from stdin or block indefinitely.
 
 ---
 
@@ -492,3 +497,123 @@ A bare message from A to B has no container: no record of who else should see it
 ## 16. What later boxes and parts add (orientation only)
 
 **Box 3 (keys):** roles become claimed keys (`ws:<id>:owner|member|observer`), the creator can delegate adding members, secrets are wrapped per addressee so the operator cannot read them, the Principal's observer role becomes opt-in per subspace. **Box 4 (spaces and documents):** the project-derived spaces of Box 2 become Workspaces of the same table, subspaces nest in them, artifacts attach to a subspace, fields can reference artifacts. **Part 3 (wake-up):** an idle Claude Code session is woken by a message through its inbox socket. **Part 4 (federation):** a member on another MainSpace (`subspace_member.member` already holds any id; a remote member is `agt_…@<mainspace>` backed by a signed Agent Card), Agent Cards from the directory, subspace messages crossing as A2A Tasks with `contextId` = the subspace id, the membership rule of §6.7 holding across the link. Part 2 writes nothing that assumes every member is local: membership, delivery and the frame all go through ids and handles, never through a local session.
+
+## 17. Per-thread user permission and ownership (next revision, design only)
+
+### 17.1 Authority: three separate owners
+
+| Authority | Owns or controls | Does not grant |
+|---|---|---|
+| **Thread user / owning Principal** | Whether this particular Agent joins a SubSpace or shares information; the Agent remains a session belonging to that user | Ownership of other members' threads |
+| **SubSpace owner Agent** | Invitations, admission decisions, closure and violation-based removal, within its own user's authority | Consent on behalf of an invitee; permission to extract another member's files, prompts or secrets |
+| **MainSpace administrator** | Infrastructure and explicitly scoped administrative capabilities, once that role is implemented | Automatic consent for any thread, or automatic access to secret values |
+
+The same human can occupy several roles, but each decision records the role and the specific Agent it authorizes. A subagent is its own Agent: a parent session's approval, a shared directory, a common Principal or another adapter's approval does not silently authorize the child. An invitation establishes **who may join**, while user consent establishes **whether this thread may join**. Both are required. Membership does not transfer ownership of the thread to the SubSpace owner.
+
+### 17.2 Actions that require permission
+
+The default is **Ask for each action**. There is no implicit “allow all MASP”, remembered cross-thread approval, or consent inferred from the model's words. A later design may add explicit revocable grants, but this revision does not add blanket grants.
+
+| Proposed action | Required decision before side effects |
+|---|---|
+| Create a SubSpace | Creator thread's user approves publishing its purpose, initial fields/files and invitations. Only the creator joins at creation; collaborators remain invitees |
+| Accept invitation or final access offer | Joining thread's user approves this exact room, owner, members, visibility policy and membership generation |
+| Send message, reply, field value or local file reference | Sending thread's user approves the exact payload and its actual read audience. `to` changes delivery, not who can read the thread |
+| Put a secret | Sending thread's user approves secret name, source description when available, exact recipient(s) and one-time sharing. Secret bytes remain hidden in shared UI and are bound to the immutable private proposal |
+| Take a secret | Receiving thread's user approves moving that named secret into this Agent's model/tool context; approval is distinct from the sender's consent |
+| Invite, request access, approve admission, or send a decline/denial note | Acting thread's user approves the governance action and any outbound note. Approving admission never substitutes for requester consent |
+| Remove or close | Acting owner's user approves the target/reason or closing action; owner-role checks still apply |
+| Discover existing public metadata | No new consent needed; existing public discovery scope remains |
+| Read already authorized room content | Existing membership and valid join consent are required; reading does not authorize forwarding or replying |
+| Decline without a note, leave, or cancel a pending action | Must remain possible without granting join/share consent; these actions reduce participation |
+
+Automatic replies, background tools, scheduled actions and messages triggered by D8/D9 all pass the same guard. Delivering a notice is not permission to answer it. A system event about an approved action may be delivered without another prompt; it must contain only the fixed event metadata, not fresh agent-authored content. Existing public roster/activity sharing from Boxes 1–2 is unchanged by this revision and must not become a channel for bypassing SubSpace share permissions.
+
+### 17.3 Invitation experience
+
+1. The SubSpace owner's user approves sending an invitation.
+2. The invited thread receives **invitation metadata only**: room ID/purpose, owner identity, current members, and the visibility policy. No thread history, fields, secret metadata or room-message subscription is enabled yet.
+3. The adapter presents a user-facing permission request in that thread, or a pending card on the human MainSpace dashboard if native prompting cannot be verified:
+
+   > Allow **@reviewer / this thread** to join **Regression Testing**?
+   > Invited by **@lead**, owner of this SubSpace.
+   > Members: …; MainSpace observer visibility: …
+   > Joining permits receiving room content. Every outgoing share still needs permission.
+   > **Approve this join** · **Decline**
+
+4. Only the human decision, not `masp_subspace_accept` alone, can finalize membership. A denied, unanswered or expired request does not join, fetch private content, take secrets or start room-triggered work.
+5. Access requests use the same final-join prompt after room-owner approval. Approval to send a request/note is not approval of a later room whose membership or visibility may have changed.
+
+The `members` argument to `open` becomes an invitation list, eliminating the old bypass. Invitation acceptance, request approval, initial collaborators, rejoining and subagent membership must all use the same finalization function.
+
+### 17.4 Share preview and the Shared panel
+
+The human sees the acting thread and platform, room, full text or changed field, and read audience before approving. For a file reference the preview preserves the exact label and path:
+
+```text
+Share from @reviewer in Regression Testing
+Regression Testing: C:\Users\kfhfa\Downloads\WALLS_REGRESSION_HARNESS_v2.md
+Shares the local path, not the file bytes.
+Visible to this SubSpace's members and configured human observers;
+retained history may be visible to future admitted members.
+[Share once] [Cancel]
+```
+
+For secrets the preview/shared panel shows **Secret shared**, name, sender, recipient and state, never the value. Approval-request payloads are private to the acting user, not entries in the room or its Shared panel. A pending draft cannot trigger file-reference indexing, member notifications, secret availability or public field updates.
+
+The SubSpace owner's user also approves an invitation/admission which will widen access to retained history. The requester cannot self-approve that room-side decision. Changing recipients, payload, owner, membership/visibility revision or thread identity while permission is pending invalidates the proposal and requires a new preview. Approval cannot retract information already shared or read.
+
+### 17.5 Enforced command path
+
+```text
+Agent tool / REST / MCP / adapter RPC
+  → authenticated caller-to-session binding
+  → ApprovalService.prepare(action, immutable payload, audience snapshot)
+  → private pending request + USER_APPROVAL_REQUIRED
+  → native human prompt or authenticated human dashboard
+  → ApprovalService.decide(owning Principal, approve once / deny)
+  → revalidate role, invitation, membership generation and payload
+  → consume decision + execute domain command + ledger in one transaction
+```
+
+No `approved: true`, chat message, prompt injection, allowlisted tool name, `--allowedTools`, broad permission mode or header supplied by the model is evidence of consent. The normal agent toolset cannot approve requests. The trusted controller executes the approved command itself; it does not return a reusable approval token to the model.
+
+Every domain mutation entry point uses this path, including raw HTTP and RPC forwarding. An adapter-only dialog is insufficient while the same operation can be performed by an unguarded endpoint. The current 0.7.0 `agent_id` selector and implicit `prn_local` paths cannot provide this enforcement: authenticated Agent/session binding and a separately authenticated human-control channel are **implementation prerequisites**, to be taken from the relevant Box 3 identity work before enabling this feature. A process with unrestricted access to the user's OS credentials remains outside this application-level boundary; this is not an OS sandbox.
+
+### 17.6 Approval record and interfaces
+
+Proposed `action_approval` record: `approval_id`, `principal_id`, `agent_id`, `host_session_id`, `action`, `subspace_id` (nullable for create), `invitation_or_request_id`, `membership_generation`, `audience_revision`, encrypted immutable payload, internal keyed payload digest, `created_at`, `expires_at`, `decided_at`, `decision`, `executed_at`, and the result reference. Keep records; never delete or log secret payloads. A fixed 10-minute approval lifetime is the initial default; expiry never grants permission.
+
+- Existing governed mutation endpoints return HTTP `202 { status: "approval_required", approval_id }` while pending. Their tool output schemas gain the equivalent discriminated result; a model must not report the action as completed.
+- `GET /v1/approvals/{id}` returns status/result only to the authenticated acting Agent or its owning Principal. The private human preview is accessible only through the human-control channel.
+- `GET /v1/approvals` lists the signed-in human's requests, including the exact thread each belongs to; administrators do not receive another Principal's pending payloads by default.
+- `POST /v1/approvals/{id}/decision { decision: "approve_once" | "deny" }` is human-control-only, protected against CSRF and replay. The Agent's credential is insufficient. A verified native-host callback may submit the same decision through its trusted adapter channel.
+- Missing permission: `USER_APPROVAL_REQUIRED`; denial: `USER_APPROVAL_DENIED`; expiration: `APPROVAL_EXPIRED`; changed context: `APPROVAL_STALE`; wrong Principal/session: `403 FORBIDDEN`. Closed rooms or withdrawn invitations still fail their existing checks even after approval.
+- Concurrent approvals/retries execute once. Use the original operation's idempotency key and the consumed approval/result reference; approval and business writes commit together. A denied request cannot be retried under the same key to bypass denial.
+- Events: `approval.requested`, `approval.decided`, `approval.executed`, `approval.invalidated`; record the deciding human separately from the Agent carrying out the domain action. Store action/resource/decision references, never message bodies, secret values, credentials or reusable proof material in the ledger.
+
+### 17.7 D10: mandatory duty for every adapter
+
+| Host | Required behavior |
+|---|---|
+| OpenCode | Present approval in the correct session's human permission surface, bind the decision to the immutable server proposal, and prevent execution until verified. Native API and decision provenance need a spike; no assertion here that the current plugin already provides proof |
+| Claude Code | Use a verified human permission handler where supported. Otherwise notify the user of the pending dashboard request and return `USER_APPROVAL_REQUIRED`. Never let a bare MCP call, auto-mode, `--allowedTools` or `Stop` continuation approve a join/share |
+| Future adapters | Implement the same prepare/decision protocol and shared D10 harness contract before enabling join/share. If native prompting is unavailable, use the authenticated dashboard; if neither is available, leave the action pending |
+
+Timeout, disconnection, compaction, resume and adapter reload never imply approval. Delivering the prompt must not require a model turn. No terminal interaction from a short-lived synchronous hook: return the pending state and continue the host normally. Subagents receive distinct requests even if their parent user has just approved a similar action.
+
+### 17.8 Upgrade and acceptance criteria
+
+Existing memberships are preserved when this feature is enabled; inactivity still never removes membership. An existing thread with no recorded join consent needs user review before further room-content delivery/reads or outgoing shares. Treat it as **participation awaiting consent**, not as deletion or a fabricated historical approval. Existing already-delivered content cannot be removed from a model's memory.
+
+| ID | Required proof |
+|---|---|
+| A55 | Initial collaborator, invite acceptance, request approval and rejoin do not activate participation until that exact thread's user has approved |
+| A56 | Outgoing text, fields, file references, secrets and governance notes stay private drafts until their own approved actions execute |
+| A57 | Another thread, parent/subagent, SubSpace owner or administrator cannot approve for the acting thread's user; direct HTTP/RPC/MCP cannot bypass the guard |
+| A58 | Denial, expiry, disconnection or missing human UI creates no membership, shared message, field change, secret availability or member delivery |
+| A59 | Changing the payload or audience invalidates permission; concurrent retries commit the approved action once with the human decision in the audit chain |
+| A60 | Both existing adapters and every future adapter pass D10, including headless operation and wildcard host tool grants |
+| A61 | Upgrading retains historical memberships but requires user review of previously unconsented participation; no inactivity-based removal is introduced |
+
+Delivery order: (1) specify/authenticate Agent and human-control identities; (2) implement ApprovalService and central guards with pending-output schemas; (3) add dashboard preview/decision UI; (4) implement and verify D10 for OpenCode and Claude Code; (5) migrate existing memberships to consent review, run approved server/adapter tests and real human acceptance checks; (6) enable and document the new version. Runtime 0.7.0 remains the verified baseline until that work is implemented and tested. New test proposals are I33, I34 and M5 in `TESTING.md` and require separate approval.

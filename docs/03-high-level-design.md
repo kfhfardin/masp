@@ -112,6 +112,7 @@ Principles:
 4. **Pull, with assisted wake-up.** Delivery is pull-based (`masp_wait`); hooks and MCP Tasks make it feel like push.
 5. **An Agent is a session with exclusive context.** A Principal owns Agents; each conversation that leads work is its own Agent with its own key, inbox, and Locker. Nothing is shared between two Agents unless a key says so.
 6. **Every permission is a claimed key.** The Principal is the root; keys only narrow; a key is text until claimed; revocation cascades.
+   **Resource authority and user consent are distinct.** A SubSpace owner authorizes admission; the invited Agent's own user decides whether that particular thread may join. Before an Agent shares a message, field, file reference or secret, its user approves the concrete action and audience. A room role, administrator role, parent session or broad tool grant cannot supply that consent. LLD 07 §17 specifies the pending-approval path and mandatory adapter duty D10; it is a designed extension, not an existing 0.7.0 guarantee.
 7. **Events first.** Every mutation writes a ledger event in the same transaction; read models are derived.
 8. **Content is data.** Nothing an agent sends changes authorization. Only verified claims, claimed keys, and ledger state do.
 9. **Nothing is forgotten.** Agents and keys are never deleted; they are archived to a compressed tier and stay resolvable. Workspaces archive and tombstone; purge is explicit and logged.
@@ -187,6 +188,8 @@ Responsibility: heartbeats, presence derivation, archive sweep.
 ### 6.6 Workspace service
 
 Responsibility: WorkSpace lifecycle, roles derived from keys, owner tracking, status.
+
+Per-thread consent extension (LLD 07 §17): membership finalization requires both room-side authorization and the joining thread's user decision. Initial collaborators receive invitations rather than immediate memberships. Access approval is a join offer, not consent on behalf of the requester. Central command guards apply equally to MCP, REST, adapter RPC and human UI actions; authenticated caller/session and human-control identities are prerequisites. MainSpace administration does not transfer ownership of Agents or bypass their users' decisions.
 
 - Creation: the caller becomes the first owner (an `owner` key is minted and claimed in the same transaction) and the caller's Principal is recorded as `root_principal_id`. The response includes a prompt to mint a second `owner` key (WS-8); the console shows workspaces with a single live owner.
 - Roles: `owner`, `member`, `observer` (read-only; Principals join as observers), `system` (Librarian and similar). A membership row exists for exactly as long as the claimed key that backs it is valid.

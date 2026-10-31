@@ -108,6 +108,9 @@ Additional integration proposal (file is not created until approved):
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
 | I32 | test-integration/server/I32-shared-file-location.test.ts | POST /v1/subspaces/{id}/files/reveal: same-origin requirement, only paths referenced by visible room messages, unavailable file errors, OS reveal invocation; Shared panel exact label/path and secret-value exclusion | New local file-manager operation requested after I28–I31 approval | shared-file location UI | approved | owner / 2026-10-31 |
+| I33 | test-integration/server/I33-user-consent.test.ts | Proposed approval endpoints and central command guard: no join/share before the owning user's decision, initial collaborators remain invitees, separate owner authorization and invitee consent, wrong identity rejected, stale audience/payload rejected, denial/expiry/replay/concurrent execution, legacy participation review, no private draft or secret leakage | LLD 07 section 17: adapter prompts alone cannot enforce permission across all entry points | A55 A56 A57 A58 A59 A61 | pending | — |
+| I34 | test-integration/adapters/I34-user-consent.test.ts | D10 on both harnesses: correct-thread permission UI or authenticated dashboard fallback, no inheritance by subagents, verified decision binding, denial/disconnect/headless behavior, wildcard host grants cannot bypass approval, no content delivery before join consent | One shared user-permission contract for every adapter | A55 A56 A57 A58 A60 | pending | — |
+| M5 | (manual, owner's machine, no file) | Human declines then approves an invitation on each real platform; verifies a file-reference preview and a secret-name/recipient preview; approval for one thread does not authorize another; only approved content appears in the room | Real human permission UI and ownership boundaries | A55 A56 A57 A60 | pending | — |
 
 The adapter rows above (I9, I10, I11, I12, I13, I16, I18) are written once against the `AdapterHarness` interface in `test-integration/adapters/`; the same file runs as `I<n> [opencode]` and `I<n> [claude-code]`. Their assertions do not change. What the owner approves here is the second harness on each existing row; there is no separate "Claude Code live registration" test, no separate retry, backfill or setup test, so nothing is tested twice.
 
@@ -173,6 +176,9 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | Box 6 Part 2: dashboard Subspaces view, observer post | I8, M4 | passing (page checks and real browser form) |
 | Box 6 Part 2: the real products | M4 (manual) | performed 2026-10-31 |
 | Shared local-file references and POST /v1/subspaces/{id}/files/reveal | I32 | passing; parser and OS arguments also unit-tested |
+| Per-thread join/share approval service and authenticated human decisions (LLD 07 section 17; design only) | I33 | pending approval; not implemented |
+| Adapter duty D10: user permission on every platform | I34 | pending approval; not implemented |
+| Real user permission and ownership flows | M5 | pending approval; not performed |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |

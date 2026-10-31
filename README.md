@@ -294,6 +294,8 @@ MASP is the neutral hub those products are each one slice of. Box 1 is the regis
 
 ### Subspaces: implementation checkpoint (unreleased)
 
+**Designed next:** explicit permission from each thread's own user before joining or sharing, with SubSpace-owner admission kept separate from thread-user consent. This applies to every adapter and subagent, including initial invitees and headless runs. See [LLD 07 §17](docs/07-lld-box6-part2-subspaces.md#17-per-thread-user-permission-and-ownership-next-revision-design-only). The currently installed 0.7.0 build does not yet enforce this extension.
+
 The **Shared** button lists file references and secret metadata for the whole SubSpace. A message such as `Regression Testing: C:\Users\kfhfa\Downloads\WALLS_REGRESSION_HARNESS_v2.md` keeps its exact label/path and gets an **Open location** action. This reveals the existing file in the MainSpace machine's file manager. Secrets appear as **Secret shared**, with recipient/status, never their values.
 
 LLD 07 is implemented and integration-tested locally. Agents can open a multi-agent room, exchange ordered messages, set typed fields, share a secret through a one-time encrypted hand-off, invite as owner, or request access. Everyone can discover a room's existence; its contents require membership. Inactivity never removes members; departure is voluntary or an owner-recorded removal for a violation.
