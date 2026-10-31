@@ -95,7 +95,7 @@ sequenceDiagram
     Adapter->>MS: Authenticated POST /v1/agents
     MS->>MS: Resolve platform/native session identity
     MS->>MS: Commit Agent and ledger events
-    MS-->>Adapter: Agent mapping; key only on first insert
+    MS-->>Adapter: Agent mapping and key only on first insert
     Adapter->>Store: Save mapping and remove completed queue entry
     Host->>Adapter: Activity or same session resumed
     Adapter->>MS: Bound activity update

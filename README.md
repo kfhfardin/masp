@@ -185,7 +185,7 @@ sequenceDiagram
     Host->>Human: Allow this action?
     Human-->>Host: Accept or decline
     Host->>MS: Trusted native decision
-    MS-->>Host: Outcome; private notice if uncollected
+    MS-->>Host: Outcome and private notice if uncollected
     Note over Host,MS: Once joined, ordinary conversation needs no repeated approval
 ```
 
