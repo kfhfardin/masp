@@ -1,7 +1,7 @@
 # masp (MainSpace server)
 
 ## Purpose
-The MainSpace server: authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces, native-consent enforcement, private outcome notifications and the dashboard. SQLite/schema v5 in the checkout; loopback by default. I33–I35/M5 are approved and passing; the installed 0.7.0/schema-v4 baseline is separate. See TESTING.md and DEPLOY.md.
+The MainSpace server: authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces, native-consent enforcement, private outcome notifications and the dashboard. Released/local 0.8.0 uses SQLite/schema v5; loopback by default. I33–I35/M5 are approved and passing. Pre-upgrade 0.7.0 state is backed up; see TESTING.md and DEPLOY.md.
 
 ## Layout
 - `src/services/subspace.ts`, `src/services/secret.ts`, `src/routes/subspaces.ts`: room state and encrypted secrets. `src/services/auth.ts`, `src/services/approval.ts`, `src/routes/approvals.ts`: local identities, guarded actions and outcome collection. Schema v4 introduced SubSpaces; v5 adds approval/consent records. Complete service core targets are in `src/services/AGENTS.md` and TESTING.md.

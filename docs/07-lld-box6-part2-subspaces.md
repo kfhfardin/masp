@@ -2,7 +2,7 @@
 
 **Document 7** · Current collaboration, native consent and outcome delivery · Reviewed 2026-10-31
 
-The installed local 0.7.0/schema-v4 baseline introduced SubSpaces. The verified checkout adds schema v5, authenticated callers, per-thread native consent and automatic private outcome notices. It is **not deployed or published**. See [status](README.md), [DEPLOY.md](../DEPLOY.md) and [TESTING.md](../TESTING.md).
+The earlier local 0.7.0/schema-v4 build introduced SubSpaces. Released/local **0.8.0/schema v5** adds authenticated callers, per-thread native consent and automatic private outcome notices. See [status](README.md), [DEPLOY.md](../DEPLOY.md) and [TESTING.md](../TESTING.md).
 
 ## 1. Scope
 
@@ -242,7 +242,7 @@ Core targets and unit files are listed in service/adapter AGENTS.md and TESTING.
 
 ## 14. Delivery status
 
-SubSpaces are installed locally in the 0.7.0 baseline. The 0.8.0 candidate's consent/authentication/notification extension has passed 88 unit cases, 64 integration cases and M5; implementation CI also passed all five jobs. The versioned release and installation are the next sequential steps. See TESTING.md for dated evidence rather than treating old case totals as current.
+0.8.0 is published privately and installed on the existing local service after a verified backup. The consent/authentication/notification extension passed 88 unit cases, 64 integration cases and M5; implementation and versioned CI passed all five jobs, and release publication succeeded. See TESTING.md for artifact, preservation and live-check evidence.
 
 ## 15. Why the room is the communication unit
 
@@ -324,4 +324,4 @@ Existing v4 membership records remain, but no consent is invented. The active ge
 | A60 | Both host paths enforce native confirmation; unsupported/disconnected UI stays pending |
 | A61 | Caller/session binding, private proposals and once-only secret results hold across external routes |
 
-I33–I35 and M5 are approved and passing. The rollout procedure must preserve database/key state and install matching authenticated adapters. A successful local test run does not update the live 0.7.0 service.
+I33–I35 and M5 are approved and passing. The completed 0.8.0 rollout preserved prior records and installed matching authenticated adapters. Legacy memberships remain recorded without invented consent and are reviewed on first participation. Future upgrades must follow the same backup and verification procedure; test success alone is not deployment.

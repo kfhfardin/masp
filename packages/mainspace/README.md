@@ -14,7 +14,7 @@ The MainSpace server and CLI for [MASP](https://github.com/kfhfardin/masp). This
 
 It provides automatic session registration, discovery, owner dispatches, SubSpaces, fields, local-file references, encrypted one-time secret handoff and an append-only ledger. The current checkout also implements native per-thread participation consent, local caller authentication and private outcome notifications.
 
-**Status, 2026-10-31:** installed local baseline 0.7.0/schema v4; checkout candidate 0.8.0/schema v5 is tested but not deployed/published. Use an actual release tag when installing a published artifact.
+**Status, 2026-10-31:** 0.8.0/schema v5 is published privately and locally deployed, with the prior 0.7.0 state backed up. Use the selected release artifact and the documented upgrade procedure.
 
 ```sh
 gh release list -R kfhfardin/masp

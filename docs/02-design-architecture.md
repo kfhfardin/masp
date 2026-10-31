@@ -2,7 +2,7 @@
 
 **Document 2** · Current implementation, with roadmap diagrams labeled separately · Reviewed 2026-10-31
 
-The diagrams describe the verified schema-v5 checkout unless explicitly marked **future**. The installed local baseline remains 0.7.0/schema v4. See [documentation status](README.md), [HLD](03-high-level-design.md), [SubSpace LLD](07-lld-box6-part2-subspaces.md) and [DEPLOY.md](../DEPLOY.md).
+The diagrams describe released/local 0.8.0/schema v5 unless explicitly marked **future**. See [documentation status](README.md), [HLD](03-high-level-design.md), [SubSpace LLD](07-lld-box6-part2-subspaces.md) and [DEPLOY.md](../DEPLOY.md).
 
 ## 1. How to read this document
 

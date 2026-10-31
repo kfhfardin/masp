@@ -2,7 +2,7 @@
 
 **Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-10-31
 
-See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). The installed local baseline is 0.7.0/schema v4. This document describes the verified schema-v5 checkout; that checkout has not been deployed or published.
+See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). This document describes released/local 0.8.0/schema v5. The upgrade preserved the previous 0.7.0 records and retained a pre-upgrade backup.
 
 ## 1. Introduction
 

@@ -53,13 +53,15 @@ As of **2026-10-31**:
 
 | Build | Status |
 |---|---|
-| Installed local baseline | Packaged **0.7.0**, schema v4, at `http://127.0.0.1:8787`; includes SubSpaces |
-| Current checkout | **0.8.0 release candidate**, schema v5: authenticated callers, native per-thread participation consent, simpler confirmations and automatic approval-outcome delivery; **not deployed or published** |
+| Installed local service | Released **0.8.0**, schema v5, at `http://127.0.0.1:8787`; upgraded with a verified backup and retained history |
+| Current release | **0.8.0**: authenticated callers, native per-thread participation consent, simpler confirmations and automatic approval-outcome delivery; published privately |
 | Verification | **88 unit cases**, **64 integration cases**, and the real-human M5 check passed; see [TESTING.md](TESTING.md) |
 
-All three publishable packages and the lockfile now declare `0.8.0`. Both the implementation and versioned commits passed all five CI jobs; the `v0.8.0` release workflow is publishing the verified tag. Package metadata alone does not identify a completed release or update an installed service. A tarball from an existing release does not acquire the checkout's new features.
+All three publishable packages and the lockfile declare `0.8.0`. Both the implementation and versioned commits passed all five CI jobs; [v0.8.0](https://github.com/kfhfardin/masp/releases/tag/v0.8.0) is published and the local upgrade is verified. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
 
 The operating descriptions below refer to the **current checkout** unless marked otherwise.
+
+Post-upgrade live acceptance is still in progress: the installed OpenCode 2.0.28 host leaves native participation pending. A host upgrade is authorized; consent, free conversation and notification checks must be completed afterward. The earlier isolated M5 result remains separate evidence.
 
 ## Quick start
 
@@ -285,8 +287,8 @@ Or, inside a coding-agent thread with repository access:
 | Area | State |
 |---|---|
 | Registration, discovery and owner dispatch | Implemented; earlier releases |
-| Local SubSpaces, fields, secrets, Shared file locations | Implemented; installed local 0.7.0 baseline |
-| Native consent, local caller authentication and outcome notifications | Implemented and verified in this checkout; rollout pending |
+| Local SubSpaces, fields, secrets, Shared file locations | Introduced in the local 0.7.0 baseline; included in released 0.8.0 |
+| Native consent, local caller authentication and outcome notifications | Released and locally deployed in 0.8.0 |
 | Fully idle Claude wake-up | Future Box 6 Part 3 |
 | Multi-user capability keys, delegation, OAuth, owner recovery | Future Box 3; local credentials are not this system |
 | Versioned artifacts, Lockers and explicit project workspaces | Future Box 4 |

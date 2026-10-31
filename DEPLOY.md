@@ -2,7 +2,9 @@
 
 Validated against the current checkout on **2026-10-31**. See [README](README.md#implementation-and-release-status) and [TESTING.md](TESTING.md) for the exact implementation and verification status.
 
-The existing local service is packaged **0.7.0** with schema v4. The checkout is prepared as **0.8.0**, adding schema v5, local caller authentication, thread-native consent and outcome notifications. Implementation CI passed all five jobs. Publication and installation of the versioned artifact are the next sequential rollout steps; neither has occurred yet.
+**0.8.0 is published and locally deployed**, with schema v5, local caller authentication, thread-native consent and outcome notifications. The upgrade replaced the 0.7.0/schema-v4 service on port 8787 after a stopped-state backup. The old records and unrelated host settings were retained. See TESTING.md for CI/release links, artifact digest, backup location and live verification.
+
+Post-upgrade native acceptance is pending a user-authorized OpenCode host upgrade: the live 2.0.28 session leaves participation at `approval_required`. The successful isolated M5 check does not establish native confirmation on this older installed host.
 
 ## Supported operating model
 
@@ -72,7 +74,7 @@ Claude's synchronous `PreToolUse` hook replaces model-supplied identity with a s
 
 This is a rollout procedure, not permission to deploy. Preserve the existing database and use **one** MainSpace process on the intended port.
 
-1. **Prepare the artifact.** Commit/review the selected version, keep all three publishable manifests and lockfile aligned, run CI and build/pack the selected commit. The current candidate is `0.8.0`; a candidate version is not proof of publication.
+1. **Prepare the artifact.** Use the selected published version and verify its release/digest. For a new release, keep all three publishable manifests and lockfile aligned, commit/review, run CI and publish the selected tag. The current published release is `0.8.0`.
 2. **Stop the existing process/service.** `masp service uninstall` stops/removes the login service and leaves application data. For a manually started server, stop that specific process. Check that the intended port is free.
 3. **Back up the complete state while stopped.** Copy the data directory to a separate backup location outside it, including database sidecars if present, `secret.key`, owner/adapter keys and adapter state. Preserve an externally supplied `MASP_SECRET_KEY` separately. A live, uncoordinated copy of SQLite/WAL files is not a reliable backup; use SQLite's backup API if a live backup is necessary.
 4. **Install the selected server tarball.** Use the same owner account and `MASP_DATA_DIR`. Retain the previous artifact and backup for recovery.
