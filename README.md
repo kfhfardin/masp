@@ -57,16 +57,17 @@ As of **2026-10-31**:
 
 | Build | Status |
 |---|---|
-| Installed local service | Released **0.9.0**, schema v5, at `http://127.0.0.1:8787`; verified backup, retained history and matching adapters |
-| Current release | **0.9.0**: paired server/universal-adapter packages, durable installation, host reconciliation and default Claude recovery relay; published privately |
-| Release candidate | **0.10.0**: adds pinned Windows Codex desktop support inside the same universal package; publication/deployment authorized and being verified |
-| Verification | **107 unit cases**, **85 integration cases** across completed runs, real-human M7 Windows desktop acceptance; final candidate/CI evidence is in [TESTING.md](TESTING.md) |
+| Installed local service | Released **0.10.0** at `http://127.0.0.1:8787`; schema v5, verified backup, retained records/keys and all three hosts configured |
+| Current release | **0.10.0**: paired server/universal-adapter packages with pinned Windows Codex desktop support; published privately |
+| Verification | **107 unit cases**, **85 integration cases** across completed runs, M7 Windows desktop human acceptance, all five CI jobs and all four publication jobs passed; see [TESTING.md](TESTING.md) |
 
-The two publishable packages and lockfile declare `0.10.0`. [v0.9.0](https://github.com/kfhfardin/masp/releases/tag/v0.9.0) is the preceding published release. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
+The two publishable packages and lockfile declare [v0.10.0](https://github.com/kfhfardin/masp/releases/tag/v0.10.0), now published. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
 
 The operating descriptions below cover the **0.10.0 implementation**: two packages, one setup command, durable runtimes and three host adapters. Publication/deployment evidence is recorded separately in TESTING.md.
 
 M6 verified native participation, free conversation and real Claude recovery through backend outages. The subsequent live rollout separately verified data/key/config preservation, active OpenCode registration and the installed Claude relay. Existing Claude sessions may need one reconnect to adopt the new transport.
+
+M7 additionally verified the actual Windows Codex desktop across native approval/refusal, conversation, secret access and recovery. The 0.10.0 rollout preserved the live data/configuration and verified normal-profile Codex registration after human hook trust. Historical parentless Codex guardian records remain explicitly deferred; see TESTING.md. Existing host conversations may need one connection reload after a version change.
 
 ## Quick start
 

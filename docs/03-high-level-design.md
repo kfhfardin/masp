@@ -2,19 +2,19 @@
 
 **Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-10-31
 
-See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). The schema-v5 domain design introduced in 0.8.0 remains in deployed 0.9.0; [LLD 08](08-lld-unified-installation.md) defines its paired packaging and relay. Each local upgrade preserved prior records and retained a pre-upgrade backup.
+See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). The schema-v5 domain design introduced in 0.8.0 remains in deployed 0.10.0; [LLD 08](08-lld-unified-installation.md) defines paired packaging, relays and Codex support. Each local upgrade preserved prior records and retained a pre-upgrade backup.
 
 ## 1. Introduction
 
 ### 1.1 Purpose
 
-Specify what MASP currently implements, the ownership/delivery invariants, and the boundaries for future work. Detailed contracts are in LLDs 04–08 and `packages/shared/src/`. The released two-host contract is distinguished from the Codex development implementation below.
+Specify what MASP currently implements, the ownership/delivery invariants, and the boundaries for future work. Detailed contracts are in LLDs 04–08 and `packages/shared/src/`. Codex joined the released host contract in 0.10.0 with the explicit runtime/surface limits below.
 
 ### 1.2 Scope
 
 One MainSpace process with SQLite, three host adapters, a browser dashboard and 22 tools. The 0.10.0 implementation adds the pinned Codex Windows desktop path to OpenCode and Claude Code. Registration, discovery, owner dispatch, SubSpaces, native consent and automatic private outcome notices are implemented. A2A, capability delegation, artifacts, more adapters and alternate storage are future work.
 
-Released 0.9.0 distributes the server and one universal adapter package. The development checkout adds **Codex-backed local threads**, described in LLD 08 §14.12, pinned to the installed Windows `0.165.0-alpha.1.2` runtime. Automated verification is recorded in TESTING.md; native human acceptance and release remain separate. Shared model access or a ChatGPT account does not establish shared Agent identity.
+Released 0.10.0 distributes the server and one universal adapter package, adding **Codex-backed local threads** as described in LLD 08 §14.12. The verified Windows engine pin is `0.165.0-alpha.1.2`. Automated, native-human, publication and deployment evidence is recorded separately in TESTING.md. Shared model access or a ChatGPT account does not establish shared Agent identity.
 
 ### 1.3 Audience
 
@@ -104,9 +104,9 @@ Hono REST routes under `/v1`, dashboard at `/`, health at `/healthz`, and option
 
 ### 6.2 Identity and access
 
-`AuthService` loads `owner.key` and platform keys (including `adapter-codex.key` in the development checkout), binds trusted adapter calls to registered sessions, and issues/verifies expiring HMAC-protected session tokens. These are not OAuth/JWT/ES256 credentials. Browser owner mutations require matching Origin; the owner cookie is HttpOnly and SameSite Strict. Owner identity has no agent-approval decision endpoint.
+`AuthService` loads `owner.key` and platform keys (including `adapter-codex.key`), binds trusted adapter calls to registered sessions, and issues/verifies expiring HMAC-protected session tokens. These are not OAuth/JWT/ES256 credentials. Browser owner mutations require matching Origin; the owner cookie is HttpOnly and SameSite Strict. Owner identity has no agent-approval decision endpoint.
 
-Codex would add its own platform key and a metadata-bound relay. Its per-call native identity must be verified at that trusted relay before translating it into the existing authenticated MainSpace contract. A thread identifier in an unauthenticated HTTP body or arbitrary MCP metadata is not a credential. No new token or nonce scheme is implemented merely because it is discussed in the LLD.
+Codex uses its own platform key and a metadata-bound relay. Its per-call native identity is verified at that trusted relay before translation into the authenticated MainSpace contract. A thread identifier in an unauthenticated HTTP body or arbitrary MCP metadata is not a credential. No new token or nonce scheme is implemented merely because it is discussed in the LLD.
 
 ### 6.3 Registry
 
@@ -160,7 +160,7 @@ Current notification transport is the existing dispatch queue plus host-specific
 
 ### 6.14 Installer and adapters
 
-`masp-adapter setup` installs a paired durable server/adapter runtime and configures compatible detected hosts. `masp setup` is a compatibility entry point. OpenCode runs an in-process plugin; Claude runs hooks and, by default, a local stdio relay whose upstream uses HTTP MCP. The reconciliation worker maintains owned host integration without scheduling agents. Duties D1–D10 are described by the LLDs. Codex would be another private build input in this same universal distribution, not a third published npm package.
+`masp-adapter setup` installs a paired durable server/adapter runtime and configures compatible detected hosts. `masp setup` is a compatibility entry point. OpenCode runs an in-process plugin; Claude runs hooks and, by default, a local stdio relay whose upstream uses HTTP MCP. The reconciliation worker maintains owned host integration without scheduling agents. Duties D1–D10 are described by the LLDs. Codex is another private build input in this same universal distribution, not a third published npm package.
 
 ### 6.15 Console
 
@@ -182,7 +182,7 @@ Only the calling Agent may use its protected session tools. The room owner contr
 
 ### 7.4 Proposed Codex uniqueness contract
 
-This contract now has a development implementation, with pinned native-runtime findings in LLD 08 §14.12. It remains outside the published 0.9.0 release.
+This contract shipped in 0.10.0, with pinned native-runtime findings and limitations in LLD 08 §14.12. Historical 0.9.0 does not include it.
 
 The registry key remains `(platform, host_session_id)`. The proposed Codex adapter supplies a stable, store-scoped identifier for the **concrete thread**, not the Codex session tree. This is a normalization requirement on the adapter, not a change to the current uniqueness index.
 
@@ -199,13 +199,13 @@ Codex source evidence exposes concrete identity in MCP `params._meta.threadId` a
 
 A store UUID needs one durable enrollment owner across all local clients. Losing or copying that mapping is not a reason to silently mint/merge identities. Concurrent enrollment, explicit relocation and clone behavior need tests. Current `RegistryService.register` infers a subagent from a supplied parent, so an adapter must never send ordinary fork lineage as `host_parent_session_id`.
 
-The development implementation passed real-runtime automated tests and **Windows desktop human acceptance**, but has not been released. Required evidence includes roots/forks/children, same-store multi-client views, independent stores, spoofed argument/metadata attempts, deferred and parallel calls, and correct native form routing. CLI/IDE UI claims require their own acceptance. See LLD 08 §14.12 and I40/I41/M7 in TESTING.md.
+The 0.10.0 implementation passed real-runtime automated tests and **Windows desktop human acceptance**, then publication and live deployment. Required evidence includes roots/forks/children, same-store multi-client views, independent stores, spoofed argument/metadata attempts, deferred and parallel calls, and correct native form routing. CLI/IDE UI claims require their own acceptance. Parentless historical guardian records remain deferred. See LLD 08 §14.12 and I40/I41/M7 in TESTING.md.
 
 ## 8. Protocol bindings
 
 ### 8.1 MCP surface
 
-22 tools: three discovery, two owner-dispatch, sixteen SubSpace and `masp_approval_status`. MainSpace initializes stateful Streamable HTTP; the default Claude client-facing relay is stdio and forwards native form elicitation. MCP session IDs never substitute for caller credentials. The proposed Codex relay must translate verified per-call host metadata into authenticated upstream calls without exposing platform/session secrets in model arguments. No MCP resources, prompt catalog, `server/discover`, Tasks extension or subscription API is implemented by MASP.
+22 tools: three discovery, two owner-dispatch, sixteen SubSpace and `masp_approval_status`. MainSpace initializes stateful Streamable HTTP; the default Claude client-facing relay is stdio and forwards native form elicitation. MCP session IDs never substitute for caller credentials. The Codex relay translates verified per-call host metadata into authenticated upstream calls without exposing platform/session secrets in model arguments. No MCP resources, prompt catalog, `server/discover`, Tasks extension or subscription API is implemented by MASP.
 
 Earlier research about a newer stateless protocol revision is roadmap research, not the current wire contract. Any protocol migration needs compatibility tests against both real hosts.
 

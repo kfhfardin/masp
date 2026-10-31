@@ -1,8 +1,22 @@
 # MASP test registry
 
+## 0.10.0 publication and live deployment — verified 2026-10-31
+
+**0.10.0 is published and deployed** on the existing `http://127.0.0.1:8787` service. The immutable tag is at `993c8ba6afb14be351d9b571885f44da1f76b26b`; CI 41221341081 passed all five jobs and release 41221697912 passed verification, both package publications, amd64/arm64 GHCR publication and the Release page. Published tarball integrity and image revision/platforms were independently verified as recorded below.
+
+The published `npx --yes @kfhfardin/masp-adapter@0.10.0 upgrade --server http://127.0.0.1:8787` completed successfully and configured all three detected hosts. Stopped-state backup: `~/.masp-backups/before-upgrade-1793466331792`, including the previous `kfhfardin-masp-0.9.0.tgz`. Backup and live SQLite quick-checks passed. Independent readback retained all 226 original Agents, 527 original ledger events, 29 dispatches, four rooms, 11 memberships, 18 messages, five approvals and five consent records. Existing ledger rows and Agent key hashes were unchanged; all four pre-existing credential/encryption-key files and unrelated OpenCode, Claude and Codex configuration were preserved. Schema remains v5. The installed catalog, server, universal adapter and all host bundles match the verified workflow artifacts. The global `masp` CLI also reports 0.10.0.
+
+Live OpenCode authenticated `masp_whoami` succeeded after automatic plugin activation. Both actual installed Claude/Codex stdio configurations exposed the expected 22 tools and server version. The human trusted the seven MASP hooks in the normal Codex profile; the real normal-model conversation “List available agents” registered as `@codex-7af8`. Final doctor reports version 0.10.0, verified runtime, all three credentials valid and Codex lifecycle `trusted`. Native hook trust changes `config.toml`; an idempotent setup adopted that verified trust-state preimage without replacing the configuration.
+
+Codex initially backfilled 27 supported thread records. **History is qualified:** 619 historical `subAgent.other = guardian` records have no verified immediate parent in native metadata. Their metadata is retained locally and `history_deferred` remains honest; no root/parent relationship or consent was fabricated. This does not prevent normal-thread registration or use. Detailed preservation, artifact, relay, doctor and history-qualification reports are retained under the upgrade backup and `~/.masp-backups/releases/0.10.0`.
+
 ## Codex development checkpoint — 2026-10-31
 
 ### 0.10.0 release candidate
+
+CI passed all five jobs at commit `993c8ba6afb14be351d9b571885f44da1f76b26b`: [run 41221341081](https://github.com/kfhfardin/masp/actions/runs/41221341081), including both host harness jobs, server integrations and Docker health. The immutable `v0.10.0` tag points to that commit. [Release run 41221697912](https://github.com/kfhfardin/masp/actions/runs/41221697912) passed all four jobs and published both packages, the amd64/arm64 image and the [GitHub Release](https://github.com/kfhfardin/masp/releases/tag/v0.10.0). Redacted candidate, CI, publication and M7 evidence is retained under `~/.masp-backups/releases/0.10.0`.
+
+Independent artifact readback matched both workflow tarballs to their published npm SHA-1/SHA-512 values and GitHub asset SHA-256 digests. Server SHA-256: `ccbe9d61bf05bc257929c3e37555f370d2cba61417bfe98314265745dc969d01`; adapter SHA-256: `916e055726525eef8c862f3c82b86090fd756e2854cbaef5e662ed465e342f4e`. GHCR index digest: `sha256:92ef866009e773e02e6ca443d64f24a7120d13891a6fbb4b7026513c53e4467e`; both Linux architectures and the exact source revision label were verified. Live deployment and preservation subsequently passed as recorded above.
 
 The owner selected **0.10.0** and authorized publication followed by backup-backed deployment on 2026-10-31. Both publishable manifests and the lockfile carry that version. Local candidate verification is complete; CI, publication and live upgrade follow separately. Codex support is scoped to the verified Windows desktop/engine pin. Existing 0.9.0 artifacts remain immutable.
 

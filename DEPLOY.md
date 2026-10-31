@@ -2,19 +2,19 @@
 
 Validated against the current checkout on **2026-10-31**. See [README](README.md#implementation-and-release-status) and [TESTING.md](TESTING.md) for the exact implementation and verification status.
 
-**0.9.0 is published and locally deployed**, with the paired universal adapter, schema v5, native consent and default Claude recovery relay. The existing port-8787 service was upgraded from 0.8.0 after a verified stopped-state backup at `~/.masp-backups/before-upgrade-1793458952052`. Records, keys and unrelated host settings were retained. See TESTING.md for artifact/CI/release and live-verification evidence.
+**0.10.0 is published and locally deployed**, with the paired universal adapter, schema v5, native consent and Codex Windows desktop support. The existing port-8787 service was upgraded from 0.9.0 after a verified stopped-state backup at `~/.masp-backups/before-upgrade-1793466331792`. Records, keys and unrelated host settings were retained. See TESTING.md for artifact/CI/release and live-verification evidence.
 
 OpenCode 2.2.5 has the new plugin active. The installed Claude stdio configuration passed a live 22-tool discovery check. Existing Claude sessions need one configuration reload/reconnect to switch from their old HTTP transport; M6 verified subsequent recovery without manual reconnection. Historical acceptance attempts remain separately labeled in TESTING.md.
 
-**0.10.0 is the authorized next release candidate**, adding Codex to the same universal installer. The owner requested publication followed by deployment; final candidate/CI and artifact checks precede the live upgrade. The supported Codex scope is the verified Windows desktop with engine `0.165.0-alpha.1.2`.
+**0.10.0 adds Codex to the same universal installer.** All publication jobs, artifact checks and the backup-backed live upgrade passed. The supported Codex scope is the verified Windows desktop with engine `0.165.0-alpha.1.2`; CLI/IDE UI is not inferred from that result. The normal Codex profile's seven hooks were trusted by its human and live registration was verified.
 
 ## Supported operating model
 
-### 0.9.0 universal installer
+### 0.10.0 universal installer
 
-The 67-case migrated Windows suite, M6 human acceptance and five CI jobs passed before release. Both packages and GHCR were published by the tag workflow. GitHub's billing limit blocked only its final Release-page job, so that page was completed locally using the unchanged verified workflow artifacts. The live rollout used those published package bytes.
+The 0.10.0 candidate passed 107 unit cases, all 85 integration cases across completed runs, M7 Windows desktop human acceptance and five CI jobs. All four tag-workflow jobs published both packages, GHCR and the Release page. The live rollout used integrity-verified published package bytes; preservation and native activation evidence is in TESTING.md.
 
-One MainSpace process, one SQLite database, one local owner, OpenCode and/or Claude Code. The server defaults to `127.0.0.1:8787` and `$MASP_DATA_DIR` defaults to `~/.masp`.
+One MainSpace process, one SQLite database, one local owner, and any compatible OpenCode, Claude Code or Codex host. The server defaults to `127.0.0.1:8787` and `$MASP_DATA_DIR` defaults to `~/.masp`.
 
 The native local path is the validated consent rollout. Docker packaging and a Compose/Caddy profile exist, but they do not add multi-user identity, automatic remote credential provisioning, OAuth, federation or idle-Claude wake-up. Those remain roadmap work.
 
@@ -37,7 +37,7 @@ npx --yes @kfhfardin/masp-adapter@<release> upgrade
 
 The upgrade performs the backup, paired runtime/server update and all detected-host configuration. Codex still asks its human to trust the installed hooks in its native UI; MASP cannot grant that trust or a conversation's SubSpace consent. A running host may need its normal configuration reload to activate a new MCP entry.
 
-Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim has not been installed. Developers should run the repository's `npm install`/build workflow instead. Use `0.9.0` for the current published pair.
+Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim has not been installed. Developers should run the repository's `npm install`/build workflow instead. Use `0.10.0` for the current published pair.
 
 GitHub Release assets provide both tarballs for independent digest/content verification: `gh release download v<release> -R kfhfardin/masp -p '*.tgz'`. Downloading assets needs repository access; installing the paired runtime also needs npm access to GitHub Packages and its public dependencies. Existing 0.8.0 is the historical three-package release whose server bundled both adapters; its immutable artifacts are unchanged.
 
@@ -85,6 +85,8 @@ Credentials are written with restrictive Unix modes where applicable; Windows us
 The owner signs in through the dashboard's **Owner sign-in** form using `owner.key`. That enables private observer reads and owner actions; it cannot approve an Agent. Agents confirm participation inside their own host. Existing v4 memberships remain recorded after upgrade, but content delivery/reads require consent review for the current membership generation.
 
 Claude's synchronous `PreToolUse` hook replaces model-supplied identity with a session/subagent-bound token. A broad MCP allowlist is not participation consent. If the client cannot display native confirmation, the action remains pending.
+
+Codex's relay uses reserved native per-call metadata and an enrolled store, with credentials confined to upstream requests. The human reviews the seven hooks in Codex. If that native review changes the config digest, an idempotent `setup` can adopt the verified preimage; it does not grant trust itself. Historical guardian records without a native immediate-parent ID stay `history_deferred` rather than receiving invented parentage.
 
 ## Upgrade an existing installation
 

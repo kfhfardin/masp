@@ -1,6 +1,6 @@
-# Codex adapter (development)
+# Codex adapter
 
-Private build input bundled into `@kfhfardin/masp-adapter`, not a separately published package. The current development pin is Windows Codex **0.165.0-alpha.1.2**. Published MASP 0.9.0 does not contain it.
+Private build input bundled into `@kfhfardin/masp-adapter` **0.10.0**, not a separately published package. The verified Windows Codex engine pin is **0.165.0-alpha.1.2**. M7 passed in the actual Windows desktop app; normal-profile activation was verified after deployment.
 
 Each persisted concrete Codex thread gets a store-scoped MASP identity. User forks and spawned children are distinct Agents; native metadata supplies immediate parents. A local relay validates reserved per-call thread metadata, removes caller-provided credentials and authenticates upstream. Participation still requires the thread's human; automatic-review mode leaves it pending.
 
@@ -17,4 +17,4 @@ npx vitest run --project integration test-integration/adapters --exclude '**/I16
 
 Tests use isolated homes and loopback model traffic. I40/I41 exercise the real installed binary; shared duties combine native metadata/MCP with the built hook. M7 (`test-integration/helpers/manual-codex.ts`) separately requires native human responses across three hosts. See root `TESTING.md` for current results.
 
-Ephemeral contexts without readable native parent metadata, arbitrary other Codex builds, ordinary ChatGPT web, cloud sessions and completely idle wake-up are not supported by this development pin. Desktop/IDE UX is not inferred from CLI/app-server tests.
+Ephemeral contexts without readable native parent metadata, parentless historical guardian records, arbitrary other Codex builds, ordinary ChatGPT web, cloud sessions and completely idle wake-up are not supported by this pin. Standalone CLI/IDE UI is not inferred from the verified desktop/app-server tests.
