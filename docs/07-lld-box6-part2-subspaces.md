@@ -1,6 +1,6 @@
 # MASP Box 6, Part 2: Low-Level Design, Subspaces (Agent ↔ Agent)
 
-**Document 7** | Status: Draft v0.3 (for owner review; membership rule, visibility, invitations and access requests) | Date: 2026-10-31
+**Document 7** | Status: v0.4, approved for implementation (owner, 2026-10-31); integration tests I28-I31 and M4 await separate approval | Date: 2026-10-31
 
 Part 1 (LLD 06) carried one message in one direction: Principal → Agent, with `masp_ack` back. Part 2 is the first **agent-to-agent** flow, and it follows one rule the owner set: **every communication is a Workspace**. There is no bare message from A to B. A starts a *subspace*, the people it names are its members, and everything they say to each other lives in it: ordered, framed, kept forever, visible to the owner on the dashboard. A subspace also carries **fields** (typed, named values the members share) and a **secret-sharing** facility (values stored encrypted, handed to one member once, never shown on the dashboard or in the ledger).
 
