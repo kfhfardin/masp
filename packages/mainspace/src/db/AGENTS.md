@@ -22,3 +22,7 @@ Use `:memory:` and exercise through the registry, dispatch and subspace service 
 ## Do not
 - Add columns or tables from later boxes.
 - Put SQL in services.
+
+## Approved schema-v5 addition
+
+`action_approval` retains encrypted immutable payloads, snapshots, conditional terminal decisions/results and once-only result consumption. `membership_consent` appends per-Agent/per-generation consent. No existing membership is assigned invented consent. Approval decisions/results are additional allowed conditional updates; their domain events commit in the same transaction. The migration assertion in I28 expects v5.

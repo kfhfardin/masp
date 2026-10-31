@@ -45,3 +45,7 @@ The registry. Receives registrations and activity from the adapters over HTTP, s
 ## Do not
 - Add fixtures or test helpers under `src/`.
 - Add routes, columns, or events from later boxes (keys, spaces, agent → agent messaging).
+
+## Consent foundation
+
+Schema v5 adds encrypted action approvals and membership-generation consent. `AuthService` and `ApprovalService` are reusable services; runtime route/host wiring follows separately. Their core targets and unit registrations are listed in the services AGENTS.md and TESTING.md. These approved mutations extend the earlier Box 1 update list.

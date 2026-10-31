@@ -1,0 +1,97 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { LOCAL_PRINCIPAL_ID, PLATFORMS, type Platform } from "@masp/shared"
+import type { Repository } from "../db/repository.js"
+
+export type Identity = { kind: "human"; principalID: string } | { kind: "agent"; principalID: string; agentID: string; sessionID: string } | { kind: "adapter"; platform: Platform }
+export class AuthError extends Error {
+  constructor(readonly code = "AUTHENTICATION_REQUIRED", readonly status = 401) { super(code) }
+}
+const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
+
+export class AuthService {
+  constructor(private readonly repo: Repository, private readonly ownerKey: string, private readonly adapterKeys: Record<Platform, string>, private readonly now = Date.now) {}
+
+  static load(repo: Repository, dataDir: string): AuthService {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+    const key = (name: string) => {
+      const path = join(dataDir, name)
+      try { return readFileSync(path, "utf8").trim() } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e }
+      const value = randomBytes(32).toString("base64url")
+      try { writeFileSync(path, value, { mode: 0o600, flag: "wx" }); return value }
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; return readFileSync(path, "utf8").trim() }
+    }
+    return new AuthService(repo, key("owner.key"), Object.fromEntries(PLATFORMS.map(p => [p, key(`adapter-${p}.key`)])) as Record<Platform, string>)
+  }
+  private token(data: object): string {
+    const payload = Buffer.from(JSON.stringify(data)).toString("base64url")
+    return payload + "." + createHmac("sha256", this.ownerKey).update(payload).digest("base64url")
+  }
+  private decode(token: string): Identity | undefined {
+    const [payload, sig] = token.split(".")
+    if (!payload || !sig || !equal(sig, createHmac("sha256", this.ownerKey).update(payload).digest("base64url"))) return
+    try {
+      const data = JSON.parse(Buffer.from(payload, "base64url").toString()) as Identity & { exp: number }
+      if (data.exp <= this.now()) return
+      if (data.kind === "human" && data.principalID === LOCAL_PRINCIPAL_ID) return data
+      if (data.kind === "agent") {
+        const row = this.repo.getAgent(data.agentID)
+        if (row?.host_session_id === data.sessionID && row.principal_id === data.principalID) return data
+      }
+    } catch { return }
+  }
+  identify(req: Request): Identity | undefined {
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "")
+    if (bearer) {
+      if (equal(bearer, this.ownerKey)) return { kind: "human", principalID: LOCAL_PRINCIPAL_ID }
+      for (const platform of PLATFORMS) if (equal(bearer, this.adapterKeys[platform])) {
+        const id = req.headers.get("x-masp-agent")
+        if (!id) return { kind: "adapter", platform }
+        const row = this.repo.getAgent(id)
+        if (row?.platform !== platform) throw new AuthError("FORBIDDEN", 403)
+        return { kind: "agent", principalID: row.principal_id, agentID: row.id, sessionID: row.host_session_id }
+      }
+      const decoded = this.decode(bearer)
+      if (decoded) return decoded
+    }
+    const cookie = req.headers.get("cookie")?.split(";").map(v => v.trim()).find(v => v.startsWith("masp_owner="))?.slice(11)
+    return cookie ? this.decode(cookie) : undefined
+  }
+  human(req: Request): Extract<Identity, { kind: "human" }> {
+    const identity = this.identify(req)
+    if (identity?.kind !== "human") throw new AuthError("FORBIDDEN", 403)
+    if (req.method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) throw new AuthError("SAME_ORIGIN_REQUIRED", 403)
+    return identity
+  }
+  agent(req: Request, id?: string): Extract<Identity, { kind: "agent" }> {
+    const identity = this.identify(req)
+    if (identity?.kind !== "agent") throw new AuthError()
+    if (id && identity.agentID !== id) throw new AuthError("FORBIDDEN", 403)
+    return identity
+  }
+  adapterDecision(req: Request): Extract<Identity, { kind: "agent" }> {
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "") ?? ""
+    if (!equal(bearer, this.adapterKeys.opencode)) throw new AuthError("FORBIDDEN", 403)
+    return this.agent(req)
+  }
+  mcp(input: { agent_id?: string | undefined; agent_token?: string | undefined }): Extract<Identity, { kind: "agent" }> {
+    // MCP session IDs route elicitation responses; they do not authenticate an Agent. Bind every
+    // call with the short-lived credential injected by the trusted PreToolUse hook.
+    const identity = input.agent_token ? this.decode(input.agent_token) : undefined
+    if (identity?.kind !== "agent") throw new AuthError()
+    if (input.agent_id && input.agent_id !== identity.agentID) throw new AuthError("FORBIDDEN", 403)
+    return identity
+  }
+  issueAgent(req: Request, agentID: string): string {
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "") ?? ""
+    if (!PLATFORMS.some(platform => equal(bearer, this.adapterKeys[platform]))) throw new AuthError("FORBIDDEN", 403)
+    const identity = this.agent(req, agentID)
+    return this.token({ ...identity, exp: this.now() + 60 * 60_000 })
+  }
+  login(key: string): string {
+    if (!equal(key, this.ownerKey)) throw new AuthError()
+    return this.token({ kind: "human", principalID: LOCAL_PRINCIPAL_ID, exp: this.now() + 8 * 60 * 60_000 })
+  }
+  digest(value: string): string { return createHmac("sha256", this.ownerKey).update(value).digest("hex") }
+}

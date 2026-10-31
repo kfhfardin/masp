@@ -19,3 +19,7 @@ No unit tests here (T3: no core functions). If a helper grows past a few lines, 
 
 ## Do not
 - Add server- or plugin-specific logic. If only one side needs it, it does not belong here.
+
+## Consent foundation contract
+
+`approval.ts` defines pending/status/result views and native prompt text. `tool.approval` is the delivery marker for consuming a private outcome notice while collecting a result. A pending proposal is not successful execution.

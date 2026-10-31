@@ -36,3 +36,7 @@ What every platform adapter shares, so a duty is implemented once (LLD §1.2, §
 ## Do not
 - Add a store implementation for a specific platform's storage API here (that is the adapter's).
 - Add a core function without adding it here and to `TESTING.md`.
+
+## Approval-result framing
+
+System dispatches with an `apr_` reference have a private permission-result frame. They are status, not new owner work or a peer message, and never carry secret values. Existing frame tests cover this branch.

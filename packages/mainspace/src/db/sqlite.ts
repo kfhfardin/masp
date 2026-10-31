@@ -8,6 +8,7 @@ import {
   decodeCursor,
   type AgentCounts,
   type AgentRow,
+  type ApprovalRow,
   type DispatchRow,
   type EventRow,
   type FieldRow,
@@ -193,6 +194,51 @@ export class SqliteRepository implements Repository {
       CREATE UNIQUE INDEX IF NOT EXISTS subspace_request_pending_idx ON subspace_request(subspace_id, agent_id) WHERE answered_at IS NULL;
       UPDATE schema_version SET version = 4 WHERE version < 4;
     `)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS action_approval (
+        id TEXT PRIMARY KEY, principal_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+        host_session_id TEXT NOT NULL, action TEXT NOT NULL, subspace_id TEXT,
+        idempotency_key TEXT NOT NULL, payload BLOB NOT NULL, payload_hash TEXT NOT NULL,
+        snapshot TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending', decided_at INTEGER, result BLOB, result_taken_at INTEGER,
+        UNIQUE(agent_id, idempotency_key)
+      );
+      CREATE TABLE IF NOT EXISTS membership_consent (
+        subspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
+        approval_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+        PRIMARY KEY(subspace_id, agent_id, generation)
+      );
+      UPDATE schema_version SET version = 5 WHERE version < 5;
+    `)
+  }
+
+  insertApproval(row: ApprovalRow): void {
+    this.db.prepare(`INSERT INTO action_approval (id,principal_id,agent_id,host_session_id,action,subspace_id,idempotency_key,payload,payload_hash,snapshot,created_at,expires_at,state)
+      VALUES (@id,@principal_id,@agent_id,@host_session_id,@action,@subspace_id,@idempotency_key,@payload,@payload_hash,@snapshot,@created_at,@expires_at,'pending')`).run(row)
+  }
+  getApproval(id: string): ApprovalRow | undefined {
+    return this.db.prepare(`SELECT * FROM action_approval WHERE id = ?`).get(id) as ApprovalRow | undefined
+  }
+  findApproval(agentID: string, key: string): ApprovalRow | undefined {
+    return this.db.prepare(`SELECT * FROM action_approval WHERE agent_id = ? AND idempotency_key = ?`).get(agentID, key) as ApprovalRow | undefined
+  }
+  listApprovals(principalID: string, agentID?: string): ApprovalRow[] {
+    return this.db.prepare(`SELECT * FROM action_approval WHERE principal_id = ? AND (? IS NULL OR agent_id = ?) ORDER BY created_at DESC LIMIT 200`).all(principalID, agentID ?? null, agentID ?? null) as ApprovalRow[]
+  }
+  decideApproval(id: string, state: string, at: number, result: Buffer | null): boolean {
+    return this.db.prepare(`UPDATE action_approval SET state = ?, decided_at = ?, result = ? WHERE id = ? AND state = 'pending'`).run(state, at, result, id).changes === 1
+  }
+  takeApprovalResult(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE action_approval SET result_taken_at = ? WHERE id = ? AND state = 'executed' AND result_taken_at IS NULL`).run(at, id).changes === 1
+  }
+  storeApprovalResult(id: string, result: Buffer): void {
+    this.db.prepare(`UPDATE action_approval SET result = ? WHERE id = ? AND state = 'executed' AND result IS NULL`).run(result, id)
+  }
+  hasConsent(subspaceID: string, agentID: string, generation: number): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM membership_consent WHERE subspace_id = ? AND agent_id = ? AND generation = ?`).get(subspaceID, agentID, generation))
+  }
+  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number): void {
+    this.db.prepare(`INSERT OR IGNORE INTO membership_consent VALUES (?, ?, ?, ?, ?)`).run(subspaceID, agentID, generation, approvalID, at)
   }
 
   insertDispatch(row: DispatchRow): void {

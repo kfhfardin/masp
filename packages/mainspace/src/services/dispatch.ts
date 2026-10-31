@@ -45,6 +45,14 @@ export interface ListFilter extends PendingFilter {
 // acknowledged happen once, enforced by the repository's conditional UPDATEs; every write has its ledger
 // event in the same transaction. Nothing here knows a platform: `platform` is a filter on the agent row.
 export class DispatchService {
+  private consent: (room: string, agent: string) => boolean = () => true
+  requireConsent(check: (room: string, agent: string) => boolean): void { this.consent = check }
+  private readable(row: DispatchRow): boolean {
+    if (!row.subspace_id || row.kind === "invitation" || row.kind === "request") return true
+    // Request decisions may be sent to nonmembers, but carry no room content.
+    if (row.kind === "system" && row.ref?.startsWith("req_")) return true
+    return this.consent(row.subspace_id, row.agent_id)
+  }
   private waiters = new Set<(row: DispatchRow) => void>()
 
   constructor(
@@ -102,7 +110,7 @@ export class DispatchService {
 
   get(id: string): Dispatch | undefined {
     const row = this.repo.getDispatch(id)
-    return row ? this.toPublic(row) : undefined
+    return row && this.readable(row) ? this.toPublic(row) : undefined
   }
 
   list(f: ListFilter): { dispatches: Dispatch[]; next_cursor: string | null; seq: number } {
@@ -116,14 +124,14 @@ export class DispatchService {
       before_seq: Number.isFinite(before) ? before : undefined,
       order: f.since !== undefined ? "asc" : "desc",
     })
-    const page = rows.slice(0, f.limit)
+    const page = rows.filter(r => this.readable(r)).slice(0, f.limit)
     const last = page[page.length - 1]
     const next = rows.length > f.limit && last ? Buffer.from(String(last.created_seq), "utf8").toString("base64url") : null
     return { dispatches: page.map((r) => this.toPublic(r)), next_cursor: next, seq: this.repo.nextDispatchSeq() - 1 }
   }
 
   pending(f: PendingFilter & { limit?: number }): Dispatch[] {
-    return this.repo.listDispatches({ limit: f.limit ?? 50, agent_id: f.agent_id, platform: f.platform, state: "pending", order: "asc" }).map((r) => this.toPublic(r))
+    return this.repo.listDispatches({ limit: 10000, agent_id: f.agent_id, platform: f.platform, state: "pending", order: "asc" }).filter(r => this.readable(r)).slice(0, f.limit ?? 50).map((r) => this.toPublic(r))
   }
 
   // Long-poll: whatever is pending now, or the first matching dispatch created within `waitMs`, or [].
@@ -156,6 +164,7 @@ export class DispatchService {
       const row = this.repo.getDispatch(id)
       if (!row) return undefined
       if (row.agent_id !== agentID) throw new DispatchNotYours()
+      if (!this.readable(row)) throw new DispatchNotYours()
       if (!this.repo.markDelivered(id, now, via)) throw new AlreadyDelivered(row.delivered_via, row.delivered_at)
       this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via } })
       return this.toPublic(this.repo.getDispatch(id)!)
@@ -169,6 +178,7 @@ export class DispatchService {
       const row = this.repo.getDispatch(id)
       if (!row) return undefined
       if (row.agent_id !== agentID) throw new DispatchNotYours()
+      if (!this.readable(row)) throw new DispatchNotYours()
       if (row.acknowledged_at) throw new AlreadyAcknowledged(row.acknowledged_at)
       if (this.repo.markDelivered(id, now, "tool.ack")) {
         this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via: "tool.ack" } })
@@ -200,7 +210,7 @@ export class DispatchService {
   // masp_inbox: the agent's own view; reading pending ones delivers them.
   inbox(agentID: string, state: "pending" | "all", limit: number): { dispatches: Dispatch[]; pending: number } | undefined {
     if (!this.repo.getAgent(agentID)) return undefined
-    const rows = this.repo.listDispatches({ limit, agent_id: agentID, state: state === "pending" ? "pending" : undefined, order: "desc" })
+    const rows = this.repo.listDispatches({ limit, agent_id: agentID, state: state === "pending" ? "pending" : undefined, order: "desc" }).filter(r => this.readable(r))
     const now = this.clock()
     const out = this.repo.transaction(() =>
       rows.map((r) => {
@@ -219,7 +229,7 @@ export class DispatchService {
     const agent = this.repo.getAgent(r.agent_id)
     const room = r.subspace_id ? this.repo.getSubspace(r.subspace_id) : undefined
     const membership = room ? this.repo.getMember(room.id, r.agent_id) : undefined
-    const member = membership && membership.ended_at === null
+    const member = membership && membership.ended_at === null && this.consent(room!.id, r.agent_id)
     const sender = this.repo.getAgent(r.sender)
     const message = room && r.ref ? this.repo.getMessage(r.ref) : undefined
     return {

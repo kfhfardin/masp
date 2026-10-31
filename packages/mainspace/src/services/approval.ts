@@ -1,0 +1,278 @@
+import { randomUUID } from "node:crypto"
+import { SUBSPACE_TOOLS, type SubspaceToolName, type ApprovalRequired, type ApprovalView, type OpenSubspaceRequest, type SayRequest, type FieldSetRequest, type SecretPutRequest } from "@masp/shared"
+import type { ApprovalRow, Repository } from "../db/repository.js"
+import { SubspaceError, type SubspaceService } from "./subspace.js"
+import type { SecretKey } from "./secret.js"
+import type { Ledger } from "./ledger.js"
+import type { DispatchService } from "./dispatch.js"
+import { AuthError, type AuthService, type Identity } from "./auth.js"
+
+type Agent = Extract<Identity, { kind: "agent" }>
+type Payload = Record<string, unknown>
+const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v)
+
+export class ApprovalService {
+  constructor(private readonly repo: Repository, private readonly rooms: SubspaceService, private readonly ledger: Ledger,
+    private readonly cipher: SecretKey, private readonly auth: AuthService, private readonly dispatch: DispatchService, private readonly now = Date.now) {
+    rooms.requireConsent((room, agent) => this.hasConsent(room, agent))
+  }
+
+  hasConsent(room: string, agent: string): boolean {
+    const member = this.repo.getMember(room, agent)
+    return Boolean(member && this.repo.hasConsent(room, agent, member.generation ?? 1))
+  }
+
+  private identity(id: string): Agent {
+    const a = this.repo.getAgent(id)
+    if (!a) throw new AuthError("FORBIDDEN", 403)
+    return { kind: "agent", agentID: id, sessionID: a.host_session_id, principalID: a.principal_id }
+  }
+
+  private normalize(name: SubspaceToolName, input: Payload, actor: Agent): Payload {
+    const parsed = SUBSPACE_TOOLS[name].input.parse({ ...input, agent_id: actor.agentID }) as Payload
+    const resolve = (ref: unknown): string => {
+      if (typeof ref !== "string") throw new SubspaceError("VALIDATION", 400)
+      if (ref.startsWith("agt_") && this.repo.getAgent(ref)) return ref
+      const handle = ref.startsWith("@") ? ref : "@" + ref
+      const live = this.repo.findActiveByHandle(handle, this.now() - 600_000)
+      const candidates = live ? [live] : this.repo.listAgents({ limit: 10000 }).filter(a => a.handle === handle)
+      if (candidates.length !== 1) throw new SubspaceError("MEMBER_UNKNOWN", 400)
+      return candidates[0]!.id
+    }
+    for (const key of ["members", "to"]) if (Array.isArray(parsed[key])) parsed[key] = [...new Set((parsed[key] as unknown[]).map(resolve))]
+    for (const key of ["agent", "member", "for"]) if (parsed[key] !== undefined && parsed[key] !== "*") parsed[key] = resolve(parsed[key])
+    return parsed
+  }
+
+  private snapshot(actor: Agent, payload: Payload): string {
+    const room = typeof payload.subspace_id === "string" ? this.repo.getSubspace(payload.subspace_id) : undefined
+    return this.auth.digest(canonical({ actor: this.identity(actor.agentID), room,
+      members: room ? this.repo.listMembers(room.id).map(m => ({ member: m.member, role: m.role, generation: m.generation, ended_at: m.ended_at })) : [],
+      invitations: room ? this.repo.listInvitations(room.id).map(i => [i.id, i.answer]) : [],
+      requests: room ? this.repo.listRequests(room.id).map(r => [r.id, r.answer]) : [],
+      secret: room && typeof payload.name === "string" ? this.repo.listSecrets(room.id).filter(s => s.name === payload.name).map(s => [s.id, s.for_member, s.taken_at]) : [],
+    }))
+  }
+
+  command(actor: Agent, name: SubspaceToolName, input: Payload): unknown {
+    const payload = this.normalize(name, input, actor)
+    const room = payload.subspace_id as string | undefined
+    if (name === "masp_subspaces") return this.rooms.listPage(actor.agentID, payload.scope as "mine" | "all", payload.state as "open" | "closed" | "all", payload.limit as number, payload.cursor as string | undefined)
+    if (name === "masp_subspace_read") {
+      const member = room && this.repo.getMember(room, actor.agentID)
+      if (member && member.ended_at === null && !this.hasConsent(room!, actor.agentID)) return this.prepare(actor, "masp_subspace_accept", { subspace_id: room })
+      return this.rooms.read(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number)
+    }
+    if (name === "masp_subspace_leave" && !payload.note) return this.rooms.leave(room!, actor.agentID)
+    if (name === "masp_subspace_decline" && !payload.note) return this.rooms.answerInvitation(room!, actor.agentID, "decline").invitation
+    if (name === "masp_subspace_accept" && this.repo.getMember(room!, actor.agentID)?.ended_at === null && this.hasConsent(room!, actor.agentID)) return this.rooms.list(actor.agentID, "mine", "all").find(s => s.subspace_id === room)
+    if (room && name !== "masp_subspace_accept" && !["masp_subspace_request", "masp_subspace_decline"].includes(name)) {
+      const member = this.repo.getMember(room, actor.agentID)
+      if (!member || member.ended_at !== null) throw new SubspaceError("NOT_MEMBER", 403)
+      if (!this.hasConsent(room, actor.agentID)) return this.prepare(actor, "masp_subspace_accept", { subspace_id: room })
+    }
+    // Participation consent authorizes ordinary conversation in this room. Credentials and membership
+    // governance still need their own native permission; no per-message approval records are created.
+    if (name === "masp_subspace_say") return this.rooms.say(room!, payload as unknown as SayRequest)
+    if (name === "masp_field_set") return this.rooms.fieldSet(room!, payload.name as string, payload as unknown as FieldSetRequest)
+    return this.prepare(actor, name, payload)
+  }
+
+  prepare(actor: Agent, action: SubspaceToolName, input: Payload): ApprovalRequired | ApprovalView {
+    const payload = this.normalize(action, input, actor)
+    if (typeof payload.subspace_id === "string") {
+      const space = this.repo.getSubspace(payload.subspace_id)
+      if (!space) throw new SubspaceError("NOT_FOUND", 404)
+      if (space.closed_at !== null) throw new SubspaceError("CLOSED", 409)
+      if (["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_remove", "masp_subspace_close"].includes(action) && space.created_by !== actor.agentID) throw new SubspaceError("NOT_OWNER", 403)
+      if (action === "masp_subspace_accept") {
+        const member = this.repo.getMember(space.id, actor.agentID)
+        if ((!member || member.ended_at !== null) && !this.repo.findPendingInvitation(space.id, actor.agentID)) throw new SubspaceError("NOT_PENDING", 409)
+      }
+    }
+    const digest = this.auth.digest(canonical({ action, payload }))
+    const key = typeof payload.idempotency_key === "string" ? payload.idempotency_key : randomUUID()
+    const previous = this.repo.findApproval(actor.agentID, key) ?? this.repo.listApprovals(actor.principalID, actor.agentID).find(r => r.state === "pending" && r.expires_at > this.now() && r.payload_hash === digest)
+    if (previous) {
+      if (previous.payload_hash !== digest) throw new SubspaceError("IDEMPOTENCY_CONFLICT", 409)
+      if (previous.state === "pending" && previous.expires_at > this.now()) {
+        if (previous.snapshot !== this.snapshot(actor, payload)) {
+          this.repo.transaction(() => {
+            if (!this.repo.decideApproval(previous.id, "stale", this.now(), null)) return
+            this.event("approval.invalidated", actor.agentID, previous)
+            this.notify(previous, "stale")
+          })
+          return this.view(this.repo.getApproval(previous.id)!)
+        }
+        return this.required(previous)
+      }
+      return this.view(previous)
+    }
+    const row: ApprovalRow = {
+      id: "apr_" + randomUUID(), principal_id: actor.principalID, agent_id: actor.agentID, host_session_id: actor.sessionID,
+      action, subspace_id: typeof payload.subspace_id === "string" ? payload.subspace_id : null,
+      idempotency_key: key, payload: Buffer.alloc(0), payload_hash: digest, snapshot: this.snapshot(actor, payload),
+      created_at: this.now(), expires_at: this.now() + 600_000, state: "pending", decided_at: null, result: null, result_taken_at: null,
+    }
+    row.payload = this.cipher.encrypt(row.id, "payload", canonical(payload))
+    this.repo.transaction(() => {
+      this.repo.insertApproval(row)
+      this.event("approval.requested", actor.agentID, row)
+    })
+    return this.required(row)
+  }
+
+  private required(row: ApprovalRow): ApprovalRequired {
+    return { status: "approval_required", error: "USER_APPROVAL_REQUIRED", approval_id: row.id, action: row.action, expires_at: row.expires_at }
+  }
+
+  private view(row: ApprovalRow): ApprovalView {
+    return { approval_id: row.id, agent_id: row.agent_id, handle: this.repo.getAgent(row.agent_id)?.handle ?? row.agent_id,
+      action: row.action, subspace_id: row.subspace_id, created_at: row.created_at, expires_at: row.expires_at,
+      status: row.state === "pending" && row.expires_at <= this.now() ? "expired" : row.state as ApprovalView["status"] }
+  }
+
+  preview(actor: Agent, id: string): ApprovalView & { prompt: string } {
+    const row = this.repo.getApproval(id)
+    if (!row || row.agent_id !== actor.agentID || row.host_session_id !== actor.sessionID) throw new AuthError("FORBIDDEN", 403)
+    const payload = JSON.parse(this.cipher.decrypt(row.id, "payload", row.payload)) as Payload
+    if (row.action === "masp_secret_put") { delete payload.value; payload.value_hidden = true }
+    const room = row.subspace_id ? this.repo.getSubspace(row.subspace_id) : undefined
+    const handle = (ref: unknown) => typeof ref === "string" ? this.repo.getAgent(ref)?.handle ?? (ref === "*" ? "any member" : ref === "prn_local" ? "MainSpace owner" : ref) : ""
+    const title = JSON.stringify(room?.purpose ?? payload.purpose)
+    const members = room ? this.repo.listMembers(room.id).filter(m => m.ended_at === null).map(m => handle(m.member)) : (payload.members as string[]).map(handle)
+    const actions: Record<string, string> = {
+      masp_subspace_open: `create ${title} and invite ${members.length ? members.join(", ") : "no other agents"}`,
+      masp_subspace_accept: `join ${title}`,
+      masp_secret_put: `share the secret ${JSON.stringify(payload.name)} with ${handle(payload.for)}`,
+      masp_secret_take: `receive the secret ${JSON.stringify(payload.name)}`,
+      masp_subspace_invite: `invite ${handle(payload.agent)} to ${title}`,
+      masp_subspace_request: `request access to ${title}`,
+      masp_subspace_approve: `offer ${handle(payload.agent)} access to ${title}`,
+      masp_subspace_deny: `deny ${handle(payload.agent)} access to ${title}`,
+      masp_subspace_decline: `decline the invitation to ${title}`,
+      masp_subspace_leave: `leave ${title}`,
+      masp_subspace_remove: `remove ${handle(payload.member)} from ${title}`,
+      masp_subspace_close: `close ${title}`,
+    }
+    const lines = [`Allow ${handle(actor.agentID)} to ${actions[row.action]}?`]
+    if (room && !["masp_subspace_accept", "masp_subspace_open"].includes(row.action)) lines.push(`Room: ${title}`)
+    if (["masp_subspace_open", "masp_subspace_accept"].includes(row.action)) {
+      if (members.length) lines.push(`With: ${members.join(", ")}.`)
+      lines.push("Joining allows ongoing messages, shared fields and file references. Members and the MainSpace owner can read retained room content. Secrets need separate permission.")
+    }
+    if (payload.fields) lines.push(`Initial shared fields: ${JSON.stringify(payload.fields)}`)
+    if (payload.note || payload.reason) lines.push(`Note: ${JSON.stringify(payload.note ?? payload.reason)}`)
+    if (row.action.startsWith("masp_secret_")) lines.push("The secret value is hidden from this prompt.")
+    lines.push("Accept to allow this action. Decline to refuse.")
+    return { ...this.view(row), prompt: lines.join("\n\n"), preview: { ...payload, room_purpose: room?.purpose, members } }
+  }
+
+  status(actor: Agent, id: string): ApprovalView
+  status(actor: Agent, id?: string): ApprovalView | undefined
+  status(actor: Agent, id?: string): ApprovalView | undefined {
+    if (id === undefined) {
+      id = this.repo.listApprovals(actor.principalID, actor.agentID).find(r => r.state === "pending" && r.expires_at > this.now())?.id
+      if (id === undefined) return undefined
+    }
+    const row = this.repo.getApproval(id)
+    if (!row || row.agent_id !== actor.agentID || row.host_session_id !== actor.sessionID) throw new AuthError("FORBIDDEN", 403)
+    const out = this.view(row)
+    return this.repo.transaction(() => {
+      if (row.state === "executed" && row.result) {
+        if (row.action === "masp_secret_take") {
+          if (!this.repo.takeApprovalResult(id, this.now())) throw new SubspaceError("TAKEN", 409)
+          this.event("approval.result_taken", actor.agentID, row)
+        }
+        out.result = JSON.parse(this.cipher.decrypt(row.id, "result", row.result)) as unknown
+      }
+      const notice = this.repo.findDispatchByIdempotency(actor.agentID, "approval:" + row.id)
+      if (notice?.delivered_at === null) this.dispatch.markDelivered(notice.id, actor.agentID, "tool.approval")
+      return out
+    })
+  }
+
+  decide(actor: Agent, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation"): ApprovalView {
+    return this.repo.transaction(() => {
+      const row = this.repo.getApproval(id)
+      if (!row || row.principal_id !== actor.principalID || row.agent_id !== actor.agentID || row.host_session_id !== actor.sessionID) throw new AuthError("FORBIDDEN", 403)
+      if (row.state !== "pending") return this.view(row)
+      const payload = JSON.parse(this.cipher.decrypt(id, "payload", row.payload)) as Payload
+      const expired = row.expires_at <= this.now()
+      const stale = expired || row.snapshot !== this.snapshot(actor, payload)
+      if (stale || decision === "deny") {
+        const state = expired ? "expired" : stale ? "stale" : "denied"
+        if (this.repo.decideApproval(id, state, this.now(), null)) {
+          this.event(stale ? "approval.invalidated" : "approval.decided", actor.principalID, row, { decision, source })
+          this.notify(row, state)
+        }
+        return this.view(this.repo.getApproval(id)!)
+      }
+      if (!this.repo.decideApproval(id, "executed", this.now(), null)) return this.view(this.repo.getApproval(id)!)
+      this.event("approval.decided", actor.principalID, row, { decision, source })
+      const result = this.execute(actor, row.action as SubspaceToolName, payload, row.id)
+      this.repo.storeApprovalResult(id, this.cipher.encrypt(id, "result", JSON.stringify(result)))
+      this.event("approval.executed", actor.agentID, row)
+      this.notify(row, "executed")
+      return this.view(this.repo.getApproval(id)!)
+    })
+  }
+
+  private notify(row: ApprovalRow, state: Exclude<ApprovalView["status"], "pending">): void {
+    const outcome = state === "executed"
+      ? "Your user approved it and the action has already completed. If its result did not reach you, retrieve it with masp_approval_status using the approval_id below. Do not repeat the action. Continue the original task when appropriate."
+      : state === "denied" ? "Your user declined it. Nothing was executed. Do not retry unless your user requests it."
+      : "The request expired or its context changed. Nothing was executed; a new action needs fresh confirmation."
+    this.dispatch.create(row.agent_id, {
+      text: `Permission result: ${row.action} — ${state}.\n${outcome}\napproval_id: ${row.id}\nDo not ask your user to relay this answer. No reply to this system notice is needed.`,
+      mode: "queue", idempotency_key: "approval:" + row.id,
+    }, row.agent_id, { kind: "system", ref: row.id })
+  }
+
+  private consent(room: string, actor: Agent, approvalID: string): void {
+    const member = this.repo.getMember(room, actor.agentID)
+    if (!member || member.ended_at !== null) throw new SubspaceError("NOT_MEMBER", 403)
+    this.repo.insertConsent(room, actor.agentID, member.generation ?? 1, approvalID, this.now())
+  }
+
+  private execute(actor: Agent, name: SubspaceToolName, p: Payload, approvalID: string): unknown {
+    const a = actor.agentID, id = p.subspace_id as string, note = p.note as string | undefined
+    switch (name) {
+      case "masp_subspace_open": {
+        const req = p as unknown as OpenSubspaceRequest
+        const room = this.rooms.open({ ...req, agent_id: a }, true).subspace
+        this.consent(room.subspace_id, actor, approvalID)
+        const targets = [...new Set(req.members)].filter(t => t !== a)
+        for (const target of targets) this.rooms.invite(room.subspace_id, a, target)
+        return room
+      }
+      case "masp_subspace_accept": {
+        const space = this.repo.getSubspace(id)
+        if (!space || space.closed_at !== null) throw new SubspaceError("CLOSED", 409)
+        const member = this.repo.getMember(id, a)
+        if (member && member.ended_at === null && this.hasConsent(id, a)) return this.rooms.list(a, "mine", "all").find(s => s.subspace_id === id)!
+        if (!member || member.ended_at !== null) this.rooms.answerInvitation(id, a, "accept", note)
+        this.consent(id, actor, approvalID)
+        return this.rooms.list(a, "mine", "all").find(s => s.subspace_id === id)!
+      }
+      case "masp_secret_put": return this.rooms.secretPut(id, { ...p, agent_id: a } as SecretPutRequest)
+      case "masp_secret_take": return this.rooms.secretTake(id, p.name as string, a)
+      case "masp_subspace_invite": return this.rooms.invite(id, a, p.agent as string, note)
+      case "masp_subspace_request": return this.rooms.request(id, a, note!)
+      case "masp_subspace_approve": {
+        const result = this.rooms.answerRequest(id, a, p.agent as string, "approve", undefined, true)
+        this.rooms.invite(id, a, p.agent as string)
+        return result.request
+      }
+      case "masp_subspace_deny": return this.rooms.answerRequest(id, a, p.agent as string, "deny", p.reason as string | undefined).request
+      case "masp_subspace_decline": return this.rooms.answerInvitation(id, a, "decline", note).invitation
+      case "masp_subspace_leave": return this.rooms.leave(id, a, note)
+      case "masp_subspace_remove": return this.rooms.remove(id, a, p.member as string, p.reason as string)
+      case "masp_subspace_close": return this.rooms.close(id, a, note)
+      default: throw new SubspaceError("VALIDATION", 400)
+    }
+  }
+  private event(type: string, actor: string, row: ApprovalRow, extra: Payload = {}): void {
+    this.ledger.append({ type, actor, subject_kind: "approval", subject_id: row.id, now: this.now(), payload: { agent_id: row.agent_id, action: row.action, subspace_id: row.subspace_id, ...extra } })
+  }
+}

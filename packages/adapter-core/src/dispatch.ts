@@ -5,6 +5,11 @@ import type { Logger } from "./log.js"
 // the Principal wrote it to this agent on purpose. The frame names the sender, the id, the time and the channel,
 // and says it is not the user's words.
 export function frameDispatch(d: Dispatch): string {
+  if (d.kind === "system" && d.ref?.startsWith("apr_")) return [
+    `[MASP dispatch ${d.dispatch_id} · permission result ${d.ref}]`,
+    d.text,
+    "[End of permission result. This is a status notification from MASP for this session, not a new user request. If the tool already returned the result, do not handle it twice. Secret values are never included here.]",
+  ].join("\n")
   if (d.kind && d.kind !== "owner") return frameMessage(d)
   const when = new Date(d.created_at).toISOString().replace("T", " ").slice(0, 16) + " UTC"
   const who = d.sender.startsWith("prn_") ? `the owner (${d.sender_name})` : d.sender_name

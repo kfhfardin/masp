@@ -75,3 +75,7 @@ Run the server locally: `npm run -w packages/mainspace dev` (listens on http://1
 - Errors over HTTP: `{ "error": "CODE", ... }` with the codes in LLD §5.
 - Logs: plugin lines are prefixed `[masp]`; server logs are JSON lines. Never log a key.
 - Match the surrounding style; no comments where the code is obvious.
+
+## Approved consent foundation checkpoint
+
+The owner approved local schema-v5 authentication/approval/consent work and private outcome notices. This commit adds the reusable services and tests; routes and both native host paths switch in the next functional commit. Participation approval belongs in each thread, never the dashboard. Once approved, ordinary room conversation is free. Conditional approval decisions/result consumption and append-only consent records extend the allowed persistence mutations. Do not deploy this transitional foundation.

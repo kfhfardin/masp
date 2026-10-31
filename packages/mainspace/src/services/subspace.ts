@@ -47,6 +47,8 @@ export const DENIED_RETRY_MS = 10 * 60_000
 // dispatches (kind message / invitation / request / system), so the adapters do not change. Nothing here knows a
 // platform. Every write has its ledger event in the same transaction; nothing is deleted.
 export class SubspaceService {
+  private consent: (room: string, agent: string) => boolean = () => true
+  requireConsent(check: (room: string, agent: string) => boolean): void { this.consent = check }
   constructor(
     private readonly repo: Repository,
     private readonly ledger: Ledger,
@@ -60,7 +62,7 @@ export class SubspaceService {
 
   // ---- open, list, read
 
-  open(req: OpenSubspaceRequest): { subspace: SubspaceSummary; created: boolean } {
+  open(req: OpenSubspaceRequest, inviteOnly = false): { subspace: SubspaceSummary; created: boolean } {
     const creator = this.agent(req.agent_id)
     if (!clean(req.purpose)) throw err("VALIDATION", 400)
     const now = this.clock()
@@ -68,22 +70,23 @@ export class SubspaceService {
       const existing = this.repo.findSubspaceByIdempotency(creator.id, req.idempotency_key)
       if (existing) return { subspace: this.summary(existing, creator.id), created: false }
     }
-    const members = this.resolveMany(req.members, { activeOnly: true })
+    const members = this.resolveMany(req.members, { activeOnly: !inviteOnly })
     const unique = [...new Map(members.map((m) => [m.id, m])).values()].filter((m) => m.id !== creator.id)
     if (unique.some((m) => m.id === LOCAL_PRINCIPAL_ID)) throw err("MEMBER_UNKNOWN", 400, { unknown: [LOCAL_PRINCIPAL_ID] })
     if (unique.length + 1 > this.limits.members) throw err("TOO_MANY_MEMBERS", 400, { max: this.limits.members })
+    const joining = inviteOnly ? [] : unique
     const row: SubspaceRow = { id: subspaceID(), purpose: clean(req.purpose), created_by: creator.id, space_key: spaceOf(creator.directory).key, created_at: now, closed_at: null, close_note: null, idempotency_key: req.idempotency_key ?? null }
     this.repo.transaction(() => {
       this.repo.insertSubspace(row)
       this.repo.insertMember({ subspace_id: row.id, member: creator.id, role: "owner", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
       this.repo.insertMember({ subspace_id: row.id, member: LOCAL_PRINCIPAL_ID, role: "observer", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
-      this.ledger.append({ type: "subspace.opened", actor: creator.id, subject_kind: "subspace", subject_id: row.id, now, payload: { purpose: row.purpose, space_key: row.space_key, members: unique.length } })
-      for (const m of unique) {
+      this.ledger.append({ type: "subspace.opened", actor: creator.id, subject_kind: "subspace", subject_id: row.id, now, payload: { purpose: row.purpose, space_key: row.space_key, members: joining.length } })
+      for (const m of joining) {
         this.repo.insertMember({ subspace_id: row.id, member: m.id, role: "member", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
         this.ledger.append({ type: "subspace.member_added", actor: creator.id, subject_kind: "subspace", subject_id: row.id, now, payload: { member: m.id, role: "member", via: "open" } })
       }
-      const text = `${creator.handle} opened this subspace for: ${row.purpose}` + (unique.length ? ` · members: ${unique.map((m) => m.handle).join(", ")}` : "") + ". You may leave with masp_subspace_leave."
-      this.system(row, text, now, unique.map((m) => m.id))
+      const text = `${creator.handle} opened this subspace for: ${row.purpose}` + (joining.length ? ` · members: ${joining.map((m) => m.handle).join(", ")}` : "") + ". You may leave with masp_subspace_leave."
+      this.system(row, text, now, joining.map((m) => m.id))
       if (req.fields) for (const [name, f] of Object.entries(req.fields)) this.setField(row, creator, name, f.type, f.value, now, false)
     })
     return { subspace: this.summary(this.repo.getSubspace(row.id)!, creator.id), created: true }
@@ -105,6 +108,7 @@ export class SubspaceService {
     const row = this.subspace(id)
     const m = this.repo.getMember(id, callerID)
     if (!m) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, callerID), hint: "masp_subspace_request" })
+    if (callerID !== LOCAL_PRINCIPAL_ID && !this.consent(id, callerID)) throw err("USER_APPROVAL_REQUIRED", 403)
     const maxSeq = m.ended_at !== null ? (m.ended_seq ?? 0) : undefined
     const messages = this.repo.listMessages(id, sinceSeq, limit, maxSeq)
     const last = messages[messages.length - 1]
@@ -133,6 +137,7 @@ export class SubspaceService {
     const row = this.subspace(id)
     const member = this.repo.getMember(id, callerID)
     if (!member) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, callerID) })
+    if (callerID !== LOCAL_PRINCIPAL_ID && !this.consent(id, callerID)) throw err("USER_APPROVAL_REQUIRED", 403)
     const max = member.ended_at === null ? undefined : member.ended_seq ?? 0
     const files = new Map<string, SharedFile>()
     for (const message of this.repo.listMessages(id, 0, Number.MAX_SAFE_INTEGER, max)) {
@@ -154,7 +159,7 @@ export class SubspaceService {
         purpose: s.purpose,
         others: members.map((x) => this.handleOf(x.member)),
         unread: Math.max(0, this.repo.nextMessageSeq(s.id) - 1 - m.last_read_seq),
-        secrets_waiting: this.repo.listSecrets(s.id).filter((x) => x.taken_at === null && (x.for_member === agentID || x.for_member === "*") && x.put_by !== agentID).map((x) => x.name),
+        secrets_waiting: this.consent(s.id, agentID) ? this.repo.listSecrets(s.id).filter((x) => x.taken_at === null && (x.for_member === agentID || x.for_member === "*") && x.put_by !== agentID).map((x) => x.name) : [],
         owner: m.role === "owner",
         requests_pending: m.role === "owner" ? this.repo.listRequests(s.id).filter((r) => r.answered_at === null).length : 0,
       }
@@ -314,7 +319,7 @@ export class SubspaceService {
     })
   }
 
-  answerRequest(id: string, ownerID: string, agentRef: string, answer: "approve" | "deny", reason?: string): { subspace?: SubspaceSummary; request: AccessRequest } {
+  answerRequest(id: string, ownerID: string, agentRef: string, answer: "approve" | "deny", reason?: string, deferJoin = false): { subspace?: SubspaceSummary; request: AccessRequest } {
     const row = this.subspace(id)
     const owner = this.owner(row, ownerID)
     const target = this.resolve(agentRef)
@@ -332,7 +337,7 @@ export class SubspaceService {
         return { request: this.requestView(after) }
       }
       this.ledger.append({ type: "subspace.access_approved", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { request_id: r.id, agent: target.id } })
-      this.join(row, target, owner.member, "request", now)
+      if (!deferJoin) this.join(row, target, owner.member, "request", now)
       return { subspace: this.summary(row, target.id), request: this.requestView(after) }
     })
   }

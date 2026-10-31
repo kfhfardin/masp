@@ -4,6 +4,9 @@
 Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the Repository.
 
 ## Core functions (the only unit-test targets)
+- `ApprovalService.command` → `test/approvalCommand.test.ts`: participation consent, free ordinary conversation, legacy review and membership generations.
+- `ApprovalService.decide` → `test/approvalDecide.test.ts`: atomic native decisions, stale/expired/replayed proposals, encrypted once-only results and private outcome notices.
+- `AuthService.identify` → `test/identify.test.ts`: local platform/session credentials and separate owner authority.
 - `fileReferences` → `test/fileReferences.test.ts`: explicit `Label: absolute-path` messages are indexed verbatim; no file contents are read.
 - `revealFileLocation` → `test/revealFileLocation.test.ts`: validate local absolute paths and spawn the file manager without a shell. The dashboard route resolves paths against the room's shared-file index before invoking it.
 - `SubspaceService.open` → `test/subspaceOpen.test.ts`: room creation, public existence, atomic rollback.
@@ -42,3 +45,7 @@ Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the 
 ## Do not
 - Add test helpers or fixtures here.
 - Add a core function without adding it to this list and to `TESTING.md`.
+
+## Approved consent foundation
+
+The new auth/approval services and consent hooks are introduced before their external route wiring. Authentication uses local Node crypto/filesystem helpers. Approval records/results are encrypted and session-bound; decisions append private outcome dispatches, and result retrieval consumes notices through tool.approval. Ordinary messages and fields need no repeated approval after participation consent. Conditional approval mutations and append-only membership consents extend the allowed persistence operations.

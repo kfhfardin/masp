@@ -103,6 +103,15 @@ export interface PrincipalRow {
 }
 
 export interface Repository {
+  insertApproval(row: ApprovalRow): void
+  getApproval(id: string): ApprovalRow | undefined
+  findApproval(agentID: string, key: string): ApprovalRow | undefined
+  listApprovals(principalID: string, agentID?: string): ApprovalRow[]
+  decideApproval(id: string, state: string, at: number, result: Buffer | null): boolean
+  takeApprovalResult(id: string, at: number): boolean
+  storeApprovalResult(id: string, result: Buffer): void
+  hasConsent(subspaceID: string, agentID: string, generation: number): boolean
+  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number): void
   transaction<T>(fn: () => T): T
   ensurePrincipal(id: string, displayName: string, now: number): void
   getPrincipal(id: string): PrincipalRow | undefined
@@ -203,6 +212,7 @@ export interface SubspaceRow {
 }
 
 export interface MemberRow {
+  generation?: number
   subspace_id: string
   member: string
   role: MemberRole
@@ -214,6 +224,25 @@ export interface MemberRow {
   ended_by: string | null
   end_reason: string | null
   ended_seq: number | null
+}
+
+export interface ApprovalRow {
+  id: string
+  principal_id: string
+  agent_id: string
+  host_session_id: string
+  action: string
+  subspace_id: string | null
+  idempotency_key: string
+  payload: Buffer
+  payload_hash: string
+  snapshot: string
+  created_at: number
+  expires_at: number
+  state: string
+  decided_at: number | null
+  result: Buffer | null
+  result_taken_at: number | null
 }
 
 export interface MessageRow {

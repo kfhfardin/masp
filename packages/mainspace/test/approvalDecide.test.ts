@@ -1,0 +1,69 @@
+import { expect, it } from "vitest"
+import type { ApprovalRequired } from "@masp/shared"
+import { approvalsFixture } from "./approval-fixture.js"
+
+it("denial, expiry, stale context and retries cannot cause extra side effects", () => {
+  const f = approvalsFixture()
+  try {
+    const input = { purpose: "Review", members: [], idempotency_key: "once" }
+    const p = f.approvals.command(f.actor(f.a), "masp_subspace_open", input) as ApprovalRequired
+    f.approvals.decide(f.actor(f.a), p.approval_id, "deny", "opencode.permission")
+    expect(f.approvals.command(f.actor(f.a), "masp_subspace_open", input)).toMatchObject({ status: "denied" })
+    expect(f.rooms.list(f.a, "all", "all")).toEqual([])
+    const q = f.approvals.command(f.actor(f.a), "masp_subspace_open", { ...input, idempotency_key: "new" }) as ApprovalRequired
+    f.advance(600001)
+    expect(f.approve(f.a, q.approval_id).status).not.toBe("executed")
+    const r = f.approvals.command(f.actor(f.a), "masp_subspace_open", { ...input, idempotency_key: "third" }) as ApprovalRequired
+    f.approve(f.a, r.approval_id); f.approve(f.a, r.approval_id)
+    expect(f.rooms.list(f.a, "all", "all")).toHaveLength(1)
+    const room = f.rooms.list(f.a, "all", "all")[0]!.subspace_id
+    const pending = f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: room, name: "token", value: "hidden-value", for: "*" }) as ApprovalRequired
+    expect(JSON.stringify(f.approvals.preview(f.actor(f.a), pending.approval_id))).not.toContain("hidden-value")
+    expect(JSON.stringify(f.events())).not.toContain("hidden-value")
+    f.rooms.close(room, f.a)
+    expect(f.approve(f.a, pending.approval_id).status).toBe("stale")
+    expect(f.repo.listSecrets(room)).toEqual([])
+  } finally { f.repo.close() }
+})
+
+it("returns an approved secret only once to its bound session and retains no plaintext proposal", () => {
+  const f = approvalsFixture()
+  try {
+    const open = f.approvals.command(f.actor(f.a), "masp_subspace_open", { purpose: "Secret handoff", members: [f.b] }) as ApprovalRequired
+    f.approve(f.a, open.approval_id)
+    const room = f.rooms.list(f.a, "mine", "all")[0]!.subspace_id
+    const join = f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room }) as ApprovalRequired
+    f.approve(f.b, join.approval_id)
+    const put = f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: room, name: "token", value: "synthetic-once", for: f.b }) as ApprovalRequired
+    expect(f.repo.getApproval(put.approval_id)!.payload.toString()).not.toContain("synthetic-once")
+    f.approve(f.a, put.approval_id)
+    const take = f.approvals.command(f.actor(f.b), "masp_secret_take", { subspace_id: room, name: "token" }) as ApprovalRequired
+    f.approve(f.b, take.approval_id)
+    expect(JSON.stringify(f.dispatch.pending({ agent_id: f.b }))).not.toContain("synthetic-once")
+    expect(() => f.approvals.status(f.actor(f.a), take.approval_id)).toThrow("FORBIDDEN")
+    expect(f.approvals.status(f.actor(f.b), take.approval_id).result).toMatchObject({ value: "synthetic-once" })
+    expect(() => f.approvals.status(f.actor(f.b), take.approval_id)).toThrow("TAKEN")
+    expect(JSON.stringify(f.events())).not.toContain("synthetic-once")
+  } finally { f.repo.close() }
+})
+
+it("queues an outcome only once for its thread and consumes the notice with the direct result", () => {
+  const f = approvalsFixture()
+  try {
+    const p = f.approvals.command(f.actor(f.a), "masp_subspace_open", { purpose: "Private draft" }) as ApprovalRequired
+    f.approve(f.a, p.approval_id)
+    f.approve(f.a, p.approval_id)
+    const notices = f.dispatch.pending({ agent_id: f.a }).filter(d => d.ref === p.approval_id)
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({ kind: "system", subspace_id: null, state: "pending" })
+    expect(notices[0]!.text).toContain("action has already completed")
+    expect(notices[0]!.text).not.toContain("Private draft")
+    expect(f.dispatch.pending({ agent_id: f.b })).toEqual([])
+    expect(f.approvals.status(f.actor(f.a), p.approval_id).status).toBe("executed")
+    expect(f.dispatch.pending({ agent_id: f.a }).some(d => d.ref === p.approval_id)).toBe(false)
+    expect(f.dispatch.get(notices[0]!.dispatch_id)).toMatchObject({ delivered_via: "tool.approval" })
+    const denied = f.approvals.command(f.actor(f.b), "masp_subspace_open", { purpose: "Declined" }) as ApprovalRequired
+    f.approvals.decide(f.actor(f.b), denied.approval_id, "deny", "opencode.permission")
+    expect(f.dispatch.pending({ agent_id: f.b })[0]!.text).toContain("Your user declined it")
+  } finally { f.repo.close() }
+})

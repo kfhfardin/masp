@@ -1,5 +1,7 @@
 # MASP test registry
 
+Consent foundation checkpoint: schema v5, local caller/session authentication services, encrypted approval/consent state and private outcome records are implemented and unit-tested. HTTP/host activation belongs to the following functional commit; this foundation is not a rollout. I33-I35/M5 have owner approval (2026-10-31), but their new integration files are not introduced in this commit. The existing migration assertion now expects schema v5. Verified from an isolated staged snapshot: build, check gates, 87 unit cases and all 28 existing server integration cases passed.
+
 Updated with every code change (HLD §17.1, T7). `npm run test:registry` checks this file against the test files on disk; `npm run test:ratio` fills the line counts.
 
 LLD 07 verification: the owner approved I28–I32, existing integration updates and M4 on 2026-10-31. All 81 unit tests and 57 integration cases pass, including schema-v3 upgrade/restart, HTTP/MCP subspace flows, secret contention/restart, shared-file reveal and both adapter harnesses. I20/I25 expect twenty-one tools; I8 checks the new UI. M4 passed with isolated real OpenCode and Claude Code sessions and a dashboard post. The local 8787 service is upgraded to packaged 0.7.0, with a pre-upgrade database backup; the temporary 8788/8789 servers and their override configurations have been removed. This does not publish a release.
@@ -14,13 +16,21 @@ UI refinement: dark SubSpaces sidebar, message bubbles, inline field/secret-stat
 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
-| packages/shared | 696 | 0 (schemas only, no core functions) | n/a |
-| packages/adapter-core | 697 | 6 | 116 (shared by every adapter: tested once) |
+| packages/shared | 713 | 0 (schemas only, no core functions) | n/a |
+| packages/adapter-core | 702 | 6 | 117 (shared by every adapter: tested once) |
 | packages/adapters/opencode | 684 | 5 | 137 |
 | packages/adapters/claude-code | 533 | 3 | 178 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 4225 | 18 | 235 (dashboard and transports verified by approved integrations and M4) |
+| packages/mainspace | 4664 | 21 | 222 (dashboard and transports verified by approved integrations and M4) |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
+
+## Consent foundation unit registrations
+
+| file | core function |
+|---|---|
+| packages/mainspace/test/approvalCommand.test.ts | ApprovalService.command (participation, free conversation and legacy review) |
+| packages/mainspace/test/approvalDecide.test.ts | ApprovalService.decide (native decisions, replay, encrypted results and private outcome notices) |
+| packages/mainspace/test/identify.test.ts | AuthService.identify (platform/session binding and authority separation) |
 
 ## Unit tests (T2, T4) — no approval needed
 
@@ -108,9 +118,10 @@ Additional integration proposal (file is not created until approved):
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
 | I32 | test-integration/server/I32-shared-file-location.test.ts | POST /v1/subspaces/{id}/files/reveal: same-origin requirement, only paths referenced by visible room messages, unavailable file errors, OS reveal invocation; Shared panel exact label/path and secret-value exclusion | New local file-manager operation requested after I28–I31 approval | shared-file location UI | approved | owner / 2026-10-31 |
-| I33 | test-integration/server/I33-user-consent.test.ts | Proposed approval endpoints and central command guard: no join/share before the owning user's decision, initial collaborators remain invitees, separate owner authorization and invitee consent, wrong identity rejected, stale audience/payload rejected, denial/expiry/replay/concurrent execution, legacy participation review, no private draft or secret leakage | LLD 07 section 17: adapter prompts alone cannot enforce permission across all entry points | A55 A56 A57 A58 A59 A61 | pending | — |
-| I34 | test-integration/adapters/I34-user-consent.test.ts | D10 on both harnesses: correct-thread permission UI or authenticated dashboard fallback, no inheritance by subagents, verified decision binding, denial/disconnect/headless behavior, wildcard host grants cannot bypass approval, no content delivery before join consent | One shared user-permission contract for every adapter | A55 A56 A57 A58 A60 | pending | — |
-| M5 | (manual, owner's machine, no file) | Human declines then approves an invitation on each real platform; verifies a file-reference preview and a secret-name/recipient preview; approval for one thread does not authorize another; only approved content appears in the room | Real human permission UI and ownership boundaries | A55 A56 A57 A60 | pending | — |
+| I33 | test-integration/server/I33-user-consent.test.ts | Session authentication, approval prepare/status/preview/trusted decision, no dashboard decision authority, no joins before consent, free messages and fields after consent, separately guarded secrets, initial invitations, wrong session, denial/expiry/stale/replay, legacy content suppression, auth-sensitive raw HTTP and MCP paths | Native consent must be enforced at every server entry point | A55 A56 A57 A58 A59 A61 | approved | owner / 2026-10-31 |
+| I34 | test-integration/adapters/I34-user-consent.test.ts | D10 on both harnesses: forced native ask despite broad grants, PreToolUse binding including children, denial without execution, free messages/fields after joining and separate redacted secret prompts. I33 owns disconnected/headless transport assertions | Same participation permission contract on both platforms; no MainSpace fallback | A55 A56 A57 A58 A60 | approved | owner / 2026-10-31 |
+| M5 | (manual; `test-integration/helpers/manual-consent.ts` prepares fixtures) | Human native refusal/approval outcomes, ordinary conversation afterward, simpler no-checkbox/no-ID confirmation and separate secret handoff; evidence above | Actual host-native human UI and ownership boundaries | A55 A56 A57 A60 | approved | owner / 2026-10-31 |
+| I35 | test-integration/adapters/I35-approval-notify.test.ts | On both harnesses, an approval outcome queues one private system notice for the requesting thread; normal result retrieval consumes that notice, while an uncollected outcome reaches the thread through existing delivery. Denial/replay, recipient isolation and secret-value exclusion | Approval answers must reach the agent without the user relaying them | automatic approval-result delivery | approved | owner / 2026-10-31 |
 
 The adapter rows above (I9, I10, I11, I12, I13, I16, I18) are written once against the `AdapterHarness` interface in `test-integration/adapters/`; the same file runs as `I<n> [opencode]` and `I<n> [claude-code]`. Their assertions do not change. What the owner approves here is the second harness on each existing row; there is no separate "Claude Code live registration" test, no separate retry, backfill or setup test, so nothing is tested twice.
 
@@ -176,9 +187,9 @@ The Claude Code harness (`test-integration/harness/claude-code.ts`) runs by defa
 | Box 6 Part 2: dashboard Subspaces view, observer post | I8, M4 | passing (page checks and real browser form) |
 | Box 6 Part 2: the real products | M4 (manual) | performed 2026-10-31 |
 | Shared local-file references and POST /v1/subspaces/{id}/files/reveal | I32 | passing; parser and OS arguments also unit-tested |
-| Per-thread join/share approval service and authenticated human decisions (LLD 07 section 17; design only) | I33 | pending approval; not implemented |
-| Adapter duty D10: user permission on every platform | I34 | pending approval; not implemented |
-| Real user permission and ownership flows | M5 | pending approval; not performed |
+| Per-thread join/share approval service and authenticated human decisions (LLD 07 section 17; design only) | I33 | approved; runtime activation and integration follow |
+| Adapter duty D10: user permission on every platform | I34 | approved; runtime activation and integration follow |
+| Real user permission and ownership flows | M5 | approved; native host wiring follows |
 | plugin: live registration on `session.created` | I9 | passing |
 | plugin: backfill existing sessions, oldest first | I10 | passing |
 | plugin: retry after outage, `pending/` survives | I11 | passing |
