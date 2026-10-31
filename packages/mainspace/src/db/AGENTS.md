@@ -6,6 +6,8 @@ Persistence. `schema.sql` contains the initial schema; `sqlite.ts` applies the f
 Consent revision adds schema v5: encrypted `action_approval` payload/results, conditional pending→decided transitions and once-only secret-result retrieval; `membership_consent` is append-only and keyed by Agent and membership generation. Existing memberships are preserved without invented consent.
 
 ## Core functions (the only unit-test targets)
+
+`verify.ts` is a non-core read-only maintenance operation: native-runtime smoke check, SQLite quick-check and retained primary-key/history comparisons against a backup. It does not construct the migrating repository or write domain data. I38 passed its targeted real-file Windows run; POSIX native-manager variants remain deferred.
 - `SqliteRepository.linkWaitingChildren` → `test/linkWaitingChildren.test.ts` — touches exactly the waiting rows for one parent and returns them.
 
 Other repository methods are exercised through the registry, discovery, dispatch, SubSpace and approval service tests. Real file-backed migration/restart behavior is covered by integrations.

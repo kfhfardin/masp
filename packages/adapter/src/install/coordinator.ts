@@ -1,0 +1,215 @@
+import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { join } from "node:path"
+import type { Catalog, Platform } from "../catalog.js"
+import { detectOpenCode, openCodeConfig } from "../hosts/opencode.js"
+import { claudeMcp, claudeSettings, detectClaude } from "../hosts/claude.js"
+import { patchHostConfig, type HostConfigOptions } from "../hosts/config.js"
+import { atomicWrite, fileHash, lock, readState, readText, saveState, type HostRecord, type InstallState } from "./state.js"
+import { isDowngrade, planHost } from "./policy.js"
+import { adapterRoot, installLauncher, serverCli, stageRuntime, verifyRuntime } from "./runtime.js"
+import { backupConfig, backupState, health, identifyServer, installWatcher, startServer, stopServer, waitHealthy } from "./service.js"
+import { launch, run } from "./process.js"
+
+export interface Options {
+  data: string; server: string; catalog: Catalog; command: "setup" | "upgrade" | "reconcile"
+  platform?: Platform; plan: boolean; service: boolean; watch: boolean; transport: "http" | "relay"; resume: boolean
+}
+interface Change { file: string; before: string | undefined; after: string }
+interface Journal { version: string; server: string; phase: string; startedAt: number; backup?: string; previousCli?: string; error?: string }
+
+function localOrigin(server: string): boolean { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(server).hostname) }
+const hostFiles = () => [openCodeConfig(), claudeSettings(), claudeMcp()]
+
+async function plans(options: Options, state: InstallState | undefined, runtime: string, remove = false): Promise<{ hosts: Record<string, HostRecord>; changes: Change[] }> {
+  const detected = { opencode: await detectOpenCode(), "claude-code": await detectClaude() }
+  const hosts: Record<string, HostRecord> = { ...state?.hosts }
+  const changes: Change[] = []
+  const targets = options.platform ? [options.platform] : ["opencode", "claude-code"] as const
+  const config: HostConfigOptions = {
+    data: options.data, server: options.server, plugin: join(adapterRoot(runtime), "dist", "adapters", "opencode"),
+    launcher: join(options.data, "runtime", "adapter-launcher.cjs"), node: process.execPath, transport: options.transport, remove,
+    ...(state ? { previousPlugin: join(adapterRoot(state.runtime), "dist", "adapters", "opencode") } : {}),
+  }
+  for (const platform of targets) {
+    const files = platform === "opencode" ? [openCodeConfig()] : [claudeSettings(), claudeMcp()]
+    const previous = state?.hosts[platform]
+    const drift = options.command === "reconcile" && Boolean(previous && Object.entries(previous.files).some(([file, digest]) => fileHash(file) !== digest))
+    const entry = options.catalog.hosts[platform]
+    const status = planHost(detected[platform], entry.minimum, entry.maximumMajor, state?.excluded.includes(platform) ?? false, drift)
+    hosts[platform] = { status, files: previous?.files ?? {}, ...(detected[platform].version ? { version: detected[platform].version } : {}) }
+    if (!remove && status !== "ready_to_configure" && status !== "configured_pending_activation") continue
+    for (const file of files) {
+      const before = readText(file)
+      if (remove && before === undefined) continue
+      const after = patchHostConfig(platform, before, config, platform === "claude-code" && file === claudeMcp() ? "mcp" : "settings")
+      if (before !== after) changes.push({ file, before, after })
+    }
+  }
+  return { hosts, changes }
+}
+
+function applyChanges(changes: Change[]): void {
+  for (const change of changes) if (readText(change.file) !== change.before) throw new Error(`Configuration changed during setup: ${change.file}`)
+  for (const change of changes) {
+    if (readText(change.file) !== change.before) throw new Error(`Configuration conflict: ${change.file}`)
+    atomicWrite(change.file, change.after)
+  }
+}
+
+function credentials(data: string, server: string, platform: string, local: boolean): void {
+  const file = join(data, platform, "auth.json")
+  if (local) {
+    const token = readFileSync(join(data, `adapter-${platform}.key`), "utf8").trim()
+    atomicWrite(file, JSON.stringify({ server, token }))
+  } else {
+    const auth = JSON.parse(readFileSync(file, "utf8")) as { server?: string; token?: string }
+    if (auth.server !== server || !auth.token) throw new Error(`Provision origin-bound ${platform} credentials before remote setup`)
+  }
+}
+
+export async function install(options: Options): Promise<{ code: number; state?: InstallState; plan?: unknown }> {
+  const { data, catalog } = options
+  const local = localOrigin(options.server)
+  if (local && options.service && new URL(options.server).protocol !== "http:") throw new Error("Managed native MainSpace uses HTTP; use --no-service to attach to an existing HTTPS endpoint")
+  const old = readState(data)
+  const expectedRuntime = join(data, "runtime", "releases", `${catalog.version}${local ? "" : "-client"}`)
+  if (options.command === "reconcile" && (!old || old.version !== catalog.version)) throw new Error("Reconciliation requires the installed paired adapter release")
+  const initialPlan = await plans(options, old, expectedRuntime)
+  const current = await health(options.server)
+  if ((current && isDowngrade(current.version, catalog.serverVersion)) || (old && isDowngrade(old.version, catalog.version))) throw new Error("Downgrades require explicit backup restoration; no runtime replaced")
+  if (options.plan) return { code: 0, plan: { version: catalog.version, local, server: options.server, currentServer: current?.version ?? null, hosts: initialPlan.hosts, files: initialPlan.changes.map(c => c.file), runtime: expectedRuntime } }
+  if (options.command === "reconcile" && !current) return { code: 3, plan: { status: "mainspace_unavailable", retry: "next_reconciliation" } }
+  if (options.command === "upgrade" && options.platform) throw new Error("Paired upgrades apply to all managed hosts; omit --platform")
+  const release = lock(data)
+  const journalFile = join(data, "install", "operation.json")
+  let ownedJournal = false
+  let journal: Journal = { version: catalog.version, server: options.server, phase: "planned", startedAt: Date.now() }
+  const checkpoint = (phase: string) => { journal.phase = phase; atomicWrite(journalFile, JSON.stringify(journal, null, 2)) }
+  try {
+    if (JSON.stringify(readState(data)) !== JSON.stringify(old)) throw new Error("Installer state changed while planning; retry")
+    const priorText = readText(journalFile)
+    if (priorText) {
+      const prior = JSON.parse(priorText) as Journal
+      if (prior.phase !== "committed") {
+        if (!options.resume) throw new Error("An interrupted operation exists; inspect operation.json, then use --resume")
+        if (prior.version !== catalog.version || prior.server !== options.server) throw new Error("Resume must use the same release and server")
+        journal = prior
+      }
+    }
+    ownedJournal = true
+    if (current && current.version !== catalog.serverVersion && options.command !== "upgrade") throw new Error("A different MainSpace release is running; use the explicit upgrade command")
+    if (!local && (!current || current.version !== catalog.serverVersion)) throw new Error("Remote MainSpace must be reachable and match this release")
+    if (options.command === "reconcile") verifyRuntime(expectedRuntime, catalog, local)
+    else stageRuntime(data, catalog, local)
+    checkpoint("staged")
+    const cli = serverCli(expectedRuntime)
+    const needsServer = local && (!current || current.version !== catalog.serverVersion)
+    if (needsServer && !options.service) throw new Error("Matching MainSpace must already be running with --no-service")
+    if (!journal.backup && (initialPlan.changes.length || needsServer || options.command === "upgrade")) {
+      if (local && current && options.command === "upgrade") {
+        journal.previousCli = identifyServer(data, options.server).cli
+        checkpoint("stopping")
+        await stopServer(data, options.server)
+      } else if (local && !current && existsSync(join(data, "masp.pid"))) {
+        const pid = Number(readFileSync(join(data, "masp.pid"), "utf8"))
+        let alive = false
+        try { process.kill(pid, 0); alive = true } catch { /* Stale pid file. */ }
+        if (alive) throw new Error("An unhealthy MainSpace process is still alive; stop it before backup")
+      }
+      if (local && (options.command === "upgrade" || needsServer)) {
+        journal.backup = backupState(data, hostFiles(), cli, journal.previousCli ?? (old?.local ? serverCli(old.runtime) : undefined))
+      } else {
+        // Configuration-only repairs never pretend that a live SQLite file copy is a consistent backup.
+        journal.backup = backupConfig(data, initialPlan.changes)
+      }
+      checkpoint("backed_up")
+    }
+    if (local && (needsServer || options.command === "upgrade")) {
+      const now = await health(options.server)
+      if (!now) startServer(data, cli, Number(new URL(options.server).port || (new URL(options.server).protocol === "https:" ? 443 : 80)))
+      await waitHealthy(options.server, catalog.serverVersion)
+      if (journal.backup && existsSync(join(journal.backup, "data", "masp.db"))) {
+        run(process.execPath, [cli, "verify-state", join(data, "masp.db"), "--baseline", join(journal.backup, "data", "masp.db")], process.env, 120_000)
+      }
+    }
+    checkpoint("server_ready")
+    const launcher = installLauncher(data)
+    const next: InstallState = { version: catalog.version, server: options.server, runtime: expectedRuntime, node: process.execPath, local, managedAll: Boolean(old?.managedAll || !options.platform), watch: options.watch, transport: options.transport, excluded: old?.excluded ?? [], hosts: initialPlan.hosts, updatedAt: Date.now() }
+    for (const [platform, result] of Object.entries(next.hosts)) {
+      if (!['ready_to_configure', 'configured_pending_activation'].includes(result.status)) continue
+      credentials(data, options.server, platform, local)
+      if (platform === "claude-code") {
+        const file = join(data, platform, "meta.json")
+        const previous = JSON.parse(readText(file) ?? "{}") as Record<string, unknown>
+        atomicWrite(file, JSON.stringify({ ...previous, server: options.server, hostVersion: result.version ?? "unknown", hookPath: join(adapterRoot(expectedRuntime), "dist", "adapters", platform, "hook.js") }, null, 2))
+      }
+    }
+    applyChanges(initialPlan.changes)
+    checkpoint("hosts_configured")
+    for (const [platform, result] of Object.entries(next.hosts)) {
+      if (!['ready_to_configure', 'configured_pending_activation'].includes(result.status)) continue
+      result.files = Object.fromEntries((platform === "opencode" ? [openCodeConfig()] : [claudeSettings(), claudeMcp()]).map(file => [file, fileHash(file)]))
+      result.status = "configured_pending_activation"
+    }
+    if (!(await health(options.server))) throw new Error("MainSpace unavailable during final verification")
+    saveState(data, next)
+    checkpoint("verified")
+    if (options.watch && next.managedAll && options.command !== "reconcile") installWatcher(data, launcher)
+    checkpoint("committed")
+    if (next.hosts["claude-code"]?.status === "configured_pending_activation" && (options.command !== "reconcile" || !old?.hosts["claude-code"])) {
+      launch(process.execPath, [launcher, "hook", "--backfill"], { ...process.env, MASP_DATA_DIR: data, MASP_SERVER: options.server })
+    }
+    return { code: !Object.values(next.hosts).some(h => h.status === "configured_pending_activation") || Object.values(next.hosts).some(h => ["incompatible", "version_unknown", "config_conflict"].includes(h.status)) ? 3 : 0, state: next }
+  } catch (error) {
+    // Keep the last reached phase; do not roll an older binary onto a migrated database.
+    journal.error = error instanceof Error ? error.message : "Installation failed"
+    if (ownedJournal) atomicWrite(journalFile, JSON.stringify(journal, null, 2))
+    throw error
+  } finally { release() }
+}
+
+export async function setEnabled(data: string, catalog: Catalog, platform: Platform, enabled: boolean): Promise<void> {
+  const release = lock(data)
+  try {
+    const state = readState(data)
+    if (!state) throw new Error("Run setup first")
+    if (state.version !== catalog.version) throw new Error("Use the installed adapter version to change host policy")
+    const options: Options = { data, server: state.server, catalog, command: "setup", platform, plan: false, service: false, watch: state.watch, transport: state.transport, resume: false }
+    if (!enabled) {
+      const planned = await plans(options, state, state.runtime, true)
+      backupConfig(data, planned.changes)
+      applyChanges(planned.changes)
+    }
+    state.excluded = enabled ? state.excluded.filter(p => p !== platform) : [...new Set([...state.excluded, platform])]
+    if (enabled) delete state.hosts[platform]
+    else state.hosts[platform] = { status: "disabled", files: {} }
+    saveState(data, state)
+  } finally { release() }
+}
+
+export async function doctor(data: string, catalog: Catalog): Promise<Record<string, unknown> & { ok: boolean }> {
+  const state = readState(data)
+  if (!state) return { ok: false, status: "not_installed", version: catalog.version }
+  let runtime = "verified"
+  try { verifyRuntime(state.runtime, catalog, state.local) } catch { runtime = "invalid" }
+  const result = await plans({ data, server: state.server, catalog, command: "reconcile", plan: true, service: false, watch: state.watch, transport: state.transport, resume: false }, state, state.runtime)
+  const server = await health(state.server)
+  const auth = Object.fromEntries(Object.entries(state.hosts).filter(([, h]) => h.status === "configured_pending_activation").map(([platform]) => {
+    try {
+      const value = JSON.parse(readFileSync(join(data, platform, "auth.json"), "utf8")) as { server?: string; token?: string }
+      return [platform, value.server === state.server && Boolean(value.token)]
+    } catch { return [platform, false] }
+  }))
+  const ok = runtime === "verified" && state.version === catalog.version && server?.version === catalog.serverVersion && Object.values(auth).every(Boolean) && !Object.values(result.hosts).some(h => ["config_conflict", "version_unknown", "incompatible"].includes(h.status))
+  const relayDir = join(data, "install", "relays")
+  const relays: unknown[] = []
+  if (existsSync(relayDir)) for (const file of readdirSync(relayDir).filter(f => /^\d+\.json$/.test(f))) {
+    try {
+      const report = JSON.parse(readFileSync(join(relayDir, file), "utf8")) as { pid: number; state: string; version: string; server: string; updatedAt: number; attempt: number }
+      if (!Number.isSafeInteger(report.pid) || report.pid <= 0) continue
+      process.kill(report.pid, 0)
+      if (report.state !== "closed") relays.push({ pid: report.pid, state: report.state, version: report.version, server: report.server, updatedAt: report.updatedAt, attempt: report.attempt })
+    } catch { /* Stale/invalid process diagnostics are not live transport evidence. */ }
+  }
+  return { ok, version: state.version, server: server ?? "unavailable", runtime, credentials: auth, hosts: result.hosts, transport: state.transport, relays, nativeAcceptance: "requires_human_verification" }
+}

@@ -8,46 +8,49 @@ The authorized host upgrade now runs OpenCode 2.2.5: live native participation p
 
 ## Supported operating model
 
+### 0.9.0 universal installer candidate
+
+The owner selected **0.9.0** for the paired server/universal-adapter release and authorized sequential publication/deployment after validation. The 67-case migrated Windows suite and M6 human acceptance passed. Do not use a candidate package before publication is verified. The live service remains released 0.8.0 until the deployment record above is updated.
+
 One MainSpace process, one SQLite database, one local owner, OpenCode and/or Claude Code. The server defaults to `127.0.0.1:8787` and `$MASP_DATA_DIR` defaults to `~/.masp`.
 
 The native local path is the validated consent rollout. Docker packaging and a Compose/Caddy profile exist, but they do not add multi-user identity, automatic remote credential provisioning, OAuth, federation or idle-Claude wake-up. Those remain roadmap work.
 
 ## Install a published package
 
-Distribution is private. The GitHub Release path needs repository access and an authenticated `gh` CLI:
+Distribution remains private on GitHub Packages. Configure the `@kfhfardin` scope and package-read credentials once using npm's credential flow; never paste tokens into an agent conversation or commit them. The new paired-release entry point, after publication, is:
 
 ```sh
-gh release list -R kfhfardin/masp
-gh release download <released-tag> -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm install --global ./<downloaded-server-tarball>.tgz
-masp setup
-masp doctor
+npx --yes @kfhfardin/masp-adapter@<release> setup
+npx --yes @kfhfardin/masp-adapter@<release> doctor
 ```
 
-Replace the placeholders with an actual tag and downloaded server filename. The server package bundles both adapters; installing the adapter packages separately is unnecessary for this path. A published tarball contains only the features of that tagged commit.
+Replace `<release>` with the verified published paired version. The adapter package installs every compatible detected host and stages the matching server under `MASP_DATA_DIR/runtime/releases/<version>`. Service/hook/relay paths are durable and do not depend on npx's cache. OpenCode and Claude Code remain separate implementations inside this one adapter distribution.
 
-Alternatively, configure GitHub Packages for `@kfhfardin` using your package-registry credentials and install a selected published `@kfhfardin/masp` version. Keep registry tokens out of repository files. OpenCode can load the adapter copy installed by setup without separate package-registry credentials.
+GitHub Release assets provide both tarballs for independent digest/content verification: `gh release download v<release> -R kfhfardin/masp -p '*.tgz'`. Downloading assets needs repository access; installing the paired runtime also needs npm access to GitHub Packages and its public dependencies. Existing 0.8.0 is the historical three-package release whose server bundled both adapters; its immutable artifacts are unchanged.
 
 ### What setup does
 
-1. Detect supported platforms, or use `--platform opencode|claude-code`.
-2. For a local URL, use an already healthy MainSpace or install/start its login service.
-3. Copy bundled adapters to `$MASP_DATA_DIR/<platform>/`.
-4. If the local server's platform key exists, write the adapter's origin-bound `auth.json`.
-5. Preserve unrelated settings while adding the OpenCode plugin, Claude MCP entry and seven Claude hooks.
-6. Optionally restart OpenCode, backfill Claude transcripts and open the dashboard.
+1. Detect supported platforms and check version compatibility; `--platform` limits the invocation.
+2. Acquire the installation lock, stage exact paired versions, and verify catalog/file integrity and the native SQLite runtime.
+3. Verify an existing matching MainSpace, or start the local server service. A different running version requires explicit `upgrade`.
+4. Install origin-bound credentials from the matching local data directory, preserving existing keys and adapter queues.
+5. Update owned OpenCode and Claude configuration, preserving foreign settings. Claude retains seven hooks; new installations use the local recovery relay by default, while existing managed installations retain their selected transport unless explicitly changed.
+6. Save installation state and enable all-host reconciliation unless disabled. Host application restarts and native participation approvals are never fabricated by setup.
 
 | Flag | Effect |
 |---|---|
 | `--platform opencode` / `--platform claude-code` | Configure one platform |
 | `--server URL` | Configure the target origin; a remote URL does not start a local service |
-| `--port N` | Local service port, default 8787 |
+| `--server http://127.0.0.1:N` | Select the native service origin/port, default 8787 |
 | `--no-service` | Configure adapters without starting/installing MainSpace |
-| `--no-restart` | Skip OpenCode restart |
-| `--no-open` | Skip opening the dashboard |
-| `--wait` | Wait for Claude transcript backfill |
+| `--plan` | Read-only proposed runtime/configuration changes |
+| `--no-watch` / `--watch` | Disable/enable future-host reconciliation |
+| `--claude-transport http|relay` | Select direct HTTP or persistent local stdio relay |
+| `--resume` | Resume the same interrupted operation after inspecting its journal |
+| `--json` | Machine-readable diagnostics (current CLI reports JSON by default) |
 
-**Start the authenticated server before installing its adapter credentials.** If you used `--no-service` before the first server start, run setup again after `masp serve` has created its keys. A healthy older server is not upgraded by rerunning setup alone.
+**A matching authenticated server must be running for `--no-service`.** Local setup otherwise starts it before installing adapter credentials. Use `enable <platform>` / `disable <platform>` to change managed host policy. Explicit user exclusions and changed config preimages are respected by reconciliation.
 
 ## Credentials and state
 
@@ -74,12 +77,14 @@ Claude's synchronous `PreToolUse` hook replaces model-supplied identity with a s
 
 This is a rollout procedure, not permission to deploy. Preserve the existing database and use **one** MainSpace process on the intended port.
 
-1. **Prepare the artifact.** Use the selected published version and verify its release/digest. For a new release, keep all three publishable manifests and lockfile aligned, commit/review, run CI and publish the selected tag. The current published release is `0.8.0`.
-2. **Stop the existing process/service.** `masp service uninstall` stops/removes the login service and leaves application data. For a manually started server, stop that specific process. Check that the intended port is free.
-3. **Back up the complete state while stopped.** Copy the data directory to a separate backup location outside it, including database sidecars if present, `secret.key`, owner/adapter keys and adapter state. Preserve an externally supplied `MASP_SECRET_KEY` separately. A live, uncoordinated copy of SQLite/WAL files is not a reliable backup; use SQLite's backup API if a live backup is necessary.
-4. **Install the selected server tarball.** Use the same owner account and `MASP_DATA_DIR`. Retain the previous artifact and backup for recovery.
-5. **Run `masp setup` from the new installation.** It starts the new server, migrates v4 → v5 and installs matching adapter credentials/bundles. Use `--no-restart` if an OpenCode restart must be scheduled; current V2 hosts reload changed plugin bundles, but verify that the intended adapter is active. Start a new Claude session or reload its configuration as supported by that host.
-6. **Verify the deployment.** Check `masp doctor`, `/healthz`, the running executable/version, registration on both hosts, native confirmation in each thread, free messages after joining, secret metadata/value separation and private outcome notifications. Health alone does not prove adapter authentication or human consent works.
+1. **Verify the release.** Both package versions, tag commit, CI and tarball digests must agree. Keep the current runtime available.
+2. **Inspect the plan.** Run the selected `masp-adapter setup --plan --server <origin>` using the existing owner account and data directory.
+3. **Run the explicit upgrade.** `npx --yes @kfhfardin/masp-adapter@<release> upgrade --server <origin>` stages packages before downtime, verifies executable/PID/port ownership, and stops only that MainSpace.
+4. **Verify the backup record.** The installer copies stopped database/key/adapter state outside the data directory, preserves the previous server artifact and checks SQLite integrity. `install/operation.json` records the backup and phase. An external encryption key is retained in the protected backup. Never substitute an uncoordinated live SQLite/WAL copy.
+5. **Verify activation.** The matching server starts before host credentials/config are applied; existing IDs/history are checked against the baseline. OpenCode uses supported reload behavior. Existing Claude sessions may need one reconnect to adopt the migration from direct HTTP to a local relay; later backend outages should recover through that relay.
+6. **Verify functionality.** Check `masp-adapter doctor`, `/healthz`, registration on both hosts, human native confirmation, free conversation and outcome delivery. A configured hook or a fresh standalone MCP connection does not prove an older interactive session has adopted it.
+
+If an operation fails, inspect its phase/error before `--resume`; stale lock removal requires verifying the original process has exited. A configuration conflict retains the user's current file. The installer never silently restores an older snapshot over new domain writes.
 
 Migrations are forward-only. Do not run an older binary against the upgraded database as a rollback strategy. Restore a complete pre-upgrade snapshot with the matching old build if rollback is needed; changes made after that snapshot need a deliberate recovery plan.
 
@@ -145,7 +150,7 @@ This trial uses host port 18787 to avoid the normal native service port; choose 
 
 ### Host adapters need the container's credentials
 
-A named Docker volume is **not** your host's `~/.masp`. Setup does not retrieve keys over HTTP. For a trusted single-owner host, copy the corresponding server-created platform keys into the host data directory before running `masp setup --no-service`; setup can then create its origin-bound `auth.json` files. Copy `owner.key` only to the owner's CLI machine if that CLI will send work. Do not copy credentials from an unrelated MainSpace or leave another origin in `auth.json`.
+A named Docker volume is **not** your host's `~/.masp`. Setup does not retrieve keys over HTTP. For a trusted single-owner host, copy the corresponding server-created platform keys into the host data directory before running the paired universal installer with `--no-service`; it can then create origin-bound `auth.json` files. Copy `owner.key` only to the owner's CLI machine if that CLI will send work. Do not copy credentials from an unrelated MainSpace or leave another origin in `auth.json`.
 
 On a POSIX host, for example, after the container starts, use a separate client data directory rather than overwriting another installation's credentials:
 
@@ -157,10 +162,10 @@ docker cp masp:/data/adapter-opencode.key "$MASP_DATA_DIR/adapter-opencode.key"
 docker cp masp:/data/adapter-claude-code.key "$MASP_DATA_DIR/adapter-claude-code.key"
 docker cp masp:/data/owner.key "$MASP_DATA_DIR/owner.key"
 chmod 600 "$MASP_DATA_DIR/"*.key
-masp setup --server "$MASP_SERVER" --no-service --no-restart
+npx --yes @kfhfardin/masp-adapter@<release> setup --server "$MASP_SERVER" --no-service
 ```
 
-Both host processes must inherit that same `MASP_DATA_DIR`, not just the setup command. Launch/restart them in the configured environment; setup changes their MASP target, so use isolated host homes for a side-by-side trial. This is manual credential provisioning, not a verified cross-machine/team installer. Back up the **whole server volume**, including its encryption key; backing up only the host adapter directory cannot restore server secrets. **Open location** runs a file manager on the server machine; a headless container cannot reveal a file in your laptop's desktop.
+The universal installer records the selected data directory in the OpenCode plugin option and Claude launcher. Hand-configured legacy integrations must supply their matching `MASP_DATA_DIR` consistently. Setup changes the host's MASP target, so use isolated host homes for a side-by-side trial. This is manual credential provisioning, not a verified cross-machine/team installer. Back up the **whole server volume**, including its encryption key; backing up only the client adapter directory cannot restore server secrets. **Open location** runs a file manager on the server machine; a headless container cannot reveal a file in your laptop's desktop.
 
 ## Compose, reverse proxies and remote access
 
@@ -175,11 +180,10 @@ An SSH tunnel can transport a connection to a remote single-owner MainSpace, but
 The publishable packages must all have the selected release version:
 
 - `packages/mainspace/package.json`
-- `packages/adapters/opencode/package.json`
-- `packages/adapters/claude-code/package.json`
+- `packages/adapter/package.json`
 
 Update the lockfile, commit the release state, verify CI, then tag that reviewed commit `v<version>` and push the tag after release authorization. Private `@masp/shared` and `@masp/adapter-core` are bundled, not published.
 
-`.github/workflows/release.yml` validates all three package versions, runs gates/build/server integrations, publishes three npm packages to GitHub Packages, pushes the amd64/arm64 GHCR image, and attaches three tarballs to a GitHub Release. It uses `GITHUB_TOKEN`; publishing to public npm or changing scope/visibility requires a separate owner decision.
+`.github/workflows/release.yml` validates the paired versions and acceptance record, runs gates/build/integrations, publishes two npm packages to GitHub Packages, pushes the amd64/arm64 GHCR image, and attaches two tarballs to a GitHub Release. The private host workspaces are build inputs. It uses `GITHUB_TOKEN`; public npm publication or a visibility change requires a separate owner decision.
 
 `.github/workflows/ci.yml` runs gates/build, server integrations, both adapter harness jobs and a Docker health check on pushes to `main` and pull requests. The release workflow's verification job does not replace the adapter CI jobs or the recorded manual acceptance checks.

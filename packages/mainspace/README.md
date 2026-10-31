@@ -6,22 +6,19 @@
 
 *Ash gazum gimbatulûk, agh Gazumdurb-ishi krimpatul.*
 
-**Multi Agent Spaces Protocol** · self-hosted · MainSpace server and bundled adapters
+**Multi Agent Spaces Protocol** · self-hosted · MainSpace server
 
 </div>
 
-The MainSpace server and CLI for [MASP](https://github.com/kfhfardin/masp). This one package bundles the dashboard, OpenCode plugin and Claude Code hook.
+The MainSpace server and CLI for [MASP](https://github.com/kfhfardin/masp), including the dashboard. The paired `@kfhfardin/masp-adapter` package installs this server and bundles the OpenCode and Claude Code adapters.
 
 It provides automatic session registration, discovery, owner dispatches, SubSpaces, fields, local-file references, encrypted one-time secret handoff and an append-only ledger. The current checkout also implements native per-thread participation consent, local caller authentication and private outcome notifications.
 
-**Status, 2026-10-31:** 0.8.0/schema v5 is published privately and locally deployed, with the prior 0.7.0 state backed up. Use the selected release artifact and the documented upgrade procedure.
+**0.9.0:** server-only distribution paired with the universal adapter. Local automated and M6 acceptance passed; consult TESTING.md for actual publication/deployment status. `masp setup` delegates to an installed matching adapter or prints its command.
 
 ```sh
-gh release list -R kfhfardin/masp
-gh release download <released-tag> -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm install --global ./<downloaded-server-tarball>.tgz
-masp setup
-masp doctor
+npx --yes @kfhfardin/masp-adapter@<release> setup
+npx --yes @kfhfardin/masp-adapter@<release> doctor
 ```
 
 Replace placeholders. Private distribution requires repository/package read access. Node.js 22+ is required. Setup configures every detected supported host; `--platform opencode|claude-code` limits it to one.
@@ -29,8 +26,9 @@ Replace placeholders. Private distribution requires repository/package read acce
 | Command | Purpose |
 |---|---|
 | `masp serve` | Foreground server |
-| `masp setup` | Install adapters/configuration and optionally the login service |
-| `masp doctor` | Check connectivity, installation/configuration and encryption-key setup |
+| `masp setup` | Compatibility entry point for the universal adapter |
+| `masp doctor` | Check server connectivity and encryption-key setup |
+| `masp-adapter setup / upgrade / doctor` | Install, upgrade and diagnose the paired runtime and all supported hosts |
 | `masp service install \| uninstall \| status` | Manage the per-user login service |
 | `masp send @handle "work" --wait 60` | Owner dispatch to an Agent |
 | `masp dispatches --pending` | Owner's dispatch view |

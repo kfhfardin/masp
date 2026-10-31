@@ -1,0 +1,17 @@
+import { readFileSync } from "node:fs"
+
+const server = JSON.parse(readFileSync("packages/mainspace/package.json", "utf8"))
+const adapter = JSON.parse(readFileSync("packages/adapter/package.json", "utf8"))
+const tag = process.env.GITHUB_REF_NAME
+if (!tag || tag !== `v${server.version}` || adapter.version !== server.version) throw new Error("Tag and both publishable package versions must match")
+for (const platform of ["opencode", "claude-code"]) {
+  const pkg = JSON.parse(readFileSync(`packages/adapters/${platform}/package.json`, "utf8"))
+  if (pkg.private !== true) throw new Error("Host adapter workspaces must remain private")
+}
+const registry = readFileSync("TESTING.md", "utf8")
+for (const id of ["I36", "I38", "I39", "M6"]) {
+  const row = registry.split("\n").find(line => line.startsWith(`| ${id} |`))
+  if (row?.split("|")[6]?.trim() !== "approved") throw new Error(`${id} requires approval before a consolidated release`)
+}
+if (!registry.includes("Universal adapter release acceptance: passed")) throw new Error("Record completed universal adapter integration and manual acceptance before publication")
+console.log(`Release ${tag}: paired packages and acceptance verified`)

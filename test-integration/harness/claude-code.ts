@@ -4,19 +4,21 @@
 import { execFileSync } from "node:child_process"
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { randomBytes, randomUUID } from "node:crypto"
 import { parse } from "jsonc-parser"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js"
 import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
-import { installCredentials } from "../helpers/server.js"
+import { installCredentials, waitFor } from "../helpers/server.js"
 import { recordOutcome } from "../helpers/approval-outcome.js"
+import { configureHarnessAdapter, harnessCommand, runNode, runtime, versionExecutable } from "../helpers/universal.js"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
 const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse"]
-const FAKE_VERSION = "2.1.308"
+const FAKE_VERSION = "2.1.316"
 
 // Claude Code's project directory name: every non-alphanumeric character of the cwd becomes "-".
 const projectKey = (dir: string) => dir.replace(/[^A-Za-z0-9]/g, "-")
@@ -93,7 +95,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
   // Spawns the installed hook exactly as Claude Code would: JSON on stdin, cwd = the session's directory. Returns
   // what the hook printed (the additionalContext JSON on the synchronous events, nothing otherwise).
   private hook(payload: Record<string, unknown>): string {
-    return execFileSync(process.execPath, [join(this.home, ".masp", "claude-code", "hook.js")], {
+    return execFileSync(process.execPath, [join(this.home, ".masp", "runtime", "adapter-launcher.cjs"), "hook"], {
       input: JSON.stringify(payload),
       env: this.env,
       cwd: String(payload.cwd),
@@ -165,8 +167,13 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
       const id = randomUUID()
       this.permissions.set(id, { session: s.id, text: request.params.message, reply: resolve })
     }))
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${meta.server}/mcp`)))
+    const transport = new StdioClientTransport({ command: process.execPath, args: [join(this.home, ".masp/runtime/adapter-launcher.cjs"), "relay"], env: Object.fromEntries(Object.entries(this.env).filter((e): e is [string, string] => e[1] !== undefined)), stderr: "ignore" })
+    await client.connect(transport)
     try {
+      await waitFor(async () => {
+        const ready = await client.callTool({ name: "masp_agents", arguments: {} })
+        return !ready.isError
+      }, 15000, "Claude relay connection")
       const r = (await client.callTool({ name, arguments: binding.hookSpecificOutput.updatedInput })) as { structuredContent?: Record<string, unknown>; content: { text: string }[] }
       return r.structuredContent ?? (JSON.parse(r.content[0]?.text ?? "{}") as Record<string, unknown>)
     } finally {
@@ -203,8 +210,8 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
 
   async install(serverUrl: string): Promise<void> {
     installCredentials(serverUrl, this.home, "claude-code")
-    const r = this.masp("setup", "--platform", "claude-code", "--server", serverUrl, "--no-service", "--no-restart", "--no-open", "--wait")
-    if (r.code !== 0) throw new Error(`masp setup failed:\n${r.out}`)
+    configureHarnessAdapter(this.home, serverUrl, "claude-code", join(this.configDir, "settings.json"))
+    execFileSync(process.execPath, [join(this.home, ".masp/runtime/adapter-launcher.cjs"), "hook", "--backfill"], { env: this.env, stdio: "ignore", timeout: 60000 })
   }
 
   async openSession(title: string, directory = this.projectA): Promise<HostSession> {
@@ -262,12 +269,16 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
   ourEntries(): number {
     const doc = parse(this.configText(), [], { allowTrailingComma: true }) as { hooks?: Record<string, { hooks?: { command?: string; args?: string[] }[] }[]> }
     const counts = HOOK_EVENTS.map((ev) =>
-      (doc.hooks?.[ev] ?? []).reduce((n, g) => n + (g.hooks ?? []).filter((h) => /[\\/]\.masp[\\/]claude-code[\\/]hook\.js$/i.test(String(h.args?.[0] ?? h.command ?? "").replace(/\\/g, "/"))).length, 0),
+      (doc.hooks?.[ev] ?? []).reduce((n, g) => n + (g.hooks ?? []).filter((h) => String(h.args?.[0] ?? h.command ?? "").endsWith("adapter-launcher.cjs")).length, 0),
     )
     return counts.every((c) => c >= 1) ? Math.max(...counts) : 0
   }
 
   masp(...args: string[]): { code: number; out: string } {
+    if (args[0] === "setup" || args[0] === "doctor") {
+      const result = harnessCommand(this.home, this.env, args)
+      return { code: result.code, out: result.out + result.err }
+    }
     try {
       return { code: 0, out: execFileSync(process.execPath, [CLI, ...args], { env: this.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }) }
     } catch (e) {
@@ -277,14 +288,14 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
   }
 
   adapterFilesPresent(): boolean {
-    return existsSync(join(this.home, ".masp", "claude-code", "hook.js")) && existsSync(join(this.home, ".masp", "claude-code", "meta.json"))
+    return existsSync(join(runtime(this.home), "node_modules/@kfhfardin/masp-adapter/dist/adapters/claude-code/hook.js")) && existsSync(join(this.home, ".masp", "claude-code", "meta.json"))
   }
 
   toolsConfigured(serverUrl: string): boolean {
-    const file = join(this.home, "bin", "mcp.json")
+    const file = join(this.configDir, ".claude.json")
     if (!existsSync(file)) return false
-    const all = JSON.parse(readFileSync(file, "utf8")) as Record<string, { url: string }>
-    return all.masp?.url === `${serverUrl.replace(/\/+$/, "")}/mcp`
+    const all = JSON.parse(readFileSync(file, "utf8")) as { mcpServers?: { masp?: { type: string; env?: { MASP_SERVER?: string } } } }
+    return all.mcpServers?.masp?.type === "stdio" && all.mcpServers.masp.env?.MASP_SERVER === serverUrl
   }
 
   // Claude Code reads hooks per session; "active" means the six entries point at an existing hook file.
@@ -293,12 +304,35 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
   }
 
   async close(): Promise<void> {
-    rmSync(this.home, { recursive: true, force: true })
+    rmSync(this.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 }
 
 export const claudeCode: AdapterHarness = {
   platform: "claude-code",
-  available: () => existsSync(join(process.cwd(), "packages", "mainspace", "dist", "adapters", "claude-code", "hook.js")),
+  available: () => existsSync(join(process.cwd(), "packages", "adapter", "dist", "adapters", "claude-code", "hook.js")),
   open: async () => new ClaudeCodeRig(),
+}
+
+export function universalClaude(home: string, env: NodeJS.ProcessEnv) {
+  const executable = versionExecutable(home, "claude", "2.1.316")
+  env.CLAUDE_BIN = executable.bin
+  const configFile = join(home, ".claude", "settings.json")
+  mkdirSync(dirname(configFile), { recursive: true })
+  writeFileSync(configFile, '{"env":{"I36_FOREIGN":"keep me"},"hooks":{}}\n')
+  return {
+    ...executable, configFile,
+    async activate() {
+      const project = join(home, "project")
+      mkdirSync(project, { recursive: true })
+      const config = JSON.parse(readFileSync(configFile, "utf8")) as { hooks: Record<string, { hooks: { command: string; args: string[] }[] }[]> }
+      const hook = config.hooks.SessionStart![0]!.hooks[0]!
+      const id = randomUUID()
+      const result = await runNode(hook.args[0]!, hook.args.slice(1), env, project, JSON.stringify({ hook_event_name: "SessionStart", session_id: id, source: "startup", cwd: project, transcript_path: join(home, "absent.jsonl"), session_title: "I36 universal Claude" }))
+      if (result.code) throw new Error("Installed Claude hook failed: " + result.err)
+      if (!result.out.includes("MASP")) throw new Error("Installed Claude hook did not provide context")
+      return id
+    },
+    async close() {},
+  }
 }

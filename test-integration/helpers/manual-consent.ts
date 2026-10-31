@@ -44,7 +44,7 @@ if (process.argv[2] === "--launch") {
     const ccSession = randomUUID(), ccDir = join(server.dataDir, "claude-code")
     mkdirSync(ccDir, { recursive: true })
     const hook = join(ccDir, "hook.js")
-    copyFileSync(join(process.cwd(), "packages/mainspace/dist/adapters/claude-code/hook.js"), hook)
+    copyFileSync(join(process.cwd(), "packages/adapter/dist/adapters/claude-code/hook.js"), hook)
     writeFileSync(join(ccDir, "meta.json"), JSON.stringify({ server: server.baseUrl, hostVersion: "manual-M5" }))
     writeFileSync(join(ccDir, "auth.json"), JSON.stringify({ server: server.baseUrl, token: readFileSync(join(server.dataDir, "adapter-claude-code.key"), "utf8").trim() }), { mode: 0o600 })
     const settings = join(home.home, "claude-settings.json"), mcp = join(home.home, "claude-mcp.json")

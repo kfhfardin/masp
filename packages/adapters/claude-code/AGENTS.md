@@ -1,6 +1,8 @@
 # adapters/claude-code (`@kfhfardin/claude-code-masp`, the Claude Code hook)
 
 ## Purpose
+
+LLD 08 makes this a private build input to `@kfhfardin/masp-adapter`. Its durable launcher supplies MASP_DATA_DIR and MASP_SERVER. The default new-install stdio relay lives in `packages/adapter/src/relay` and cannot manufacture native consent. I39 and separate M6 human acceptance passed; migrated legacy tool scenarios also use the relay.
 Requests per-Agent roster context and delivers owner work, room frames and private approval outcomes through the host's active hooks. MainSpace exposes 22 MCP tools. I31/I34/I35 verify the built hook/MCP harness; M4/M5 verify real Claude interaction.
 The Claude Code adapter (LLD 04 Part C, LLD 05 Part C). Claude Code has no in-process plugin API; it runs **hooks**, shell commands it spawns at lifecycle events with the event as JSON on stdin. This package is one single-file script, `hook.js`, that Claude Code spawns once per event: it registers sessions (`SessionStart`) and subagents (`SubagentStart`), reports activity and the work line (`UserPromptSubmit`, `Stop`, `SubagentStop`, `SessionEnd`), reads the title Claude Code wrote into the transcript, injects the MASP identity line and the active table as `additionalContext` (Box 2), delivers dispatches from the Principal as `additionalContext` on the sync hooks or by blocking `Stop` within a wake budget (Box 6 Part 1), and, with `--backfill`, registers every session in `~/.claude/projects/**` transcripts. The discovery tools reach Claude Code over MCP (`masp setup` runs `claude mcp add`), not through this script. The shared duties come from `@masp/adapter-core`; only what is Claude Code-specific lives here.
 
@@ -21,6 +23,8 @@ The Claude Code adapter (LLD 04 Part C, LLD 05 Part C). Claude Code has no in-pr
 - `stopDecision` → `test/stopDecision.test.ts`
 
 ## Claude Code facts this adapter relies on (verified 2026-10-29 on Claude Code 2.1.308 and the official hooks reference; LLD §8.4–8.5)
+
+- The official SubagentStop reference also covers Claude Code's internal agents, including prompt suggestions/side questions. Such events can have an empty agent_type and no saved child transcript. A registered child relation means the host reported that parent, not necessarily that the conversational model explicitly called its Agent tool. M6 observed this on 2.1.316; preserve these records under the normal retention contract.
 - Common hook input: `session_id`, `transcript_path`, `cwd`, `hook_event_name`. `SessionStart` adds `source` (`startup|resume|clear|compact|fork`) and optionally `model`, `session_title`. `SubagentStart`/`SubagentStop` add `agent_id`, `agent_type`. No event carries Claude Code's version: `masp setup` records `claude --version` in `meta.json`.
 - Transcripts: `$CLAUDE_CONFIG_DIR/projects/<cwd-encoded>/<session_id>.jsonl`; subagents at `<session_id>/subagents/agent-<agent_id>.jsonl`; `*.orphaned-*` and `*.superseded-*` are set-aside copies. First `user` record carries `cwd`, `timestamp`, `version`; `assistant.message.model`; `{"type":"ai-title","aiTitle"}` and `{"type":"custom-title","customTitle"}` (a rename wins).
 - Claude Code deletes transcripts after `cleanupPeriodDays` (default 30); MASP keeps what it registered.

@@ -2,7 +2,7 @@
 
 The OpenCode adapter for [MASP](https://github.com/kfhfardin/masp): automatic session/subagent registration, history backfill, activity and roster context, 22 in-process tools, SubSpace delivery and native permission prompts in the requesting thread.
 
-**Release status:** 0.8.0 is published privately and installed locally, including native consent/authentication and outcome delivery. See the [release-status summary](https://github.com/kfhfardin/masp#implementation-and-release-status).
+**Release status:** 0.8.0 is published privately and installed locally, including native consent/authentication and outcome delivery. This workspace is a private build input to the unreleased universal `@kfhfardin/masp-adapter` distribution; the old published package is retained. See the [release-status summary](https://github.com/kfhfardin/masp#implementation-and-release-status).
 
 ## Install
 

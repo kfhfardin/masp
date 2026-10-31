@@ -64,6 +64,7 @@ export interface RunningOpenCode {
   headers: Record<string, string>
   proc: ChildProcess
   createSession(title: string, parentID?: string, directory?: string): Promise<{ id: string; time: { created: number } }>
+  renameSession(id: string, title: string, directory?: string): Promise<void>
   listSessions(directory?: string): Promise<{ id: string }[]>
   activateLocation(directory?: string): Promise<void>
   waitForPluginGone(directory?: string): Promise<void>
@@ -73,7 +74,7 @@ export interface RunningOpenCode {
   modelRequests(): readonly string[]
 }
 
-export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenCode> {
+export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.ProcessEnv = {}): Promise<RunningOpenCode> {
   const bin = findOpenCode()
   if (!bin) throw new Error("OpenCode CLI not found; set OPENCODE_BIN")
   const port = await freePort()
@@ -107,6 +108,7 @@ export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenC
       XDG_STATE_HOME: join(homeDir.home, ".local", "state"),
       MASP_DATA_DIR: join(homeDir.home, ".masp"),
       OPENCODE_PASSWORD: PASSWORD,
+      ...extraEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
   })
@@ -168,11 +170,12 @@ export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenC
       return (await plugins(directory)) ?? { data: [] }
     },
     async stop() {
-      const exited = new Promise((r) => proc.once("exit", r))
-      if (process.platform === "win32" && proc.pid) {
+      const alive = proc.exitCode === null && proc.signalCode === null
+      const exited = alive ? new Promise((r) => proc.once("exit", r)) : Promise.resolve()
+      if (alive && process.platform === "win32" && proc.pid) {
         // The .cmd shim spawns the real process; kill the whole tree or the database stays locked.
         await new Promise((r) => spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" }).once("exit", r))
-      } else {
+      } else if (alive) {
         proc.kill()
       }
       await exited

@@ -55,13 +55,13 @@ As of **2026-10-31**:
 |---|---|
 | Installed local service | Released **0.8.0**, schema v5, at `http://127.0.0.1:8787`; upgraded with a verified backup and retained history |
 | Current release | **0.8.0**: authenticated callers, native per-thread participation consent, simpler confirmations and automatic approval-outcome delivery; published privately |
-| Verification | **88 unit cases**, **64 integration cases**, and the real-human M5 check passed; see [TESTING.md](TESTING.md) |
+| 0.9.0 candidate verification | **97 unit cases**, **67 integration cases**, and the real-human M6 check passed locally; see [TESTING.md](TESTING.md) |
 
-All three publishable packages and the lockfile declare `0.8.0`. Both the implementation and versioned commits passed all five CI jobs; [v0.8.0](https://github.com/kfhfardin/masp/releases/tag/v0.8.0) is published and the local upgrade is verified. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
+The two publishable checkout packages and lockfile declare `0.9.0`. The earlier [v0.8.0](https://github.com/kfhfardin/masp/releases/tag/v0.8.0) remains published and locally installed until the new rollout completes. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
 
-The operating descriptions below refer to the **current checkout** unless marked otherwise.
+The operating descriptions below refer to the **0.9.0 universal adapter design** unless marked otherwise: two packages, one setup command, durable runtimes and a default Claude recovery relay. Publication/deployment gates are tracked in TESTING.md.
 
-Post-upgrade live acceptance is in progress: OpenCode is now running 2.2.5, and native participation plus ordinary message, field and read operations passed. Live cross-host conversation and deferred-notification checks remain pending. The earlier isolated M5 result remains separate evidence.
+M6 verified native participation, free conversation and real Claude recovery through backend outages. It used isolated state; this is acceptance evidence rather than a claim that the new release has already replaced the live service.
 
 ## Quick start
 
@@ -69,17 +69,14 @@ Requirements: Node.js **22 or newer**, access to this private repository/package
 
 ### Install a published build
 
-Choose an actual release rather than assuming the checkout version has been published:
+For a verified paired release (0.9.0 onward), configure private GitHub Packages read access, then use one command. Do not assume a checkout version is already published:
 
 ```sh
-gh release list -R kfhfardin/masp
-gh release download <released-tag> -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm install --global ./<downloaded-server-tarball>.tgz
-masp setup
-masp doctor
+npx --yes @kfhfardin/masp-adapter@<release> setup
+npx --yes @kfhfardin/masp-adapter@<release> doctor
 ```
 
-Replace the angle-bracket placeholders. The server tarball bundles **both** adapters. `masp setup --platform opencode` or `--platform claude-code` selects one; otherwise it configures every detected supported platform.
+Replace `<release>` with the published paired version. `masp-adapter` bundles **both** host adapters and installs the matching MainSpace. `--platform opencode` or `--platform claude-code` selects one; otherwise it configures every compatible detected supported platform. Runtime paths survive npm cache cleanup.
 
 For an existing installation, follow [the upgrade procedure](DEPLOY.md#upgrade-an-existing-installation). Setup does not replace an already healthy server process with the newly installed executable.
 
@@ -103,7 +100,7 @@ The integration command builds first and runs isolated fixtures. To try the chec
 |---|---|
 | **Node.js** | 22 or newer |
 | **OpenCode** | V2 plugin support; native consent requires the permission assert/evaluate APIs |
-| **Claude Code** | Hooks, HTTP MCP and native form elicitation; unsupported confirmation remains pending |
+| **Claude Code** | Hooks, stdio MCP and native form elicitation; the local relay connects to MainSpace over HTTP |
 | **MASP infrastructure** | Local SQLite and credential/key files; no external database or hosted model account for MASP itself |
 
 Either supported host alone is enough; setup configures whichever it finds.
@@ -165,7 +162,7 @@ Delivery is claimed once in SQLite **before** host injection. This prevents dupl
 
 The dashboard at `/` includes Overview, Agents, Dispatches, SubSpaces, Owner and Ledger. The MainSpace owner signs in for private reads and owner actions using `owner.key` from the data directory. That sign-in cannot approve an agent's participation.
 
-`masp serve` creates local owner and platform-adapter credentials. After the server has started, `masp setup` installs origin-bound adapter credential files. Claude's synchronous `PreToolUse` hook injects a short-lived session token into each identity-bound MCP call. OpenCode binds calls in process to the calling session.
+`masp serve` creates local owner and platform-adapter credentials. After the server has started, `masp-adapter setup` installs origin-bound adapter credential files. Claude's synchronous `PreToolUse` hook injects a short-lived session token into each identity-bound MCP call. OpenCode binds calls in process to the calling session.
 
 These are **local single-owner trust boundaries**, not the future multi-user OAuth/capability-key model. Registry/discovery and room-existence information remain public on the configured endpoint. See [authentication and credential installation](DEPLOY.md#credentials-and-state).
 
@@ -250,7 +247,7 @@ Registration and activity are adapter operations, not model tools. There is no `
 | `/v1/subspaces`, room writes, secrets, invitations, requests, file-location reveal | [SubSpaces](docs/07-lld-box6-part2-subspaces.md) |
 | `/v1/auth/human`, `/v1/auth/session`, `/v1/approvals/{id}` and native-adapter decision/preview | [Participation consent](docs/07-lld-box6-part2-subspaces.md#17-per-thread-participation-permission) |
 
-MCP uses the installed SDK's **stateful Streamable HTTP** transport and native form elicitation. Transport session IDs do not authenticate an Agent; each protected tool call is session-token-bound. HTTP responses include `X-MASP-Version`.
+MainSpace MCP uses **stateful Streamable HTTP** and native form elicitation. The default Claude relay keeps its local stdio connection/tool catalog alive while reinitializing failed upstream sessions; it never automatically replays uncertain tool calls. Transport IDs do not authenticate an Agent; protected calls remain session-token-bound. HTTP responses include `X-MASP-Version`.
 
 ### Configuration and operations
 
@@ -262,13 +259,13 @@ masp dispatches --pending
 masp service status
 ```
 
-`masp setup` preserves unrelated host settings. It installs an OpenCode plugin entry, a Claude MCP entry and **seven Claude hook events**: four synchronous (`SessionStart`, `UserPromptSubmit`, `Stop`, `PreToolUse`) and three asynchronous (`SubagentStart`, `SubagentStop`, `SessionEnd`). `PreToolUse` binds identity; it does not grant consent.
+`masp-adapter setup` preserves unrelated host settings. It installs an OpenCode plugin entry, a Claude MCP entry and **seven Claude hook events**: four synchronous (`SessionStart`, `UserPromptSubmit`, `Stop`, `PreToolUse`) and three asynchronous (`SubagentStart`, `SubagentStop`, `SessionEnd`). `PreToolUse` binds identity; it does not grant consent.
 
 ## Deploy
 
 | Path | Current scope |
 |---|---|
-| **Native local installation** | Validated single-owner rollout; one server package bundles both adapters |
+| **Native local installation** | One universal-adapter command configures supported hosts and a matching single-owner server |
 | **Docker / GHCR** | The same SQLite server, with explicit host credential provisioning |
 | **Compose + Caddy** | Proxy topology example; not a completed multi-user authorization system |
 
@@ -303,15 +300,15 @@ SQLite is the only implemented database. Postgres, Redis, object stores, topics,
 npm ci
 npm run check                    # typecheck, unit tests, test-registry and ratio gates
 npm run test:integration -- --maxWorkers=3  # builds first; approved integrations
-npm run build                    # shared → adapter-core → adapters → server bundles
+npm run build                    # shared → adapter-core → host adapters → server → universal adapter
 ```
 
-Integration tests use isolated homes and databases. OpenCode model traffic goes to a local deterministic stub; the Claude harness runs the built hook and an MCP client. M5 is the separate real-human UI check. Test ownership, approvals and results live in [TESTING.md](TESTING.md).
+Integration tests use isolated homes and databases. OpenCode model traffic goes to a local deterministic stub; the Claude harness runs the built hook and an MCP client through the relay. M5/M6 are separate real-human UI checks. Test ownership, approvals and results live in [TESTING.md](TESTING.md).
 
 ```text
-unit         36 files   88 cases
-integration  35 files   64 cases
-manual       M5        native confirmations and secret handoff verified
+unit         39 files   97 cases
+integration  38 files   67 cases
+manual       M5/M6     native consent, conversation and recovery verified
 ```
 
 ### Repository layout
@@ -321,7 +318,7 @@ masp/
 ├── AGENTS.md                   contributor rules and architecture boundaries
 ├── TESTING.md                  test registry, approvals and verification evidence
 ├── DEPLOY.md                   credentials, backups, upgrades and release operations
-├── docs/                       seven design documents and a documentation map
+├── docs/                       eight design documents and a documentation map
 ├── scripts/                    test-registry and ratio gates
 ├── test-integration/
 │   ├── server/                 HTTP, MCP, CLI and persistence checks
@@ -331,10 +328,11 @@ masp/
 └── packages/
     ├── shared/                 wire schemas and identifiers
     ├── adapter-core/           reusable adapter logic
+    ├── adapter/                universal installer, host bundles and Claude relay
     ├── adapters/
     │   ├── opencode/           OpenCode plugin
     │   └── claude-code/        Claude hook
-    └── mainspace/              server, dashboard, CLI and bundled adapters
+    └── mainspace/              server, dashboard and server CLI
 ```
 
 ## Contributing

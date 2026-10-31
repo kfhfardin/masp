@@ -4,6 +4,8 @@
 The MainSpace server: authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces, native-consent enforcement, private outcome notifications and the dashboard. Released/local 0.8.0 uses SQLite/schema v5; loopback by default. I33–I35/M5 are approved and passing. Pre-upgrade 0.7.0 state is backed up; see TESTING.md and DEPLOY.md.
 
 ## Layout
+
+LLD 08 / 0.9.0: the server artifact no longer bundles host adapters. `masp setup` delegates to an installed matching universal adapter or prints its command; `masp doctor` is server-only. `verify-state` uses `db/verify.ts` for read-only integrity/baseline checks. Legacy helper functions remain for compatibility/unit targets; new installation lives in `packages/adapter`, never imported by this server. I36/I38/I39, M6 and migrated host fixtures passed in the documented scope. Historical bundling statements below describe released 0.8.0.
 - `src/services/subspace.ts`, `src/services/secret.ts`, `src/routes/subspaces.ts`: room state and encrypted secrets. `src/services/auth.ts`, `src/services/approval.ts`, `src/routes/approvals.ts`: local identities, guarded actions and outcome collection. Schema v4 introduced SubSpaces; v5 adds approval/consent records. Complete service core targets are in `src/services/AGENTS.md` and TESTING.md.
 - `src/cli.ts` — `masp serve | setup | doctor | service | send | dispatches`; env parsing, bind guard, wiring. Not core.
 - `src/send.ts` — `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory, ambiguity is an error), `--wait` follow. Not core (I27).

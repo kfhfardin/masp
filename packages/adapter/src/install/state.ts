@@ -1,0 +1,36 @@
+import { createHash, randomUUID } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { z } from "zod"
+import { Platform } from "../catalog.js"
+
+export const HostRecord = z.object({ status: z.string(), files: z.record(z.string()), version: z.string().optional() })
+export const InstallState = z.object({ version: z.string(), server: z.string(), runtime: z.string(), node: z.string(), local: z.boolean(), managedAll: z.boolean(), watch: z.boolean(), transport: z.enum(["http", "relay"]), excluded: z.array(Platform), hosts: z.record(HostRecord), updatedAt: z.number() })
+export type InstallState = z.infer<typeof InstallState>
+export type HostRecord = z.infer<typeof HostRecord>
+export const home = () => process.env.HOME ?? process.env.USERPROFILE ?? homedir()
+export const dataDir = () => resolve(process.env.MASP_DATA_DIR ?? join(home(), ".masp"))
+export const statePath = (data: string) => join(data, "install", "state.json")
+export const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
+export const readText = (file: string): string | undefined => existsSync(file) ? readFileSync(file, "utf8") : undefined
+export const fileHash = (file: string) => { const text = readText(file); return text === undefined ? "absent" : hash(text) }
+export function atomicWrite(file: string, text: string): void {
+  if (readText(file) === text) return
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  const temp = `${file}.${randomUUID()}.tmp`
+  writeFileSync(temp, text, { mode: 0o600 })
+  renameSync(temp, file)
+}
+export function readState(data: string): InstallState | undefined {
+  const text = readText(statePath(data))
+  return text === undefined ? undefined : InstallState.parse(JSON.parse(text))
+}
+export function saveState(data: string, state: InstallState): void { atomicWrite(statePath(data), JSON.stringify(state, null, 2) + "\n") }
+export function lock(data: string): () => void {
+  const path = join(data, "install", "lock")
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  try { mkdirSync(path) } catch { throw new Error(`Installer locked: ${path}. Inspect operation.json and verify the original process has exited before removing a stale lock.`) }
+  writeFileSync(join(path, "owner.json"), JSON.stringify({ pid: process.pid, startedAt: Date.now() }))
+  return () => rmSync(path, { recursive: true })
+}

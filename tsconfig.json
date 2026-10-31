@@ -15,6 +15,7 @@
     { "path": "packages/adapter-core" },
     { "path": "packages/adapters/opencode" },
     { "path": "packages/adapters/claude-code" },
-    { "path": "packages/mainspace" }
+    { "path": "packages/mainspace" },
+    { "path": "packages/adapter" }
   ]
 }

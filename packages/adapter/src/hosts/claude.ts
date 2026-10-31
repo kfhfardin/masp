@@ -1,0 +1,53 @@
+import { existsSync } from "node:fs"
+import { join } from "node:path"
+import { home } from "../install/state.js"
+import { findExecutable, run } from "../install/process.js"
+import { edit, parseConfig, type HostConfigOptions } from "./config.js"
+import type { HostEvidence } from "../install/policy.js"
+
+export const claudeDirectory = () => process.env.CLAUDE_CONFIG_DIR ?? join(home(), ".claude")
+export const claudeSettings = () => join(claudeDirectory(), "settings.json")
+export const claudeMcp = () => process.env.CLAUDE_CONFIG_DIR ? join(claudeDirectory(), ".claude.json") : join(home(), ".claude.json")
+const events = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse"]
+const sync = new Set(["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"])
+const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
+export function patchClaude(text: string, options: HostConfigOptions, kind: "settings" | "mcp"): string {
+  const doc = parseConfig(text)
+  if (kind === "mcp") {
+    const old = record(record(doc.mcpServers).masp)
+    const oldUrl = typeof old.url === "string" ? old.url.replace(/\/+$/, "") : ""
+    const args = Array.isArray(old.args) ? old.args : []
+    if (Object.keys(old).length && oldUrl !== options.server + "/mcp" && !args.includes(options.launcher)) throw new Error("Existing masp MCP entry points elsewhere; resolve the conflict explicitly")
+    if (options.remove) return edit(text, ["mcpServers", "masp"], undefined)
+    const entry = options.transport === "http" ? { type: "http", url: options.server + "/mcp" } : { type: "stdio", command: options.node, args: [options.launcher, "relay"], env: { MASP_DATA_DIR: options.data, MASP_SERVER: options.server } }
+    return edit(text, ["mcpServers", "masp"], entry)
+  }
+  if (doc.hooks !== undefined && (typeof doc.hooks !== "object" || Array.isArray(doc.hooks) || !doc.hooks)) throw new Error("Invalid Claude hooks configuration")
+  let out = text
+  const legacy = join(options.data, "claude-code", "hook.js").replace(/\\/g, "/").toLowerCase()
+  for (const event of events) {
+    const current = record(parseConfig(out).hooks)[event]
+    if (current !== undefined && !Array.isArray(current)) throw new Error("Invalid Claude hook group")
+    const groups = (current ?? []) as unknown[]
+    const cleaned = groups.flatMap(group => {
+      const g = record(group)
+      if (!Array.isArray(g.hooks)) throw new Error("Invalid Claude hook handlers")
+      const hooks = g.hooks.filter(raw => {
+        const h = record(raw)
+        const args = Array.isArray(h.args) ? h.args : []
+        const path = String(args[0] ?? h.command ?? "").replace(/\\/g, "/").toLowerCase()
+        return path !== legacy && path !== options.launcher.replace(/\\/g, "/").toLowerCase()
+      })
+      return hooks.length ? [{ ...g, hooks }] : []
+    })
+    if (!options.remove) cleaned.push({ hooks: [{ type: "command", command: options.node, args: [options.launcher, "hook"], timeout: 20, ...(sync.has(event) ? {} : { async: true }) }] })
+    out = edit(out, ["hooks", event], cleaned.length ? cleaned : undefined)
+  }
+  return out
+}
+export async function detectClaude(): Promise<HostEvidence> {
+  const bin = findExecutable("claude", process.env.CLAUDE_BIN) ?? findExecutable("claude", join(home(), ".local", "bin", process.platform === "win32" ? "claude.exe" : "claude"))
+  let version: string | undefined
+  if (bin) try { version = /\d+\.\d+\.\d+/.exec(run(bin, ["--version"]))?.[0] } catch { /* Report unknown compatibility. */ }
+  return { detected: Boolean(bin) || existsSync(claudeDirectory()), active: false, ...(version ? { version } : {}) }
+}

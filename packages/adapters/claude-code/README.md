@@ -2,6 +2,8 @@
 
 The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). The server package bundles this hook, so the normal installation is:
 
+The following commands describe released 0.8.0. In the unreleased LLD 08 checkout this workspace is a private build input to `@kfhfardin/masp-adapter`, which owns installation, the hook bundle and the opt-in recovery relay. Integration/native acceptance is pending.
+
 ```sh
 masp setup --platform claude-code
 masp doctor --platform claude-code

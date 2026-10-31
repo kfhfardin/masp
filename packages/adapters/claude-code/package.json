@@ -3,7 +3,7 @@
   "version": "0.8.0",
   "description": "Claude Code adapter for MASP: a hook script that registers every session and subagent with a MainSpace the moment it starts, reports activity, and backfills history from transcripts.",
   "license": "Apache-2.0",
-  "private": false,
+  "private": true,
   "publishConfig": { "registry": "https://npm.pkg.github.com" },
   "repository": { "type": "git", "url": "git+https://github.com/kfhfardin/masp.git", "directory": "packages/adapters/claude-code" },
   "homepage": "https://github.com/kfhfardin/masp#readme",

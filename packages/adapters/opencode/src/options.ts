@@ -5,6 +5,7 @@ export const DEFAULT_SERVER = "http://127.0.0.1:8787"
 const Schema = z
   .object({
     server: z.string().url().default(DEFAULT_SERVER),
+    dataDir: z.string().min(1).optional(),
     requestTimeoutMs: z.number().int().min(100).max(60_000).default(5_000),
     // Box 2: the active table in every primary request's system prompt, and the live work line.
     roster: z

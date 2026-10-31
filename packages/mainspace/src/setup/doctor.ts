@@ -10,6 +10,7 @@ import { serviceStatus } from "./service.js"
 import { detectPlatforms } from "./setup.js"
 
 export interface DoctorOptions {
+  serverOnly?: boolean
   server: string
   only?: Platform | undefined
   env?: NodeJS.ProcessEnv
@@ -59,8 +60,9 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
     valid && privateMode ? r.ok("subspace secret key present (Windows access follows directory ACLs)") : r.bad("subspace secret key has invalid length or non-private permissions")
   } else r.note("subspace secret key will be created on first secret use")
 
-  const platforms = opts.only ? [opts.only] : detectPlatforms(env)
-  if (platforms.length === 0) r.bad(`no supported agent platform found on this machine (OpenCode, Claude Code)`)
+  const platforms = opts.serverOnly ? [] : opts.only ? [opts.only] : detectPlatforms(env)
+  if (!opts.serverOnly && platforms.length === 0) r.bad(`no supported agent platform found on this machine (OpenCode, Claude Code)`)
+  if (opts.serverOnly) r.note("Host checks: masp-adapter doctor")
   for (const p of platforms) {
     if (p === "opencode") doctorOpenCode(opts, env, r)
     if (p === "claude-code") doctorClaudeCode(opts, env, r)

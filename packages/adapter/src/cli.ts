@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { loadCatalog, Platform } from "./catalog.js"
+import { doctor, install, setEnabled, type Options } from "./install/coordinator.js"
+import { dataDir, readState } from "./install/state.js"
+import { launch } from "./install/process.js"
+
+const usage = `masp-adapter [setup|upgrade|reconcile|doctor|watch|enable <platform>|disable <platform>]
+  --server <origin> --platform opencode|claude-code --plan --no-service --no-watch|--watch
+  --claude-transport http|relay --resume --json
+Installation and credentials use MASP_DATA_DIR (default ~/.masp).
+Claude uses the local recovery relay by default; --claude-transport http retains direct HTTP.`
+
+class UsageError extends Error {}
+
+async function main(args: string[]): Promise<number> {
+  if (args.includes("--help") || args[0] === "help") { console.log(usage); return 0 }
+  const catalog = loadCatalog()
+  if (args[0] === "--version") { console.log(catalog.version); return 0 }
+  const values = new Map<string, string>()
+  const switches = new Set<string>()
+  const valueFlags = new Set(["--server", "--platform", "--claude-transport"])
+  const flagFlags = new Set(["--plan", "--no-service", "--no-watch", "--watch", "--resume", "--json"])
+  const positional: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (valueFlags.has(arg)) {
+      const value = args[++i]
+      if (!value || value.startsWith("--")) throw new UsageError(`Missing value for ${arg}`)
+      values.set(arg, value)
+    } else if (flagFlags.has(arg)) switches.add(arg)
+    else if (arg.startsWith("-")) throw new UsageError(`Unknown option ${arg}`)
+    else positional.push(arg)
+  }
+  const command = positional[0] ?? "setup"
+  if (positional.length > (command === "enable" || command === "disable" ? 2 : 1)) throw new UsageError("Unexpected positional argument")
+  const data = dataDir()
+  const state = readState(data)
+  let origin: URL
+  try { origin = new URL(values.get("--server") ?? state?.server ?? process.env.MASP_SERVER ?? "http://127.0.0.1:8787") } catch { throw new UsageError("Invalid server origin") }
+  if (!/^https?:$/.test(origin.protocol) || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) throw new UsageError("Server must be an HTTP(S) origin without embedded credentials")
+  const parsePlatform = (value: string | undefined) => { const parsed = Platform.safeParse(value); if (!parsed.success) throw new UsageError("Platform must be opencode or claude-code"); return parsed.data }
+  const platform = values.has("--platform") ? parsePlatform(values.get("--platform")) : undefined
+  const transport = values.get("--claude-transport") ?? state?.transport ?? "relay"
+  if (transport !== "http" && transport !== "relay") throw new UsageError("Unknown Claude transport")
+  const options: Options = { data, server: origin.origin, catalog, command: "setup", plan: switches.has("--plan"), service: !switches.has("--no-service"), watch: !switches.has("--no-watch") && (switches.has("--watch") || (state?.watch ?? true)), transport, resume: switches.has("--resume"), ...(platform ? { platform } : {}) }
+  if (command === "doctor") { const report = await doctor(data, catalog); console.log(JSON.stringify(report, null, 2)); return report.ok ? 0 : 3 }
+  if (command === "enable" || command === "disable") {
+    const target = parsePlatform(positional[1])
+    if (options.plan) throw new Error("Use setup --plan to inspect configuration")
+    await setEnabled(data, catalog, target, command === "enable")
+    if (command === "disable") return 0
+    const result = await install({ ...options, platform: target })
+    console.log(JSON.stringify(result, null, 2)); return result.code
+  }
+  if (command === "watch") {
+    if (!state) throw new Error("Run setup before watch")
+    const path = join(data, "install", "watch.lock")
+    mkdirSync(join(data, "install"), { recursive: true })
+    if (existsSync(path)) {
+      const pid = Number(readFileSync(path, "utf8"))
+      if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid watcher lock")
+      try { process.kill(pid, 0); return 0 } catch { rmSync(path) }
+    }
+    writeFileSync(path, String(process.pid), { flag: "wx", mode: 0o600 })
+    const stop = new AbortController()
+    process.once("SIGINT", () => stop.abort())
+    process.once("SIGTERM", () => stop.abort())
+    try {
+      while (!stop.signal.aborted) {
+        const current = readState(data)
+        if (!current?.watch || !current.managedAll || current.version !== catalog.version) break
+        try { await install({ ...options, server: current.server, transport: current.transport, command: "reconcile", service: false, watch: true, resume: false }) }
+        catch { console.error("[masp] reconcile deferred; inspect doctor and install/operation.json") }
+        await new Promise<void>(resolve => {
+          const done = () => { clearTimeout(timer); stop.signal.removeEventListener("abort", done); resolve() }
+          const timer = setTimeout(done, 60_000)
+          stop.signal.addEventListener("abort", done, { once: true })
+          if (stop.signal.aborted) done()
+        })
+      }
+    } finally {
+      rmSync(path, { force: true })
+      const next = readState(data)
+      if (!stop.signal.aborted && next?.watch && next.managedAll && next.version !== catalog.version) launch(next.node, [join(data, "runtime", "adapter-launcher.cjs"), "watch"])
+    }
+    return 0
+  }
+  if (command !== "setup" && command !== "upgrade" && command !== "reconcile") { console.error(usage); return 2 }
+  const result = await install({ ...options, command })
+  console.log(JSON.stringify(result, null, 2))
+  return result.code
+}
+
+main(process.argv.slice(2)).then(code => { process.exitCode = code }).catch(error => {
+  console.error(`[masp] ${error instanceof Error ? error.message : "Installer failed"}`)
+  process.exitCode = error instanceof UsageError ? 2 : 1
+})

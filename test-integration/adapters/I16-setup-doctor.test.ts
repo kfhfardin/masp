@@ -15,6 +15,7 @@ for (const h of harnesses) {
       rig = await h.open()
       port = await freePort()
       rig.seedForeignConfig()
+      server = await startServer({ port, dataDir: join(rig.home, ".masp") })
     }, 60_000)
 
     afterAll(async () => {
@@ -37,12 +38,14 @@ for (const h of harnesses) {
     })
 
     it.skipIf(skip)("I16b: doctor fails while MainSpace is down and passes once everything is up", async () => {
-      expect(rig.masp("doctor", "--platform", h.platform, "--server", `http://127.0.0.1:${port}`).code).toBe(1)
+      await server!.stop()
+      server = undefined
+      expect(rig.masp("doctor", "--platform", h.platform, "--server", `http://127.0.0.1:${port}`).code).not.toBe(0)
       server = await startServer({ port, dataDir: join(rig.home, ".masp") })
       expect(rig.masp("setup", "--platform", h.platform, "--port", String(port), "--no-service", "--no-restart", "--no-open", "--wait").code).toBe(0)
       const r = rig.masp("doctor", "--platform", h.platform, "--server", `http://127.0.0.1:${port}`)
       expect(r.code).toBe(0)
-      expect(r.out).toContain("all good")
+      expect(JSON.parse(r.out)).toHaveProperty("ok", true)
     })
 
     it.skipIf(skip)("I16c: the platform loads the adapter from what setup wrote and registers a new session live", async () => {

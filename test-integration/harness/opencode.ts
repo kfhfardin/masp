@@ -7,6 +7,8 @@ import { findOpenCode, makeHome, removeHome, startOpenCode, type OpenCodeHome, t
 import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
 import { installCredentials } from "../helpers/server.js"
 import { recordOutcome } from "../helpers/approval-outcome.js"
+import { configureHarnessAdapter, harnessCommand, runtime, versionExecutable } from "../helpers/universal.js"
+import { mkdirSync } from "node:fs"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
 
@@ -25,6 +27,7 @@ class OpenCodeRig implements Rig {
     this.projectA = h.project
     this.projectB = h.project2
     this.env = { ...process.env, HOME: h.home, USERPROFILE: h.home, XDG_CONFIG_HOME: join(h.home, ".config"), MASP_DATA_DIR: join(h.home, ".masp") }
+    this.env.OPENCODE_BIN = versionExecutable(h.home, "opencode", "2.2.0").bin
   }
 
   private async running(): Promise<RunningOpenCode> {
@@ -54,8 +57,7 @@ class OpenCodeRig implements Rig {
 
   async install(serverUrl: string, opts?: { activate?: string[] }): Promise<void> {
     installCredentials(serverUrl, this.home, "opencode")
-    const setup = this.masp("setup", "--platform", "opencode", "--server", serverUrl, "--no-service", "--no-restart", "--no-open")
-    if (setup.code !== 0) throw new Error(setup.out)
+    configureHarnessAdapter(this.home, serverUrl, "opencode", join(this.h.configDir, "opencode.jsonc"))
     const oc = await this.restart()
     for (const dir of [this.projectA, ...(opts?.activate ?? [])]) await oc.activateLocation(dir)
   }
@@ -156,7 +158,7 @@ class OpenCodeRig implements Rig {
     writeFileSync(join(this.h.configDir, "opencode.jsonc"), `{
   "$schema": "https://opencode.ai/config.json",
   // keep me
-  "mcp": { "servers": { "other": { "type": "remote", "url": "https://example.invalid/mcp", }, }, },
+  "mcp": { "servers": { "other": { "type": "remote", "url": "http://127.0.0.1:1/mcp", }, }, },
 }
 `)
   }
@@ -167,10 +169,14 @@ class OpenCodeRig implements Rig {
 
   ourEntries(): number {
     const cfg = parse(this.configText(), [], { allowTrailingComma: true }) as { plugins?: (string | { package: string })[] }
-    return (cfg.plugins ?? []).filter((p) => /[\\/]\.masp[\\/]opencode\/?$/.test((typeof p === "string" ? p : p.package).replace(/\\/g, "/"))).length
+    return (cfg.plugins ?? []).filter((p) => (typeof p === "string" ? p : p.package).replace(/\\/g, "/").endsWith("/dist/adapters/opencode")).length
   }
 
   masp(...args: string[]): { code: number; out: string } {
+    if (args[0] === "setup" || args[0] === "doctor") {
+      const result = harnessCommand(this.home, this.env, args)
+      return { code: result.code, out: result.out + result.err }
+    }
     try {
       return { code: 0, out: execFileSync(process.execPath, [CLI, ...args], { env: this.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) }
     } catch (e) {
@@ -180,7 +186,7 @@ class OpenCodeRig implements Rig {
   }
 
   adapterFilesPresent(): boolean {
-    return existsSync(join(this.home, ".masp", "opencode", "index.js")) && existsSync(join(this.home, ".masp", "opencode", "package.json"))
+    return existsSync(join(runtime(this.home), "node_modules/@kfhfardin/masp-adapter/dist/adapters/opencode/index.js"))
   }
 
   toolsConfigured(): boolean {
@@ -195,7 +201,7 @@ class OpenCodeRig implements Rig {
       | undefined
     return (
       masp?.source.type === "local" &&
-      masp.source.path.replace(/\\/g, "/").toLowerCase() === join(this.home, ".masp", "opencode").replace(/\\/g, "/").toLowerCase() &&
+      masp.source.path.replace(/\\/g, "/").toLowerCase().startsWith(join(runtime(this.home), "node_modules/@kfhfardin/masp-adapter/dist/adapters/opencode").replace(/\\/g, "/").toLowerCase()) &&
       masp.state.status === "active"
     )
   }
@@ -215,4 +221,27 @@ export const opencode: AdapterHarness = {
   platform: "opencode",
   available: () => Boolean(findOpenCode()),
   open: async () => new OpenCodeRig(makeHome()),
+}
+
+// I36 uses the real host against the universal install without changing legacy harness scopes.
+export function universalOpenCode(home: string, env: NodeJS.ProcessEnv) {
+  const executable = versionExecutable(home, "opencode", "2.2.0")
+  env.OPENCODE_BIN = executable.bin
+  const configDir = join(home, ".config", "opencode")
+  mkdirSync(configDir, { recursive: true })
+  const configFile = join(configDir, "opencode.jsonc")
+  writeFileSync(configFile, '{\n// keep me\n"plugins":[]\n}\n')
+  let running: RunningOpenCode | undefined
+  return {
+    ...executable, configFile,
+    async activate() {
+      const project = join(home, "project"), project2 = join(home, "project2")
+      mkdirSync(project, { recursive: true }); mkdirSync(project2, { recursive: true })
+      running = await startOpenCode({ home, project, project2, configDir, writeEmptyConfig() {}, writePluginConfig() {} }, env)
+      await running.activateLocation(project)
+      const session = await running.createSession("I36 universal OpenCode", undefined, project)
+      return session.id
+    },
+    async close() { if (running) { await running.stop(); running = undefined } },
+  }
 }

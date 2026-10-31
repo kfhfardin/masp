@@ -156,9 +156,9 @@ export async function startCountingProxy(target: string): Promise<{ url: string;
     for await (const c of req) chunks.push(c as Buffer)
     try {
       const upstream = await fetch(target + (req.url ?? "/"), {
-        method: req.method,
+        method: req.method ?? "GET",
         headers: { "content-type": req.headers["content-type"] ?? "application/json", ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}), ...(req.headers["x-masp-agent"] ? { "x-masp-agent": String(req.headers["x-masp-agent"]) } : {}) },
-        body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks),
+        ...(req.method === "GET" || req.method === "HEAD" ? {} : { body: Buffer.concat(chunks) }),
       })
       res.statusCode = upstream.status
       res.setHeader("content-type", upstream.headers.get("content-type") ?? "application/json")

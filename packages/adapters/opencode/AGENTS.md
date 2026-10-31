@@ -1,11 +1,13 @@
 # adapters/opencode (`@kfhfardin/opencode-masp`, the OpenCode plugin)
 
 ## Purpose
+
+LLD 08 checkout makes this a private build input to `@kfhfardin/masp-adapter`. The released 0.8.0 adapter package remains unchanged. The plugin accepts a `dataDir` option so the universal installer can bind credentials to an explicitly selected local installation without changing the host process environment.
 The in-process OpenCode adapter: registration/backfill, activity, per-Agent context, 22 tools, native participation confirmation and room/owner/approval-outcome delivery through `session.synthetic`. Shared mechanics come from `@masp/adapter-core`; host APIs stay here. I31 captures actual model requests against a local deterministic endpoint; I34/I35 verify consent and outcome delivery; M4/M5 record human checks.
 
 ## Layout
 - `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.
-- `src/options.ts` — parses `ctx.options` (`server`, `requestTimeoutMs`). Not core.
+- `src/options.ts` — parses `ctx.options` (`server`, optional absolute installer `dataDir`, `requestTimeoutMs`). Not core.
 - `src/types.ts` — the slice of OpenCode's `Context`, `SessionInfo`, and events this plugin depends on. The only place OpenCode shapes are named.
 - `src/watcher.ts` — `SessionWatcher`: one `ctx.event.subscribe` for `session.created`, `session.renamed` and the activity events in `ACTIVITY_EVENTS`; routes each to `onCreated`, `onRenamed` or `onActivity`. Not core; one `for await`.
 - `src/filter.ts` — `SessionFilter.acceptsLive`. **Core.**

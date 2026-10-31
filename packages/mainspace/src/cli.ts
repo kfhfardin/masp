@@ -20,7 +20,8 @@ import { Ledger } from "./services/ledger.js"
 import { RegistryService } from "./services/registry.js"
 import { doctor } from "./setup/doctor.js"
 import { installService, serviceStatus, uninstallService } from "./setup/service.js"
-import { setup } from "./setup/setup.js"
+import { adapterSetup } from "./setup/compat.js"
+import { verifyState } from "./db/verify.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const VERSION = (JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")) as { version: string }).version
@@ -29,13 +30,14 @@ const ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 }
 
 const USAGE = `masp ${VERSION}
 
-  masp setup [--platform ${PLATFORMS.join("|")}] [--server URL] [--port N] [--no-service] [--no-restart] [--no-open] [--wait]
-      Install and configure the adapter for every detected platform (or the one given), start MainSpace as a
-      login service, open the dashboard. --wait runs the Claude Code history backfill to completion first.
+  masp setup
+      Delegate to an installed matching universal adapter, or print its exact npx setup command.
   masp serve
       Run MainSpace in the foreground (MASP_PORT, MASP_HOST, MASP_DATA_DIR, MASP_LOG_LEVEL).
   masp doctor [--platform ${PLATFORMS.join("|")}] [--server URL]
-      Check every piece of a working install.
+      Check MainSpace. Use masp-adapter doctor for host configuration and activation.
+  masp verify-state <database-path> [--baseline <backup-database>] | --runtime-only
+      Read-only integrity and retained-record checks for the universal installer.
   masp service install|uninstall|status [--port N]
       Manage the login service on its own.
   masp send <@handle|agent_id> <text…> [--mode queue|steer] [--wait S] [--server URL]
@@ -73,17 +75,11 @@ async function main(argv: string[]): Promise<number> {
       console.log(USAGE)
       return 0
     case "setup":
-      return setup({
-        server,
-        port,
-        only,
-        service: !argv.includes("--no-service"),
-        restart: !argv.includes("--no-restart"),
-        open: !argv.includes("--no-open"),
-        waitForBackfill: argv.includes("--wait"),
-      })
+      return adapterSetup(VERSION, argv.slice(1))
+    case "verify-state":
+      return verifyState(argv[1], flag(argv, "--baseline"))
     case "doctor":
-      return doctor({ server, only })
+      return doctor({ server, only, serverOnly: true })
     case "service": {
       const sub = argv[1]
       if (sub === "install") { const r = installService({ port }); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }

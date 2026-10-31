@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { get, startServer, installCredentials, type RunningServer } from "../helpers/server.js"
 
-const HOOK = join(process.cwd(), "packages", "mainspace", "dist", "adapters", "claude-code", "hook.js")
+const HOOK = join(process.cwd(), "packages", "adapter", "dist", "adapters", "claude-code", "hook.js")
 const skip = !existsSync(HOOK)
 let server: RunningServer
 let home: string
