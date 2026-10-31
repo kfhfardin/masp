@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { RosterEntry, RosterView } from "@masp/shared"
-import { excerpt, renderContext } from "../src/roster.js"
+import { excerpt, renderContext, RosterClient } from "../src/roster.js"
 
 const entry = (over: Partial<RosterEntry>): RosterEntry => ({
   agent_id: "agt_x", handle: "@opencode-xxxx", platform: "opencode", kind: "thread", parent_handle: null,
@@ -8,6 +8,23 @@ const entry = (over: Partial<RosterEntry>): RosterEntry => ({
   working_on_ago_s: null, model: null, presence: "online", last_seen: 0, seen_ago_s: 0, ...over,
 })
 const view = (active: RosterEntry[], total = active.length): RosterView => ({ etag: 'W/"x"', generated_at: 0, window_min: 10, total_agents: total, active })
+
+it("keeps each agent's subspace context and ETag separate", async () => {
+  const requested: string[] = []
+  const fetchImpl: typeof fetch = async (url) => {
+    const id = new URL(String(url)).searchParams.get("agent_id")!
+    requested.push(id)
+    return new Response(JSON.stringify({ ...view([]), subspaces: { total: 2, mine: [{ subspace_id: "sub_" + id, purpose: "room for " + id, others: [], unread: 1, secrets_waiting: ["secret_" + id], owner: true, requests_pending: 0 }], invited: [] } }), { status: 200 })
+  }
+  const client = new RosterClient({ base: "http://localhost", fetchImpl })
+  const a = await client.get({ agentID: "a" })
+  const b = await client.get({ agentID: "b" })
+  const again = await client.get({ agentID: "a" })
+  expect(requested).toEqual(["a", "b"])
+  expect(again).toEqual(a)
+  expect(renderContext(a!, "a")).toContain("secret_a")
+  expect(renderContext(b!, "b")).not.toContain("secret_a")
+})
 
 describe("renderContext", () => {
   it("identity line first, self excluded from the list, subagents named, now/says with ages, counts, tools, provenance", () => {

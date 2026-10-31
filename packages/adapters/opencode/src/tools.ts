@@ -1,4 +1,4 @@
-import { DISCOVERY_TOOLS, DISCOVERY_TOOL_JSON_SCHEMAS as J, type AgentsInput } from "@masp/shared"
+import { DISCOVERY_TOOLS, DISCOVERY_TOOL_JSON_SCHEMAS as J, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, SUBSPACE_TOOL_JSON_SCHEMAS, type AgentsInput } from "@masp/shared"
 import type { AdapterStore, Logger, MainSpaceClient } from "@masp/adapter-core"
 import type { ToolEditorLike, ToolInfoLike } from "./types.js"
 
@@ -82,7 +82,17 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
     },
   }
 
-  return [whoami, agents, describe, inbox, ack]
+  const subspaceTools: ToolInfoLike[] = SUBSPACE_TOOL_NAMES.map((name) => ({
+    name, description: SUBSPACE_TOOLS[name].description, input: SUBSPACE_TOOL_JSON_SCHEMAS[name],
+    execute: async (input, ctx) => {
+      const id = await self(ctx.sessionID)
+      if (!id) return { content: JSON.stringify(notRegistered) }
+      const parsed = SUBSPACE_TOOLS[name].input.safeParse(input ?? {})
+      if (!parsed.success) return { content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
+      return { content: JSON.stringify(await deps.client.subspaceCall(name, parsed.data, id)) }
+    },
+  }))
+  return [whoami, agents, describe, inbox, ack, ...subspaceTools]
 }
 
 export const TOOL_NAMESPACE = { name: "masp", description: "MASP: who you are, which other agents are active and what they are doing, your own handle and summary, dispatches sent to you and their acknowledgement." }

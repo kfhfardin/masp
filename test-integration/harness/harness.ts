@@ -1,7 +1,7 @@
 // The one place platform knowledge lives in test-integration/. An adapter duty test (test-integration/adapters/)
 // is written against this interface and runs once per harness; the harness turns each abstract step into the
 // platform's real mechanism (LLD §13.2). Nothing under src/ may import this.
-import type { Platform } from "@masp/shared"
+import type { Platform, SubspaceToolName } from "@masp/shared"
 
 export interface HostSession {
   // The platform's native id: an OpenCode ses_…, a Claude Code session UUID or subagent agent_id.
@@ -47,7 +47,8 @@ export interface Rig {
   prompt(s: HostSession, text: string): Promise<string | undefined>
   // Box 2 D7: call a discovery tool the way this platform's model would (OpenCode: the in-process tool bound to
   // the session; Claude Code: MCP with the session's agent_id). Returns the tool's structured output.
-  callTool(s: HostSession, name: "masp_whoami" | "masp_agents" | "masp_describe" | "masp_inbox" | "masp_ack", input: Record<string, unknown>): Promise<Record<string, unknown>>
+  callTool(s: HostSession, name: "masp_whoami" | "masp_agents" | "masp_describe" | "masp_inbox" | "masp_ack" | SubspaceToolName, input: Record<string, unknown>): Promise<Record<string, unknown>>
+  pauseDelivery(): Promise<void>
 
   // Box 6 Part 1, duty D8. What the platform last put in front of the session's model through its delivery
   // channel, when observable (OpenCode: the latest synthetic message on the session, read through the service
@@ -55,6 +56,8 @@ export interface Rig {
   // Code turn ends (the Stop hook, with `stopHookActive` for the follow-up); on OpenCode delivery needs no turn
   // boundary, so it is a no-op returning undefined.
   lastModelInput(s: HostSession): Promise<string | undefined>
+  modelInputs(s: HostSession): Promise<string[]>
+  modelContext(s: HostSession, agentID: string): Promise<string | undefined>
   finishTurn(s: HostSession, stopHookActive?: boolean): Promise<{ blocked: boolean; reason?: string } | undefined>
 
   // The setup duty, through the real CLI against this rig's HOME.

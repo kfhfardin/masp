@@ -3,7 +3,7 @@ import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, R
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { buildSystemPart } from "./context.js"
-import { SessionStatusMap, makeDeliverer } from "./deliver.js"
+import { SessionStatusMap, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
@@ -74,7 +74,7 @@ export default Plugin.define({
         await host.session.hook("context", async (c) => {
           const rec = await store.getAgent(c.sessionID)
           if (!rec) return
-          const view = await roster.get()
+          const view = await roster.get({ agentID: rec.agentID })
           const decision = buildSystemPart(c, rec.agentID, view, rec.meta?.workingOn as string | undefined, { maxLines: options.roster.maxLines, shareWork: options.roster.shareWork })
           if (decision.workingOn !== undefined) void activity.report(c.sessionID, undefined, { workingOn: decision.workingOn }).catch(() => {})
           if (decision.part) c.system.push(decision.part)
@@ -104,6 +104,7 @@ export default Plugin.define({
       poller = new DispatchPoller({
         client, log, platform: "opencode", waitS: options.dispatch.pollWaitS,
         deliver: makeDeliverer({ host, client, statuses, findSession: (id) => store.findSession(id), log }),
+        deliverBatch: makeBatchDeliverer({ host, client, statuses, findSession: (id) => store.findSession(id), log }),
       })
       poller.start()
     }

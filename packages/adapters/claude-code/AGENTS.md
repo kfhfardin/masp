@@ -1,6 +1,7 @@
 # adapters/claude-code (`@kfhfardin/claude-code-masp`, the Claude Code hook)
 
 ## Purpose
+Part 2 requests the roster with the session's agent ID so room membership and invitations reach only that session. Existing context/Stop delivery uses shared room framing; the sixteen tools remain on MainSpace's MCP endpoint. I31 verifies the built hook and MCP flow; M4 verifies a real Claude session.
 The Claude Code adapter (LLD 04 Part C, LLD 05 Part C). Claude Code has no in-process plugin API; it runs **hooks**, shell commands it spawns at lifecycle events with the event as JSON on stdin. This package is one single-file script, `hook.js`, that Claude Code spawns once per event: it registers sessions (`SessionStart`) and subagents (`SubagentStart`), reports activity and the work line (`UserPromptSubmit`, `Stop`, `SubagentStop`, `SessionEnd`), reads the title Claude Code wrote into the transcript, injects the MASP identity line and the active table as `additionalContext` (Box 2), delivers dispatches from the Principal as `additionalContext` on the sync hooks or by blocking `Stop` within a wake budget (Box 6 Part 1), and, with `--backfill`, registers every session in `~/.claude/projects/**` transcripts. The discovery tools reach Claude Code over MCP (`masp setup` runs `claude mcp add`), not through this script. The shared duties come from `@masp/adapter-core`; only what is Claude Code-specific lives here.
 
 ## Layout

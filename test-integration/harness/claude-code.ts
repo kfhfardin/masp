@@ -119,6 +119,19 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     return this.lastContext.get(s.id)
   }
 
+  async modelInputs(s: HostSession): Promise<string[]> {
+    const text = this.lastContext.get(s.id)
+    return text ? [text] : []
+  }
+
+  async modelContext(s: HostSession): Promise<string | undefined> {
+    return this.lastContext.get(s.id)
+  }
+
+  async pauseDelivery(): Promise<void> {
+    // Delivery is driven only by the hooks explicitly invoked by the test.
+  }
+
   // A turn ends: the Stop hook (synchronous) may block with pending dispatches as the reason.
   async finishTurn(s: HostSession, stopHookActive = false): Promise<{ blocked: boolean; reason?: string }> {
     const out = this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "Stop", stop_hook_active: stopHookActive })

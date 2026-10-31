@@ -52,7 +52,7 @@ describe("DispatchPoller.once", () => {
     await new Promise((r) => setTimeout(r, 20))
     await looping.stop()
     release?.()
-    expect(sleeps).toEqual([1_000, 2_000, 1_000])                             // backoff on errors, reset after a good poll
+    expect(sleeps).toEqual([1_000, 2_000, 250, 1_000])                         // error backoff, idle pause, reset
   })
 
   it("claimAndDeliver: a 409 (someone delivered it first) puts nothing in front of the model; a transport error leaves it pending", async () => {

@@ -1,5 +1,5 @@
 import type { DeliveredVia, Dispatch, DispatchMode } from "@masp/shared"
-import { claimAndDeliver, type DispatchClient, type Logger } from "@masp/adapter-core"
+import { claimAndDeliver, frameDispatches, type DispatchClient, type Logger } from "@masp/adapter-core"
 import type { PluginHost } from "./types.js"
 
 export type SessionStatus = "idle" | "running" | "unknown"
@@ -57,5 +57,35 @@ export function makeDeliverer(deps: DelivererDeps): (d: Dispatch) => Promise<Del
     return claimAndDeliver(deps.client, d, decision.channel, async (text) => {
       await deps.host.session.synthetic!({ sessionID, text, description: "MASP dispatch", delivery: decision.delivery, metadata: { masp: { dispatch_id: d.dispatch_id } } })
     }, deps.log)
+  }
+}
+
+export function makeBatchDeliverer(deps: DelivererDeps): (list: Dispatch[]) => Promise<number> {
+  const one = makeDeliverer(deps)
+  return async (list) => {
+    const groups = new Map<string, Dispatch[]>()
+    for (const d of list) {
+      const key = `${d.agent_id}:${d.subspace_id ?? d.dispatch_id}:${d.mode}`
+      const group = groups.get(key) ?? []
+      group.push(d); groups.set(key, group)
+    }
+    let count = 0
+    for (const group of groups.values()) {
+      try {
+        const first = group[0]!
+        if (group.length === 1) { if (await one(first)) count++; continue }
+        const sessionID = await deps.findSession(first.agent_id)
+        if (!sessionID || !deps.host.session.synthetic) continue
+        await deps.host.session.get({ sessionID })
+        const decision = decideDelivery(deps.statuses.get(sessionID), first.mode, false)
+        if (decision === "hold") continue
+        const claimed: Dispatch[] = []
+        for (const d of group) if ((await deps.client.delivered(d.dispatch_id, d.agent_id, decision.channel)).kind === "ok") claimed.push(d)
+        if (!claimed.length) continue
+        await deps.host.session.synthetic({ sessionID, text: frameDispatches(claimed), description: "MASP subspace messages", delivery: decision.delivery })
+        count += claimed.length
+      } catch { deps.log.warn("subspace delivery could not reach the host") }
+    }
+    return count
   }
 }

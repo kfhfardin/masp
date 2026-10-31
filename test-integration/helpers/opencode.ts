@@ -4,6 +4,8 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { createServer as httpServer } from "node:http"
+import { parse } from "jsonc-parser"
 import { freePort, waitFor } from "./server.js"
 
 const PASSWORD = "masp-it"
@@ -67,12 +69,30 @@ export interface RunningOpenCode {
   pluginState(directory?: string): Promise<{ data: { id: string; source: unknown; state: unknown }[] }>
   stop(): Promise<void>
   logText(): string
+  modelRequests(): readonly string[]
 }
 
 export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenCode> {
   const bin = findOpenCode()
   if (!bin) throw new Error("OpenCode CLI not found; set OPENCODE_BIN")
   const port = await freePort()
+  // Keep model traffic local and deterministic. A real/free default model can consume invitations and
+  // issue tool calls before the test does; isolation of HOME alone does not disable hosted free models.
+  const requests: string[] = []
+  const model = httpServer(async (req, res) => {
+    const parts: Buffer[] = []
+    for await (const part of req) parts.push(Buffer.from(part))
+    requests.push(Buffer.concat(parts).toString("utf8"))
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    const chunk = (delta: object, finish_reason: string | null) => ({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test", choices: [{ index: 0, delta, finish_reason }] })
+    res.end(`data: ${JSON.stringify(chunk({ role: "assistant", content: "OK" }, null))}\n\ndata: ${JSON.stringify(chunk({}, "stop"))}\n\ndata: [DONE]\n\n`)
+  })
+  await new Promise<void>(resolve => model.listen(0, "127.0.0.1", resolve))
+  const address = model.address()
+  if (!address || typeof address === "string") throw new Error("mock model did not bind")
+  const configPath = join(homeDir.configDir, "opencode.jsonc")
+  const config = existsSync(configPath) ? parse(readFileSync(configPath, "utf8")) as Record<string, unknown> : {}
+  writeFileSync(configPath, JSON.stringify({ ...config, model: "masp-test/test", providers: { "masp-test": { name: "Local test model", package: "@opencode/ai/providers/openai-compatible", settings: { apiKey: "local-test-only", baseURL: `http://127.0.0.1:${address.port}/v1` }, models: { test: { name: "Local test", limit: { context: 128000, output: 1000 } } } } } }))
   const proc = spawn(bin, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: homeDir.project,
     shell: process.platform === "win32" && bin.endsWith(".cmd"),
@@ -104,6 +124,7 @@ export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenC
   return {
     baseUrl,
     headers,
+    modelRequests: () => requests,
     proc,
     async createSession(title, parentID, directory = homeDir.project) {
       const res = await fetch(`${baseUrl}/api/session`, {
@@ -153,6 +174,8 @@ export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenC
         proc.kill()
       }
       await exited
+      model.closeAllConnections()
+      await new Promise<void>(resolve => model.close(() => resolve()))
       await new Promise((r) => setTimeout(r, 300))
     },
     logText(): string {
@@ -167,5 +190,6 @@ export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenC
 }
 
 export function removeHome(h: OpenCodeHome): void {
-  rmSync(h.home, { recursive: true, force: true })
+  // Windows can release SQLite/WAL handles just after the service process exits.
+  rmSync(h.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 }

@@ -24,6 +24,34 @@ export type DescribeOutcome =
   | { kind: "error"; status: number; body: unknown }
 
 export class MainSpaceClient implements RegisterClient, ActivityClient, DescribeClient, DispatchClient {
+  async subspaceCall(name: string, input: Record<string, unknown>, agentID: string): Promise<unknown> {
+    const { subspace_id, ...args } = input
+    const base = `/v1/subspaces${typeof subspace_id === "string" ? "/" + encodeURIComponent(subspace_id) : ""}`
+    const routes: Record<string, [string, string]> = {
+      masp_subspace_open: ["POST", ""], masp_subspaces: ["GET", ""], masp_subspace_read: ["GET", ""],
+      masp_subspace_say: ["POST", "/messages"], masp_field_set: ["PUT", "/fields/" + encodeURIComponent(String(args.name))],
+      masp_secret_put: ["POST", "/secrets"], masp_secret_take: ["POST", "/secrets/" + encodeURIComponent(String(args.name)) + "/take"],
+      masp_subspace_invite: ["POST", "/invitations"], masp_subspace_accept: ["POST", "/invitations/answer"],
+      masp_subspace_decline: ["POST", "/invitations/answer"], masp_subspace_request: ["POST", "/requests"],
+      masp_subspace_approve: ["POST", "/requests/answer"], masp_subspace_deny: ["POST", "/requests/answer"],
+      masp_subspace_leave: ["POST", "/leave"], masp_subspace_remove: ["POST", "/remove"], masp_subspace_close: ["POST", "/close"],
+    }
+    const route = routes[name]
+    if (!route) return { error: "UNKNOWN_TOOL" }
+    const answer = ({ masp_subspace_accept: "accept", masp_subspace_decline: "decline", masp_subspace_approve: "approve", masp_subspace_deny: "deny" } as Record<string, string>)[name]
+    const payload = { ...args, ...(answer ? { answer } : {}), agent_id: agentID }
+    const [method, suffix] = route
+    const query = method === "GET" ? "?" + new URLSearchParams(Object.entries(payload).filter(([, v]) => v !== undefined).map(([k, v]): [string, string] => [k, String(v)])) : ""
+    try {
+      const response = await this.fetchImpl(this.base + base + suffix + query, {
+        method, headers: { "content-type": "application/json" },
+        ...(method === "GET" ? {} : { body: JSON.stringify(payload) }), signal: AbortSignal.timeout(this.timeoutMs),
+      })
+      const result = await response.json() as Record<string, unknown>
+      if (response.ok && answer) return result.subspace ?? result.invitation ?? result.request ?? result
+      return result
+    } catch { return { error: "UNAVAILABLE" } }
+  }
   constructor(
     private readonly base: string,
     private readonly timeoutMs: number,

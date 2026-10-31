@@ -18,11 +18,13 @@ What every platform adapter shares, so a duty is implemented once (LLD §1.2, §
 ## Core functions (the only unit-test targets)
 - `RegistrationQueue.attempt` → `test/attempt.test.ts` (both retry modes)
 - `frameDispatch` (with `frameDispatches`) → `test/frameDispatch.test.ts`
+- `frameMessage` → `test/frameMessage.test.ts`: subspace messages carry peer provenance and a room reply path, never owner authority. `RosterClient` isolates per-agent subspace data and caches; `renderContext.test.ts` covers that isolation.
 - `DispatchPoller.once` (with the loop and `claimAndDeliver`) → `test/pollerOnce.test.ts`
 - `ActivityReporter.report` → `test/report.test.ts` (titles and new work lines bypass the throttle; the last work line is remembered in the record's `meta`)
 - `renderContext` (with `excerpt`) → `test/renderContext.test.ts`
 
 ## Boundaries
+- Part 2 adds HTTP subspace tool forwarding and peer-message framing. Per-agent roster caches must never share subspace sections across sessions. Batch delivery groups room messages by recipient and room. I31 verifies both adapter paths using isolated hosts.
 - Depends on `@masp/shared` only (and `node:crypto`, `node:fs`, `node:path`). Never imports a platform SDK or anything from `packages/mainspace` or `packages/adapters/*`.
 - Talks to MainSpace only via `POST /v1/agents` and `POST /v1/agents/{id}/activity`.
 - Never stores or logs the agent key.

@@ -91,17 +91,25 @@ class OpenCodeRig implements Rig {
 
   // The latest synthetic message the plugin put on the session (D8), through the service API.
   async lastModelInput(s: HostSession): Promise<string | undefined> {
+    return (await this.modelInputs(s))[0]
+  }
+
+  async modelInputs(s: HostSession): Promise<string[]> {
     const oc = await this.running()
     const res = await fetch(`${oc.baseUrl}/api/session/${encodeURIComponent(s.id)}/message?location[directory]=${encodeURIComponent(s.directory)}&limit=20`, { headers: oc.headers })
-    if (!res.ok) return undefined
+    if (!res.ok) return []
     const body = (await res.json()) as { data?: { type: string; payload?: { text?: string }; text?: string; content?: { type: string; text?: string }[] }[] }
     const synthetic = (body.data ?? []).filter((m) => m.type === "synthetic")
     const text = (m: (typeof synthetic)[number]) => m.payload?.text ?? m.text ?? m.content?.find((c) => c.type === "text")?.text
-    return synthetic.map(text).find((t) => t !== undefined)
+    return synthetic.map(text).filter((t): t is string => t !== undefined)
   }
 
   async finishTurn(): Promise<undefined> {
     return undefined
+  }
+
+  async modelContext(_s: HostSession, agentID: string): Promise<string | undefined> {
+    return [...(await this.running()).modelRequests()].reverse().find(text => text.includes(agentID))
   }
 
   // The real in-process tool handler, bound to the session, through the plugin's RPC.
@@ -168,6 +176,11 @@ class OpenCodeRig implements Rig {
   async close(): Promise<void> {
     await this.oc?.stop()
     removeHome(this.h)
+  }
+
+  async pauseDelivery(): Promise<void> {
+    await this.oc?.stop()
+    this.oc = undefined
   }
 }
 

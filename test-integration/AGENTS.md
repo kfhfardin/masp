@@ -18,6 +18,8 @@ Do not create a file here unless its id has `status: approved` in `TESTING.md`. 
 
 Shared behaviour is tested once. If a test you are about to write for platform B asserts the same thing an `adapters/` test asserts for platform A, it is not a new test: it is the same test with harness B.
 
+OpenCode harness model traffic goes to a loopback deterministic SSE stub; do not let tests depend on a hosted/free default model. `modelContext` exposes the captured model request, while `modelInputs` exposes synthetic host messages. I31 checks a batch within one input, avoiding a race against whichever notice happened to arrive last. I28–I31 and M4 have owner approval recorded in `TESTING.md`.
+
 ## Naming
 
 `I<n>-<slug>.test.ts`, matching the `TESTING.md` row exactly. Ids are global and permanent across directories. One file per approved id.

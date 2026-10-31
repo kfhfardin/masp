@@ -1,6 +1,7 @@
 # adapters/opencode (`@kfhfardin/opencode-masp`, the OpenCode plugin)
 
 ## Purpose
+Part 2 adds sixteen subspace tools using the existing session binding, per-agent roster caching, and room-message batching through `session.synthetic`. The context extractor skips room frames. I31 uses a local deterministic model endpoint to inspect the actual model request and synthetic delivery; M4 verifies a real model.
 The OpenCode adapter (LLD Part B). Runs inside OpenCode. Registers every session, subagents included, with MainSpace the moment it is created, reports activity and titles, and backfills every pre-existing session on start. Nothing else in Box 1: no tools, no prompts, no key use. The shared duties (queue, activity reporter, client, handles) come from `@masp/adapter-core`; only what is OpenCode-specific lives here.
 
 ## Layout

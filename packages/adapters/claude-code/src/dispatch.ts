@@ -95,7 +95,7 @@ export class HookDispatcher {
     if (!rec) return undefined
     const parts: string[] = []
     if (this.deps.roster) {
-      const view = await this.deps.roster.get({ force: true })
+      const view = await this.deps.roster.get({ force: true, agentID: rec.agentID })
       if (view && (opts.force || rec.meta?.rosterEtag !== view.etag)) {
         await this.deps.store.setAgent(sessionID, { ...rec, meta: { ...rec.meta, rosterEtag: view.etag } })
         parts.push(renderContext(view, rec.agentID, { maxLines: this.deps.rosterMaxLines }))
