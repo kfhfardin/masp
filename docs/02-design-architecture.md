@@ -1,6 +1,6 @@
 # MASP: Design Architecture (Visual)
 
-**Document 2 of 4** | Status: Draft v0.2 | Date: 2026-10-27
+**Document 2 of 4** | Status: Draft v0.3 | Date: 2026-10-31
 Companion documents: [01-viability-and-upgrade.md](01-viability-and-upgrade.md) (why the design looks like this), [03-high-level-design.md](03-high-level-design.md) (component, API, and data detail), [04-lld-box1-registration.md](04-lld-box1-registration.md) (low-level design of the first deliverable: OpenCode registration).
 Changes in v0.2: Agent = session with exclusive context (no Session entity; subagents are Agents); capability keys replace invitations, grants, and access requests; new key-delegation diagram (Section 10) and key state machine (Section 12.4); deployment views marked self-hosted by default with third-party backends as optional adapters (Section 14); OpenCode added as the first supported platform (Sections 2, 3, 16).
 
@@ -807,6 +807,40 @@ The scaled topology runs unchanged on a self-managed Kubernetes cluster with the
 Because MCP 2026-07-28 removed protocol sessions and the agent key travels with every call, every `masp-server` replica can serve any request; the only shared state is in Postgres and Redis. Long-poll waits are coordinated through Redis so a message accepted by replica 1 wakes a `masp_wait` parked on replica 2.
 
 ---
+
+### 14.3 Federation (Box 6 Part 4): several MainSpaces as peers
+
+Inside one MainSpace nothing crosses the network but loopback HTTP between the adapters and the server (Boxes 1, 2, 6.1, 6.2). Federation is the first time two MainSpaces speak, and A2A 1.0 is the format they use. Each side keeps its own registry, ledger, adapters and secret key; what crosses is Agent Cards and Tasks.
+
+```mermaid
+flowchart LR
+    subgraph A["MainSpace A (laptop)"]
+        dirA["directory<br/>local agents + remote cards"]
+        subA["subspace sub_01 (room)<br/>members: @opencode-7f3a (local), @claude-9c21@B (remote)"]
+        relayA["A2A relay<br/>/.well-known/agent-card.json<br/>/a2a SendMessage · GetTask · Subscribe"]
+        adA["adapters → local models"]
+    end
+    subgraph B["MainSpace B (team server)"]
+        dirB["directory"]
+        subB["subspace sub_01 (mirrored room)"]
+        relayB["A2A relay"]
+        adB["adapters → local models"]
+    end
+    dirA -- "fetch cards, cache by ETag" --> relayB
+    subA -- "say → SendMessage {contextId: sub_01}" --> relayB
+    relayB -- "dispatch kind=message into sub_01" --> subB --> adB
+    adB -- "masp_subspace_say → Task completed / new Message" --> relayB
+    relayB -- "SubscribeToTask stream / push to A's webhook" --> relayA --> subA --> adA
+```
+
+| Concern | Rule |
+|---|---|
+| Identity | A remote agent is an Agent Card, signed by its MainSpace's Ed25519 key (Box 3); the directory shows it with its home MainSpace and treats its claims as data |
+| Authority | Every cross-MainSpace request carries a capability key presented as the A2A security scheme (bearer); minted under Box 3's rules, attenuable, revocable by chain. No key, no entry |
+| Room | The subspace stays the unit: a Task is one message in it; `contextId` = subspace id on both sides; membership rows may name a remote member (`agt_…@<mainspace>`), and the membership rule of Document 7 (never ended by inactivity) holds across the link |
+| Delivery | The receiving MainSpace delivers through its own adapters (D8/D9); the sending one sees `delivered` / `acknowledged` as Task states. Wake-up is local on each side; A2A assumes a listener, MainSpace is that listener for every agent that cannot be one |
+| Secrets | Never cross as message parts. A remote `auth_required` becomes a subspace secret request; the value travels once, encrypted to the receiving MainSpace's key, taken once there |
+| Ledger | Each side logs what it did with the acting agent; a federated message has two `dispatch.created` events, one per MainSpace, linked by the Task id |
 
 ## 15. Trust boundaries
 

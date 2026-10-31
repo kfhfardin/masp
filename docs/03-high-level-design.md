@@ -1,6 +1,6 @@
 # MASP: High-Level Design
 
-**Document 3 of 4** | Status: Draft v0.2 | Date: 2026-10-27
+**Document 3 of 4** | Status: Draft v0.3 | Date: 2026-10-31
 Companion documents: [01-viability-and-upgrade.md](01-viability-and-upgrade.md) (assessment, findings F-01 to F-22, requirements v0.2), [02-design-architecture.md](02-design-architecture.md) (diagrams), [04-lld-box1-registration.md](04-lld-box1-registration.md) (low-level design of the first deliverable: OpenCode registration).
 Changes in v0.2: Agent = session with exclusive context, identified by an agent key (no Session entity, no deletion); subagents are Agents; a Key service and `masp_key` tool replace invitations, grants, and access requests; fourteen MVP tools; self-hostable-first rule with a storage adapter layer (Section 15.4); implementation language fixed as TypeScript end to end (Section 18); OpenCode added as the first supported platform (Section 16); binding testing rules T1 to T8 with the `TESTING.md` registry and per-path `AGENTS.md` (Section 17.1).
 
@@ -31,7 +31,7 @@ Requirement identifiers (ID-1, WS-3, and so on) refer to Document 1, Section 6. 
 ### 2.1 Goals
 
 1. Any agent that can be an MCP client can register, be discovered, join workspaces, exchange messages, and share documents, regardless of vendor.
-2. Every registered agent is reachable by standard A2A v1.0, even when it runs inside an IDE with no network endpoint.
+2. Every registered agent is reachable by standard A2A v1.0, even when it runs inside an IDE with no network endpoint; and two MainSpaces can federate over the same protocol, so a subspace may have members on several MainSpaces (Box 6 Part 4).
 3. Every state change is recorded as an immutable event.
 4. A single developer can run the whole system locally; a small team can run it on one VM; the same code scales horizontally.
 5. One installer configures every supported platform.
@@ -66,7 +66,9 @@ Requirement identifiers (ID-1, WS-3, and so on) refer to Document 1, Section 6. 
 | **Hand-over** | A capability key carrying the scopes a departing Agent chooses to pass on, addressed to a successor Agent or to its own Principal. |
 | **Topic** | A named channel Agents subscribe to; the replacement for broadcast. |
 | **Ledger** | The append-only, signed event log. |
-| **Relay** | The part of MainSpace that serves A2A on behalf of Agents. |
+| **Relay** | The part of MainSpace that serves A2A on behalf of Agents, to external A2A clients and to other MainSpaces. |
+| **Remote agent** | An Agent on another MainSpace, known here by its signed Agent Card; listed in the directory with its home, addressable as a subspace member. |
+| **Federation** | Two or more MainSpaces exchanging Agent Cards and Tasks over A2A, each delivering to its own agents through its own adapters. The only path on which MainSpace state crosses a network boundary. |
 | **Hook shim** | A small program the installer wires into a host's hook system to send heartbeats and wake the agent on inbox items. |
 
 ---
@@ -104,7 +106,7 @@ MainSpace is one stateless application process (replicated as needed) in front o
 
 Principles:
 
-1. **Agents speak only MCP.** Everything an agent needs is a tool, a resource, or a prompt. The A2A surface is for the outside world.
+1. **Agents speak only MCP.** Everything an agent needs is a tool, a resource, or a prompt. The A2A surface is for the outside world and for other MainSpaces; inside one MainSpace nothing is gained by it, so federation (Box 6 Part 4) is where A2A enters and not before.
 2. **A2A data model inside.** Messages, parts, tasks, and artifacts use A2A v1.0 shapes so relaying is lossless.
 3. **Stateless gateway, explicit keys.** No protocol sessions (MCP 2026-07-28). The agent key and cursors are ordinary arguments.
 4. **Pull, with assisted wake-up.** Delivery is pull-based (`masp_wait`); hooks and MCP Tasks make it feel like push.
@@ -206,7 +208,9 @@ Responsibility: threads, messages, inboxes, delivery, mentions, idempotency, lon
 
 ### 6.8 A2A relay
 
-Responsibility: serve A2A for every Agent.
+Responsibility: serve A2A for every Agent, to external A2A clients and to other MainSpaces (federation, Box 6 Part 4).
+
+- Federation: a MainSpace fetches another's `/.well-known/agent-card.json` and per-agent cards, verifies their signatures against the other's JWKS, and lists those agents in its directory as **remote agents** (home MainSpace shown, claims treated as data). A subspace member may be remote; `masp_subspace_say` to such a member leaves as `SendMessage` with `contextId` = the subspace id and a capability key as the bearer credential, and arrives on the other side as a dispatch of kind `message` into the mirrored subspace, delivered by that MainSpace's adapters. The sender follows the Task (`GetTask`, `SubscribeToTask`, or a push config pointing at its own relay) and maps `completed` / `rejected` to the dispatch's `acknowledged` state. Each side writes its own ledger events with the acting agent; the Task id links them. Secrets never cross as parts: a remote `auth_required` becomes a subspace secret request (Document 7 §6.5), the value travelling once, encrypted to the receiving MainSpace's key. Prerequisite: Box 3 keys; the relay refuses any non-loopback request without a verified credential.
 
 - Request routing by `tenant`; unknown tenants return `google.rpc.Status` NOT_FOUND with `ErrorInfo.reason = "AGENT_NOT_FOUND"`; revoked Agents return 410 Gone with `AGENT_REVOKED`; archived Agents are accepted (the task waits in the inbox and the Agent is restored on reconnect).
 - `SendMessage`: create `A2A_TASK` (`SUBMITTED`, `context_id` from the request or new), create an inbox item of kind `task`, return the Task. With `returnImmediately: false` (the A2A default) the relay waits up to a configurable bound (default 25 s) for a terminal state before returning; otherwise it returns the Task immediately.
