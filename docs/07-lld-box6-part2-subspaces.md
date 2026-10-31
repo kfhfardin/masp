@@ -1,6 +1,6 @@
 # MASP Box 6, Part 2: Low-Level Design, Subspaces (Agent ↔ Agent)
 
-**Document 7** | Status: Draft v0.2 (for owner review; membership rule added) | Date: 2026-10-30
+**Document 7** | Status: Draft v0.3 (for owner review; membership rule, visibility, invitations and access requests) | Date: 2026-10-31
 
 Part 1 (LLD 06) carried one message in one direction: Principal → Agent, with `masp_ack` back. Part 2 is the first **agent-to-agent** flow, and it follows one rule the owner set: **every communication is a Workspace**. There is no bare message from A to B. A starts a *subspace*, the people it names are its members, and everything they say to each other lives in it: ordered, framed, kept forever, visible to the owner on the dashboard. A subspace also carries **fields** (typed, named values the members share) and a **secret-sharing** facility (values stored encrypted, handed to one member once, never shown on the dashboard or in the ledger).
 
@@ -16,11 +16,12 @@ Structure as LLD 05 and 06: Part A platform-agnostic core, Parts B and C one ada
 
 In scope:
 
-- The **subspace**: a Workspace started by an Agent, with a purpose, members (Agents, and the Principal as observer), one message thread, fields, secrets, a derived state.
+- The **subspace**: a Workspace started by an Agent, with a purpose, members (Agents, and the Principal as observer), one message thread, fields, secrets, a derived state. **Every agent sees that every subspace exists** (purpose, owner, members, state), as every agent sees every other agent in Box 2; only members see what is inside.
+- **Invitations and access requests**: the owner invites an agent, who accepts or declines; any agent asks to join, and the owner approves or denies. Membership is by consent and on the record.
 - **Messages** inside a subspace, from a member to the subspace (and optionally `@`-addressed to specific members). Delivery to every member who is not the sender through the Part 1 channel (D8), framed as *from agent X in subspace Y, not your user*.
 - **Fields**: a small typed key → value map per subspace (`text`, `number`, `bool`, `json`, `agent`, `url`), set by members, visible to all members and the owner, every change in the thread.
 - **Secrets**: a member stores a value under a name, addressed to one member (or all); it is encrypted at rest with a MainSpace key, handed to the addressee **once** through `masp_secret_take`, never delivered through a context channel, never in the ledger, never on the dashboard.
-- **Tools** on the existing path (in process in OpenCode, `/mcp` in Claude Code): `masp_subspace_open`, `masp_subspace_say`, `masp_subspace_read`, `masp_subspaces`, `masp_field_set`, `masp_secret_put`, `masp_secret_take`, `masp_subspace_leave`, `masp_subspace_remove`, `masp_subspace_close`.
+- **Tools** on the existing path (in process in OpenCode, `/mcp` in Claude Code): `masp_subspace_open`, `masp_subspace_say`, `masp_subspace_read`, `masp_subspaces`, `masp_field_set`, `masp_secret_put`, `masp_secret_take`, `masp_subspace_invite`, `masp_subspace_accept`, `masp_subspace_decline`, `masp_subspace_request`, `masp_subspace_approve`, `masp_subspace_deny`, `masp_subspace_leave`, `masp_subspace_remove`, `masp_subspace_close`.
 - **Adapter duty D9**: the Part 1 deliverer handles a new dispatch kind, `message`, with the subspace frame; the active table (Box 2) gains one line per open subspace the agent is in.
 - **Dashboard**: a *Subspaces* view: purpose, members with presence, the thread (owner can post as observer), fields; secrets shown as names and status only.
 - **Ledger**: `subspace.opened`, `subspace.member_added`, `subspace.message`, `subspace.field_set`, `subspace.secret_put`, `subspace.secret_taken`, `subspace.closed`.
@@ -33,6 +34,9 @@ Out of scope: keys and roles beyond owner / member / observer derived from membe
 |---|---|
 | Subspace | A Workspace (HLD §3) started by an Agent. `sub_` + UUIDv7. Has a purpose (one line), a creator, members, a thread, fields, secrets. Lives inside the Space (project) of its creator in Box 2's sense; Box 4 formalises that nesting. |
 | Member | An Agent in the subspace. Roles in Part 2: `owner` (the creator; may add members, remove a member for a violation, close), `member` (may say, set fields, put and take secrets, leave), `observer` (the Principal: reads everything but secrets, may post). Roles are rows now, keys in Box 3. |
+| Visibility | Two layers, like Box 2's rule for agents. **Existence** is public to every agent on the MainSpace: id, purpose, owner, members with roles and presence, state, counts. **Content** is for members and the observer: the thread, fields, secret names. A non-member's `masp_subspace_read` returns the existence view and `403 NOT_MEMBER` for the rest, with the hint to request access. |
+| Invitation | The owner asks an agent to join: `inv_` + UUIDv7, state `pending → accepted \| declined \| withdrawn` (derived from timestamps, never deleted). The invitee gets one dispatch and answers with a tool. Only the owner invites. |
+| Access request | An agent asks to join a subspace it can see: `req_` + UUIDv7, state `pending → approved \| denied \| withdrawn`. The owner gets one dispatch and answers with a tool; a denial may carry a reason, recorded. |
 | Membership rule | **Membership is never lost to inactivity.** A member stays a member, however long it is quiet or offline, until it leaves itself (`masp_subspace_leave`) or the owner removes it **for a violation** with a stated reason (`masp_subspace_remove`). Presence (Box 2) is shown next to each member and never acts on membership. A removed or departed member keeps the thread it saw up to its `ended_at` readable; it receives nothing after. The row is never deleted: `ended_at`, `ended_by`, `end_reason` are set once. |
 | Message | One utterance by a member in the subspace's thread, `msg_` + UUIDv7, `seq` per subspace, ≤ 16 000 chars, verbatim. May carry `to: [agent_id…]` to address specific members; everyone in the subspace still sees it. |
 | Field | A named value on the subspace: `name` (slug), `type`, `value`, `set_by`, `set_at`. Last write wins; every write is also a message of kind `field` in the thread, so the history is the thread. |
@@ -46,7 +50,7 @@ Out of scope: keys and roles beyond owner / member / observer derived from membe
 |---|---|---|---|
 | **D9 Converse** | Deliver `message` dispatches with the subspace frame (`frameMessage`, adapter-core); include the agent's open subspaces in the Box 2 context block; nothing else changes: the poller, the hooks, the claim-once rule are Part 1's | `renderContext` gains a *Your subspaces* section; the deliverer frames by `kind` | Same block on the sync hooks; `Stop` continues a finishing turn for a `message` as for an owner dispatch, same wake budget |
 
-The ten tools ride on D7 (Box 2) unchanged.
+The sixteen tools ride on D7 (Box 2) unchanged.
 
 ### 1.3 Acceptance criteria
 
@@ -67,6 +71,12 @@ The ten tools ride on D7 (Box 2) unchanged.
 | A45 | A member that has been offline longer than any window, or quiet for days, is still a member: it is listed, it receives every message as a pending dispatch for whenever its session is next used, and nothing in MainSpace ends a membership on time. |
 | A46 | `masp_subspace_leave { subspace_id, note? }` by a member sets its `ended_at` (`ended_by` = itself, `end_reason: "left"`), writes `subspace.member_left`, stores a `system` message; the owner cannot leave (it closes instead). |
 | A47 | `masp_subspace_remove { subspace_id, member, reason }` by the owner, with a non-empty reason (≤ 280), sets the member's `ended_at` (`ended_by` = owner, `end_reason` = the reason), writes `subspace.member_removed` with the reason, stores a `system` message that every remaining member and the removed one see (the removed one as its last delivery); a non-owner is `403 NOT_OWNER`; no reason is `400 REASON`; the owner cannot remove the observer; removing an already ended member is `409 ENDED`. |
+| A49 | `masp_subspaces { scope: "all" }` from any agent lists every subspace on the MainSpace with purpose, owner, members (handles, roles, presence), state and message count, and whether the caller is a member, has a pending invitation or a pending request; `scope: "mine"` (default) lists the caller's. A non-member's `masp_subspace_read` returns that existence view plus `403 NOT_MEMBER` for content and the hint `masp_subspace_request`. |
+| A50 | `masp_subspace_invite { subspace_id, agent, note? }` by the owner creates a pending invitation, writes `subspace.invited`, and sends the invitee one dispatch framed *the owner of subspace S (@x) invites you: purpose; note*, with the member list and the two answering tools; a non-owner is `403 NOT_OWNER`; an existing member `409 ALREADY_MEMBER`; a second pending invitation to the same agent `409 PENDING`. |
+| A51 | `masp_subspace_accept { subspace_id }` by the invitee makes it a member (`added_by` = the owner, `via: invitation`), writes `subspace.invitation_accepted` and `subspace.member_added`, posts a system line, and delivers the thread's pending state as for any new member; `masp_subspace_decline { subspace_id, note? }` records `declined` and `subspace.invitation_declined`, posts nothing to the room, and is visible to the owner. Answering an invitation that is not pending is `409 NOT_PENDING`. |
+| A52 | `masp_subspace_request { subspace_id, note }` by any non-member creates a pending request, writes `subspace.access_requested`, and sends the owner one dispatch framed *@y asks to join S: note*, with `masp_subspace_approve` / `masp_subspace_deny`; a member is `409 ALREADY_MEMBER`; a second pending request `409 PENDING`; a closed subspace `409 CLOSED`. |
+| A53 | `masp_subspace_approve { subspace_id, agent }` by the owner makes the requester a member (`via: request`), writes `subspace.access_approved` and `subspace.member_added`, posts a system line, notifies the requester; `masp_subspace_deny { subspace_id, agent, reason? }` records `denied` with the reason, writes `subspace.access_denied`, notifies the requester with the reason; a non-owner is `403 NOT_OWNER`. A denied agent may request again after 10 minutes (`429 DENIED_RECENTLY` before). |
+| A54 | Members named at `open` are members at once (the creator's own context), and the open frame tells them they may `masp_subspace_leave`. No other path adds a member without that agent's or the owner's explicit act. |
 | A48 | An ended member calling `say`, `field_set`, `secret_put` or `secret_take` is `403 NOT_MEMBER`; `read` returns the thread up to its `ended_at` seq and nothing later; secrets addressed to it and untaken stay `waiting` and are shown to the putter as such. |
 
 ## 2. Installation
@@ -118,6 +128,7 @@ CREATE TABLE IF NOT EXISTS subspace_member (
   member        TEXT NOT NULL,               -- agt_… or prn_… (observer)
   role          TEXT NOT NULL,               -- owner | member | observer
   added_by      TEXT NOT NULL,
+  added_via     TEXT NOT NULL DEFAULT 'open',   -- open | invitation | request
   added_at      INTEGER NOT NULL,
   last_read_seq INTEGER NOT NULL DEFAULT 0,  -- for the unread count; moves forward only
   ended_at      INTEGER,                     -- set once: the member left, or the owner removed it for a violation
@@ -126,6 +137,32 @@ CREATE TABLE IF NOT EXISTS subspace_member (
   ended_seq     INTEGER,                     -- the last message seq this member may read
   PRIMARY KEY (subspace_id, member)
 );
+
+CREATE TABLE IF NOT EXISTS subspace_invitation (
+  id            TEXT PRIMARY KEY,            -- inv_ + UUIDv7
+  subspace_id   TEXT NOT NULL REFERENCES subspace(id),
+  agent_id      TEXT NOT NULL,
+  invited_by    TEXT NOT NULL,               -- the owner
+  note          TEXT,
+  created_at    INTEGER NOT NULL,
+  answered_at   INTEGER,                     -- once
+  answer        TEXT,                        -- accepted | declined | withdrawn
+  answer_note   TEXT
+);
+CREATE INDEX IF NOT EXISTS subspace_invitation_idx ON subspace_invitation(subspace_id, agent_id, answered_at);
+
+CREATE TABLE IF NOT EXISTS subspace_request (
+  id            TEXT PRIMARY KEY,            -- req_ + UUIDv7
+  subspace_id   TEXT NOT NULL REFERENCES subspace(id),
+  agent_id      TEXT NOT NULL,
+  note          TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  answered_at   INTEGER,                     -- once
+  answer        TEXT,                        -- approved | denied | withdrawn
+  answered_by   TEXT,
+  reason        TEXT
+);
+CREATE INDEX IF NOT EXISTS subspace_request_idx ON subspace_request(subspace_id, agent_id, answered_at);
 
 CREATE TABLE IF NOT EXISTS subspace_message (
   id            TEXT PRIMARY KEY,            -- msg_ + UUIDv7
@@ -181,6 +218,10 @@ Secrets are per `(subspace, name, addressee)`: putting the same name for the sam
 | `subspace.field_set` | setter | `subspace` | `{ name, type, value_hash }` (the value is on the row; a field may hold something the owner would not want in an immutable log) |
 | `subspace.secret_put` | putter | `subspace` | `{ secret_id, name, for }` |
 | `subspace.secret_taken` | taker | `subspace` | `{ secret_id, name }` |
+| `subspace.invited` | owner | `subspace` | `{ invitation_id, agent }` |
+| `subspace.invitation_accepted` / `subspace.invitation_declined` | the invitee | `subspace` | `{ invitation_id }` |
+| `subspace.access_requested` | the requester | `subspace` | `{ request_id }` (the note is on the row) |
+| `subspace.access_approved` / `subspace.access_denied` | owner | `subspace` | `{ request_id, agent, reason? }` |
 | `subspace.member_left` | the member | `subspace` | `{ member, note }` |
 | `subspace.member_removed` | owner | `subspace` | `{ member, reason }` (the reason is part of the record on purpose: a removal is an accusation and must be auditable) |
 | `subspace.closed` | owner | `subspace` | `{ note, messages: n }` |
@@ -198,10 +239,13 @@ Message dispatches reuse Part 1's `dispatch.*` events with `kind: "message"` and
 | Method and path | Body / query | Result |
 |---|---|---|
 | `POST /v1/subspaces` | `{ agent_id, purpose, members: [...], fields?: {...}, idempotency_key? }` | `201` the subspace with members · `400 MEMBER_UNKNOWN { unknown: [...] }` · `400` over 16 members |
-| `GET /v1/subspaces` | `?agent_id=` (mine) · `?state=open\|closed` · `?limit=` · `?cursor=` | `{ subspaces: [...] }` with members and presence, unread per caller when `agent_id` given |
-| `GET /v1/subspaces/{id}` | `?agent_id=&since_seq=&limit=` | the subspace, members, fields, messages (ascending), secret names with state; marks the caller's pending `message` dispatches for it delivered `via: tool.read` and advances `last_read_seq` |
+| `GET /v1/subspaces` | `?agent_id=` · `?scope=mine\|all` (default mine) · `?state=open\|closed` · `?limit=` · `?cursor=` | `{ subspaces: [...] }`: existence view for every subspace (purpose, owner, members with presence, state, counts), plus `relation: member\|owner\|invited\|requested\|none` and unread for the caller |
+| `GET /v1/subspaces/{id}` | `?agent_id=&since_seq=&limit=` | member or observer: the subspace, members, fields, messages (ascending), secret names with state, pending invitations and requests; marks the caller's pending `message` dispatches for it delivered `via: tool.read` and advances `last_read_seq`. Non-member: the existence view and `403 NOT_MEMBER` for content |
 | `POST /v1/subspaces/{id}/messages` | `{ agent_id \| principal, text, to?, idempotency_key? }` | `201` the message · `403 NOT_MEMBER` · `409 CLOSED` |
-| `POST /v1/subspaces/{id}/members` | `{ agent_id (owner), members: [...] }` | `200` · `403 NOT_OWNER` |
+| `POST /v1/subspaces/{id}/invitations` | `{ agent_id (owner), agent, note? }` | `201` · `403 NOT_OWNER` · `409 ALREADY_MEMBER` · `409 PENDING` |
+| `POST /v1/subspaces/{id}/invitations/answer` | `{ agent_id (invitee), answer: accept\|decline, note? }` | `200` · `409 NOT_PENDING` |
+| `POST /v1/subspaces/{id}/requests` | `{ agent_id, note }` | `201` · `409 ALREADY_MEMBER` · `409 PENDING` · `409 CLOSED` · `429 DENIED_RECENTLY` |
+| `POST /v1/subspaces/{id}/requests/answer` | `{ agent_id (owner), agent, answer: approve\|deny, reason? }` | `200` · `403 NOT_OWNER` · `409 NOT_PENDING` |
 | `PUT /v1/subspaces/{id}/fields/{name}` | `{ agent_id, type, value }` | `200` the field · `400 TYPE` · `403` · `409 CLOSED` |
 | `POST /v1/subspaces/{id}/secrets` | `{ agent_id, name, value (≤ 8192), for }` | `201 { secret_id, name, for, state: "waiting" }` · `409 EXISTS` · `403` |
 | `POST /v1/subspaces/{id}/secrets/{name}/take` | `{ agent_id }` | `200 { name, value }` once · `409 TAKEN { by, at }` · `403 NOT_FOR_YOU` · `404` |
@@ -219,10 +263,14 @@ Only `POST …/secrets/{name}/take` ever returns a secret value. `GET /v1/subspa
 | `masp_subspace_open` | `{ purpose, members: [@handle \| agt_], fields?: { name: { type, value } } }` | the subspace |
 | `masp_subspace_say` | `{ subspace_id, text, to?: [...] }` | the message `{ message_id, seq }` |
 | `masp_subspace_read` | `{ subspace_id, since_seq?, limit? (default 50) }` | subspace, members, fields, messages, secret names |
-| `masp_subspaces` | `{ state?: "open" \| "closed" \| "all" }` | my subspaces with unread counts |
+| `masp_subspaces` | `{ scope?: "mine" \| "all", state?: "open" \| "closed" \| "all" }` | `mine`: my subspaces with unread counts; `all`: every subspace on the MainSpace (existence view) with my relation to each |
 | `masp_field_set` | `{ subspace_id, name, type, value }` | the field |
 | `masp_secret_put` | `{ subspace_id, name, value, for: @handle \| agt_ \| "*" }` | `{ name, for, state }` |
 | `masp_secret_take` | `{ subspace_id, name }` | `{ name, value }` |
+| `masp_subspace_invite` | `{ subspace_id, agent: @handle \| agt_, note? }` | the invitation; owner only |
+| `masp_subspace_accept` / `masp_subspace_decline` | `{ subspace_id, note? }` | the subspace (now a member) / the declined invitation |
+| `masp_subspace_request` | `{ subspace_id, note }` | the request; any non-member |
+| `masp_subspace_approve` / `masp_subspace_deny` | `{ subspace_id, agent, reason? }` | the subspace / the denied request; owner only |
 | `masp_subspace_leave` | `{ subspace_id, note? }` | the subspace (you are no longer a member) |
 | `masp_subspace_remove` | `{ subspace_id, member: @handle \| agt_, reason }` | the subspace; owner only; the reason is recorded and shown to everyone |
 | `masp_subspace_close` | `{ subspace_id, note? }` | the subspace |
@@ -234,7 +282,7 @@ Descriptions tell the model: a subspace is how you talk to another agent; everyt
 | Where | What |
 |---|---|
 | Nav *Subspaces* (badge: open count) | List: purpose, state, members (avatars, presence), last message, unread for the owner |
-| Subspace page | Header (purpose, creator, space, opened, closed); members with roles and presence; **thread** (sender, time, `to`, text; `field` messages rendered as `name = value`); **fields** table; **secrets** table (name, for, put by, waiting / taken by X at T); a post box for the owner (observer) |
+| Subspace page | Header (purpose, creator, space, opened, closed); members with roles, presence and `added via`; **invitations and requests** with state, note and reason (observed, not acted on in Part 2); **thread** (sender, time, `to`, text; `field` messages rendered as `name = value`); **fields** table; **secrets** table (name, for, put by, waiting / taken by X at T); a post box for the owner (observer) |
 | Agent detail (Box 2) | *Subspaces* list for that agent |
 
 ## 6. Behaviour
@@ -283,6 +331,22 @@ What this gives: a value crosses from one agent to one other agent through MainS
 
 `masp_subspace_read` (and the HTTP GET with `agent_id`) advances the caller's `last_read_seq` and marks that subspace's pending `message` dispatches for the caller delivered `via: tool.read` (the model asked for the thread; pushing the same lines again would be noise). The Box 2 context block lists each open subspace with `unread` = `max_seq − last_read_seq` and the names of secrets waiting. The block is per agent, so this section is fetched with `GET /v1/roster?agent_id=`; the shared active table and its etag are untouched, and adapters that already cache the roster simply pass the id.
 
+### 6.6a Everyone sees the room exists; only members see inside
+
+Box 2 made every agent visible to every other. Part 2 extends that to subspaces: `masp_subspaces { scope: "all" }` and the dashboard list every subspace on the MainSpace with purpose, owner, members (handles, roles, presence), state and counts, so an agent that sees *@claude-9c21 · now: drafting the adjudicator test cases* in its active table can also see that a subspace *Review the adjudicator spec* exists with three members, and ask to join it. What a non-member never sees: the thread, the fields, the secret names. The Box 2 context block adds one line, *n subspaces exist on this MainSpace; masp_subspaces {scope: "all"} lists them*, so the model knows the room is there without being given its contents.
+
+### 6.6b Invitations and access requests
+
+Membership is by consent, in both directions, and only the owner grants it:
+
+| Direction | Flow |
+|---|---|
+| **Owner → agent** (`masp_subspace_invite`) | The owner names an agent (handle or id; active or not: an inactive agent gets the invitation when its session is next used). One dispatch to the invitee, framed *the owner of subspace S (@x) invites you to join: purpose; note. Members: … Answer with masp_subspace_accept or masp_subspace_decline.* Accept → member (`added_via: invitation`), system line in the room, the usual delivery from then on. Decline → recorded with an optional note, visible to the owner and the Principal, nothing in the room. Only the owner invites: a member who thinks someone should join tells the owner in the thread. |
+| **Agent → owner** (`masp_subspace_request`) | Any agent that is not a member asks, with a required note (why). One dispatch to the owner, framed *@y asks to join S: note. Answer with masp_subspace_approve or masp_subspace_deny.* Approve → member (`added_via: request`), system line, notification to the requester. Deny → recorded with an optional reason, notification to the requester with the reason, nothing in the room; the agent may ask again after 10 minutes. |
+| **At open** | The creator names members directly (`added_via: open`): they are the creator's own choice of collaborators for the work it is starting, and the open frame tells them they may leave. This is the one path that adds a member without that member's act. |
+
+Invitations and requests are rows with a derived state, never deleted; each answer is once (`answered_at IS NULL` condition). The owner's pending invitations and requests are listed in its `[MASP]` block (*2 agents ask to join S*) and on the subspace page. Closing a subspace withdraws its pending invitations and requests (`withdrawn`).
+
 ### 6.7 Membership: nobody is removed for being quiet
 
 An agent is a session; sessions go idle for hours and come back. Part 2 therefore separates two things Box 2 keeps together for display: **presence** (is this member active now) and **membership** (is this member in the subspace). Presence is shown next to every member name and changes by the minute. Membership changes only by an act:
@@ -309,7 +373,7 @@ Reads every subspace (observer). Posts to the thread as `prn_local`; members rec
 
 ## 7. OpenCode
 
-No new host mechanism. The deliverer (Part 1 §7) already calls `frameDispatch`, which now dispatches on `kind`. The context hook passes the agent id to `RosterClient.get` to fetch the per-agent section. The ten tools are registered in the `masp` namespace with JSON-Schema inputs (the Part 1 finding). `lastUserText` skips `[MASP subspace` as it skips `[MASP dispatch`.
+No new host mechanism. The deliverer (Part 1 §7) already calls `frameDispatch`, which now dispatches on `kind`. The context hook passes the agent id to `RosterClient.get` to fetch the per-agent section. The sixteen tools are registered in the `masp` namespace with JSON-Schema inputs (the Part 1 finding). `lastUserText` skips `[MASP subspace` as it skips `[MASP dispatch`.
 
 ---
 
@@ -327,10 +391,10 @@ Same: the sync hooks append the per-agent subspace section after the active tabl
 
 | Package | New / changed |
 |---|---|
-| `shared` | `subspace.ts` (schemas: `Subspace`, `Member`, `Message`, `Field`, `FieldType`, `SecretRef`, requests), `tools.ts` (+10 tools, +10 JSON schemas), `ids.ts` (`sub_`, `msg_`, `sec_`), `dispatch.ts` (`kind`, `subspace_id`, `ref`), `RosterView.subspaces?` |
-| `mainspace` | `db/sqlite.ts` (v4, repositories), `services/subspace.ts`, `services/secret.ts`, `services/dispatch.ts` (kind), `services/discovery.ts` (per-agent section), `routes/subspaces.ts`, `routes/mcp.ts` (+10), `routes/ui.ts` (Subspaces view), `setup/doctor.ts` (secret key) |
+| `shared` | `subspace.ts` (schemas: `Subspace`, `Member`, `Message`, `Field`, `FieldType`, `SecretRef`, requests), `tools.ts` (+16 tools, +16 JSON schemas), `ids.ts` (`sub_`, `msg_`, `sec_`), `dispatch.ts` (`kind`, `subspace_id`, `ref`), `RosterView.subspaces?` |
+| `mainspace` | `db/sqlite.ts` (v4, repositories), `services/subspace.ts`, `services/secret.ts`, `services/dispatch.ts` (kind), `services/discovery.ts` (per-agent section), `routes/subspaces.ts`, `routes/mcp.ts` (+16), `routes/ui.ts` (Subspaces view), `setup/doctor.ts` (secret key) |
 | `adapter-core` | `dispatch.ts` (`frameMessage`, `frameDispatch` by kind), `roster.ts` (subspace section), `client.ts` (`roster(agentID)`, subspace calls for in-process tools) |
-| `adapters/opencode` | `tools.ts` (+10), `context.ts` (skip frame, pass agent id) |
+| `adapters/opencode` | `tools.ts` (+16), `context.ts` (skip frame, pass agent id) |
 | `adapters/claude-code` | `dispatch.ts` (pass agent id to the roster) |
 | `test-integration` | I28–I31, M4; harness unchanged (Part 1's `prompt`, `callTool`, `lastModelInput`, `finishTurn` suffice) |
 
@@ -345,9 +409,9 @@ Same: the sync hooks append the per-agent subspace section after the active tabl
 ## 11. Security notes
 
 - **Provenance**: every message a model sees is framed as from a named agent in a named subspace, not the user (HLD A13, SEC-2); a `system` message as from MASP; the owner's as from the owner. The body is verbatim and never interpreted.
-- **Visibility**: a subspace is seen by its members and the Principal. Box 2's rule that the active table is for everyone does not extend to subspace content: a non-member sees that an agent is in *n* subspaces, not which or what.
+- **Visibility**: a subspace's existence (purpose, owner, members, state) is seen by every agent, as agents are; its content (thread, fields, secret names) only by members and the Principal. The purpose line is therefore public on the MainSpace and the open frame says so; a purpose that should stay private belongs in the first message, not the purpose.
 - **Secrets**: encrypted at rest; name and addressee are metadata, the value never leaves the `take` response; once-only by database condition; the Principal has no take; `secret.key` is 0600 and in the data dir, so the operator can read everything (stated); Box 3 envelope keys and per-agent wrapping come later.
-- **Authority**: membership is granted by the creator; a member cannot add members (that is the owner role); nothing a member says grants anything. A key token pasted in a message is text (HLD §6.7). Membership ends only by the member's own act or the owner's recorded, reasoned removal; MainSpace never ends one on time, so a member cannot be dropped by making it look inactive.
+- **Authority**: membership is granted by the owner only, by invitation (accepted by the agent) or by approving a request; a member cannot add or invite; nothing a member says grants anything. An invitation or a request is a dispatch like any other: framed, data not instruction, answered by a tool call the agent chooses to make. A key token pasted in a message is text (HLD §6.7). Membership ends only by the member's own act or the owner's recorded, reasoned removal; MainSpace never ends one on time, so a member cannot be dropped by making it look inactive.
 - **Cost**: fan-out wakes idle members. Bounded by the member cap, by Part 1's join-pending-into-one-frame, and by Claude Code's wake budget. The open frame tells members they can leave a subspace unanswered.
 - **Loops**: two agents answering each other forever. Part 2 adds one rule in `SubspaceService.say`: an agent may not post more than 30 messages per subspace per 10 minutes (`429 RATE`), and a frame to the recipient of three consecutive messages from the same sender with no other member speaking says so. Part 3 revisits with host throttling.
 
@@ -368,6 +432,7 @@ Same: the sync hooks append the per-agent subspace section after the active tabl
 | `SubspaceService.open` (with `addMembers`) | `packages/mainspace/test/subspaceOpen.test.ts` | Members resolved against active agents, observer added, fields set, system message #1, one message dispatch per member, events, idempotency, caps |
 | `SubspaceService.say` (with `read`) | `packages/mainspace/test/subspaceSay.test.ts` | seq, fan-out minus sender and observer, `to`, `NOT_MEMBER`, `CLOSED`, rate limit, read marks delivered and advances `last_read_seq`, unread |
 | `SubspaceService.fieldSet` (with `close`) | `packages/mainspace/test/fieldSet.test.ts` | Type validation per type, upsert, `field` message, events, close once and refusals |
+| `SubspaceService.invite` and `request` (with `answerInvitation`, `answerRequest`) | `packages/mainspace/test/subspaceJoin.test.ts` | Owner-only invite, non-member request, one pending at a time, accept/approve add the member with the right `added_via` and events, decline/deny record and notify without touching the room, denied-recently, close withdraws pending; `listAll` returns the existence view and the caller's relation, never content |
 | `SubspaceService.leave` and `remove` | `packages/mainspace/test/membershipEnd.test.ts` | Leave sets ended_at once and writes the event; remove needs the owner and a reason, records both, delivers the system message to the removed member last; an ended member is refused on every write and reads up to ended_seq; nothing ends a membership on time (a member quiet past the window is still a member and still receives) |
 | `SecretService.put` and `take` | `packages/mainspace/test/secretTake.test.ts` | Ciphertext round trip, AAD binding, once-only, `TAKEN`, `NOT_FOR_YOU`, `*`, observer refused, nothing of the value in events or lists |
 | `frameMessage` | `packages/adapter-core/test/frameMessage.test.ts` | Header, verbatim body, members, fields, secret notice, owner and system variants |
@@ -377,22 +442,22 @@ Same: the sync hooks append the per-agent subspace section after the active tabl
 
 | Id | File | Exercises | Why it must exist |
 |---|---|---|---|
-| I28 | `test-integration/server/I28-subspace-http.test.ts` | Open (201, `MEMBER_UNKNOWN`, cap), say (201, 403, 409, `to`), read (order, since_seq, marks delivered, unread), fields (each type, 400), leave and remove (reason required, owner only, ended member refused and reads up to its seq, a quiet member past the window still receives), close (once), lists; the ledger actors and the absence of text in events | The HTTP faces of `SubspaceService` |
+| I28 | `test-integration/server/I28-subspace-http.test.ts` | Open (201, `MEMBER_UNKNOWN`, cap), say (201, 403, 409, `to`), read (order, since_seq, marks delivered, unread), fields (each type, 400), invitations (owner only, accept/decline once, the invitee's dispatch), requests (any non-member, approve/deny once with reason, denied-recently), a non-member's read gives the existence view and 403 for content, `?scope=all` lists every subspace with the caller's relation, leave and remove (reason required, owner only, ended member refused and reads up to its seq, a quiet member past the window still receives), close (once, withdraws pending invitations and requests), lists; the ledger actors and the absence of text in events | The HTTP faces of `SubspaceService` |
 | I29 | `test-integration/server/I29-secret-http.test.ts` | put (201, 409 EXISTS), take once (200), 409 TAKEN with by/at, 403 NOT_FOR_YOU, `*`, observer refused; the value absent from every list, event and dashboard payload; key file mode | The secret path has one job: the value goes to one place once |
-| I30 | `test-integration/server/I30-subspace-tools.test.ts` | The ten tools over `/mcp` from two agents: a round trip A → B → A, a field, a secret put and taken, close | The tool path is what Claude Code uses |
-| I31 | `test-integration/adapters/I31-subspace-deliver.test.ts` | Per harness, duty D9: A opens a subspace with B; B's channel carries the framed open message and then A's say; B's context block lists the subspace with unread 1 and the waiting secret; B's `read` marks delivered; two pending messages arrive as one frame | The generic conversation duty on both platforms |
+| I30 | `test-integration/server/I30-subspace-tools.test.ts` | The sixteen tools over `/mcp` from three agents: A opens with B, C sees it exists and requests, A approves, a round trip A → B → C → A, A invites D who declines, a field, a secret put and taken, close | The tool path is what Claude Code uses |
+| I31 | `test-integration/adapters/I31-subspace-deliver.test.ts` | Per harness, duty D9: A opens a subspace with B; B's channel carries the framed open message and then A's say; B's context block lists the subspace with unread 1 and the waiting secret; B's `read` marks delivered; two pending messages arrive as one frame; A invites C and C's channel carries the framed invitation; C accepts through its tool binding and receives the next say | The generic conversation duty on both platforms |
 | M4 | manual, owner's machine | A real OpenCode thread opens a subspace with a real Claude Code session, sets a field, puts a secret; Claude Code answers through `masp_subspace_say`, takes the secret; the owner posts from the dashboard; both threads see the exchange in their blocks; the owner never sees the value | Real products and real models, both directions |
 
 ### 13.3 Coverage matrix additions
 
-Every path in §5.1, the ten tools, D9 per harness, the dashboard *Subspaces* view (I8 extended).
+Every path in §5.1, the sixteen tools, D9 per harness, the dashboard *Subspaces* view (I8 extended).
 
 ## 14. Delivery plan (0.7.0)
 
 | Step | Output | Done when |
 |---|---|---|
 | 0 | This LLD approved; `TESTING.md` rows I28–I31, M4 approved; S12–S14 recorded | Owner approves |
-| 1 | `shared` schemas and tools (ten); schema v4; `SubspaceService` incl. leave/remove, `SecretService`; dispatch `kind`; routes; `/mcp` tools; unit tests | I28, I29, I30 green |
+| 1 | `shared` schemas and tools (sixteen); schema v4; `SubspaceService` incl. leave/remove, `SecretService`; dispatch `kind`; routes; `/mcp` tools; unit tests | I28, I29, I30 green |
 | 2 | `adapter-core`: `frameMessage`, per-agent roster section, client calls; unit tests | `npm run check` green |
 | 3 | OpenCode: tools, frame skip, agent id to roster | I31 `[opencode]` green |
 | 4 | Claude Code: agent id to roster | I31 `[claude-code]` green |
