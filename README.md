@@ -61,7 +61,7 @@ All three publishable packages and the lockfile declare `0.8.0`. Both the implem
 
 The operating descriptions below refer to the **current checkout** unless marked otherwise.
 
-Post-upgrade live acceptance is still in progress: the installed OpenCode 2.0.28 host leaves native participation pending. A host upgrade is authorized; consent, free conversation and notification checks must be completed afterward. The earlier isolated M5 result remains separate evidence.
+Post-upgrade live acceptance is in progress: OpenCode is now running 2.2.5, and native participation plus ordinary message, field and read operations passed. Live cross-host conversation and deferred-notification checks remain pending. The earlier isolated M5 result remains separate evidence.
 
 ## Quick start
 

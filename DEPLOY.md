@@ -4,7 +4,7 @@ Validated against the current checkout on **2026-10-31**. See [README](README.md
 
 **0.8.0 is published and locally deployed**, with schema v5, local caller authentication, thread-native consent and outcome notifications. The upgrade replaced the 0.7.0/schema-v4 service on port 8787 after a stopped-state backup. The old records and unrelated host settings were retained. See TESTING.md for CI/release links, artifact digest, backup location and live verification.
 
-Post-upgrade native acceptance is pending a user-authorized OpenCode host upgrade: the live 2.0.28 session leaves participation at `approval_required`. The successful isolated M5 check does not establish native confirmation on this older installed host.
+The authorized host upgrade now runs OpenCode 2.2.5: live native participation plus ordinary message, field and read operations passed. The former 2.0.28 host left participation at `approval_required`. Live cross-host conversation and deferred-notification checks remain pending; earlier isolated M5 evidence is recorded separately.
 
 ## Supported operating model
 
