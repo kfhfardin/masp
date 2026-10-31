@@ -6,7 +6,7 @@ LLD 07 verification: the owner approved I28–I32, existing integration updates 
 
 Existing subspace unit files cover directed-recipient deduplication, cross-room idempotency conflicts, configured size limits, full-room invitation rollback, Principal/observer separation and failed-decryption rollback. I28 verifies HTTP query validation and configured member limits. The OpenCode harness uses a loopback model stub, captures the actual model request, and never depends on a hosted model's replies.
 
-Commit-boundary verification: the backend commit was checked from a separate clean worktree, with a successful build, 79 unit tests and 28 server integration cases. Adapter and UI changes build on that backend; the final combined totals are recorded above. Windows test-home cleanup uses bounded retries for delayed SQLite/WAL handle release.
+Commit-boundary verification: the backend commit was checked from a separate clean worktree, with a successful build, 79 unit tests and 28 server integration cases. The adapter commit was then checked from that worktree with a successful build, 81 unit tests and both I31 host cases passing. The UI/version commit builds independently and passes I8; final combined totals are recorded above. Windows test-home cleanup uses bounded retries for delayed SQLite/WAL handle release.
 
 ## Real code (T3)
 

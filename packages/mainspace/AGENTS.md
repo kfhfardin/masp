@@ -4,6 +4,7 @@
 The registry. Receives registrations and activity from the adapters over HTTP, stores Agents in SQLite with an append-only ledger, serves the active table and the discovery tools (Box 2: `/v1/roster`, `/v1/directory`, `/mcp`), carries dispatches from the Principal to one agent (Box 6 Part 1: `/v1/dispatches`, `masp send`), and shows everything on `GET /`. No auth, loopback only.
 
 ## Layout
+- Part 2: `services/subspace.ts`, `services/secret.ts`, `routes/subspaces.ts`; schema v4 adds local subspaces and membership/message/field/secret/join-flow persistence. I28–I31 and M4 verify the feature locally. Core targets and unit files are listed in `src/services/AGENTS.md` and `TESTING.md`.
 - `src/cli.ts` — `masp serve | setup | doctor | service | send | dispatches`; env parsing, bind guard, wiring. Not core.
 - `src/send.ts` — `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory, ambiguity is an error), `--wait` follow. Not core (I27).
 - `src/setup/` — `masp setup`, `doctor`, `service`: adapter install under `~/.masp/<platform>/`, `opencode.jsonc` and `~/.claude/settings.json` editing, `claude mcp add`, login service per OS; see its AGENTS.md. **Core:** `upsertOpenCodeConfig`, `upsertClaudeSettings`.

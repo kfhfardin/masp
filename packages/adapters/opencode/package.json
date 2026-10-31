@@ -1,6 +1,6 @@
 {
   "name": "@kfhfardin/opencode-masp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "OpenCode plugin: registers every session, subagents included, with a MASP MainSpace the moment it is created.",
   "license": "Apache-2.0",
   "private": false,

@@ -39,6 +39,10 @@ it("I8b: the status page renders with the platform facet and the browser script 
   // Box 2 and Box 6 Part 1 views: the active table, the Dispatches view, the Send box in the detail panel.
   expect(html).toContain('id="active"')
   expect(html).toContain('id="view-dispatches"')
+  expect(html).toContain('id="view-subspaces"')
+  expect(html).toContain('id="subspace-post"')
+  expect(html).toContain('class="secret-notice"')
+  expect(html).toContain('<h2>SubSpaces</h2>')
   expect(html).toContain("/v1/dispatches?limit=200")
   expect(html).toContain('id="send-text"')
   expect(html).toContain("/dispatches\", { method: \"POST\"")

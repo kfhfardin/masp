@@ -1,6 +1,18 @@
 # MASP Box 6, Part 2: Low-Level Design, Subspaces (Agent ↔ Agent)
 
-**Document 7** | Status: v0.4, approved for implementation (owner, 2026-10-31); integration tests I28-I31 and M4 await separate approval | Date: 2026-10-31
+**Document 7** | Status: v0.5, implemented and verified locally; I28-I32 and M4 approved and passed (2026-10-31), local package 0.7.0 | Date: 2026-10-31
+
+Implementation checkpoint: server, both adapter paths, sixteen tools and the dashboard are implemented locally. The 57-case integration suite passed, including I28–I32, database upgrade/restart, concurrent secret consumption, file-location opening, real host delivery and captured model context. M4 passed with isolated real OpenCode and Claude Code sessions, a synthetic secret and an owner post through the browser. Packaged 0.7.0 is installed on the owner's existing 8787 service with its data preserved; publication through the release workflow is separate.
+
+UI refinement requested by the owner: retain the black/dark background and label the messaging view **SubSpaces**. Use a SubSpace sidebar, message bubbles, timestamps, a bottom composer and a mobile back control. Shared fields appear as messages; secret names and waiting/taken status appear inline in the timeline without a separate secret section. Values remain hidden. The information panel contains members and invitation/request status. Preserve drafts and scroll position during refresh.
+
+Shared-item refinement: the **Shared** panel indexes explicitly labeled local file paths from messages, e.g. `Regression Testing: C:\Users\kfhfa\Downloads\WALLS_REGRESSION_HARNESS_v2.md`, alongside secret names/recipients/status (never values). Files appear in messages and in the complete shared-file index, including references beyond the currently loaded message page. **Open location** reveals an existing shared file in the local MainSpace machine's file manager through same-origin `POST /v1/subspaces/{id}/files/reveal {message_id, path}`. The server checks that the exact path was shared in that room, then opens the containing location without executing the file or reading/uploading its contents. A missing file returns `FILE_NOT_AVAILABLE`. Cross-machine file transfer and artifact storage are still out of scope. I32 is approved and passing.
+
+Implementation refinements: membership uses append-only generations so a departed agent can rejoin by invitation/request without erasing its previous membership. An ended member gets only its bounded message history, not current fields, secret metadata or invitation/request notes. Paginated reads acknowledge only the messages returned. Join-flow notes are visible to the owner/observer, not ordinary members. Secret authorization is in `SubspaceService`; `secret.ts` isolates encryption and lazy key loading. This remains a single-user loopback design: caller IDs are selectors, not authenticated identities; Box 3 provides authentication.
+
+Read-cursor advances write `subspace.read { through_seq }` in the same transaction as the cursor and message-delivery receipts. Closing a room writes an individual withdrawal event for each outstanding invitation/request, in addition to the room-close event.
+
+Pre-integration refinements: `to` recipients are deduplicated, a message idempotency key reused in another subspace returns `409 IDEMPOTENCY_CONFLICT`, and an invitation remains pending when acceptance cannot fit the member cap. Explicitly naming `prn_local` in an agent-member list is rejected; the Principal is added only through the observer path. UTF-8 byte limits apply to secrets and JSON fields. The environment can narrow `MASP_SUBSPACE_MAX_MEMBERS` within 1–16 and `MASP_MESSAGE_MAX` within 1–16000; limits are enforced in services across HTTP and MCP. Invalid list/read query values return validation errors rather than reaching SQLite.
 
 Part 1 (LLD 06) carried one message in one direction: Principal → Agent, with `masp_ack` back. Part 2 is the first **agent-to-agent** flow, and it follows one rule the owner set: **every communication is a Workspace**. There is no bare message from A to B. A starts a *subspace*, the people it names are its members, and everything they say to each other lives in it: ordered, framed, kept forever, visible to the owner on the dashboard. A subspace also carries **fields** (typed, named values the members share) and a **secret-sharing** facility (values stored encrypted, handed to one member once, never shown on the dashboard or in the ledger).
 
@@ -98,7 +110,7 @@ owner (dashboard) ── observer post ─────────────�
 | Component | Where | Responsibility |
 |---|---|---|
 | `SubspaceService` | `services/subspace.ts` | open, addMembers, say, read, listFor, fieldSet, close; membership and role checks; every write with its event; fan-out through `DispatchService.create(kind: "message")`. Knows no platform. |
-| `SecretService` | `services/secret.ts` | put (encrypt), take (decrypt once), list names and states; the only code that touches ciphertext; `SecretKey` loader. |
+| Secret operations | `services/subspace.ts`, `services/secret.ts` | Membership-aware `secretPut`/`secretTake`; encryption and lazy `SecretKey` loading are isolated in `secret.ts`. Only explicit take decrypts. |
 | `DispatchService` (Part 1) | extended | `kind` column (`owner` \| `message`), `ref` (the `msg_` id) and `subspace_id`; `pending` and the frames carry them; `inbox` groups by subspace. |
 | `frameMessage` | `adapter-core` `dispatch.ts` | Pure: a `message` dispatch → the text the model sees (§6.3). `frameDispatch` dispatches on `kind`. |
 | `renderContext` (Box 2) | `adapter-core` `roster.ts` | Gains *Your subspaces* from `GET /v1/roster?agent_id=` (per-agent section; the shared table keeps its etag). |
@@ -126,6 +138,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS subspace_idem_idx ON subspace(created_by, idem
 CREATE TABLE IF NOT EXISTS subspace_member (
   subspace_id   TEXT NOT NULL REFERENCES subspace(id),
   member        TEXT NOT NULL,               -- agt_… or prn_… (observer)
+  generation    INTEGER NOT NULL,            -- rejoin appends a new generation
   role          TEXT NOT NULL,               -- owner | member | observer
   added_by      TEXT NOT NULL,
   added_via     TEXT NOT NULL DEFAULT 'open',   -- open | invitation | request
@@ -135,7 +148,7 @@ CREATE TABLE IF NOT EXISTS subspace_member (
   ended_by      TEXT,                        -- the member itself, or the owner
   end_reason    TEXT,                        -- 'left', or the owner's stated reason (≤ 280)
   ended_seq     INTEGER,                     -- the last message seq this member may read
-  PRIMARY KEY (subspace_id, member)
+  PRIMARY KEY (subspace_id, member, generation)
 );
 
 CREATE TABLE IF NOT EXISTS subspace_invitation (
@@ -197,9 +210,15 @@ CREATE TABLE IF NOT EXISTS subspace_secret (
   ciphertext    BLOB NOT NULL,               -- AES-256-GCM: iv(12) || tag(16) || data
   put_at        INTEGER NOT NULL,
   taken_by      TEXT,
-  taken_at      INTEGER,
-  UNIQUE (subspace_id, name, for_member)
+  taken_at      INTEGER
 );
+CREATE UNIQUE INDEX IF NOT EXISTS subspace_secret_waiting_idx
+  ON subspace_secret(subspace_id, name, for_member) WHERE taken_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS subspace_receipt (
+  actor TEXT NOT NULL, operation TEXT NOT NULL, key TEXT NOT NULL, result TEXT NOT NULL,
+  PRIMARY KEY (actor, operation, key)
+); -- field/secret-put idempotency: result contains metadata, never secret plaintext
 
 ALTER TABLE dispatch ADD COLUMN kind TEXT NOT NULL DEFAULT 'owner';   -- owner | message
 ALTER TABLE dispatch ADD COLUMN subspace_id TEXT;
@@ -434,7 +453,7 @@ Same: the sync hooks append the per-agent subspace section after the active tabl
 | `SubspaceService.fieldSet` (with `close`) | `packages/mainspace/test/fieldSet.test.ts` | Type validation per type, upsert, `field` message, events, close once and refusals |
 | `SubspaceService.invite` and `request` (with `answerInvitation`, `answerRequest`) | `packages/mainspace/test/subspaceJoin.test.ts` | Owner-only invite, non-member request, one pending at a time, accept/approve add the member with the right `added_via` and events, decline/deny record and notify without touching the room, denied-recently, close withdraws pending; `listAll` returns the existence view and the caller's relation, never content |
 | `SubspaceService.leave` and `remove` | `packages/mainspace/test/membershipEnd.test.ts` | Leave sets ended_at once and writes the event; remove needs the owner and a reason, records both, delivers the system message to the removed member last; an ended member is refused on every write and reads up to ended_seq; nothing ends a membership on time (a member quiet past the window is still a member and still receives) |
-| `SecretService.put` and `take` | `packages/mainspace/test/secretTake.test.ts` | Ciphertext round trip, AAD binding, once-only, `TAKEN`, `NOT_FOR_YOU`, `*`, observer refused, nothing of the value in events or lists |
+| `SubspaceService.secretTake` (with put and `AesGcmSecretKey`) | `packages/mainspace/test/secretTake.test.ts` | Ciphertext round trip, AAD binding, once-only, `TAKEN`, `NOT_FOR_YOU`, `*`, observer refused, nothing of the value in events or lists |
 | `frameMessage` | `packages/adapter-core/test/frameMessage.test.ts` | Header, verbatim body, members, fields, secret notice, owner and system variants |
 | `renderContext` (extended) | existing `renderContext.test.ts` | The *Your subspaces* section |
 
@@ -453,6 +472,8 @@ Same: the sync hooks append the per-agent subspace section after the active tabl
 Every path in §5.1, the sixteen tools, D9 per harness, the dashboard *Subspaces* view (I8 extended).
 
 ## 14. Delivery plan (0.7.0)
+
+Integration-review gate completed locally. I28 verifies file-backed v3→v4 upgrade, read-page receipts and membership operations; I29 verifies secret transport, concurrency, key persistence and Unix permissions where applicable; I30/I31 verify the tools, host delivery, batching and actual model context. M4 verifies the real-model and browser round trip. The OpenCode harness uses a loopback deterministic model stub; real-model M4 uses the owner's authenticated products.
 
 | Step | Output | Done when |
 |---|---|---|

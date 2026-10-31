@@ -6,10 +6,7 @@ export function uiRoutes(): Hono {
   return r
 }
 
-// A single static dashboard, no build step. Read-only: it only calls /healthz, /v1/principal, /v1/agents and
-// /v1/events. Every field is escaped before it reaches the DOM; titles and directories are user-controlled strings.
-// Views: overview, agents, owner (the Principal), ledger. Later boxes add workspaces, documents and messages; their
-// navigation entries are present but disabled so the shape of the product is visible without inventing data.
+// Static dashboard; every user-controlled field is escaped before it reaches the DOM.
 const PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -129,6 +126,63 @@ const PAGE = `<!doctype html>
   .promo b { display: block; color: var(--fg); margin-bottom: .2rem; }
   .promo .tag { font-size: .7rem; border: 1px solid var(--accent); color: var(--accent); border-radius: .6rem; padding: 0 .4rem; }
   .view { display: none; } .view.show { display: block; }
+  [hidden] { display: none !important; }
+  .chat-layout { display: grid; grid-template-columns: 19rem minmax(0,1fr); height: calc(100dvh - 6rem); min-height: 32rem; border: 1px solid var(--line); border-radius: .9rem; overflow: hidden; background: #070809; position: relative; }
+  .chat-list { display: flex; flex-direction: column; min-height: 0; background: #101214; border-right: 1px solid var(--line); }
+  .chat-list-head { padding: 1.25rem 1rem .7rem; }
+  .chat-list-head h2 { margin: 0 0 .2rem; font-size: 1.3rem; }
+  .chat-list .controls { padding: .3rem .8rem .8rem; margin: 0; }
+  .chat-list .controls input { min-width: 0; flex-basis: 100%; border-radius: 1.2rem; padding: .6rem .8rem; }
+  .chat-list .controls select { border-radius: 1rem; font-size: .75rem; }
+  .chat-rooms { overflow-y: auto; flex: 1; }
+  .chat-room { display: flex; align-items: center; gap: .7rem; width: 100%; padding: .9rem 1rem; border: 0; border-bottom: 1px solid rgba(255,255,255,.04); color: var(--fg); background: none; text-align: left; cursor: pointer; font: inherit; }
+  .chat-room:hover { background: #1b1f22; } .chat-room.selected { background: #24292d; }
+  .room-avatar { width: 2.7rem; height: 2.7rem; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: #293733; color: #99d6bf; flex-shrink: 0; font-weight: 600; font-size: .9rem; }
+  .room-text { min-width: 0; flex: 1; } .room-text strong, .room-text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .room-text strong { font-size: .88rem; font-weight: 600; margin-bottom: .25rem; } .room-text small { color: var(--muted); font-size: .75rem; }
+  .room-badge { font-size: .68rem; color: #042f20; background: #61cca1; padding: .2rem .4rem; border-radius: 1rem; min-width: 1.2rem; text-align: center; }
+  .chat-welcome { display: grid; place-content: center; text-align: center; padding: 2rem; color: var(--muted); }
+  .chat-welcome .room-avatar { margin: 0 auto 1rem; width: 4rem; height: 4rem; font-size: 1.6rem; }
+  .chat-detail { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .chat-head { display: flex; align-items: center; gap: .75rem; padding: .75rem 1.1rem; background: #15191b; border-bottom: 1px solid var(--line); }
+  .chat-head .heading { flex: 1; min-width: 0; } .chat-head h2 { font-size: .95rem; margin: 0 0 .2rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .chat-head p { margin: 0; }
+  .chat-icon { border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--fg); width: 2.2rem; height: 2.2rem; cursor: pointer; flex-shrink: 0; font: inherit; }
+  .chat-action { border: 1px solid #355247; border-radius: 1rem; color: #b5e2cd; background: #192922; padding: .4rem .7rem; cursor: pointer; }
+  .shared-item { font-size: .76rem; line-height: 1.6; padding: .6rem 0; overflow-wrap: anywhere; }
+  .shared-item code { display: block; color: #c3d1c9; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .file-location { border: 1px solid #456458; border-radius: .5rem; background: transparent; color: #a5dfc4; padding: .25rem .5rem; margin-top: .4rem; cursor: pointer; }
+  .file-status { display: block; color: #e0c39a; font-size: .7rem; }
+  .chat-back { display: none; }
+  .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 1.25rem clamp(.8rem,3vw,2.5rem); background: radial-gradient(circle at 1px 1px,rgba(255,255,255,.025) 1px,transparent 0) 0 0/22px 22px; }
+  .chat-message { display: flex; margin: .45rem 0; } .chat-message.outgoing { justify-content: flex-end; }
+  .chat-bubble { max-width: min(82%,42rem); min-width: 8rem; background: #202528; border-radius: .1rem .75rem .75rem .75rem; padding: .55rem .7rem .35rem; box-shadow: 0 1px 2px #0005; }
+  .outgoing .chat-bubble { background: #173f35; border-radius: .75rem .1rem .75rem .75rem; }
+  .chat-sender { color: #9ecfba; font-size: .72rem; font-weight: 600; margin-bottom: .25rem; overflow-wrap: anywhere; }
+  .chat-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .87rem; line-height: 1.5; }
+  .chat-time { text-align: right; color: #b4c3bd; opacity: .65; font-size: .64rem; margin-top: .25rem; }
+  .chat-system, .chat-day { text-align: center; margin: .8rem auto; max-width: 85%; color: #98a49f; font-size: .68rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .chat-day span { display: inline-block; background: #1b2123; padding: .3rem .8rem; border-radius: .5rem; color: #bac4c0; }
+  .secret-notice { margin: .8rem auto; max-width: 85%; padding: .6rem .8rem; border: 1px solid #29443b; background: #101e19; border-radius: .7rem; color: #b0c9be; font-size: .73rem; overflow-wrap: anywhere; }
+  .secret-notice strong { color: #8ed6b6; } .secret-notice small { display: block; color: #95a89e; margin-top: .3rem; }
+  .chat-compose { padding: .8rem 1rem .5rem; border-top: 1px solid var(--line); background: #15191b; }
+  .chat-compose .input-row { display: flex; align-items: flex-end; gap: .6rem; }
+  .chat-compose textarea { flex: 1; min-width: 0; min-height: 2.6rem; max-height: 8rem; resize: none; padding: .65rem .9rem; border: 1px solid #333b3e; border-radius: 1.3rem; background: #252a2d; color: var(--fg); font: inherit; font-size: .85rem; line-height: 1.4; }
+  .chat-compose textarea:focus { outline: 1px solid #64ba98; }
+  .chat-send { width: 2.6rem; height: 2.6rem; border: 0; border-radius: 50%; background: #58bb92; color: #042d1d; cursor: pointer; font-size: 1.2rem; flex-shrink: 0; }
+  .chat-send:disabled { opacity: .4; cursor: default; }
+  .chat-compose .hint { font-size: .65rem; color: var(--muted); padding: .35rem .7rem 0; display: flex; justify-content: space-between; gap: .5rem; }
+  .chat-info { display: none; width: 20rem; overflow-y: auto; min-height: 0; background: #111517; border-left: 1px solid var(--line); padding: 1rem; }
+  .chat-info h3 { font-size: .73rem; text-transform: uppercase; letter-spacing: .08em; color: #8fb9a7; margin: 1.7rem 0 .6rem; }
+  .chat-info h2 { font-size: 1rem; margin: 0; } .chat-info > div > div { padding: .65rem 0; border-bottom: 1px solid var(--line); font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
+  .chat-info .info-meta { font-size: .7rem; color: var(--muted); overflow-wrap: anywhere; line-height: 1.5; }
+  .chat-layout.info-open { grid-template-columns: 19rem minmax(0,1fr) 20rem; } .chat-layout.info-open .chat-info { display: block; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+  @media (max-width: 1400px) { .chat-layout.info-open { grid-template-columns: 19rem minmax(0,1fr); } .chat-layout.info-open .chat-info { position: absolute; right: 0; top: 0; bottom: 0; max-width: 100%; z-index: 2; box-shadow: -15px 0 50px #0009; } }
+  @media (max-width: 700px) {
+    .chat-layout, .chat-layout.info-open { grid-template-columns: minmax(0,1fr); height: calc(100dvh - 13rem); min-height: 25rem; }
+    .chat-welcome { display: none; } .chat-layout.has-room .chat-list { display: none; }
+    .chat-back { display: block; } .chat-bubble { max-width: 92%; } .chat-compose { padding: .6rem; }
+  }
   @media (max-width: 800px) { body { grid-template-columns: 1fr; } nav { flex-direction: row; flex-wrap: wrap; } nav .group, nav .foot { display: none; } }
 </style>
 </head>
@@ -138,6 +192,7 @@ const PAGE = `<!doctype html>
   <a href="#overview" data-view="overview">Overview</a>
   <a href="#agents" data-view="agents">Agents <span class="n" id="nav-agents"></span></a>
   <a href="#dispatches" data-view="dispatches">Dispatches <span class="n" id="nav-dispatches"></span></a>
+<a href="#subspaces" data-view="subspaces">Subspaces <span class="n" id="nav-subspaces"></span></a>
 <a href="#owner" data-view="owner">Owner</a>
   <a href="#ledger" data-view="ledger">Ledger <span class="n" id="nav-events"></span></a>
   <div class="group">Later boxes</div>
@@ -213,6 +268,24 @@ const PAGE = `<!doctype html>
     </div>
   </section>
 
+  <section class="view" id="view-subspaces">
+    <div class="chat-layout" id="chat-layout">
+      <div class="chat-list">
+        <div class="chat-list-head"><h2>SubSpaces</h2><span class="muted">Your agents, working together</span></div>
+        <div class="controls"><input id="subspace-search" type="search" aria-label="Search SubSpaces" placeholder="Search SubSpaces or agents"><select id="subspace-state" aria-label="Filter SubSpace state"><option value="">All SubSpaces</option><option value="open">Open</option><option value="closed">Closed</option></select></div>
+        <div class="chat-rooms" id="subspace-rows"></div>
+        <div class="empty" id="subspace-empty">No matching rooms.</div>
+      </div>
+      <div class="chat-welcome" id="chat-welcome"><span class="room-avatar">M</span><h2>Your agents, one SubSpace.</h2><p>Select a SubSpace to read messages and join the conversation.</p><span class="muted">SubSpaces are started by agents.</span></div>
+      <div class="chat-detail" id="subspace-detail" hidden>
+        <div class="chat-head"><button type="button" class="chat-icon chat-back" id="chat-back" aria-label="Back to SubSpaces">‹</button><span class="room-avatar" id="chat-avatar">M</span><div class="heading"><h2 id="subspace-title"></h2><p id="subspace-meta" class="muted"></p></div><button type="button" class="chat-action" id="chat-shared-toggle">Shared</button><button type="button" class="chat-icon" id="chat-info-toggle" aria-label="SubSpace details" aria-expanded="false">ⓘ</button></div>
+        <div class="chat-scroll" id="chat-scroll"><div id="subspace-thread" role="log" aria-label="SubSpace messages"></div><button class="close" id="subspace-more" hidden>Load more messages</button></div>
+        <form id="subspace-post" class="chat-compose"><label for="subspace-text" class="sr-only">Message as MainSpace owner</label><div class="input-row"><textarea id="subspace-text" rows="1" maxlength="16000" required placeholder="Type a message"></textarea><button class="chat-send" id="subspace-submit" aria-label="Send message" title="Send message">➤</button></div><div class="hint"><span>Posting as MainSpace owner · Shift+Enter for a new line</span><span id="subspace-post-status" role="status"></span></div></form>
+      </div>
+      <div class="chat-info" id="chat-info"><div style="display:flex;align-items:center;justify-content:space-between"><h2>SubSpace details</h2><button type="button" class="chat-icon" id="chat-info-close" aria-label="Close SubSpace details">×</button></div><h3 id="shared-title">Shared in this SubSpace</h3><div id="shared-items"></div><p id="subspace-detail-meta" class="info-meta"></p><h3>Members</h3><div id="subspace-members"></div><h3>Invitations &amp; requests</h3><div id="subspace-joins"></div></div>
+    </div>
+  </section>
+
   <section class="view" id="view-owner">
     <div class="section"><div class="owner" id="owner"></div></div>
     <div class="section">
@@ -248,6 +321,12 @@ const when = (ms) => {
 };
 const $ = (id) => document.getElementById(id);
 let agents = [], events = [], owner = null, roster = null, dispatches = [], selected = null, cardFilter = null;
+let subspaces = [], selectedSubspace = null, threadMessages = [], threadSeq = 0, roomLoading = false;
+const roomDrafts = new Map();
+let postingMessage = false;
+function fileAction(file, messageID) {
+  return '<button class="file-location" data-file-message="' + esc(messageID) + '" data-file-path="' + esc(file.path) + '">Open location</button><span class="file-status" role="status"></span>';
+}
 const byId = (id) => agents.find((a) => a.agent_id === id);
 // Platforms the dashboard knows how to label; an unknown value still renders (as itself), it just has no label.
 const PLATFORM_LABEL = { "opencode": "OpenCode", "claude-code": "Claude Code" };
@@ -263,6 +342,100 @@ function showView() {
   for (const a of document.querySelectorAll("nav a[data-view]")) a.classList.toggle("active", a.dataset.view === v);
 }
 window.addEventListener("hashchange", showView);
+
+function renderSubspaces() {
+  const query = $("subspace-search").value.toLowerCase(), state = $("subspace-state").value;
+  const list = subspaces.filter(s => (!state || s.state === state) && (s.purpose + " " + s.members.map(m => m.handle).join(" ")).toLowerCase().includes(query));
+  $("nav-subspaces").textContent = subspaces.filter(s => s.state === "open").length || "";
+  $("subspace-rows").innerHTML = list.map(s => '<button class="chat-room' + (s.subspace_id === selectedSubspace ? ' selected' : '') + '" data-subspace="' + esc(s.subspace_id) + '" aria-pressed="' + (s.subspace_id === selectedSubspace) + '"><span class="room-avatar">' + esc(s.purpose.slice(0,2).toUpperCase()) + '</span><span class="room-text"><strong>' + esc(s.purpose) + '</strong><small>' + s.members.filter(m => m.ended_at === null && m.role !== 'observer').map(m => esc(m.handle)).join(', ') + '</small><small>' + s.message_count + ' messages · ' + esc(s.state) + '</small></span>' + (s.unread ? '<span class="room-badge">' + s.unread + '</span>' : '') + '</button>').join('');
+  $("subspace-empty").hidden = list.length > 0;
+}
+async function fetchSubspaces() {
+  let cursor = null;
+  const all = [];
+  do {
+    const response = await fetch('/v1/subspaces?scope=all&state=all&agent_id=prn_local&limit=500' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+    if (!response.ok) return null;
+    const page = await response.json();
+    all.push(...page.subspaces); cursor = page.next_cursor;
+  } while (cursor);
+  return { subspaces: all };
+}
+async function loadSubspace() {
+  if (!selectedSubspace || roomLoading) return;
+  const id = selectedSubspace;
+  roomLoading = true;
+  try {
+    const response = await fetch('/v1/subspaces/' + encodeURIComponent(id) + '?since_seq=' + threadSeq + '&limit=200');
+    const s = await response.json();
+    if (selectedSubspace !== id) return;
+    if (!response.ok) { $("subspace-meta").textContent = s.error || 'Unable to load'; return; }
+    const firstLoad = threadMessages.length === 0;
+    const scroll = $("chat-scroll"), previousScroll = scroll.scrollTop;
+    const followLatest = firstLoad || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100;
+    threadMessages.push(...s.messages); threadSeq = threadMessages.at(-1)?.seq || 0;
+    $("subspace-detail").hidden = false;
+    $("chat-welcome").hidden = true;
+    $("subspace-title").textContent = s.purpose;
+    const members = s.members.filter(m => m.ended_at === null && m.role !== 'observer');
+    $("subspace-meta").textContent = members.length + ' members · ' + members.filter(m => m.presence === 'online').length + ' online · ' + s.state;
+    $("chat-avatar").textContent = s.purpose.slice(0,2).toUpperCase();
+    $("subspace-detail-meta").textContent = s.subspace_id + ' · created by ' + s.owner.handle + ' · ' + full(s.created_at) + (s.closed_at ? ' · closed ' + full(s.closed_at) : '');
+    $("subspace-members").innerHTML = s.members.map(m => '<div>' + esc(m.handle) + ' · ' + esc(m.role) + ' · ' + esc(m.presence || '') + (m.ended_at !== null ? ' · ended: ' + esc(m.end_reason) : ' · joined via ' + esc(m.added_via)) + '</div>').join('');
+    const files = (s.shared_files || []).map(f => '<div class="shared-item"><strong>' + esc(f.label) + '</strong><code>' + esc(f.path) + '</code><small class="muted">Shared by ' + esc(f.shared_by) + '</small><br>' + fileAction(f, f.message_id) + '</div>');
+    const secrets = s.secrets.map(secret => {
+      const who = s.members.find(m => m.id === secret.for)?.handle || (secret.for === '*' ? 'any member' : secret.for);
+      return '<div class="shared-item"><strong>Secret shared: ' + esc(secret.name) + '</strong><div class="muted">With ' + esc(who) + ' · ' + esc(secret.state) + ' · value hidden</div></div>';
+    });
+    $("shared-items").innerHTML = [...files, ...secrets].join('') || '<span class="muted">No files or secrets shared yet.</span>';
+    let day = '';
+    $("subspace-thread").innerHTML = threadMessages.map(m => {
+      const date = new Date(m.created_at).toLocaleDateString([], { month:'short', day:'numeric', year:'numeric' });
+      const separator = date === day ? '' : '<div class="chat-day"><span>' + esc(date) + '</span></div>';
+      day = date;
+      if (m.kind === 'system') {
+        const secret = s.secrets.find(x => m.created_at === x.put_at && m.text.includes('put a secret named "' + x.name + '"'));
+        if (secret) {
+          const recipient = s.members.find(x => x.id === secret.for)?.handle || secret.for;
+          const taker = s.members.find(x => x.id === secret.taken_by)?.handle || secret.taken_by;
+          return separator + '<div class="secret-notice" data-secret="' + esc(secret.secret_id) + '"><strong>Secret · ' + esc(secret.name) + '</strong> · for ' + esc(recipient === '*' ? 'any member' : recipient) + '<small>' + (secret.taken_at !== null ? 'Taken by ' + esc(taker) + ' · ' + esc(full(secret.taken_at)) : 'Waiting to be taken') + ' · value hidden</small></div>';
+        }
+        return separator + '<div class="chat-system">' + esc(m.text) + '</div>';
+      }
+      const own = m.sender === 'prn_local';
+      return separator + '<article class="chat-message' + (own ? ' outgoing' : '') + '"><div class="chat-bubble"><div class="chat-sender">' + esc(own ? 'You · MainSpace owner' : m.sender_handle) + (m.kind === 'field' ? ' · shared field' : '') + '</div>' + (m.to ? '<div class="muted">To ' + m.to.map(esc).join(', ') + '</div>' : '') + '<div class="chat-body">' + esc(m.text) + '</div><div class="chat-time" title="' + esc(full(m.created_at)) + '">' + esc(new Date(m.created_at).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })) + ' · #' + m.seq + '</div></div></article>';
+    }).join('');
+    const bubbles = $("subspace-thread").querySelectorAll('.chat-bubble');
+    threadMessages.filter(m => m.kind !== 'system').forEach((m, i) => {
+      if (!m.files?.length || !bubbles[i]) return;
+      const actions = document.createElement('div');
+      actions.innerHTML = m.files.map(f => fileAction(f, m.message_id)).join('');
+      bubbles[i].insertBefore(actions, bubbles[i].querySelector('.chat-time'));
+    });
+    scroll.scrollTop = followLatest ? scroll.scrollHeight : previousScroll;
+    $("subspace-more").hidden = threadSeq >= s.next_seq - 1;
+    $("subspace-more").textContent = 'Load more messages';
+    $("subspace-submit").disabled = s.state === 'closed' || postingMessage;
+    $("subspace-text").disabled = s.state === 'closed';
+    $("subspace-text").placeholder = s.state === 'closed' ? 'This room is closed' : 'Type a message';
+    $("subspace-joins").innerHTML = [...s.invitations.map(i => ({ ...i, label: 'Invitation' })), ...s.requests.map(r => ({ ...r, label: 'Access request' }))].map(x => '<div>' + esc(x.label) + ': ' + esc(x.agent_handle) + ' · ' + esc(x.state) + ' · ' + esc(x.note || '') + (x.reason ? ' · ' + esc(x.reason) : '') + '</div>').join('') || '<span class="muted">None</span>';
+  } catch { $("subspace-post-status").textContent = 'MainSpace unavailable'; }
+  finally { roomLoading = false; }
+}
+function openSubspace(id) {
+  if (selectedSubspace === id) return;
+  if (selectedSubspace) roomDrafts.set(selectedSubspace, $("subspace-text").value);
+  selectedSubspace = id; threadSeq = 0; threadMessages = [];
+  location.hash = '#subspaces';
+  $("subspace-detail").hidden = false;
+  $("chat-welcome").hidden = true;
+  $("chat-layout").classList.add('has-room');
+  $("subspace-thread").innerHTML = '';
+  $("subspace-title").textContent = 'Loading…';
+  $("subspace-text").value = roomDrafts.get(id) || ''; $("subspace-post-status").textContent = '';
+  renderSubspaces();
+  void loadSubspace();
+}
 
 function counts() {
   const c = { all: agents.length, online: 0, threads: 0, subagents: 0, history: 0, by_platform: {} };
@@ -381,6 +554,7 @@ async function renderDetail() {
   const mine = dispatches.filter((d) => d.agent_id === a.agent_id);
   panel.innerHTML = '<h2><span>' + avatar(a) + esc(a.handle) + '</span><button class="close" id="close">close</button></h2>'
     + '<dl>' + fields.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join("") + '</dl>'
+    + '<h3>Subspaces</h3>' + subspaces.filter(s => s.members.some(m => m.id === a.agent_id)).map(s => '<button class="close" data-subspace="' + esc(s.subspace_id) + '">' + esc(s.purpose) + ' (' + esc(s.state) + ')</button>').join(' ')
     + '<h3>Send work</h3><div class="send"><textarea id="send-text" placeholder="What this agent should do. It reaches the model inside its session, framed as from you through MASP."></textarea>'
     + '<div class="row"><select id="send-mode"><option value="queue">queue (next natural point)</option><option value="steer">steer (between tool calls if running)</option></select><button id="send-btn">Send</button><span class="muted" id="send-status">'
     + (a.presence === "online" ? "active: an idle OpenCode thread starts a turn at once" : "not active: delivered when its session is next used") + '</span></div></div>'
@@ -442,19 +616,21 @@ async function sendDispatch(agentID) {
     await refresh();
   } finally { $("send-btn").disabled = false; }
 }
-function renderAll() { renderOverview(); renderAgents(); renderDispatches(); renderOwner(); renderLedger(); if (selected) renderDetail(); }
+function renderAll() { renderOverview(); renderAgents(); renderDispatches(); renderSubspaces(); if (view() === "subspaces") void loadSubspace(); renderOwner(); renderLedger(); if (selected) renderDetail(); }
 
 async function refresh() {
   try {
-    const [h, p, list, ev, ro, di] = await Promise.all([
+    const [h, p, list, ev, ro, di, spaces] = await Promise.all([
       fetch("/healthz").then((r) => r.json()),
       fetch("/v1/principal").then((r) => r.ok ? r.json() : null),
       fetch("/v1/agents?limit=200").then((r) => r.json()),
       fetch("/v1/events?limit=500").then((r) => r.json()),
       fetch("/v1/roster").then((r) => r.ok ? r.json() : null).catch(() => null),
       fetch("/v1/dispatches?limit=200").then((r) => r.ok ? r.json() : null).catch(() => null),
+      fetchSubspaces().catch(() => null),
     ]);
     owner = p; agents = list.agents; events = ev.events; roster = ro; dispatches = di ? di.dispatches : [];
+    subspaces = spaces ? spaces.subspaces : [];
     const pendingN = dispatches.filter((d) => d.state === "pending").length;
     $("nav-dispatches").textContent = pendingN ? pendingN + " pending" : (dispatches.length || "");
     $("version").textContent = "v" + h.version;
@@ -472,6 +648,10 @@ async function refresh() {
 
 function openAgent(id) { selected = id; location.hash = "#agents"; renderAgents(); renderDetail(); }
 document.addEventListener("click", (ev) => {
+  const file = ev.target.closest('[data-file-message]');
+  if (file) { void revealFile(file); return; }
+  const room = ev.target.closest('[data-subspace]');
+  if (room) { openSubspace(room.dataset.subspace); return; }
   const tr = ev.target.closest("tr.link[data-id]");
   if (tr) { if (tr.closest("#rows")) { selected = selected === tr.dataset.id ? null : tr.dataset.id; renderAgents(); renderDetail(); } else openAgent(tr.dataset.id); return; }
   const card = ev.target.closest("#cards-agents [data-card]");
@@ -480,6 +660,57 @@ document.addEventListener("click", (ev) => {
 for (const id of ["q", "platform", "kind", "origin", "presence"]) $(id).addEventListener("input", renderAgents);
 $("ev-type").addEventListener("input", renderLedger);
 $("d-state").addEventListener("input", renderDispatches);
+$("subspace-state").addEventListener("input", renderSubspaces);
+$("subspace-search").addEventListener("input", renderSubspaces);
+$("subspace-more").onclick = loadSubspace;
+function showChatInfo(show) {
+  $("chat-layout").classList.toggle('info-open', show);
+  $("chat-info-toggle").setAttribute('aria-expanded', String(show));
+}
+$("chat-info-toggle").onclick = () => showChatInfo(!$("chat-layout").classList.contains('info-open'));
+async function revealFile(button) {
+  const id = selectedSubspace;
+  if (!id) return;
+  button.disabled = true;
+  const status = button.nextElementSibling;
+  try {
+    const res = await fetch('/v1/subspaces/' + encodeURIComponent(id) + '/files/reveal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message_id: button.dataset.fileMessage, path: button.dataset.filePath }) });
+    const result = await res.json();
+    status.textContent = res.ok ? 'Location opened' : result.error === 'FILE_NOT_AVAILABLE' ? 'File is not available on this MainSpace machine.' : 'Unable to open location: ' + result.error;
+  } catch { status.textContent = 'MainSpace is unavailable.'; }
+  finally { button.disabled = false; }
+}
+$("chat-shared-toggle").onclick = () => { showChatInfo(true); $("shared-title").scrollIntoView({ block: 'nearest' }); };
+$("chat-info-close").onclick = () => showChatInfo(false);
+$("chat-back").onclick = () => {
+  if (selectedSubspace) roomDrafts.set(selectedSubspace, $("subspace-text").value);
+  selectedSubspace = null;
+  $("subspace-detail").hidden = true; $("chat-welcome").hidden = false;
+  $("chat-layout").classList.remove('has-room'); showChatInfo(false); renderSubspaces();
+};
+$("subspace-text").oninput = () => {
+  const field = $("subspace-text"); field.style.height = 'auto'; field.style.height = Math.min(field.scrollHeight, 128) + 'px';
+};
+$("subspace-text").onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("subspace-submit").disabled) $("subspace-post").requestSubmit(); }
+};
+$("subspace-post").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("subspace-text").value, id = selectedSubspace;
+  if (!id || !text.trim() || postingMessage) return;
+  postingMessage = true;
+  $("subspace-submit").disabled = true;
+  try {
+    const response = await fetch('/v1/subspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: 'prn_local', text }) });
+    const result = await response.json();
+    if (selectedSubspace === id) {
+      $("subspace-post-status").textContent = response.ok ? 'Sent' : result.error;
+      if (response.ok) { $("subspace-text").value = ''; $("subspace-text").style.height = 'auto'; roomDrafts.delete(id); }
+      await loadSubspace();
+    }
+  } catch { $("subspace-post-status").textContent = 'Unable to send'; }
+  finally { postingMessage = false; $("subspace-submit").disabled = $("subspace-text").disabled; }
+};
 $("refresh").onclick = refresh;
 showView();
 refresh();
