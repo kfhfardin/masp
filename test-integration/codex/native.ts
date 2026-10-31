@@ -1,0 +1,164 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { createServer } from "node:http"
+import { createInterface } from "node:readline"
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { fixtureHome, installedCli, prepareHarnessRuntime, runNode } from "../helpers/universal.js"
+import { installCredentials, waitFor } from "../helpers/server.js"
+import { randomUUID } from "node:crypto"
+
+export function codexBinary(): string | undefined {
+  if (process.env.CODEX_BIN && existsSync(process.env.CODEX_BIN)) return process.env.CODEX_BIN
+  const dir = join(process.env.LOCALAPPDATA ?? "", "OpenAI/Codex/bin")
+  if (existsSync(dir)) for (const name of readdirSync(dir).reverse()) {
+    const file = join(dir, name, "codex.exe")
+    if (existsSync(file)) return file
+  }
+  return undefined
+}
+
+export type Json = Record<string, unknown>
+export class NativeHost {
+  readonly messages: Json[] = []
+  readonly modelInputs: Json[] = []
+  readonly home: string
+  readonly env: NodeJS.ProcessEnv
+  readonly codexHome: string
+  readonly project: string
+  private process?: ChildProcessWithoutNullStreams
+  private id = 0
+  private pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  private stderr = ""
+  onRequest?: (message: Json) => void
+  readonly permissions = new Map<string, Json>()
+  storeID = ""
+  disableHooks = false
+  responder: (input: Json) => Json[] = () => [{ type: "message", id: "msg_done", role: "assistant", status: "completed", content: [{ type: "output_text", text: "done", annotations: [] }] }]
+  private model = createServer(async (req, res) => {
+    if (!req.url?.includes("responses")) { res.writeHead(404).end(); return }
+    let text = ""
+    for await (const chunk of req) text += chunk
+    const input = JSON.parse(text) as Json
+    this.modelInputs.push(input)
+    const lastUser = (input.input as Json[]).filter(item => item.role === "user").at(-1)
+    const call = [...this.calls].find(([marker]) => JSON.stringify(lastUser).includes(marker))
+    const output = call ? (call[1].sent ? [] : [{ type: "function_call", id: "fc_" + call[0], call_id: call[0], namespace: "mcp__masp", name: call[1].name, arguments: JSON.stringify(call[1].args) }]) : this.responder(input)
+    if (call) call[1].sent = true
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    const emit = (type: string, data: Json) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
+    const response = { id: `resp_${this.modelInputs.length}`, object: "response", status: "in_progress", output: [] }
+    emit("response.created", { response })
+    output.forEach((item, index) => {
+      emit("response.output_item.added", { output_index: index, item })
+      if (item.type === "function_call") emit("response.function_call_arguments.done", { item_id: item.id, output_index: index, arguments: item.arguments })
+      emit("response.output_item.done", { output_index: index, item })
+    })
+    emit("response.completed", { response: { ...response, status: "completed", output, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } } })
+    res.end()
+  })
+  private calls = new Map<string, { name: string; args: Json; sent: boolean }>()
+
+  constructor() {
+    const fixture = fixtureHome()
+    this.home = fixture.home
+    this.env = fixture.env
+    this.codexHome = join(this.home, ".codex")
+    this.project = join(this.home, "project")
+    mkdirSync(this.codexHome); mkdirSync(this.project)
+    Object.assign(this.env, { CODEX_HOME: this.codexHome, CODEX_SQLITE_HOME: this.codexHome, CODEX_BIN: codexBinary(), OPENAI_API_KEY: undefined, CODEX_API_KEY: undefined })
+  }
+  async open(): Promise<void> {
+    await new Promise<void>(resolve => this.model.listen(0, "127.0.0.1", resolve))
+    const address = this.model.address()
+    if (!address || typeof address === "string") throw new Error("No loopback model")
+    writeFileSync(join(this.codexHome, "config.toml"), `model = "gpt-5.2-codex"\nmodel_provider = "fixture"\napproval_policy = "never"\nweb_search = "disabled"\n[model_providers.fixture]\nname = "Local fixture"\nbase_url = "http://127.0.0.1:${address.port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n[features]\nremote_models = false\n`)
+    await this.start()
+  }
+  async start(): Promise<void> {
+    const bin = codexBinary()
+    if (!bin) throw new Error("Codex runtime unavailable")
+    const child = spawn(bin, ["app-server", "--stdio", ...(this.disableHooks ? ["--disable", "hooks"] : [])], { cwd: this.project, env: this.env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] })
+    this.process = child
+    child.stderr.on("data", chunk => { this.stderr += String(chunk) })
+    child.on("exit", () => {
+      this.permissions.clear()
+      for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error("Codex exited: " + this.stderr.slice(-2000))) }
+      this.pending.clear()
+    })
+    createInterface({ input: child.stdout }).on("line", line => {
+      const message = JSON.parse(line) as Json
+      this.messages.push(message)
+      if (message.id !== undefined && message.method) this.onRequest?.(message)
+      const pending = this.pending.get(message.id as number)
+      if (pending && !message.method) {
+        clearTimeout(pending.timer); this.pending.delete(message.id as number)
+        if (message.error) pending.reject(new Error(JSON.stringify(message.error)))
+        else pending.resolve(message.result as Json)
+      }
+    })
+    await this.call("initialize", { clientInfo: { name: "masp_fixture", version: "0" }, capabilities: { experimentalApi: true } })
+    this.notify("initialized", {})
+  }
+  call(method: string, params: Json): Promise<Json> {
+    const id = ++this.id
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`Codex ${method} timed out: ${this.stderr.slice(-2000)}`)) }, 25_000)
+      this.pending.set(id, { resolve, reject, timer })
+      this.process!.stdin.write(JSON.stringify({ id, method, params }) + "\n")
+    })
+  }
+  notify(method: string, params: Json): void { this.process!.stdin.write(JSON.stringify({ method, params }) + "\n") }
+  reply(id: unknown, result: unknown): void { this.process!.stdin.write(JSON.stringify({ id, result }) + "\n") }
+  async trustFixtureHooks(): Promise<void> {
+    const list = await this.call("hooks/list", { cwds: [this.project] }) as { data: { hooks: { key: string; currentHash: string }[] }[] }
+    for (const hook of list.data[0]?.hooks ?? []) appendFileSync(join(this.codexHome, "config.toml"), `\n[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(hook.currentHash)}\n`)
+    await this.stop(); await this.start()
+  }
+  async install(server: string): Promise<void> {
+    await this.stop()
+    installCredentials(server, this.home, "codex")
+    prepareHarnessRuntime(this.home)
+    const result = await runNode(installedCli(this.home), ["setup", "--platform", "codex", "--server", server, "--no-service", "--no-watch"], this.env, this.home)
+    if (result.code) throw new Error(result.err + result.out)
+    const storeFile = readdirSync(join(this.home, ".masp/codex/stores")).find(file => /^[0-9a-f-]{36}\.json$/.test(file))!
+    this.storeID = JSON.parse(readFileSync(join(this.home, ".masp/codex/stores", storeFile), "utf8")).id
+    this.env.MASP_SERVER = server
+    this.env.MASP_CODEX_STORE = this.storeID
+    this.onRequest = message => {
+      const params = message.params as Json
+      if ((params._meta as Json)?.codex_approval_kind === "mcp_tool_call") this.reply(message.id, { action: "accept", content: {} })
+      else this.permissions.set(String(message.id), message)
+    }
+    await this.start()
+    if (!this.disableHooks) await this.trustFixtureHooks()
+  }
+  async tool(threadId: string, name: string, args: Json): Promise<Json> {
+    const marker = "MASP_FIXTURE_" + randomUUID()
+    this.calls.set(marker, { name, args, sent: false })
+    const { turn } = await this.call("turn/start", { threadId, approvalPolicy: "on-request", input: [{ type: "text", text: marker, text_elements: [] }] }) as { turn: { id: string } }
+    let item: Json | undefined
+    await waitFor(async () => {
+      item = (this.messages.find(m => m.method === "item/completed" && (m.params as Json)?.threadId === threadId && ((m.params as Json).item as Json)?.id === marker)?.params as Json)?.item as Json | undefined
+      return Boolean(item)
+    }, 25000, "native tool " + name)
+    await waitFor(async () => this.messages.some(m => m.method === "turn/completed" && ((m.params as Json)?.turn as Json)?.id === turn.id), 20000, "native tool turn completion")
+    this.calls.delete(marker)
+    if (item!.error) throw new Error(JSON.stringify(item!.error))
+    const result = item!.result as { structuredContent?: Json; content: { text?: string }[] }
+    return result.structuredContent ?? JSON.parse(result.content.find(c => c.text)?.text ?? "{}") as Json
+  }
+  async stop(): Promise<void> {
+    const child = this.process
+    if (!child || child.exitCode !== null) return
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(() => child.kill(), 3000)
+      child.once("exit", () => { clearTimeout(timer); resolve() })
+      child.stdin.end()
+    })
+  }
+  async close(): Promise<void> {
+    await this.stop()
+    this.model.closeAllConnections()
+    await new Promise<void>(resolve => this.model.close(() => resolve()))
+  }
+}

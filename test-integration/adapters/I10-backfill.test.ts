@@ -48,9 +48,9 @@ for (const h of harnesses) {
       expect(rows.map((a) => a.title).sort()).toEqual(["history 1", "history 2", "history 3", "history 4", "history 5"])
 
       // Registered in the order the sessions were opened: ascending host_created_at implies ascending created_at.
-      const byOpened = [...rows].sort((a, b) => a.host_created_at - b.host_created_at)
-      const registeredAt = byOpened.map((a) => a.created_at)
-      expect(registeredAt).toEqual([...registeredAt].sort((a, b) => a - b))
+      for (const earlier of rows) for (const later of rows) {
+        if (earlier.host_created_at < later.host_created_at) expect(earlier.created_at).toBeLessThanOrEqual(later.created_at)
+      }
     })
   })
 }

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { join } from "node:path"
-import { harnesses, type Rig } from "../harness/index.js"
+import { legacySetupHarnesses as harnesses, type Rig } from "../harness/index.js"
 import { freePort, get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
 for (const h of harnesses) {

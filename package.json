@@ -16,7 +16,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "npm run build -w packages/shared && npm run build -w packages/adapter-core && npm run build -w packages/adapters/opencode && npm run build -w packages/adapters/claude-code && npm run build -w packages/mainspace && npm run build -w packages/adapter",
+    "build": "npm run build -w packages/shared && npm run build -w packages/adapter-core && npm run build -w packages/adapters/opencode && npm run build -w packages/adapters/claude-code && npm run build -w packages/adapters/codex && npm run build -w packages/mainspace && npm run build -w packages/adapter",
     "typecheck": "tsc -b",
     "test": "vitest run --project unit",
     "pretest:integration": "npm run build",

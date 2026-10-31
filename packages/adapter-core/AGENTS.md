@@ -25,6 +25,8 @@ Reusable adapter mechanics: durable registration queue, activity reporter, authe
 - `renderContext` (with `excerpt`) → `test/renderContext.test.ts`
 
 ## Boundaries
+
+Codex reuses these mechanics with one FileStore per concrete thread and local serialization in its own adapter, avoiding concurrent cross-thread map overwrites. The roster label includes Codex; all native protocol interpretation remains outside adapter-core.
 - Part 2 adds HTTP subspace tool forwarding and peer-message framing. Per-agent roster caches must never share subspace sections across sessions. Batch delivery groups room messages by recipient and room. I31 verifies both adapter paths using isolated hosts.
 - Approval outcomes reuse system dispatches with an `apr_` reference and no room-content attachment. They have a private status frame, not owner/peer instructions, and never carry secret values. I35 verifies delivery on both harnesses; ordinary live result retrieval consumes the notice to avoid unnecessary follow-up delivery.
 - Depends on `@masp/shared` and Node primitives. Never imports a platform SDK, MainSpace internals or another adapter.

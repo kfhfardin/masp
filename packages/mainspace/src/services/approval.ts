@@ -192,7 +192,7 @@ export class ApprovalService {
     })
   }
 
-  decide(actor: Agent, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation"): ApprovalView {
+  decide(actor: Agent, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation" | "codex.elicitation"): ApprovalView {
     return this.repo.transaction(() => {
       const row = this.repo.getApproval(id)
       if (!row || row.principal_id !== actor.principalID || row.agent_id !== actor.agentID || row.host_session_id !== actor.sessionID) throw new AuthError("FORBIDDEN", 403)

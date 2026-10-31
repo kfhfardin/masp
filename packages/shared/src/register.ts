@@ -1,12 +1,12 @@
 import { z } from "zod"
 
 // Adding a platform is one value here, one prefix below, and one adapter. The server never branches on it.
-export const Platform = z.enum(["opencode", "claude-code"])
+export const Platform = z.enum(["opencode", "claude-code", "codex"])
 export type Platform = z.infer<typeof Platform>
 export const PLATFORMS = Platform.options
 
 // Handle = "@" + prefix + "-" + four hex chars of sha256(host_session_id). Display only.
-export const HANDLE_PREFIX: Record<Platform, string> = { opencode: "opencode", "claude-code": "claude" }
+export const HANDLE_PREFIX: Record<Platform, string> = { opencode: "opencode", "claude-code": "claude", codex: "codex" }
 
 export const Origin = z.enum(["live", "backfill"])
 export type Origin = z.infer<typeof Origin>

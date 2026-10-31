@@ -310,6 +310,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
 
 export const claudeCode: AdapterHarness = {
   platform: "claude-code",
+  activeHookDelivery: true,
   available: () => existsSync(join(process.cwd(), "packages", "adapter", "dist", "adapters", "claude-code", "hook.js")),
   open: async () => new ClaudeCodeRig(),
 }

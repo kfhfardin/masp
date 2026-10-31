@@ -30,6 +30,8 @@ LLD 08: I36 (former I36/I37), I38, I39, M6 and legacy fixture migration are appr
 
 ## Running
 
+Codex I40/I41, M7 and the listed shared duties were approved on 2026-10-31. `codex/native.ts` launches the real pinned local Codex app-server with an isolated home and loopback Responses stub. I40/I41 prove native hooks/MCP and contain explicit fixture-only trust/answer code; these are not human acceptance. `harness/codex.ts` uses real native metadata and MCP calls with direct built-hook invocation for shared duties. I16 remains the old-host setup scope; I40 owns Codex onboarding. `helpers/manual-codex.ts` never trusts hooks or answers participation prompts and prepares the real CLI plus OpenCode/Claude for M7. Run Codex-only shared duties with I16/I36 excluded.
+
 `npm run test:integration` builds first, then runs the integration project; use `-- --maxWorkers=3` to bound parallel host processes. A direct `npx vitest run --project integration test-integration/<dir>` requires an up-to-date build. Default timeout is 60 s, with explicit longer host-case timeouts. Automated fixtures start/stop their own processes and clean up; the M5 manual driver retains isolated evidence and requires its stop signal. An unavailable host reports `available() === false` and its cases are skipped, not passed.
 
 ## Do not

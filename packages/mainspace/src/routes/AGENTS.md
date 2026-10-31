@@ -12,6 +12,8 @@ Part 2 adds `subspaces.ts`: existence lists, member-only thread reads, messages,
 None. Handlers delegate; the logic they call is tested in `services/`. Routes are covered by approved integration tests only; see the `TESTING.md` coverage matrix for which test owns each path. A new route here means a new coverage-matrix row and a proposed integration test, before the route ships.
 
 ## Boundaries
+
+The Codex development extension adds a dashboard platform option and uses `AuthService.mcpDecisionSource` for native MCP decisions. No request field selects that decision source; I41 and shared I34 verify the new host path. Published 0.9.0 remains the two-host release.
 - Use `hono`, shared schemas, services and the MCP SDK where needed. Do not query SQL or import `SqliteRepository` here. Existing `InvalidCursor` error imports from the repository contract are error mapping, not persistence access.
 - No business rules here. If a handler needs an `if` about domain state, that logic belongs in a service.
 - Every response carries `X-MASP-Version` (set in `server.ts`).

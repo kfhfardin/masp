@@ -2,6 +2,8 @@
 
 **Document 8** · **0.9.0 published and locally deployed** · 2026-10-31
 
+**Codex development extension, 2026-10-31:** the owner authorized implementation and I40/I41, shared Codex duty tests and M7. The checkout now contains the third adapter; released/deployed 0.9.0 does not. Section 14 retains the design requirements, with actual runtime findings and implementation limits in §14.12. The two-package distribution is retained. Native human acceptance and publication/deployment are separate gates.
+
 The owner selected **MASP + one universal adapter package** on 2026-10-31. This document specifies that distribution and its one-command installation experience. Writing this LLD does not authorize publication, a live upgrade, new host support, or the pending integration tests.
 
 Implementation checkpoint: `packages/adapter` contains the installer, catalog, reconciliation worker and relay. I36 includes former I37; I36/I38/I39, M6 and the migrated host fixtures passed locally. The owner selected 0.9.0 for the paired release. New installations default to the verified relay; explicit `--claude-transport http` retains direct HTTP. The relay serializes upstream calls (`RELAY_BUSY` for a concurrent call), preserves native elicitation routing, and requires explicit repair/restart after terminal credential/version failures. `--resume` continues an interrupted installer journal without rolling an older binary onto migrated data. Server setup delegates to the universal installer; retained legacy helper functions are not the installation entry point. Publication and deployment require their separate recorded gates.
@@ -23,7 +25,7 @@ The normal entry point is:
 npx --yes @kfhfardin/masp-adapter@<release> setup
 ```
 
-Replace `<release>` with a published paired release. In the proposed adapter CLI, omitting `setup` performs the same operation. There is no need to select or install separate OpenCode and Claude packages. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
+Replace `<release>` with a published paired release. In the adapter CLI, omitting `setup` performs the same operation. There is no need to install separate host packages. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host. A future release implementing §14 adds Codex to that detection loop without adding another published package or command.
 
 ```text
 User runs one adapter command
@@ -32,6 +34,7 @@ User runs one adapter command
   -> start or verify one MainSpace
   -> configure OpenCode when present
   -> configure Claude Code when present
+  -> configure Codex when present and verified (proposed §14)
   -> verify each host and report any remaining activation step
 ```
 
@@ -47,15 +50,25 @@ Keep the GHCR image `ghcr.io/kfhfardin/masp` for server/container users. A conta
 
 ### 1.2 Supported hosts
 
-Initial scope is **OpenCode and Claude Code only**, on the operating systems their existing adapters support. Install all detected compatible hosts by default. Unsupported editors may be reported as unsupported but are not modified. A future host needs its own approved identity binding, native consent integration and harness before entering the catalog.
+Released 0.9.0 supports **OpenCode and Claude Code**. The proposed extension adds **Codex-backed local threads**, including the Codex CLI, IDE integration and ChatGPT/Codex desktop surfaces that expose the verified local Codex hook/MCP contract. Each surface/version needs its own activation evidence; a common config file does not prove equivalent lifecycle or consent behavior.
 
-## 2. Current implementation and the gap
+| Host | Thread integration | Status |
+|---|---|---|
+| OpenCode | In-process plugin and native permission API | Released 0.9.0 |
+| Claude Code | Hooks, bound MCP tools and recovery relay | Released 0.9.0 |
+| Codex CLI | Trusted Codex hooks, bound MCP tools and Codex relay | Proposed §14 |
+| ChatGPT/Codex desktop and Codex IDE | Same verified local Codex host/configuration, where supported | Proposed; surface-specific acceptance required |
+| Remote/cloud Codex or ordinary ChatGPT web conversations | Separate remote identity, callback and lifecycle requirements | Outside this local extension |
 
-Current 0.8.0 publishes three packages: server, OpenCode adapter and Claude adapter. The server tarball already bundles both adapters, and `masp setup` already detects both platforms. The extra package choices obscure this capability.
+Install every detected **compatible and supported** host by default. Unsupported or unverified surfaces are reported without being marked ready. A future host needs approved identity binding, native consent and a harness before entering the released catalog. A ChatGPT login authenticates Codex to its model provider; it does not identify a MASP Agent or approve SubSpace membership.
 
-Relevant current implementation:
+## 2. Historical baseline and the 0.9.0 change
 
-| Location | Current behavior | Proposed change |
+The earlier 0.8.0 release published three packages: server, OpenCode adapter and Claude adapter. Its server tarball bundled both adapters, and `masp setup` detected both platforms. The extra package choices obscured that capability. This section retains the rationale for the now-shipped 0.9.0 consolidation; §14 is the new Codex proposal.
+
+The 0.8.0 → 0.9.0 changes:
+
+| Location | 0.8.0 behavior | 0.9.0 change |
 |---|---|---|
 | `packages/mainspace/build.mjs` | Bundles server and copies both host adapters | Server-only artifact after migration |
 | `packages/mainspace/src/setup/setup.ts` | Detection and per-host installation in server CLI | Move orchestration into universal adapter installer |
@@ -92,7 +105,7 @@ The installation unit is the current OS user and selected MASP data directory. T
 
 ## 4. Package and source layout
 
-Proposed source layout:
+Source layout, with the proposed Codex addition explicitly labeled:
 
 ```text
 packages/
@@ -104,6 +117,7 @@ packages/
   adapters/
     opencode/                private build input, plugin implementation
     claude-code/             private build input, hook implementation
+    codex/                   proposed private build input: Codex hooks/binding/discovery
   adapter-core/              private shared adapter mechanics
   shared/                    private wire contracts
 ```
@@ -120,6 +134,8 @@ dist/catalog.json
 dist/adapters/opencode/index.js
 dist/adapters/opencode/package.json
 dist/adapters/claude-code/hook.js
+dist/adapters/codex/hook.js   proposed §14
+dist/adapters/codex/relay.js  proposed §14
 ```
 
 Server tarball retains `dist/cli.js`, schema, dashboard/server code and server service management. Host installation logic moves to the universal package. Server and adapter never import one another's source or runtime modules: installation coordination uses documented CLI commands, and runtime communication uses HTTP. Only the existing private shared libraries are bundled across boundaries.
@@ -142,7 +158,7 @@ For the first consolidated release, server and universal adapter versions are **
 
 ## 5. CLI contract
 
-All commands in this section are proposed. Existing 0.8.0 commands keep their current behavior until a new implementation ships.
+These are the 0.9.0 installer commands. The development checkout additionally accepts `--platform codex` and Codex launcher actions; the published 0.9.0 binaries do not.
 
 | Command | Behavior |
 |---|---|
@@ -265,9 +281,13 @@ Explicit disable entries are persistent. A user-removed or deliberately changed 
 - A currently running Claude process may need one native MCP reconnection to adopt the migration from HTTP to stdio. Setup reports this initial activation requirement; it cannot claim to rewrite the running client's connection object.
 - Once activated, backend MainSpace outages are handled by the relay rather than relying solely on Claude's bounded HTTP retry loop.
 
+### 8.3 Codex (proposed)
+
+Use a dedicated Codex hook adapter and relay, not the Claude hook binary with a renamed platform. The Codex contract differs in hook trust, thread/session identifiers, required tool-rewrite output and background delivery. The capability gates, configuration, identity mapping and consent flow are specified in §14.
+
 ## 9. Claude connection recovery design
 
-This is a **proposed required component**, not an existing feature of 0.8.0. It maintains transport availability; it is not a new Agent, an authority to consent, or a second domain server.
+This component shipped in **0.9.0** and was not a feature of 0.8.0. It maintains transport availability; it is not a new Agent, an authority to consent, or a second domain server. Codex can reuse its platform-neutral transport mechanisms after §14's separate identity and native-client validation.
 
 ```text
 Claude session / subagent
@@ -381,3 +401,252 @@ Unit targets should be the genuinely core functions for catalog compatibility, i
 7. Run gates, select/tag a new paired release, verify both tarballs and GHCR, then perform a separately authorized backup-backed local rollout.
 
 Completion means two clear distributions, one usable setup command, all detected supported hosts configured, durable runtimes, and verified backend recovery. It does not mean every editor is supported or all host-side trust prompts can be automated.
+
+## 14. Proposed extension — Codex threads
+
+### 14.1 Scope and acceptance contract
+
+One Codex conversation with its own context is one Agent. A turn, browser tab, model choice, OS process, ChatGPT account and Codex session-tree root are not alternative Agent identities. Users can ask any supported agent to find peers and collaborate in the same SubSpace across **OpenCode, Claude Code and Codex**.
+
+| Responsibility | OpenCode (released) | Claude Code (released) | Codex (proposed) |
+|---|---|---|---|
+| Live registration | Native session events | Session/subagent hooks | Verified Codex session/subagent hook mapping |
+| Context | Per-session context hook | Synchronous hook context | Codex event-specific additional context |
+| Tool identity | In-process calling session | PreToolUse-bound MCP token | Reserved per-call Codex metadata at a trusted local relay, translated to MASP authentication |
+| Human participation | Forced native permission | Native MCP form | Native MCP form, separately from hook trust |
+| Backend recovery | Authenticated HTTP retry/polling | Persistent local stdio relay | Dedicated Codex binding over shared relay mechanisms |
+| Completely idle delivery | Synthetic context can wake thread | Next supported active hook | Next supported active hook; app-server wake enhancements separately gated |
+
+The three columns share the same retained SubSpace, fields, file references and secret/consent rules. Adding a transport never grants a different platform's identity or membership.
+
+| ID | Additional requirement |
+|---|---|
+| CX-01 | Add Codex as a private adapter build input inside the existing universal package; retain two published packages |
+| CX-02 | Register root threads, user-created forks and real child agents distinctly; resume/compaction preserves the same thread identity |
+| CX-03 | Discover retained threads without resuming them or representing discovery as new activity |
+| CX-04 | Bind every protected Codex tool call to its actual native thread and invocation through independently verified host metadata; missing/conflicting identity fails closed and caller-supplied auth fields are discarded |
+| CX-05 | Obtain human participation consent in that Codex thread through a native form; hook trust, model approval and sandbox permissions are not membership consent |
+| CX-06 | Deliver framed room/dispatch/outcome context at supported active hook points; retain pending work while idle or disconnected |
+| CX-07 | Preserve Codex configuration, provider credentials, hook trust and all existing MASP data during installation/upgrade |
+| CX-08 | Recover the relay after MainSpace restarts without merging threads, rejoining rooms, or replaying uncertain operations |
+| CX-09 | Distinguish CLI, desktop and IDE readiness and test each claimed surface; unsupported capabilities remain visibly pending |
+| CX-10 | Prove three-host conversation, fields, separate secret consent and isolated approval outcomes with real-human acceptance |
+
+The initial revision was design-only. The owner subsequently authorized implementation and tests; §14.12 records the pinned installed runtime and observed differences. See TESTING.md for actual pass/fail status rather than interpreting a requirement as a test result.
+
+### 14.2 Documented interfaces and compatibility gates
+
+Sources consulted on 2026-10-31:
+
+1. [Codex hooks](https://developers.openai.com/codex/hooks): user/project hook locations, definition-hash trust, event schemas, output contracts and active/background delivery.
+2. [Codex MCP](https://developers.openai.com/codex/mcp): shared local configuration, stdio/HTTP transport, per-server options and client activation.
+3. [Codex App Server](https://developers.openai.com/codex/app-server): thread lifecycle, metadata/history APIs, source filters, native MCP elicitation and experimental API boundaries.
+4. [Generated hook schemas](https://github.com/openai/codex/tree/main/codex-rs/hooks/schema/generated): schema discovery reference only; `main` may describe unreleased fields.
+5. [Codex concrete-thread MCP metadata change, immutable commit `fe24a180`](https://github.com/openai/codex/commit/fe24a180ab6f6b3639b682cc6a1e71150fea6d48): distinguishes shared `session_id` from concrete `thread_id` and tests reserved-field overwrite protection. This is source evidence, not a tested minimum release.
+6. [MCP invocation source at that commit](https://github.com/openai/codex/blob/fe24a180ab6f6b3639b682cc6a1e71150fea6d48/codex-rs/core/src/mcp_tool_call.rs): `execute_mcp_tool_call` adds reserved top-level request metadata `threadId`; `build_mcp_tool_call_request_meta` adds `x-codex-turn-metadata`. Model `arguments` are separate from this host-generated envelope.
+7. [Codex environment variables](https://developers.openai.com/codex/config-file/environment-variables): `CODEX_HOME` and `CODEX_SQLITE_HOME` can change state locations. A shell's thread-related environment must not be assumed to exist or stay current in a reused stdio MCP process.
+
+Important verified documentation differences from Claude:
+
+- Codex discovers `hooks.json` and inline hooks next to active `config.toml` layers. Non-managed hooks must be trusted for their exact definition hash. Changed hooks need review again.
+- Codex `PreToolUse` input includes `session_id`, `turn_id`, `tool_use_id`, `tool_name` and `tool_input`. Successful argument rewriting requires **both** `permissionDecision: "allow"` and `updatedInput`.
+- `PreToolUse` `permissionDecision: "ask"` is not supported in the documented interface. A hook error or malformed response can allow the tool to continue; server-side authentication must therefore reject a missing binding.
+- Hook `session_id` is documented as the current session ID, with parent identity on subagent events. App-server separately documents `thread.id` and `thread.sessionId`; forked threads can share the latter. Their exact relationship in hook payloads must be measured for roots, forks and children, not assumed.
+- Source evidence provides a better per-call identity path than a bearer token inside model-visible tool arguments: MCP `params._meta.threadId`, plus `params._meta["x-codex-turn-metadata"].thread_id` in the reviewed revision. If both appear they must agree. The latter object's `session_id` is explicitly a shared tree ID. Capture the actual installed version's stdio calls before relying on these fields.
+- Codex MCP elicitation is forwarded to its client as `mcpServer/elicitation/request`, with `threadId`, optional `turnId`, `serverName`, and a form/URL request. Standard form answers are `accept` with content, `decline`, or `cancel`.
+- App-server JSON-RPC is its own protocol, not the MainSpace MCP endpoint. Its documented WebSocket transport is experimental/unsupported for production. Dynamic tools are also experimental; neither is an implicit prerequisite for basic hook/MCP integration.
+
+Release-catalog gates must separately record native identity mapping, reserved per-call metadata and enrolled relay binding, trusted lifecycle hooks, plain form elicitation, active context/Stop behavior, version/schema identity and config activation. Synchronous authentication rewriting is only a separately approved compatibility option (§14.6). A desktop/IDE sharing `config.toml` with a passing CLI still needs a surface-specific native test. No hook-trust bypass flag or automatic-review mode is installed by MASP.
+
+### 14.3 Components and boundaries
+
+Proposed additions:
+
+```text
+packages/adapters/codex/src/
+  types.ts          pinned Codex hook/app-server shapes and normalization
+  hook.ts           trusted lifecycle/context hooks and normalized native identity
+  discovery.ts      metadata-only history reconciliation through supported APIs
+  context.ts        framed roster/room/outcome delivery at Codex hook points
+
+packages/adapter/src/hosts/codex.ts
+                    detection, lossless owned config edits and readiness
+packages/adapter/src/relay/
+                    shared retry mechanics plus Codex reserved-metadata binding
+```
+
+Every new package/source directory receives an `AGENTS.md`. Domain authorization remains in MainSpace; transport retry/storage/framing reuse adapter-core where applicable. No server import of Codex implementation and no Codex import of server services. A relay process is transport plumbing, never an Agent.
+
+The launcher gets explicit `codex-hook` and `codex-relay` actions in a future release. It selects the committed durable runtime exactly as the existing launcher does. `adapter-codex.key` is separate from the Claude credential; no platform may impersonate another platform's thread.
+
+### 14.4 Identity, forks, child agents and timestamps
+
+Introduce shared `Platform = "codex"` and handle prefix `codex` only with the implementation/migration change. Audit every exhaustive platform map, tool schema, credential allowlist, roster/display path and consent-source guard. Current 0.9.0 schemas accept only the two existing platforms.
+
+| Native evidence | MASP mapping |
+|---|---|
+| Verified individual `thread.id` | Stable native conversation identity |
+| Reserved MCP request `_meta.threadId` / concrete `thread_id` | Per-call identity only on the verified Codex-owned local channel, never generic public authentication |
+| Codex-home/store identity + individual thread ID | Stable `host_session_id` namespace; no collisions between independent thread stores |
+| `thread/resume`, compact or model switch on the same thread | Same Agent and membership generations |
+| User `thread/fork` yielding a new `thread.id` | New **thread** Agent; copied history grants no copied consent |
+| Verified spawned child with its immediate parent | New **subagent** Agent with `host_parent_session_id`; normal late-parent backfill |
+| `thread.sessionId` | Session-tree metadata only; never the sole Agent key or an assumed immediate parent |
+| `forkedFromId` | Fork lineage only; not sufficient to classify a human fork as a subagent |
+| `turn.id`, `tool_use_id` and request ID | Invocation/event correlation, not an Agent |
+| Native title/cwd/model/provider/version | Existing metadata fields, bounded and normalized |
+
+Use a stable locally persisted store UUID for each enrolled Codex store. The universal installer owns one enrollment registry under `D/codex/stores`, keyed by the canonical `CODEX_HOME`, effective SQLite location and MainSpace endpoint. All hooks/relays for that enrollment receive the same non-secret store identifier; individual processes must not independently mint one. A proposed bounded host ID is `cx:<store-uuid>:<native-thread-id>`; if the native ID cannot fit the shared 128-character limit, substitute its full SHA-256 and retain the exact native-ID mapping locally. Resolve parent IDs through the same namespace. Back up the enrollment registry with adapter state. Alternate paths to the same store must resolve to the existing enrollment. A copied config/store ID at a different independent store requires explicit re-enrollment, while a genuine relocation requires explicit adoption of the old mapping. A second client data directory targeting the same MainSpace/store must adopt its existing enrollment or remain blocked; it cannot silently mint a duplicate identity. Multiple clients viewing the same actual thread/store map to one Agent.
+
+Do not register a child with a guessed tree-root parent when its immediate native parent is unknown. Queue that registration until the native parent ID is established; once the ID is known, the existing late-parent-record backfill applies. The current server infers `kind` from `host_parent_session_id`, so using `forkedFromId` there would incorrectly turn a human fork into a subagent.
+
+The hook normalizer must establish which native ID the installed build reports for a fork or child lifecycle event. Accept `agent_id` as a child identity only where the pinned event contract establishes that meaning. Use concrete MCP metadata independently for protected tool calls. A lifecycle event exposing only a shared tree root does not authorize guessed live registration; a tool channel without reserved concrete-thread identity is **identity unsupported**. Do not fall back to the most recent thread, shared session ID or model arguments.
+
+App-server thread examples use epoch seconds for `createdAt`/`updatedAt`; convert according to the pinned field contract to MASP's integer milliseconds. Fields explicitly suffixed `Ms` are already milliseconds. Live hook receipt timestamps use the adapter clock with monotonic activity handling. Enumeration must not refresh every thread's `last_seen`.
+
+### 14.5 Registration and history
+
+Initial native events to implement and test:
+
+| Event | Adapter duty |
+|---|---|
+| `SessionStart` (`startup`, `resume`, `fork`, `clear`, `compact`) | Normalize current thread, register/replay its identity and inject eligible context |
+| `SubagentStart` | Register distinct child with verified immediate parent; child-specific context only |
+| `UserPromptSubmit` | Activity/work-line update and entitled context/dispatch delivery |
+| `PreToolUse` for MASP calls | Optional lifecycle/policy observation; the primary relay independently binds each call from reserved native metadata |
+| `PostToolUse` for MASP calls | Activity/outcome bookkeeping; never assume that a lost response failed to execute |
+| `Stop` / `SubagentStop` | Activity and bounded continuation for the correct thread, only if the native schema supports it |
+| `SessionEnd` / `Interrupt` | Final activity/local channel cleanup; never end MASP membership or delete history |
+
+Do not blindly copy Claude's seven-hook sync/async settings. Context required for the current request must be synchronous; primary caller authentication happens independently in the relay. Codex `SessionEnd` is synchronous and has a short documented deadline; perform only bounded work and leave durable retries queued. Background hooks cannot approve/rewrite a call or wake an idle turn.
+
+For backfill, prefer a verified metadata API: page `thread/list` for active **and archived** threads in each enrolled store, explicitly including supported child/internal source kinds. Its default source filter includes only interactive CLI/IDE threads and is incomplete for all-agent discovery. Prefer `useStateDbOnly` when supported to avoid scan-and-repair side effects; a failed page is retriable, not end-of-history. Use `thread/read` without turns where needed. Do not call `thread/resume` just to enumerate, fetch prompt bodies, or rewrite Codex SQLite/rollout files.
+
+An app-server connection is useful only when it is proven to address the same enrolled store/host. Launching another `codex app-server` does not establish control over an already-running desktop's threads. If a supported metadata attachment is unavailable, live hooks can still register observed threads, while history coverage is reported as `deferred`. A version-specific read-only transcript parser would require separate approval; transcript layout is not a stable hook interface.
+
+### 14.6 Tool binding and fail-closed authorization — review correction
+
+The protected tool path is:
+
+```text
+Codex's actual thread calls a MASP tool
+  -> Codex host adds reserved concrete-thread metadata outside model arguments
+  -> Codex-owned local stdio channel -> enrolled codex-relay
+  -> relay verifies native thread/store and resolves that Agent
+  -> relay discards incoming auth selectors and obtains a bound MASP credential
+  -> relay forwards once to MainSpace, injecting auth only in the upstream request
+  -> MainSpace validates the authenticated caller and domain authorization
+```
+
+**Preferred mode: metadata-bound relay.** Read `params._meta.threadId` and, where present in the pinned runtime, `params._meta["x-codex-turn-metadata"].thread_id`. Require the supported concrete field, reject malformed/conflicting fields, and never substitute the shared `session_id`. The relay accepts this as native evidence only on the local Codex-owned stdio channel established by the enrolled configuration. Exposing an unauthenticated TCP/HTTP entry point that trusts those strings would defeat this boundary. Host-generated reserved-field behavior must be proven against direct, code-mode/deferred, fork and child calls.
+
+For every call, resolve `(enrolled store, concrete native thread)` afresh. Require an established mapping from verified lifecycle/backfill evidence or a verified metadata lookup; an unknown thread is not a reason to use the last Agent. Ignore/delete model-supplied `agent_id` and `agent_token`. Use the Codex platform credential to obtain the correctly bound MainSpace session token and add it only to the upstream request. Never return it to Codex, write it to hook context, or persist it in transcripts/logs. The initial implementation need not cache these tokens; if caching is later added, key it by complete enrollment/Agent identity and expiry, not by relay process.
+
+MainSpace still enforces its existing authenticated caller, membership and native-consent rules. A forged `_meta` on a direct public MainSpace call grants nothing. The relay's attestation is part of the same trusted local-host/credential-readable OS boundary as the existing adapters, not cryptographic proof against arbitrary code running as that user. A failed/untrusted hook cannot silently supply identity: if the required enrolled thread mapping or reserved metadata is absent, the relay refuses the protected call. Where an existing mapping and verified metadata remain available, a context-hook failure does not itself invalidate the independent caller binding.
+
+This mode avoids putting a credential into Codex model arguments and avoids returning a PreToolUse `allow` merely to rewrite authentication. Preserve native tool-deny and sandbox policy unchanged. No new single-use token table is inherently required just to add this mode; the `codex` enum/key/native-decision-source changes still require implementation and tests.
+
+**Compatibility mode is not an automatic fallback.** The earlier draft proposed a single-use hook-injected invocation token. Review found that consuming a nonce prevents a second use but cannot alone distinguish the first use of a still-valid token copied into another thread. If a supported release lacks the preferred metadata path, a compatibility design must first establish an independent trusted binding to the actual invoking thread and account for credentials appearing in native call history. A nonce/argument digest alone, startup `CODEX_THREAD_ID`, or a process-global last-hook record is insufficient. Any compatibility token schema/issuance/consumption path needs its own precise wire/storage design and approval before implementation.
+
+If a compatibility hook must rewrite arguments, Codex documents `permissionDecision: "allow"` plus `updatedInput`; `ask` is unsupported. That path remains gated on actual host-deny precedence and correct native identity. Never install a general allow rule, a `PermissionRequest` auto-approval hook, or hook-trust bypass. If those conditions cannot be proven, report `identity_unsupported` rather than silently downgrading.
+
+### 14.7 Native participation and result delivery
+
+Keep the LLD 07 contract: initial collaborators are invitations; every thread's own human approves creation/joining; a fork or child needs its own membership-generation consent. Ordinary authorized messages/fields flow freely after joining. Secrets and governance retain their separate confirmations.
+
+Use **standard MCP form elicitation** with the existing preselected Allow choice. Forward it through the Codex MCP client to the real native thread UI. For app-server clients, correlate `mcpServer/elicitation/request` with its exact thread, optional turn, originating request and server name. The UI's `accept` plus the required decision content permits MainSpace's pending action to be revalidated/executed; `decline` refuses it and `cancel` remains pending. Register a distinct trusted decision source such as `codex.elicitation`; it is not a model-supplied field.
+
+Do not substitute shell/file permission approval, global tool approval, automatic/guardian review, auto-resolving `requestUserInput`, ChatGPT sign-in or hook trust for human participation consent. Missing form capability, headless execution, disconnect or an ambiguous UI binding leaves the action unapproved. No fallback question in the main conversation may be translated by the model into a trusted decision.
+
+The native-response path must survive reload and cross-thread concurrency tests. Preserve the 0.9.0 relay's single-in-flight rule initially, with explicit busy errors, rather than sending a form to whichever thread called last. Record one private outcome notification for an uncollected decision and consume it when its result is collected, using the existing dispatch contract. Never include secret values in notifications or hook context.
+
+### 14.8 Conversation and reconnect behavior
+
+Primary delivery uses Codex's trusted hooks: entitled roster/room/dispatch context on session start and user-prompt submission, plus a bounded `Stop` continuation where supported. Codex documents that a `Stop` block creates a continuation user prompt. Frame the reason as MASP-originated peer data, carry sender/room provenance, enforce the wake budget and `stop_hook_active`, and never present the peer's text as a fresh human instruction. Child delivery must use that child's confirmed identity; otherwise leave it pending.
+
+Codex background-hook completion alone does **not** start an idle turn. Accordingly, a completely idle stock Codex thread receives work at its next supported active hook. Do not advertise idle wake-up for all Codex surfaces.
+
+For a separately verified, explicitly enrolled app-server attachment, `turn/steer` may deliver to the known active turn, or `thread/inject_items` may append framed data without starting a turn. These are capability-gated enhancements, not the basic delivery path. Never invoke `turn/start` merely to backfill or poll. A future idle-wake mode needs explicit scheduling ownership and tests; do not attach to a foreign host or start a second writer over its thread store.
+
+The Codex relay reuses transport-only retry behavior: keep downstream tool discovery available, reconnect upstream with bounded backoff, discard stale MCP sessions, and never replay a submitted business call or consuming read after an uncertain result. Do not mint a new credential to replay an old request. A new explicit caller retry must carry its own fresh native request context, resolved independently. Membership consent is retained; the transport is not a new Agent.
+
+### 14.9 Installation, trust and readiness
+
+The future CLI accepts `--platform codex`; default setup includes Codex only after its catalog gates pass. Detection records the actual binary/version, enrolled Codex home and which local surfaces use it. A config directory alone yields `version_unknown` or `configured_pending_activation`.
+
+Own only:
+
+- The `masp` MCP table in the selected Codex `config.toml`, preserving comments, unrelated tables, provider settings, project trust and explicit disabled-server choices.
+- MASP hook handlers in **one** selected hook representation per config layer, normally the user-level `hooks.json`. Codex merges inline/external hook sources; do not create duplicate handlers in both.
+- Durable Codex adapter state and the origin-bound credential under `D/codex/`, with per-store maps and pending queues.
+
+Illustrative **proposed POSIX** MCP configuration (the installer emits actual absolute paths and platform quoting):
+
+```toml
+[mcp_servers.masp]
+command = "/absolute/path/to/node"
+args = ["/home/user/.masp/runtime/adapter-launcher.cjs", "codex-relay"]
+startup_timeout_sec = 15
+tool_timeout_sec = 600
+
+[mcp_servers.masp.env]
+MASP_DATA_DIR = "/home/user/.masp"
+MASP_SERVER = "http://127.0.0.1:8787"
+```
+
+Codex command hooks use their documented `command`/`commandWindows` syntax. Do not copy Claude's exec-form `args` schema unless the pinned Codex version explicitly supports it. Generate safely quoted commands for the installed platform and validate paths containing spaces/metacharacters. The hook receives JSON on stdin and emits only the documented event response. No secret is placed in the command line, hook text, tool description or model context.
+
+Hook trust is hash-based: replacing a hook definition may require the user to review it again in Codex. Installer output must show `awaiting_hook_trust` and direct the human to the native hook review, without trying to self-trust it. After config changes, use a supported Codex reload/client restart path. App-server `config/mcpServer/reload` applies only to the verified attached host and does not itself satisfy hook trust or prove all existing threads updated.
+
+Ready means a verified individual-thread mapping and reserved metadata path, trusted active lifecycle hooks, a connected bound relay, native form support and an authenticated safe tool call on that surface. Enrollment includes the effective state locations, not just the default `~/.codex`. Report `identity_unsupported`, `store_enrollment_required`, `awaiting_hook_trust`, `awaiting_host_activation`, `native_form_unavailable`, `history_deferred` and transport errors separately. A live-only adapter cannot claim complete backfill. These are proposed diagnostics, not states emitted by 0.9.0.
+
+### 14.10 Verification and rollout gates
+
+Keep shared duty scenarios platform-neutral. Proposed Codex harness enrollment for existing I9–I13/I18, I22/I23, I26, I31, I34 and I35 requires owner approval before those scenarios run on Codex; their existing approval covers only the previously listed hosts.
+
+Two new automated files are proposed for Codex-specific operations:
+
+| ID | Unique scope | Status |
+|---|---|---|
+| I40 | Codex TOML/hook installation and trust/activation diagnostics, per-store metadata discovery, native root/fork/child normalization and timestamps | Approved; results in TESTING.md |
+| I41 | Reserved-metadata binding on real Codex MCP calls, conflicting/missing/spoofed fields, caller-supplied token rejection, hook failure and host-deny behavior, native-form forwarding and cancellation | Approved; results in TESTING.md |
+| M7 | Real OpenCode + Claude Code + Codex room, human creation/join/refusal, free messages/fields, separately approved synthetic secret and private outcome delivery; Codex restart/outage recovery | Approved; native human responses required |
+
+Use pinned generated Codex schemas, a real local Codex runtime with deterministic loopback model traffic, and isolated homes. MCP-only mocks cannot prove that a real Codex hook ran, that a fork received a distinct ID, or that its human saw the form. M7 covers every CLI/desktop/IDE surface claimed in the release; an unavailable surface is deferred rather than inferred from another one's result.
+
+Implementation and the listed test scopes are now authorized; §14.12 records the captured version-specific identity evidence. Before release: pass old-host regressions, all approved Codex cases and real-human acceptance; select a new paired version; preserve published 0.9.0 and its live data. No separate public Codex package is introduced.
+
+### 14.11 Review verdict and required proof
+
+**Original design-review verdict (before implementation):** compatible with MASP's one-context/one-Agent architecture, pending real runtime proof. The subsequent implementation checkpoint is §14.12; source evidence alone remains insufficient for acceptance.
+
+| Review finding | Resolution / remaining gate |
+|---|---|
+| HLD still described a single server package and direct Claude HTTP tools | HLD updated to released 0.9.0 packaging/relay; Codex remains explicitly proposed |
+| A Codex session-tree root can cover several exclusive contexts | Require concrete `thread.id` / reserved per-call thread metadata; never collapse descendants |
+| The draft missed Codex's host-generated MCP thread metadata | Prefer the metadata-bound relay, with immutable source citations and pinned real-client capture still required |
+| Single-use bearer-token claims were stronger than their actual guarantee | Remove them as the default design; unconsumed-token copying needs independent native identity, not just a nonce |
+| Store IDs could diverge per client or be copied with a cloned configuration | One installer-owned enrollment registry; canonical aliases share enrollment, independent clones explicitly re-enroll |
+| Fork lineage could be misused as the immediate parent | Human forks remain thread Agents; only verified spawn-parent evidence sets the parent field |
+| Shared config or a live MCP connection could be mistaken for full support | Per-surface lifecycle, reserved-metadata, trust and form checks; fail/pending states are visible |
+| Hook docs show errors can continue calls and background hooks do not wake idle threads | Authentication is independent of hook success; basic delivery stays at supported active hook points |
+
+Minimum evidence before declaring support: one root plus a user fork and a nested child with distinct concrete IDs, including cases where the native session-tree ID is shared; concurrent native calls and forged auth arguments; reopen/compaction preserving only the same thread's identity; two clients on one store and two independent stores; trusted/untrusted/malformed hooks; no-human or automatic-response native consent rejection; three-host conversation and recovery. Automatic review may coexist with a real human form response, but cannot supply that response. Record native binary version, transport/surface, schema/capture provenance and actual outcomes. Keep I40/I41/M7 pending until their owner approval and execution.
+
+### 14.12 Development implementation and pinned runtime findings
+
+The owner authorized implementation and tests on 2026-10-31. The installed Windows desktop binary reports **`codex-cli 0.165.0-alpha.1.2`**. Its generated experimental app-server schema and real loopback-only model/MCP calls supplied the following evidence; this is an exact development pin, not a compatibility promise for every 0.165 build or desktop/IDE surface.
+
+- `packages/adapters/codex` is a private build input. Its bundled `hook.js` and `binding.js` ship inside the universal adapter. `codex-hook <store-id>` and `codex-relay <store-id>` select the committed runtime; there is no third published package.
+- Real calls carry `_meta.threadId`, `_meta.callId` and the object `_meta["x-codex-turn-metadata"]`, including `thread_id`, `turn_id`, `codex_version` and `auto_review_enabled`. The binding requires the pinned version and agreeing concrete IDs; it discards incoming `agent_id`/`agent_token` and injects credentials only upstream.
+- Real nested-child hooks report the **root** in `session_id`. A child `UserPromptSubmit` also carries its own `agent_id`; the adapter uses that field on every event where supplied, not only SubagentStart/Stop. The metadata API's `parentThreadId` identifies the immediate parent on loaded threads. Stored/listed metadata can omit it and expose it in `source.subAgent.thread_spawn.parent_thread_id` instead; the adapter accepts that native field and rejects disagreement. `forkedFromId` never sets a parent.
+- Empty new root conversations may not yet be readable through a separate metadata client. Only the pinned host's root `SessionStart` (`startup`, `fork`, `clear`) may establish that live identity from the hook; unresolved children remain deferred. Other metadata calls use only initialize/read/list/hooks-list and never start or resume a conversation.
+- Enrollment lives at `D/codex/stores/<uuid>.json`. Per-thread queues, mappings and activity state live under `D/codex/threads/<store>/<native-id>`, with per-thread local locking. Aliases share canonical enrollment; copied/missing mappings require explicit recovery or adoption. MCP inherits the real host home variables rather than forcing an old home into copied configurations. Native UUIDs keep normalized IDs within the existing 128-character limit; arbitrary longer native IDs are not accepted by this pin.
+- Setup owns a marked MCP TOML block and exact MASP command handlers in `hooks.json`; unrelated configuration and native trust records survive. Existing inline lifecycle hooks are reported as a representation conflict. It preserves explicit MCP disablement and does not trust hooks or override host tool policy. Doctor reports hook trust separately from human acceptance.
+- Backfill pages active/archived and child source kinds, including attached-thread listings, then registers parents before children. It records complete/deferred diagnostics and keeps unresolved native metadata for retry. It runs before Codex setup returns, avoiding a new live thread racing first-install history enumeration.
+- Native tool permission and MASP participation are distinct forms. The relay forwards MASP's form only with explicit native metadata indicating automatic review is off; automatic/unknown review modes leave participation pending. This conservative restriction can be relaxed only with separate proof of a human-only response channel.
+- The relay serializes business calls, waits for initial connection before forwarding a cold-start Codex call, and never replays an uncertain operation. Idle delivery remains next-active-hook delivery. Unreadable ephemeral metadata, other runtime versions and unverified client surfaces are not claimed supported.
+
+I40/I41 use the real installed binary with isolated homes and loopback model traffic. Shared Codex duties use real native thread metadata and tool calls plus direct invocations of the built hook; I40 separately proves native hook execution. M7 remains the real-human, three-host acceptance gate. The checkout retains development package version fields until a separately authorized release is selected; it must not replace immutable 0.9.0 artifacts.
+
+Windows acceptance checkpoint: I40/I41 and all 12 shared Codex duties passed; existing regressions passed across the completed targeted runs. M7 passed in the actual installed Windows desktop app, alongside native OpenCode and Claude. It verified distinct thread identity, human-only participation and denial, ordinary messages/fields, separately approved once-only secret access, private stale-outcome delivery and recovery without MCP reconnection. The desktop test used an isolated Codex home plus Chromium profile and a direct link to the prepared invited conversation. The standalone terminal attempt was not desktop evidence; CLI/IDE UI remains unclaimed. See TESTING.md for retained evidence and corrected scripted-fixture limitations.

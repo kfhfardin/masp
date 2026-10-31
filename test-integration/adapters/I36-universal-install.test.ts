@@ -26,7 +26,7 @@ it.skipIf(!findOpenCode())("I36: one durable installation detects, activates and
     // touches a real systemd/launchd user manager outside its isolated configuration tree.
     if (process.platform !== "win32") foreground = await startServer({ port, dataDir: join(home, ".masp") })
     const installed = await call(bootstrap, setupArgs)
-    expect(installed, installed.err).toMatchObject({ code: 0 })
+    expect(installed, installed.err + "\nRegistry requests: " + JSON.stringify(registry.requests)).toMatchObject({ code: 0 })
     expect(registry.requests).toContain("@kfhfardin/masp")
     expect(registry.requests).toContain("@kfhfardin/masp-adapter")
     expect((await (await fetch(origin + "/healthz")).json()).version).toBe(VERSION)

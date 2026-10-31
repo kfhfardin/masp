@@ -10,7 +10,7 @@ import { lazySecretKey } from "../../packages/mainspace/src/services/secret.js"
 import { join } from "node:path"
 import { fixtureDataDir } from "./server.js"
 
-export function recordOutcome(base: string, agentID: string, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation", collect = false): void {
+export function recordOutcome(base: string, agentID: string, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation" | "codex.elicitation", collect = false): void {
   const dir = fixtureDataDir(base), repo = SqliteRepository.open(join(dir, "masp.db"))
   try {
     const ledger = new Ledger(repo), cipher = lazySecretKey(process.env, dir)

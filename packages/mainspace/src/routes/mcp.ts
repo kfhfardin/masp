@@ -70,7 +70,7 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
       }, { ...request, timeout: Math.max(1, preview.expires_at - Date.now()) })
       if (answer.action === "cancel") return out
       const decision = answer.action === "accept" && answer.content?.decision === "Allow" ? "approve_once" : "deny"
-      const completed = approvals.decide(actor, id, decision, "claude-code.elicitation")
+      const completed = approvals.decide(actor, id, decision, auth.mcpDecisionSource(actor))
       const collected = approvals.status(actor, id)
       return completed.status === "executed" ? collected.result : collected
     } catch { return out }

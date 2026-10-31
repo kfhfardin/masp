@@ -1,0 +1,91 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, claimAndDeliver, excerpt, renderContext, silentLogger } from "@masp/adapter-core"
+import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
+import { readThread, listThreads } from "./discovery.js"
+import { clientFor, dataDir, nativeThreads, threadDir, withThread, writeJson, type Enrollment } from "./state.js"
+
+export class CodexAdapter {
+  constructor(private readonly store: Enrollment) {}
+  async register(thread: Thread, origin: "backfill" | "live"): Promise<void> {
+    await withThread(this.store, thread.id, async files => {
+      writeJson(join(threadDir(this.store, thread.id), "native.json"), thread)
+      const request = normalizeThread(this.store.id, thread, origin)
+      if (await files.getAgent(request.host_session_id)) return
+      const queue = new RegistrationQueue({ client: clientFor(this.store), store: files, log: silentLogger, retry: "next-drain" })
+      await files.setPending(request.host_session_id, request)
+      await queue.attempt(request, 0)
+    })
+  }
+  async backfill(): Promise<void> {
+    const threads = (await listThreads(this.store)).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    const seen = new Set<string>(), visiting = new Set<string>()
+    let deferred = false
+    const visit = async (thread: Thread): Promise<void> => {
+      if (seen.has(thread.id)) return
+      if (visiting.has(thread.id)) throw new Error("CODEX_PARENT_CYCLE")
+      visiting.add(thread.id)
+      const parent = threads.find(t => t.id === thread.parentThreadId)
+      if (parent) await visit(parent)
+      try { await this.register(thread, "backfill") } catch { deferred = true }
+      seen.add(thread.id); visiting.delete(thread.id)
+    }
+    for (const thread of threads) await visit(thread)
+    if (deferred) throw new Error("HISTORY_DEFERRED")
+  }
+  async drain(): Promise<void> {
+    const deadline = Date.now() + 1000
+    for (const id of nativeThreads(this.store)) {
+      if (Date.now() > deadline) break
+      await withThread(this.store, id, async files => {
+        const queue = new RegistrationQueue({ client: clientFor(this.store), store: files, log: silentLogger, retry: "next-drain" })
+        for (const request of await files.scanPending()) await queue.attempt(request, 0)
+      })
+    }
+  }
+  async handle(value: unknown): Promise<Record<string, unknown>> {
+    const input = Hook.parse(value)
+    const child = Boolean(input.agent_id) || input.hook_event_name === "SubagentStart" || input.hook_event_name === "SubagentStop"
+    if (!["SessionStart", "UserPromptSubmit", "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Interrupt"].includes(input.hook_event_name)) return {}
+    if (child && !input.agent_id) return {}
+    const id = child ? input.agent_id! : input.session_id
+    let thread: Thread | undefined
+    try { thread = await readThread(this.store, id) }
+    catch {
+      try { thread = Thread.parse(JSON.parse(readFileSync(join(threadDir(this.store, id), "native.json"), "utf8"))) }
+      catch {
+        // The pinned host emits SessionStart only for root conversations; empty roots may not yet be in its metadata DB.
+        if (input.hook_event_name !== "SessionStart" || !["startup", "fork", "clear"].includes(input.source ?? "")) return {}
+        thread = { id, sessionId: id, parentThreadId: null, cwd: input.cwd, cliVersion: this.store.hostVersion, createdAt: Math.floor(Date.now() / 1000), updatedAt: Math.floor(Date.now() / 1000), modelProvider: "unknown", model: input.model, source: "cli" }
+      }
+    }
+    // Hook session_id on nested children is the tree root, so parentage comes only from native metadata.
+    if (child && !thread.parentThreadId) return {}
+    await this.register(thread, "live")
+    return withThread(this.store, id, async files => {
+      const key = hostID(this.store.id, id)
+      const record = await files.getAgent(key)
+      if (!record) return {}
+      const client = clientFor(this.store)
+      const reporter = new ActivityReporter({ client, store: files, log: silentLogger })
+      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart", ...(input.prompt ? { workingOn: excerpt(input.prompt) } : {}) })
+      if (input.hook_event_name === "SessionEnd" || input.hook_event_name === "Interrupt") return {}
+      const stop = input.hook_event_name === "Stop" || input.hook_event_name === "SubagentStop"
+      const wakes = Array.isArray(record.meta?.wakes) ? record.meta.wakes.filter((v): v is number => typeof v === "number" && Date.now() - v < 600_000) : []
+      if (stop && (input.stop_hook_active || wakes.length >= 3)) return {}
+      const parts: string[] = []
+      if (!stop) {
+        const roster = new RosterClient({ base: this.store.server, timeoutMs: 2000, log: silentLogger, cacheMs: 0, authHeaders: adapterHeaders("codex", dataDir(), this.store.server) })
+        const view = await roster.get({ force: true, agentID: record.agentID })
+        if (view) parts.push(renderContext(view, record.agentID))
+      }
+      for (const dispatch of await client.pending({ agentID: record.agentID }) ?? []) await claimAndDeliver(client, dispatch, stop ? "codex.stop" : "codex.context", async text => { parts.push(text) }, silentLogger)
+      if (!parts.length) return {}
+      if (stop) {
+        await files.setAgent(key, { ...record, meta: { ...record.meta, wakes: [...wakes, Date.now()] } })
+        return { decision: "block", reason: parts.join("\n\n") }
+      }
+      return { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: parts.join("\n\n") } }
+    })
+  }
+}

@@ -11,6 +11,8 @@ Part 2 adds `subspace.ts` (existence/content views, typed fields, secret metadat
 None. This package is schemas and three-line helpers. It is exercised by every server and plugin test that parses a request or response.
 
 ## Boundaries
+
+The Codex development extension adds `codex` to Platform, its handle prefix, and `codex.context`/`codex.stop` delivery labels. Store normalization and native metadata handling remain in the adapter, not this package. The protected-tool count remains 22; schema-v5 persistence needs no new table for these labels.
 - Runtime dependency: `zod` only. Nothing from Node beyond `node:crypto` in `ids.ts`.
 - No I/O, no logging, no environment reads.
 - Never import MainSpace internals, adapter-core or either platform adapter.

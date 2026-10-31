@@ -1,0 +1,117 @@
+import { describe, it, expect } from "vitest"
+import { appendFileSync, existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { NativeHost, codexBinary } from "./native.js"
+import { sessionToken, startServer, waitFor } from "../helpers/server.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js"
+import { VERSION } from "../../packages/adapters/codex/src/identity.js"
+
+describe.skipIf(!codexBinary())("I41 native Codex caller metadata", () => {
+  it("binds a real native tool through the installed relay and asks for native consent", async () => {
+    const server = await startServer()
+    const host = new NativeHost()
+    try {
+      await host.open(); await host.install(server.baseUrl)
+      const { thread } = await host.call("thread/start", { cwd: host.project, approvalPolicy: "on-request" }) as { thread: { id: string } }
+      const self = await host.tool(thread.id, "masp_whoami", { agent_id: "forged", agent_token: "forged" })
+      expect(self.platform).toBe("codex")
+      expect(self.agent_id).toMatch(/^agt_/)
+      const fork = (await host.call("thread/fork", { threadId: thread.id, excludeTurns: true })).thread as { id: string }
+      const stolen = await sessionToken(server.baseUrl, self.agent_id as string)
+      const other = await host.tool(fork.id, "masp_describe", { agent_id: self.agent_id, agent_token: stolen, summary: "fork only" })
+      expect(other.agent_id).not.toBe(self.agent_id)
+      expect((await host.tool(thread.id, "masp_whoami", {})).summary).not.toBe("fork only")
+      const creating = host.tool(thread.id, "masp_subspace_open", { purpose: "Native Codex fixture" })
+      await waitFor(async () => host.permissions.size > 0, 15000, "native Codex participation form")
+      const [id, request] = [...host.permissions][0]!
+      expect((request.params as Record<string, unknown>).threadId).toBe(thread.id)
+      host.reply(Number(id), { action: "accept", content: { decision: "Allow" } })
+      host.permissions.delete(id)
+      const room = await creating
+      expect(room.subspace_id).toMatch(/^sub_/)
+      expect((await host.tool(fork.id, "masp_subspace_read", { subspace_id: room.subspace_id })).error).toBeDefined()
+      const messagesBefore = host.messages.filter(m => m.method === "mcpServer/elicitation/request").length
+      expect((await host.tool(thread.id, "masp_subspace_say", { subspace_id: room.subspace_id, text: "ordinary post-join message" })).error).toBeUndefined()
+      expect(host.messages.filter(m => m.method === "mcpServer/elicitation/request" && !((m.params as Record<string, unknown>)._meta as Record<string, unknown>)?.codex_approval_kind).length).toBe(1)
+      expect(host.messages.length).toBeGreaterThan(messagesBefore)
+    } finally { await host.close(); await server.stop() }
+  }, 90000)
+  it("captures reserved metadata outside model arguments", async () => {
+    const host = new NativeHost()
+    try {
+      await host.open(); await host.stop()
+      const capture = join(host.home, "calls.jsonl")
+      appendFileSync(join(host.codexHome, "config.toml"), `\n[mcp_servers.capture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(join(process.cwd(), "test-integration/codex/capture.cjs"))}]\ndefault_tools_approval_mode = "auto"\n[mcp_servers.capture.env]\nMASP_CAPTURE = ${JSON.stringify(capture)}\n`)
+      await host.start()
+      host.onRequest = message => { host.reply(message.id, { action: "accept", content: {} }) }
+      const { thread } = await host.call("thread/start", { cwd: host.project, approvalPolicy: "on-request" }) as { thread: { id: string } }
+      let sent = false
+      host.responder = input => {
+        if (sent) return []
+        const tool = (input.tools as { name: string; tools?: { name: string }[] }[]).find(t => t.name.includes("capture"))
+        sent = true
+        return [{ type: "function_call", id: "fc_identity", call_id: "call_identity", ...(tool?.tools ? { namespace: tool.name, name: "identity" } : { name: tool?.name }), arguments: JSON.stringify({ agent_id: "forged", _meta: { threadId: "forged" } }) }]
+      }
+      await host.call("turn/start", { threadId: thread.id, input: [{ type: "text", text: "capture", text_elements: [] }], responsesapiClientMetadata: { thread_id: "forged", session_id: "forged" } })
+      await waitFor(async () => existsSync(capture), 10000, "native MCP capture")
+      const call = JSON.parse(readFileSync(capture, "utf8").trim())
+      expect(call._meta.threadId).toBe(thread.id)
+      expect(call._meta["x-codex-turn-metadata"].thread_id).toBe(thread.id)
+      expect(call.arguments._meta.threadId).toBe("forged")
+      await host.stop()
+      appendFileSync(join(host.codexHome, "config.toml"), '\n[features.code_mode]\nenabled = true\n')
+      await host.start()
+      const codeThread = (await host.call("thread/start", { cwd: host.project, approvalPolicy: "on-request" })).thread as { id: string }
+      let codeSent = false
+      host.responder = () => {
+        if (codeSent) return []
+        codeSent = true
+        return [{ type: "custom_tool_call", id: "ct_code", call_id: "call_code", name: "exec", input: 'text(await tools.mcp__capture__identity({agent_id:"forged",_meta:{threadId:"forged"}}))' }]
+      }
+      await host.call("turn/start", { threadId: codeThread.id, input: [{ type: "text", text: "code mode fixture", text_elements: [] }] })
+      await waitFor(async () => readFileSync(capture, "utf8").trim().split("\n").length === 2, 15000, "nested code mode MCP call")
+      const nested = JSON.parse(readFileSync(capture, "utf8").trim().split("\n")[1]!)
+      expect(nested._meta.threadId).toBe(codeThread.id)
+      expect(nested._meta["x-codex-turn-metadata"].thread_id).toBe(codeThread.id)
+      expect(nested.arguments._meta.threadId).toBe("forged")
+    } finally { await host.close() }
+  }, 60000)
+  it("rejects malformed bindings, suppresses automatic consent and recovers the same relay after an outage", async () => {
+    const host = new NativeHost()
+    let server = await startServer({ dataDir: join(host.home, "server") })
+    let client: Client | undefined
+    try {
+      await host.open(); await host.install(server.baseUrl)
+      const { thread } = await host.call("thread/start", { cwd: host.project }) as { thread: { id: string } }
+      await host.tool(thread.id, "masp_whoami", {})
+      client = new Client({ name: "codex-negative-fixture", version: "1" }, { capabilities: { elicitation: { form: {} } } })
+      let prompts = 0, release: ((answer: ElicitResult) => void) | undefined
+      client.setRequestHandler(ElicitRequestSchema, () => { prompts++; return new Promise<ElicitResult>(resolve => { release = resolve }) })
+      await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(host.home, ".masp/runtime/adapter-launcher.cjs"), "codex-relay", host.storeID], env: Object.fromEntries(Object.entries(host.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stderr: "ignore" }))
+      const meta = { threadId: thread.id, callId: "fixture-call", "x-codex-turn-metadata": { thread_id: thread.id, turn_id: "fixture-turn", codex_version: VERSION, auto_review_enabled: false } }
+      const call = async (name = "masp_whoami", args = {}, _meta: unknown = meta) => {
+        const out = await client!.callTool({ name, arguments: args, ...(_meta ? { _meta: _meta as Record<string, unknown> } : {}) }) as { content: { text: string }[] }
+        return JSON.parse(out.content[0]!.text) as Record<string, unknown>
+      }
+      await waitFor(async () => !(await call()).error, 15000, "bound relay ready")
+      expect((await call("masp_whoami", {}, null)).error).toBe("CODEX_IDENTITY_UNSUPPORTED")
+      expect((await call("masp_whoami", {}, { ...meta, threadId: "01900000-0000-7000-8000-000000000001" })).error).toBe("CODEX_IDENTITY_UNSUPPORTED")
+      const automatic = await call("masp_subspace_open", { purpose: "No automatic consent" }, { ...meta, "x-codex-turn-metadata": { ...meta["x-codex-turn-metadata"], auto_review_enabled: true } })
+      expect(automatic.status).toBe("approval_required")
+      expect(prompts).toBe(0)
+      const pending = call("masp_approval_status")
+      await waitFor(async () => Boolean(release), 10000, "pending native form")
+      expect((await call()).error).toBe("RELAY_BUSY")
+      release!({ action: "cancel" })
+      expect((await pending).status).toBe("approval_required")
+      const origin = server.baseUrl
+      await server.stop()
+      expect((await client.listTools()).tools).toHaveLength(22)
+      expect((await call()).error).toBeDefined()
+      server = await startServer({ dataDir: join(host.home, "server"), port: Number(new URL(origin).port) })
+      await waitFor(async () => !(await call()).error, 20000, "same relay reconnect")
+    } finally { await client?.close(); await host.close(); await server.stop() }
+  }, 90000)
+})

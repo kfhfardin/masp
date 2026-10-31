@@ -6,6 +6,8 @@ Owner dispatch shipped in 0.6.0. The same delivery queue now carries local room 
 
 ## 1. Scope
 
+**Codex development extension:** [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings) reuses retained dispatches through Codex's active context/Stop hooks (`codex.context`, `codex.stop`) and metadata-bound recovery relay. Completely idle stock Codex wake-up is not implemented. Optional app-server injection remains a separate proposal; transport reconnection cannot replay uncertain writes or consume a secret again.
+
 Durable delivery to one Agent, owner send/inbox/acknowledgement, host injection, long-polling and delivery bookkeeping. Agent-to-agent content lives in SubSpaces (LLD 07); private permission results are system notices to their own acting thread. Fully idle Claude wake-up and A2A remain future work.
 
 ### 1.1 Definitions

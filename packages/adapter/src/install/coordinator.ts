@@ -3,12 +3,14 @@ import { join } from "node:path"
 import type { Catalog, Platform } from "../catalog.js"
 import { detectOpenCode, openCodeConfig } from "../hosts/opencode.js"
 import { claudeMcp, claudeSettings, detectClaude } from "../hosts/claude.js"
+import { codexConfig, codexHooks, detectCodex, prepareCodex } from "../hosts/codex.js"
 import { patchHostConfig, type HostConfigOptions } from "../hosts/config.js"
 import { atomicWrite, fileHash, lock, readState, readText, saveState, type HostRecord, type InstallState } from "./state.js"
 import { isDowngrade, planHost } from "./policy.js"
 import { adapterRoot, installLauncher, serverCli, stageRuntime, verifyRuntime } from "./runtime.js"
 import { backupConfig, backupState, health, identifyServer, installWatcher, startServer, stopServer, waitHealthy } from "./service.js"
 import { launch, run } from "./process.js"
+import { pathToFileURL } from "node:url"
 
 export interface Options {
   data: string; server: string; catalog: Catalog; command: "setup" | "upgrade" | "reconcile"
@@ -18,30 +20,38 @@ interface Change { file: string; before: string | undefined; after: string }
 interface Journal { version: string; server: string; phase: string; startedAt: number; backup?: string; previousCli?: string; error?: string }
 
 function localOrigin(server: string): boolean { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(server).hostname) }
-const hostFiles = () => [openCodeConfig(), claudeSettings(), claudeMcp()]
+const filesFor = (platform: string) => platform === "opencode" ? [openCodeConfig()] : platform === "codex" ? [codexConfig(), codexHooks()] : [claudeSettings(), claudeMcp()]
+const hostFiles = () => [openCodeConfig(), claudeSettings(), claudeMcp(), codexConfig(), codexHooks()]
 
 async function plans(options: Options, state: InstallState | undefined, runtime: string, remove = false): Promise<{ hosts: Record<string, HostRecord>; changes: Change[] }> {
-  const detected = { opencode: await detectOpenCode(), "claude-code": await detectClaude() }
+  const detected = { opencode: await detectOpenCode(), "claude-code": await detectClaude(), codex: await detectCodex() }
   const hosts: Record<string, HostRecord> = { ...state?.hosts }
   const changes: Change[] = []
-  const targets = options.platform ? [options.platform] : ["opencode", "claude-code"] as const
+  const targets = options.platform ? [options.platform] : ["opencode", "claude-code", "codex"] as const
   const config: HostConfigOptions = {
     data: options.data, server: options.server, plugin: join(adapterRoot(runtime), "dist", "adapters", "opencode"),
     launcher: join(options.data, "runtime", "adapter-launcher.cjs"), node: process.execPath, transport: options.transport, remove,
     ...(state ? { previousPlugin: join(adapterRoot(state.runtime), "dist", "adapters", "opencode") } : {}),
   }
   for (const platform of targets) {
-    const files = platform === "opencode" ? [openCodeConfig()] : [claudeSettings(), claudeMcp()]
+    const files = filesFor(platform)
     const previous = state?.hosts[platform]
     const drift = options.command === "reconcile" && Boolean(previous && Object.entries(previous.files).some(([file, digest]) => fileHash(file) !== digest))
     const entry = options.catalog.hosts[platform]
-    const status = planHost(detected[platform], entry.minimum, entry.maximumMajor, state?.excluded.includes(platform) ?? false, drift)
+    let status = planHost(detected[platform], entry.minimum, entry.maximumMajor, state?.excluded.includes(platform) ?? false, drift)
+    if (platform === "codex" && detected.codex.version && !drift && !state?.excluded.includes(platform)) status = entry.tested.includes(detected.codex.version) ? "configured_pending_activation" : "incompatible"
     hosts[platform] = { status, files: previous?.files ?? {}, ...(detected[platform].version ? { version: detected[platform].version } : {}) }
     if (!remove && status !== "ready_to_configure" && status !== "configured_pending_activation") continue
+    if (platform === "codex") {
+      config.codex = prepareCodex(options.data, options.server)
+      const file = join(options.data, "codex/stores", config.codex.id + ".json")
+      const before = readText(file), after = JSON.stringify(config.codex, null, 2) + "\n"
+      if (!remove && before !== after) changes.push({ file, before, after })
+    }
     for (const file of files) {
       const before = readText(file)
       if (remove && before === undefined) continue
-      const after = patchHostConfig(platform, before, config, platform === "claude-code" && file === claudeMcp() ? "mcp" : "settings")
+      const after = patchHostConfig(platform, before, config, platform === "codex" && file === codexHooks() ? "hooks" : platform === "claude-code" && file === claudeMcp() ? "mcp" : "settings")
       if (before !== after) changes.push({ file, before, after })
     }
   }
@@ -148,7 +158,7 @@ export async function install(options: Options): Promise<{ code: number; state?:
     checkpoint("hosts_configured")
     for (const [platform, result] of Object.entries(next.hosts)) {
       if (!['ready_to_configure', 'configured_pending_activation'].includes(result.status)) continue
-      result.files = Object.fromEntries((platform === "opencode" ? [openCodeConfig()] : [claudeSettings(), claudeMcp()]).map(file => [file, fileHash(file)]))
+      result.files = Object.fromEntries(filesFor(platform).map(file => [file, fileHash(file)]))
       result.status = "configured_pending_activation"
     }
     if (!(await health(options.server))) throw new Error("MainSpace unavailable during final verification")
@@ -158,6 +168,10 @@ export async function install(options: Options): Promise<{ code: number; state?:
     checkpoint("committed")
     if (next.hosts["claude-code"]?.status === "configured_pending_activation" && (options.command !== "reconcile" || !old?.hosts["claude-code"])) {
       launch(process.execPath, [launcher, "hook", "--backfill"], { ...process.env, MASP_DATA_DIR: data, MASP_SERVER: options.server })
+    }
+    if (next.hosts.codex?.status === "configured_pending_activation" && (options.command !== "reconcile" || !old?.hosts.codex)) {
+      const store = prepareCodex(data, options.server)
+      run(process.execPath, [launcher, "codex-hook", store.id, "--backfill"], { ...process.env, MASP_DATA_DIR: data, MASP_SERVER: options.server, CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }, 120_000)
     }
     return { code: !Object.values(next.hosts).some(h => h.status === "configured_pending_activation") || Object.values(next.hosts).some(h => ["incompatible", "version_unknown", "config_conflict"].includes(h.status)) ? 3 : 0, state: next }
   } catch (error) {
@@ -211,5 +225,12 @@ export async function doctor(data: string, catalog: Catalog): Promise<Record<str
       if (report.state !== "closed") relays.push({ pid: report.pid, state: report.state, version: report.version, server: report.server, updatedAt: report.updatedAt, attempt: report.attempt })
     } catch { /* Stale/invalid process diagnostics are not live transport evidence. */ }
   }
-  return { ok, version: state.version, server: server ?? "unavailable", runtime, credentials: auth, hosts: result.hosts, transport: state.transport, relays, nativeAcceptance: "requires_human_verification" }
+  let codex: Record<string, unknown> | undefined
+  if (runtime === "verified" && state.hosts.codex?.status === "configured_pending_activation") {
+    try {
+      const module = await import(pathToFileURL(join(adapterRoot(state.runtime), "dist/adapters/codex/binding.js")).href) as { inspectStore: (store: unknown) => Promise<Record<string, unknown>> }
+      codex = await module.inspectStore(prepareCodex(data, state.server))
+    } catch { codex = { lifecycle: "store_enrollment_required" } }
+  }
+  return { ok, version: state.version, server: server ?? "unavailable", runtime, credentials: auth, hosts: result.hosts, transport: state.transport, relays, codex, nativeAcceptance: "requires_human_verification" }
 }

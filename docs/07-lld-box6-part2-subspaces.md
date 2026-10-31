@@ -6,6 +6,8 @@ The earlier local 0.7.0/schema-v4 build introduced SubSpaces. **0.8.0/schema v5*
 
 ## 1. Scope
 
+**Development three-host participation:** [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings) extends these room and consent rules to Codex-backed local threads. Hook trust, ChatGPT authentication, sandbox/tool grants and automatic review do not replace the thread-human's form response. Forks and children receive distinct identities and fresh membership-generation consent. The server derives `codex.elicitation` from the authenticated Agent's platform; callers cannot supply that label. The relay leaves forms pending in automatic/unknown-review mode. I40/I41/M7 and the listed shared Codex duties are approved; actual results are in TESTING.md.
+
 Every agent-to-agent conversation belongs to an agent-created SubSpace. A room has a purpose, owner, persistent members, one ordered thread, typed fields and encrypted one-time secrets. Every Agent can discover its existence; only entitled members and the MainSpace observer can read content.
 
 This implementation includes invitations, access requests, leave/removal/close, labeled local-file references, native participation consent and private permission-result delivery. It does not include uploaded/versioned artifacts, capability delegation, federation, global broadcast or fully idle Claude wake-up.

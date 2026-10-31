@@ -7,12 +7,28 @@ import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
 
 const usage = `masp-adapter [setup|upgrade|reconcile|doctor|watch|enable <platform>|disable <platform>]
-  --server <origin> --platform opencode|claude-code --plan --no-service --no-watch|--watch
+  --server <origin> --platform opencode|claude-code|codex --plan --no-service --no-watch|--watch
   --claude-transport http|relay --resume --json
 Installation and credentials use MASP_DATA_DIR (default ~/.masp).
 Claude uses the local recovery relay by default; --claude-transport http retains direct HTTP.`
 
 class UsageError extends Error {}
+
+function printInstall(result: Awaited<ReturnType<typeof install>>, json: boolean): void {
+  if (json || !process.stdout.isTTY || !result.state) { console.log(JSON.stringify(result, null, 2)); return }
+  const state = result.state
+  console.log(`\nMASP ${state.version} — ${result.code === 0 ? "setup complete" : "setup needs attention"}`)
+  const labels: Record<string, string> = { opencode: "OpenCode", "claude-code": "Claude Code", codex: "Codex" }
+  for (const [platform, host] of Object.entries(state.hosts)) {
+    if (host.status === "not_installed") continue
+    const status = host.status === "configured_pending_activation" ? "configured" : host.status.replaceAll("_", " ")
+    console.log(`  ${labels[platform] ?? platform}: ${status}`)
+  }
+  console.log("\nNext: open your agent app. Reload an existing conversation's MCP connection if needed.")
+  if (state.hosts.codex?.status === "configured_pending_activation") console.log("In Codex, review and trust the MASP hooks when prompted.")
+  console.log('Then ask: "Which MASP agents are available?"')
+  console.log("Your app will ask for participation consent when you first join a room. No per-host setup commands are needed.\n")
+}
 
 async function main(args: string[]): Promise<number> {
   if (args.includes("--help") || args[0] === "help") { console.log(usage); return 0 }
@@ -40,7 +56,7 @@ async function main(args: string[]): Promise<number> {
   let origin: URL
   try { origin = new URL(values.get("--server") ?? state?.server ?? process.env.MASP_SERVER ?? "http://127.0.0.1:8787") } catch { throw new UsageError("Invalid server origin") }
   if (!/^https?:$/.test(origin.protocol) || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) throw new UsageError("Server must be an HTTP(S) origin without embedded credentials")
-  const parsePlatform = (value: string | undefined) => { const parsed = Platform.safeParse(value); if (!parsed.success) throw new UsageError("Platform must be opencode or claude-code"); return parsed.data }
+  const parsePlatform = (value: string | undefined) => { const parsed = Platform.safeParse(value); if (!parsed.success) throw new UsageError("Platform must be opencode, claude-code or codex"); return parsed.data }
   const platform = values.has("--platform") ? parsePlatform(values.get("--platform")) : undefined
   const transport = values.get("--claude-transport") ?? state?.transport ?? "relay"
   if (transport !== "http" && transport !== "relay") throw new UsageError("Unknown Claude transport")
@@ -52,7 +68,7 @@ async function main(args: string[]): Promise<number> {
     await setEnabled(data, catalog, target, command === "enable")
     if (command === "disable") return 0
     const result = await install({ ...options, platform: target })
-    console.log(JSON.stringify(result, null, 2)); return result.code
+    printInstall(result, switches.has("--json")); return result.code
   }
   if (command === "watch") {
     if (!state) throw new Error("Run setup before watch")
@@ -89,7 +105,7 @@ async function main(args: string[]): Promise<number> {
   }
   if (command !== "setup" && command !== "upgrade" && command !== "reconcile") { console.error(usage); return 2 }
   const result = await install({ ...options, command })
-  console.log(JSON.stringify(result, null, 2))
+  printInstall(result, switches.has("--json"))
   return result.code
 }
 

@@ -6,6 +6,8 @@ Discovery was introduced in release 0.5.0. This document includes the current au
 
 ## 1. Scope
 
+**Codex development extension:** [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings) adds the third host to the same directory/roster and 22-tool contract. The enrolled local relay binds calls using reserved host-generated concrete-thread metadata and a verified store/thread mapping, then supplies MainSpace authentication upstream. Model-selected IDs and authentication arguments cannot select the caller. Hook trust and native acceptance remain separate; this is not shipped in 0.9.0.
+
 The session's identity, a small active table, the full directory, self-description and a live work excerpt. Room context extends the same per-Agent channel in LLD 07. Discovery itself does not grant membership or consent.
 
 ### 1.1 Terms

@@ -1,0 +1,120 @@
+import { mkdirSync, readFileSync, existsSync } from "node:fs"
+import { join } from "node:path"
+import { NativeHost, codexBinary, type Json } from "../codex/native.js"
+import { waitFor } from "../helpers/server.js"
+import { runNode } from "../helpers/universal.js"
+import { recordOutcome } from "../helpers/approval-outcome.js"
+import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
+
+// Shared duties use real Codex-created metadata, the built hook and real MCP calls.
+// I40/I41 separately prove native hook trust/execution and protocol routing.
+class CodexRig implements Rig {
+  readonly host = new NativeHost()
+  readonly home = this.host.home
+  readonly projectA = this.host.project
+  readonly projectB = join(this.home, "project-b")
+  private sessions = new Map<HostSession, string>()
+  private parents = new Map<string, string>()
+  private contexts = new Map<string, string>()
+  constructor() { mkdirSync(this.projectB) }
+  async open(): Promise<void> { await this.host.open() }
+  private remember(id: string, directory: string): HostSession {
+    const session = { id: this.host.storeID ? `cx:${this.host.storeID}:${id}` : id, directory }
+    this.sessions.set(session, id)
+    return session
+  }
+  private native(session: HostSession): string { return this.sessions.get(session)! }
+  private async event(session: HostSession, event: string, fields: Json = {}): Promise<Json> {
+    const native = this.native(session), parent = this.parents.get(native)
+    const input = { hook_event_name: parent && event === "SessionStart" ? "SubagentStop" : event, session_id: parent ?? native, ...(parent ? { agent_id: native } : {}), cwd: session.directory, ...fields }
+    const result = await runNode(join(this.home, ".masp/runtime/adapter-launcher.cjs"), ["codex-hook", this.host.storeID], this.host.env, session.directory, JSON.stringify(input))
+    const output = JSON.parse(result.out || "{}") as Json
+    const context = (output.hookSpecificOutput as Json)?.additionalContext ?? output.reason
+    if (typeof context === "string") this.contexts.set(session.id, context)
+    return output
+  }
+  async seed(seeds: Seed[]): Promise<HostSession[]> {
+    const result: HostSession[] = []
+    for (const seed of seeds) result.push(seed.parent ? await this.spawnSubagent(seed.parent, seed.title) : await this.create(seed.title, seed.directory ?? this.projectA, false))
+    return result
+  }
+  async install(serverUrl: string): Promise<void> {
+    this.host.disableHooks = true
+    await this.host.install(serverUrl)
+    for (const [session, id] of this.sessions) session.id = `cx:${this.host.storeID}:${id}`
+    const result = await runNode(join(this.home, ".masp/runtime/adapter-launcher.cjs"), ["codex-hook", this.host.storeID, "--backfill"], this.host.env, this.home)
+    if (result.code || result.err.includes("[masp]")) throw new Error(result.err)
+  }
+  private async create(title: string, directory: string, active: boolean): Promise<HostSession> {
+    const { thread } = await this.host.call("thread/start", { cwd: directory, approvalPolicy: "on-request" }) as { thread: { id: string } }
+    const session = this.remember(thread.id, directory)
+    if (title) await this.host.call("thread/name/set", { threadId: thread.id, name: title })
+    if (active) await this.event(session, "SessionStart", { source: "startup" })
+    else {
+      const { turn } = await this.host.call("turn/start", { threadId: thread.id, input: [{ type: "text", text: "history fixture", text_elements: [] }] }) as { turn: { id: string } }
+      await waitFor(async () => this.host.messages.some(m => m.method === "turn/completed" && ((m.params as Json)?.turn as Json)?.id === turn.id), 10000, "persist native history")
+    }
+    return session
+  }
+  openSession(title: string, directory = this.projectA): Promise<HostSession> { return this.create(title, directory, true) }
+  async spawnSubagent(parent: HostSession, title: string): Promise<HostSession> {
+    const list = async () => (await this.host.call("thread/list", { parentThreadId: this.native(parent), sourceKinds: ["subAgentThreadSpawn"], useStateDbOnly: true }) as { data: Json[] }).data
+    const before = new Set((await list()).map(t => t.id))
+    let sent = false
+    this.host.responder = () => {
+      if (sent) return []
+      sent = true
+      return [{ type: "function_call", id: "fc_spawn", call_id: "call_spawn", namespace: "multi_agent_v1", name: "spawn_agent", arguments: JSON.stringify({ message: title }) }]
+    }
+    await this.host.call("turn/start", { threadId: this.native(parent), input: [{ type: "text", text: "spawn a fixture child", text_elements: [] }] })
+    let child: Json | undefined
+    await waitFor(async () => {
+      child = (await list()).find(t => !before.has(t.id))
+      return Boolean(child)
+    }, 15000, "Codex child creation")
+    const session = this.remember(child!.id as string, parent.directory)
+    this.parents.set(child!.id as string, this.native(parent))
+    await this.host.call("thread/name/set", { threadId: child!.id, name: title })
+    await waitFor(async () => (await this.host.call("thread/read", { threadId: child!.id, includeTurns: false }) as { thread: { status: { type: string } } }).thread.status.type === "idle", 15000, "Codex child idle")
+    this.host.responder = () => []
+    if (this.host.storeID) await this.event(session, "SubagentStart")
+    return session
+  }
+  async act(s: HostSession): Promise<void> { await this.event(s, "SessionStart", { source: "resume" }) }
+  async rename(s: HostSession, title: string): Promise<void> {
+    await this.host.call("thread/name/set", { threadId: this.native(s), name: title }); await this.act(s)
+  }
+  async prompt(s: HostSession, text: string): Promise<string | undefined> { await this.event(s, "UserPromptSubmit", { prompt: text }); return this.contexts.get(s.id) }
+  async callTool(s: HostSession, name: string, input: Json): Promise<Json> {
+    await this.host.call("thread/resume", { threadId: this.native(s) })
+    return this.host.tool(this.native(s), name, input)
+  }
+  async pauseDelivery(): Promise<void> {}
+  async allowAllTools(): Promise<void> {}
+  async consentPrompts(s: HostSession): Promise<{ id: string; text: string }[]> {
+    return [...this.host.permissions].filter(([, m]) => (m.params as Json).threadId === this.native(s)).map(([id, m]) => ({ id, text: (m.params as Json).message as string }))
+  }
+  async replyConsent(s: HostSession, id: string, decision: "approve" | "deny"): Promise<void> {
+    const request = this.host.permissions.get(id)
+    if (!request || (request.params as Json).threadId !== this.native(s)) throw new Error("Wrong thread consent reply")
+    this.host.permissions.delete(id)
+    this.host.reply(Number(id), decision === "approve" ? { action: "accept", content: { decision: "Allow" } } : { action: "decline" })
+  }
+  recordOutcome(base: string, agent: string, id: string, decision: "approve_once" | "deny", collect = false): void { recordOutcome(base, agent, id, decision, "codex.elicitation", collect) }
+  async lastModelInput(s: HostSession): Promise<string | undefined> { return this.contexts.get(s.id) }
+  async modelInputs(s: HostSession): Promise<string[]> { const value = this.contexts.get(s.id); return value ? [value] : [] }
+  async modelContext(s: HostSession): Promise<string | undefined> { return this.contexts.get(s.id) }
+  async finishTurn(s: HostSession, stopHookActive = false): Promise<{ blocked: boolean; reason?: string }> {
+    const out = await this.event(s, this.parents.has(this.native(s)) ? "SubagentStop" : "Stop", { stop_hook_active: stopHookActive })
+    return { blocked: out.decision === "block", ...(typeof out.reason === "string" ? { reason: out.reason } : {}) }
+  }
+  seedForeignConfig(): void { throw new Error("Codex installation is covered by I40") }
+  configText(): string { return readFileSync(join(this.host.codexHome, "config.toml"), "utf8") }
+  ourEntries(): number { return this.configText().includes("codex-relay") ? 1 : 0 }
+  masp(): { code: number; out: string } { throw new Error("Codex installation is covered by I40") }
+  adapterFilesPresent(): boolean { return existsSync(join(this.home, ".masp/runtime/adapter-launcher.cjs")) }
+  async adapterActive(): Promise<boolean> { return Boolean(this.host.storeID) }
+  toolsConfigured(server: string): boolean { return this.configText().includes(server) && this.ourEntries() === 1 }
+  async close(): Promise<void> { await this.host.close() }
+}
+export const codex: AdapterHarness = { platform: "codex", activeHookDelivery: true, available: () => Boolean(codexBinary()), async open() { const rig = new CodexRig(); await rig.open(); return rig } }

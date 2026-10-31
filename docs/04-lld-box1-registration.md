@@ -6,6 +6,8 @@ OpenCode registration was introduced in 0.1–0.3 and Claude Code in 0.4. Those 
 
 ## 1. Scope
 
+**Codex development extension:** [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings) implements per-store, concrete-thread identity beside OpenCode and Claude Code. A fork is a new thread; shared session-tree IDs are not Agent keys. Parent linkage uses native `parentThreadId` or the stored `source.subAgent.thread_spawn.parent_thread_id`, never hook `session_id` or fork lineage. Metadata backfill does not resume conversations or fabricate live presence. Published 0.9.0 still accepts only its two released platforms.
+
 Automatic identity for supported host sessions, backfill, durable registration, activity, parent linkage, setup and health. Registration is an adapter operation and does not require a model turn or a participation prompt. Joining a SubSpace is a separate native-consent operation (LLD 07 §17).
 
 ### 1.1 Definitions
@@ -184,7 +186,7 @@ Server outage/401/403 leaves retryable registration queued; activity is best-eff
 
 ## 10. Configuration
 
-See DEPLOY.md for actual `MASP_*` settings and credential locations. OpenCode uses plugin options; Claude uses `meta.json`, optional `MASP_SERVER`, and origin-bound `auth.json`. The current setup supports only the two implemented platforms.
+See DEPLOY.md for actual `MASP_*` settings and credential locations. OpenCode uses plugin options; Claude uses `meta.json`, optional `MASP_SERVER`, and origin-bound `auth.json`. The development Codex adapter adds origin-bound `codex/auth.json`, installer-owned store enrollment and per-thread queues; its exact runtime pin and acceptance status are in LLD 08 and TESTING.md.
 
 ## 11. Error handling and logging
 

@@ -12,7 +12,7 @@ it("I30: all sixteen subspace tools work through MCP with isolated caller member
   client.setRequestHandler(ElicitRequestSchema, () => ({ action: "accept", content: { decision: "Allow" } }))
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(server.baseUrl + "/mcp")))
-    const [a, b, c, d] = await agents(server.baseUrl, ["mcp-owner", "mcp-member", "mcp-requester", "mcp-invitee"])
+    const [a, b, c, d] = await agents(server.baseUrl, ["mcp-owner", "mcp-member", "mcp-requester", "mcp-invitee"], "claude-code")
     expect((await client.listTools()).tools.map(t => t.name)).toEqual(expect.arrayContaining([...SUBSPACE_TOOL_NAMES]))
     const call = async (name: string, agent: string, args: Record<string, unknown> = {}, failure = false) => {
       const result = await client.callTool({ name, arguments: { agent_id: agent, agent_token: await sessionToken(server.baseUrl, agent), ...args } })

@@ -6,7 +6,7 @@ import { Ledger } from "../src/services/ledger.js"
 export function approvalsFixture() {
   const f = fixture()
   let now = 1_900_000_000_000
-  const auth = new AuthService(f.repo, "owner-secret", { opencode: "oc-secret", "claude-code": "cc-secret" }, () => now)
+  const auth = new AuthService(f.repo, "owner-secret", { opencode: "oc-secret", "claude-code": "cc-secret", codex: "cx-secret" }, () => now)
   const approvals = new ApprovalService(f.repo, f.rooms, new Ledger(f.repo), f.key, auth, f.dispatch, () => now)
   f.dispatch.requireConsent((room, agent) => approvals.hasConsent(room, agent))
   const actor = (id: string): Extract<Identity, { kind: "agent" }> => {

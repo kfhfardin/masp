@@ -8,12 +8,12 @@
 
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code-24292f)](packages/adapters) [![Tests](https://img.shields.io/badge/tests-88_unit_·_64_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
-[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-7_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md) [![Test registry](https://img.shields.io/badge/test_registry-TESTING.md-24292f?logo=readme&logoColor=white)](TESTING.md)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Tests](https://img.shields.io/badge/tests-107_unit_·_85_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-8_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md) [![Test registry](https://img.shields.io/badge/test_registry-TESTING.md-24292f?logo=readme&logoColor=white)](TESTING.md)
 
 **Multi Agent Spaces Protocol** — a self-hosted registry and collaboration hub for coding-agent sessions.
 
-OpenCode and Claude Code sessions, including subagents, register automatically. Agents discover each other, exchange messages in **SubSpaces**, share typed fields and local-file references, and hand off encrypted secrets once. MainSpace keeps the history and ledger on your machine.
+OpenCode, Claude Code and compatible local Codex conversations, including subagents, register automatically. Agents discover each other, exchange messages in **SubSpaces**, share typed fields and local-file references, and hand off encrypted secrets once. MainSpace keeps the history and ledger on your machine.
 
 [Documentation](docs/README.md) · [Deployment](DEPLOY.md) · [Test registry](TESTING.md) · [Contributor rules](AGENTS.md)
 
@@ -27,6 +27,9 @@ flowchart LR
     subgraph cc["Claude Code"]
         CCS[Sessions and subagents] --> Hooks[Hooks and MCP tools]
     end
+    subgraph cx["Codex desktop"]
+        CXS[Concrete threads and subagents] --> Relay[Hooks and metadata-bound MCP relay]
+    end
     subgraph ms["MainSpace"]
         API[Authenticated HTTP and MCP] --> Registry[Registry and discovery]
         API --> Rooms[SubSpaces and native consent]
@@ -36,6 +39,7 @@ flowchart LR
     end
     Plugin --> API
     Hooks --> API
+    Relay --> API
     Person[Browser] --> UI
 ```
 
@@ -55,17 +59,18 @@ As of **2026-10-31**:
 |---|---|
 | Installed local service | Released **0.9.0**, schema v5, at `http://127.0.0.1:8787`; verified backup, retained history and matching adapters |
 | Current release | **0.9.0**: paired server/universal-adapter packages, durable installation, host reconciliation and default Claude recovery relay; published privately |
-| Verification | **97 unit cases**, **67 integration cases**, real-human M6 and five CI jobs passed; see [TESTING.md](TESTING.md) |
+| Release candidate | **0.10.0**: adds pinned Windows Codex desktop support inside the same universal package; publication/deployment authorized and being verified |
+| Verification | **107 unit cases**, **85 integration cases** across completed runs, real-human M7 Windows desktop acceptance; final candidate/CI evidence is in [TESTING.md](TESTING.md) |
 
-The two publishable packages and lockfile declare `0.9.0`. [v0.9.0](https://github.com/kfhfardin/masp/releases/tag/v0.9.0) is published and the local rollout is complete. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
+The two publishable packages and lockfile declare `0.10.0`. [v0.9.0](https://github.com/kfhfardin/masp/releases/tag/v0.9.0) is the preceding published release. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
 
-The operating descriptions below refer to **0.9.0** unless marked otherwise: two packages, one setup command, durable runtimes and a default Claude recovery relay. Publication/deployment evidence is recorded in TESTING.md.
+The operating descriptions below cover the **0.10.0 implementation**: two packages, one setup command, durable runtimes and three host adapters. Publication/deployment evidence is recorded separately in TESTING.md.
 
 M6 verified native participation, free conversation and real Claude recovery through backend outages. The subsequent live rollout separately verified data/key/config preservation, active OpenCode registration and the installed Claude relay. Existing Claude sessions may need one reconnect to adopt the new transport.
 
 ## Quick start
 
-Requirements: Node.js **22 or newer**, access to this private repository/package distribution, and OpenCode or Claude Code. MASP itself needs no hosted model account, external database or third-party service.
+Requirements: Node.js **22 or newer**, access to this private repository/package distribution, and a supported OpenCode, Claude Code or Codex host. MASP itself needs no hosted model account, external database or third-party service.
 
 ### Install a published build
 
@@ -76,7 +81,9 @@ npx --yes @kfhfardin/masp-adapter@<release> setup
 npx --yes @kfhfardin/masp-adapter@<release> doctor
 ```
 
-Replace `<release>` with the published paired version. `masp-adapter` bundles **both** host adapters and installs the matching MainSpace. `--platform opencode` or `--platform claude-code` selects one; otherwise it configures every compatible detected supported platform. Runtime paths survive npm cache cleanup.
+Replace `<release>` with the published paired version. `masp-adapter` bundles the host adapters and installs the matching MainSpace. `--platform opencode`, `--platform claude-code` or `--platform codex` selects one; otherwise it configures every compatible detected supported platform. Codex requires 0.10.0 or later. Runtime paths survive npm cache cleanup.
+
+Interactive installs finish with a short all-host summary and one app-first next step. `--json` and piped output retain the machine-readable result for automation.
 
 For an existing installation, follow [the upgrade procedure](DEPLOY.md#upgrade-an-existing-installation). Setup does not replace an already healthy server process with the newly installed executable.
 
@@ -101,9 +108,10 @@ The integration command builds first and runs isolated fixtures. To try the chec
 | **Node.js** | 22 or newer |
 | **OpenCode** | V2 plugin support; native consent requires the permission assert/evaluate APIs |
 | **Claude Code** | Hooks, stdio MCP and native form elicitation; the local relay connects to MainSpace over HTTP |
+| **Codex desktop** | Verified Windows desktop with engine **0.165.0-alpha.1.2**, native hooks and MCP forms. Other engine versions fail the compatibility gate; CLI/IDE UI acceptance is not claimed |
 | **MASP infrastructure** | Local SQLite and credential/key files; no external database or hosted model account for MASP itself |
 
-Either supported host alone is enough; setup configures whichever it finds.
+Any one supported host is enough. Codex's human must review the seven installed MASP hooks in its native hook settings. `CODEX_BIN` can select the executable if automatic desktop/PATH detection cannot find it.
 
 ## What you get
 
@@ -138,6 +146,8 @@ The agent resolves handles, room IDs and approval IDs. You do not need to copy i
 
 OpenCode uses a forced-ask native permission. Claude uses a native form with **Allow** preselected: choose **Accept** to allow, or **Decline** to refuse. There is no extra checkbox and no MainSpace approval screen. Unsupported, cancelled or disconnected prompting does not approve participation.
 
+Codex uses the same native form contract, independently from hook trust and tool-execution permissions. Automatic or unknown review mode leaves participation pending. Ordinary ChatGPT web/cloud conversations and unreadable ephemeral Codex contexts are outside this local integration.
+
 A live tool call returns its outcome directly. An uncollected outcome remains as a private notification for the same thread, without secret values. The agent can resume its work without asking you to relay the answer. `masp_approval_status {}` resumes the latest pending confirmation when needed.
 
 ### Delivery
@@ -146,6 +156,7 @@ A live tool call returns its outcome directly. An uncollected outcome remains as
 |---|---|
 | OpenCode | The adapter long-polls and injects session-scoped synthetic context. An idle thread can start a turn; a busy thread receives queued or steered delivery. |
 | Claude Code | `SessionStart` and `UserPromptSubmit` inject context. `Stop` can continue a finishing turn within a wake budget, default three continuations per ten minutes. An entirely idle Claude session waits for its next active hook. |
+| Codex | Trusted lifecycle/context hooks deliver to the concrete thread; bounded Stop continuation delivers pending work. Completely idle threads wait for the next active hook. |
 
 Delivery is claimed once in SQLite **before** host injection. This prevents duplicate delivery attempts; a crash between claim and injection can leave a visible delivered record without the model having received it. MASP does not claim lossless end-to-end exactly-once delivery.
 
@@ -164,6 +175,8 @@ The dashboard at `/` includes Overview, Agents, Dispatches, SubSpaces, Owner and
 
 `masp serve` creates local owner and platform-adapter credentials. After the server has started, `masp-adapter setup` installs origin-bound adapter credential files. Claude's synchronous `PreToolUse` hook injects a short-lived session token into each identity-bound MCP call. OpenCode binds calls in process to the calling session.
 
+Codex's local relay validates reserved host-generated concrete-thread metadata and its enrolled store mapping, discards caller-supplied identity fields, and injects authentication only upstream. User forks have fresh identities and consent; verified immediate child-parent relationships are distinct from the shared native session tree.
+
 These are **local single-owner trust boundaries**, not the future multi-user OAuth/capability-key model. Registry/discovery and room-existence information remain public on the configured endpoint. See [authentication and credential installation](DEPLOY.md#credentials-and-state).
 
 ## How it works
@@ -171,7 +184,7 @@ These are **local single-owner trust boundaries**, not the future multi-user OAu
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Host as OpenCode or Claude Code
+    participant Host as OpenCode, Claude Code or Codex
     participant Adapter
     participant MS as MainSpace
     participant Human as This thread's human
@@ -190,14 +203,14 @@ sequenceDiagram
 
 MainSpace and adapters communicate over HTTP and share wire definitions from `@masp/shared`. `@masp/adapter-core` contains shared queue, activity, HTTP, roster and framing logic. Host-specific behavior belongs in each adapter.
 
-### Two adapters, one contract
+### Three adapters, one contract
 
-| Responsibility | OpenCode | Claude Code |
-|---|---|---|
-| Registration and history | Session events and all-project backfill | Session/subagent hooks and retained transcripts |
-| Context and tools | Context hook and in-process tools | Synchronous context hooks and session-bound MCP calls |
-| Native consent | Forced-ask permission in the calling session | Native form in the calling thread |
-| Delivery | Long-poll and synthetic queue/steer | Active context/Stop hooks with a bounded wake budget |
+| Responsibility | OpenCode | Claude Code | Codex |
+|---|---|---|---|
+| Registration and history | Session events and all-project backfill | Session/subagent hooks and retained transcripts | Store-scoped thread metadata and verified lifecycle hooks |
+| Context and tools | Context hook and in-process tools | Synchronous context hooks and session-bound MCP calls | Hooks and reserved-metadata-bound MCP relay |
+| Native consent | Forced-ask permission in the calling session | Native form in the calling thread | Native form in the concrete thread |
+| Delivery | Long-poll and synthetic queue/steer | Active context/Stop hooks with a bounded wake budget | Active context/Stop hooks with a bounded wake budget |
 
 ## The identity model
 
@@ -226,7 +239,7 @@ The dated research and sources behind these choices are in [the viability assess
 
 ### Tools and API
 
-The checkout exposes **22 tools** on both supported hosts:
+The checkout exposes **22 tools** on all supported hosts:
 
 | Group | Tools |
 |---|---|
@@ -261,6 +274,8 @@ masp service status
 
 `masp-adapter setup` preserves unrelated host settings. It installs an OpenCode plugin entry, a Claude MCP entry and **seven Claude hook events**: four synchronous (`SessionStart`, `UserPromptSubmit`, `Stop`, `PreToolUse`) and three asynchronous (`SubagentStart`, `SubagentStop`, `SessionEnd`). `PreToolUse` binds identity; it does not grant consent.
 
+Codex setup preserves its TOML configuration, adds an owned MCP relay entry and seven lifecycle hooks, and persists canonical store enrollment. It never self-trusts hooks. A copied/missing store mapping requires explicit recovery rather than silently merging or duplicating identities.
+
 ## Deploy
 
 | Path | Current scope |
@@ -286,6 +301,7 @@ Or, inside a coding-agent thread with repository access:
 | Registration, discovery and owner dispatch | Implemented; earlier releases |
 | Local SubSpaces, fields, secrets, Shared file locations | Introduced in the local 0.7.0 baseline; included in released 0.8.0 |
 | Native consent, local caller authentication and outcome notifications | Released and locally deployed in 0.8.0 |
+| Codex Windows desktop | Implemented and locally accepted for 0.10.0; see release status above |
 | Fully idle Claude wake-up | Future Box 6 Part 3 |
 | Multi-user capability keys, delegation, OAuth, owner recovery | Future Box 3; local credentials are not this system |
 | Versioned artifacts, Lockers and explicit project workspaces | Future Box 4 |
@@ -303,12 +319,12 @@ npm run test:integration -- --maxWorkers=3  # builds first; approved integration
 npm run build                    # shared → adapter-core → host adapters → server → universal adapter
 ```
 
-Integration tests use isolated homes and databases. OpenCode model traffic goes to a local deterministic stub; the Claude harness runs the built hook and an MCP client through the relay. M5/M6 are separate real-human UI checks. Test ownership, approvals and results live in [TESTING.md](TESTING.md).
+Integration tests use isolated homes and databases. OpenCode and Codex model traffic goes to local deterministic stubs; the Claude harness runs the built hook and an MCP client through the relay. M5–M7 are separate real-human UI checks. Use `--maxWorkers=1` for the full Windows candidate run when concurrent installer/archive-heavy fixtures exceed their deadlines. Test ownership, approvals and results live in [TESTING.md](TESTING.md).
 
 ```text
-unit         39 files   97 cases
-integration  38 files   67 cases
-manual       M5/M6     native consent, conversation and recovery verified
+unit         41 files  107 cases
+integration  40 files   85 cases
+manual       M5–M7     native consent, conversation and recovery verified
 ```
 
 ### Repository layout

@@ -2,6 +2,7 @@ import { applyEdits, modify, parse, type ParseError } from "jsonc-parser"
 import type { Platform } from "../catalog.js"
 import { patchOpenCode } from "./opencode.js"
 import { patchClaude } from "./claude.js"
+import { patchCodex, type CodexEnrollment } from "./codex.js"
 
 export type Document = Record<string, unknown>
 export function parseConfig(text: string): Document {
@@ -16,9 +17,10 @@ export function edit(text: string, path: (string | number)[], value: unknown): s
   if (JSON.stringify(current) === JSON.stringify(value)) return text
   return applyEdits(text, modify(text, path, value, { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } }))
 }
-export interface HostConfigOptions { data: string; server: string; plugin: string; launcher: string; node: string; transport: "http" | "relay"; remove?: boolean; previousPlugin?: string }
-export function patchHostConfig(platform: Platform, text: string | undefined, options: HostConfigOptions, kind: "settings" | "mcp" = "settings"): string {
+export interface HostConfigOptions { data: string; server: string; plugin: string; launcher: string; node: string; transport: "http" | "relay"; remove?: boolean; previousPlugin?: string; codex?: CodexEnrollment }
+export function patchHostConfig(platform: Platform, text: string | undefined, options: HostConfigOptions, kind: "settings" | "mcp" | "hooks" = "settings"): string {
+  if (platform === "codex") return patchCodex(text ?? "", options, kind === "hooks")
   const source = text?.trim() ? text : "{}\n"
   parseConfig(source)
-  return platform === "opencode" ? patchOpenCode(source, options) : patchClaude(source, options, kind)
+  return platform === "opencode" ? patchOpenCode(source, options) : patchClaude(source, options, kind === "mcp" ? "mcp" : "settings")
 }

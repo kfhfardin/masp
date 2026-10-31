@@ -12,6 +12,7 @@ One repository, one server, one adapter per platform, one contract:
 | `packages/adapter` | `@kfhfardin/masp-adapter` (bin `masp-adapter`) | Installer, reconciliation worker and Claude relay | Paired durable installation and all bundled host adapters |
 | `packages/adapters/opencode` | Private build input; historical package retained | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent |
 | `packages/adapters/claude-code` | Private build input; historical package retained | Claude hooks, one process per event | Registration, context/dispatch delivery and PreToolUse identity binding |
+| `packages/adapters/codex` | Private development build input | Codex hooks and metadata-bound local relay | Store-scoped concrete-thread identity, metadata backfill, active context and native consent |
 | `packages/adapter-core` | `@masp/adapter-core` (internal, bundled) | Inside every adapter | Durable queue, activity, authenticated client, roster caching, dispatch framing and polling |
 | `packages/shared` | `@masp/shared` (internal, bundled) | Imported by all | The wire contract (Zod schemas), `Platform` enum, id helpers |
 
@@ -28,6 +29,10 @@ Current authorization, 2026-10-31: the owner selected **0.9.0**, approved M6 and
 Implemented scope: **Box 1 registration**, **Box 2 discovery**, **Box 6 Part 1 owner dispatch**, **Part 2 SubSpaces**, and the approved native-consent/notification extension in LLD 07 §17. The checkout has 22 tools, served in process in OpenCode and over stateful `/mcp` in Claude Code. SQLite is the only database. Explicit project workspaces, artifacts/Lockers, capability-key delegation/OAuth, more host adapters, completely idle Claude wake-up and A2A federation remain roadmap work. Do not implement those later features without approval.
 
 ## Non-negotiable design rules
+
+Release authorization, 2026-10-31: the owner selected **0.10.0** and requested update, publication and deployment of the Codex extension. Run final candidate checks and CI, then publish the immutable paired release and perform a backup-backed live upgrade. M7 passed on the installed Windows Codex desktop; CLI/IDE UI is not claimed. Existing 0.9.0 artifacts and the live records/keys must be preserved. Native Codex hook trust still requires the human after real-profile configuration.
+
+Original Codex implementation authorization, 2026-10-31: the owner approved LLD 08 §14, I40/I41, the listed shared harness enrollment and M7. Native human responses were obtained and M7 passed on Windows desktop. The subsequent release authorization above now covers 0.10.0 publication and upgrade; it does not authorize later releases.
 
 Approved implementation: LLD 07 §17 native-thread participation permission. The human approves within the agent's own host, never MainSpace; after joining, ordinary room conversation is free. Initial collaborators are invitations. Secrets and governance remain separately guarded. Local caller authentication and schema-v5 consent records are included. The owner approved I33–I35/M5 on 2026-10-31; outcomes are recorded in TESTING.md. Introduced in 0.8.0, this behavior remains in deployed 0.9.0.
 

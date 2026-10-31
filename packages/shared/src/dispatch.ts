@@ -17,7 +17,7 @@ export type DispatchState = z.infer<typeof DispatchState>
 export const DispatchKind = z.enum(["owner", "message", "invitation", "request", "system"])
 export type DispatchKind = z.infer<typeof DispatchKind>
 
-export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "tool.inbox", "tool.ack", "tool.read", "tool.approval"])
+export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "tool.inbox", "tool.ack", "tool.read", "tool.approval"])
 export type DeliveredVia = z.infer<typeof DeliveredVia>
 
 export const Dispatch = z.object({

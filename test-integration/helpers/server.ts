@@ -55,7 +55,7 @@ export async function fixtureFetch(input: string, init: RequestInit = {}): Promi
   const body = typeof init.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : {}
   const agent = typeof body.agent_id === "string" ? body.agent_id : url.searchParams.get("agent_id") ?? url.pathname.match(/^\/v1\/agents\/([^/]+)\/(activity|describe|whoami)$/)?.[1]
   let headers = authHeaders(base)
-  if (url.pathname === "/v1/agents" && init.method === "POST") headers = registrationHeaders(base, body.platform === "claude-code" ? "claude-code" : "opencode")
+  if (url.pathname === "/v1/agents" && init.method === "POST") headers = registrationHeaders(base, body.platform === "codex" ? "codex" : body.platform === "claude-code" ? "claude-code" : "opencode")
   else if (agent && agent !== "prn_local") {
     const row = await fetch(base + "/v1/agents/" + agent).then(r => r.json()) as { platform?: Platform }
     if (row.platform) headers = authHeaders(base, agent, row.platform)

@@ -5,7 +5,7 @@ import type { Platform, SubspaceToolName } from "@masp/shared"
 import { waitFor } from "../helpers/server.js"
 
 export interface HostSession {
-  // The platform's native id: an OpenCode ses_…, a Claude Code session UUID or subagent agent_id.
+  // The adapter's host_session_id: native OpenCode/Claude ID, or Codex store-scoped concrete-thread ID.
   id: string
   directory: string
 }
@@ -18,6 +18,7 @@ export interface Seed {
 
 export interface AdapterHarness {
   readonly platform: Platform
+  readonly activeHookDelivery?: boolean
   // False when the platform runtime this harness needs is absent on this machine; its runs are skipped.
   available(): boolean
   // A fresh, isolated HOME. Nothing is installed or running yet.

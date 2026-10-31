@@ -13,6 +13,7 @@ COPY packages/adapter-core/package.json packages/adapter-core/
 COPY packages/adapter/package.json packages/adapter/
 COPY packages/adapters/claude-code/package.json packages/adapters/claude-code/
 COPY packages/adapters/opencode/package.json packages/adapters/opencode/
+COPY packages/adapters/codex/package.json packages/adapters/codex/
 RUN npm ci --ignore-scripts
 COPY packages/shared packages/shared
 COPY packages/adapter-core packages/adapter-core

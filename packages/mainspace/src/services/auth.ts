@@ -83,6 +83,12 @@ export class AuthService {
     if (input.agent_id && input.agent_id !== identity.agentID) throw new AuthError("FORBIDDEN", 403)
     return identity
   }
+  mcpDecisionSource(actor: Extract<Identity, { kind: "agent" }>): "claude-code.elicitation" | "codex.elicitation" {
+    const platform = this.repo.getAgent(actor.agentID)?.platform
+    if (platform === "codex") return "codex.elicitation"
+    if (platform === "claude-code") return "claude-code.elicitation"
+    throw new AuthError("FORBIDDEN", 403)
+  }
   issueAgent(req: Request, agentID: string): string {
     const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "") ?? ""
     if (!PLATFORMS.some(platform => equal(bearer, this.adapterKeys[platform]))) throw new AuthError("FORBIDDEN", 403)

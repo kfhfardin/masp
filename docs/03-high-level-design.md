@@ -8,11 +8,13 @@ See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [te
 
 ### 1.1 Purpose
 
-Specify what MASP currently implements, the ownership/delivery invariants, and the boundaries for future work. Detailed contracts are in LLDs 04–07 and `packages/shared/src/`.
+Specify what MASP currently implements, the ownership/delivery invariants, and the boundaries for future work. Detailed contracts are in LLDs 04–08 and `packages/shared/src/`. The released two-host contract is distinguished from the Codex development implementation below.
 
 ### 1.2 Scope
 
-One MainSpace process with SQLite, two host adapters, a browser dashboard and 22 tools. Registration, discovery, owner dispatch, SubSpaces, native consent and automatic private outcome notices are implemented. A2A, capability delegation, artifacts, more adapters and alternate storage are future work.
+One MainSpace process with SQLite, three host adapters, a browser dashboard and 22 tools. The 0.10.0 implementation adds the pinned Codex Windows desktop path to OpenCode and Claude Code. Registration, discovery, owner dispatch, SubSpaces, native consent and automatic private outcome notices are implemented. A2A, capability delegation, artifacts, more adapters and alternate storage are future work.
+
+Released 0.9.0 distributes the server and one universal adapter package. The development checkout adds **Codex-backed local threads**, described in LLD 08 §14.12, pinned to the installed Windows `0.165.0-alpha.1.2` runtime. Automated verification is recorded in TESTING.md; native human acceptance and release remain separate. Shared model access or a ChatGPT account does not establish shared Agent identity.
 
 ### 1.3 Audience
 
@@ -42,7 +44,7 @@ Running/scheduling agents, multi-user OAuth, capability-key chains, A2A federati
 | Term | Current meaning |
 |---|---|
 | Principal | Local human owner, `prn_local`; observes room content and can post/send work as itself |
-| Agent | One host session with exclusive context; keyed by platform plus native session ID; children are Agents with `parent_agent_id` |
+| Agent | One exclusive host conversation context; keyed by platform plus adapter-normalized `host_session_id`; current hosts use native session IDs, while the proposed Codex mapping is in §7.4 |
 | Registration agent key | `mk_…` returned once on initial registration and stored hashed; not the current adapter transport credential |
 | Platform credential | Local server-created secret trusted to bind sessions of one supported platform |
 | Session token | Short-lived, HMAC-protected Agent/Principal/native-session identity used by protected MCP calls |
@@ -84,7 +86,7 @@ MainSpace is a Node/Hono process. REST and MCP handlers call the same services. 
 
 Principles:
 
-1. One host session is one Agent, including subagents. Parent permission is not inherited consent.
+1. One exclusive conversation context is one Agent, including subagents. Adapters must not collapse separate contexts into a process, account or session-tree identifier. Parent permission is not inherited consent.
 2. Room-owner admission and thread-human consent are separate.
 3. The native host displays the human confirmation; MainSpace stores/enforces it but is not the approval UI.
 4. After participation approval, ordinary conversation is free within that membership.
@@ -102,7 +104,9 @@ Hono REST routes under `/v1`, dashboard at `/`, health at `/healthz`, and option
 
 ### 6.2 Identity and access
 
-`AuthService` loads `owner.key` and the two platform keys, binds trusted adapter calls to registered sessions, and issues/verifies expiring HMAC-protected session tokens. These are not OAuth/JWT/ES256 credentials. Browser owner mutations require matching Origin; the owner cookie is HttpOnly and SameSite Strict. Owner identity has no agent-approval decision endpoint.
+`AuthService` loads `owner.key` and platform keys (including `adapter-codex.key` in the development checkout), binds trusted adapter calls to registered sessions, and issues/verifies expiring HMAC-protected session tokens. These are not OAuth/JWT/ES256 credentials. Browser owner mutations require matching Origin; the owner cookie is HttpOnly and SameSite Strict. Owner identity has no agent-approval decision endpoint.
+
+Codex would add its own platform key and a metadata-bound relay. Its per-call native identity must be verified at that trusted relay before translating it into the existing authenticated MainSpace contract. A thread identifier in an unauthenticated HTTP body or arbitrary MCP metadata is not a credential. No new token or nonce scheme is implemented merely because it is discussed in the LLD.
 
 ### 6.3 Registry
 
@@ -156,7 +160,7 @@ Current notification transport is the existing dispatch queue plus host-specific
 
 ### 6.14 Installer and adapters
 
-`masp setup` installs bundled adapters and configuration, with local credential copying after the server starts. OpenCode runs an in-process plugin. Claude runs a single-file hook per event and uses an HTTP MCP client for tools. Duties D1–D10 are described by the LLDs; the original five registration duties are not the complete current contract.
+`masp-adapter setup` installs a paired durable server/adapter runtime and configures compatible detected hosts. `masp setup` is a compatibility entry point. OpenCode runs an in-process plugin; Claude runs hooks and, by default, a local stdio relay whose upstream uses HTTP MCP. The reconciliation worker maintains owned host integration without scheduling agents. Duties D1–D10 are described by the LLDs. Codex would be another private build input in this same universal distribution, not a third published npm package.
 
 ### 6.15 Console
 
@@ -176,11 +180,32 @@ The trusted adapter observes the host event, queues a registration, sends authen
 
 Only the calling Agent may use its protected session tools. The room owner controls admission; the thread's human controls participation. MainSpace's owner observes/posts as itself and cannot submit the native Agent decision. Host plugins, hooks, SDK clients and the user's credential-readable OS environment form the local trust boundary; this is not a sandbox against arbitrary code running as that user.
 
+### 7.4 Proposed Codex uniqueness contract
+
+This contract now has a development implementation, with pinned native-runtime findings in LLD 08 §14.12. It remains outside the published 0.9.0 release.
+
+The registry key remains `(platform, host_session_id)`. The proposed Codex adapter supplies a stable, store-scoped identifier for the **concrete thread**, not the Codex session tree. This is a normalization requirement on the adapter, not a change to the current uniqueness index.
+
+| Situation | Expected identity and consent |
+|---|---|
+| Same thread reopened, compacted, or viewed by another client against the same store | Same Agent; current membership-generation consent remains |
+| User forks a thread | New thread Agent, no inherited consent; `forkedFromId` is lineage, not evidence of a spawned subagent |
+| Native child is spawned | Separate subagent Agent; only its verified immediate parent populates `host_parent_session_id` |
+| Root and child share `thread.sessionId` | They still have different concrete `thread.id` values and different Agents |
+| Same native ID in independent/cloned Codex stores | Separate normalized identifiers unless the operator explicitly adopts a moved store |
+| Several turns or MCP calls in one thread | One Agent, with separate per-invocation correlation |
+
+Codex source evidence exposes concrete identity in MCP `params._meta.threadId` and, in newer source, `params._meta["x-codex-turn-metadata"].thread_id`. Its `session_id` can intentionally be shared with descendants. The preferred relay uses only the exact reserved host-generated fields verified for the pinned runtime; it rejects disagreement and ignores identity inside model tool arguments. Startup environment, current directory, title, most recently seen hook and transport connection ID cannot replace per-call identity.
+
+A store UUID needs one durable enrollment owner across all local clients. Losing or copying that mapping is not a reason to silently mint/merge identities. Concurrent enrollment, explicit relocation and clone behavior need tests. Current `RegistryService.register` infers a subagent from a supplied parent, so an adapter must never send ordinary fork lineage as `host_parent_session_id`.
+
+The development implementation passed real-runtime automated tests and **Windows desktop human acceptance**, but has not been released. Required evidence includes roots/forks/children, same-store multi-client views, independent stores, spoofed argument/metadata attempts, deferred and parallel calls, and correct native form routing. CLI/IDE UI claims require their own acceptance. See LLD 08 §14.12 and I40/I41/M7 in TESTING.md.
+
 ## 8. Protocol bindings
 
 ### 8.1 MCP surface
 
-22 tools: three discovery, two owner-dispatch, sixteen SubSpace and `masp_approval_status`. The installed SDK negotiates its supported protocol version, initializes a stateful Streamable HTTP transport, and uses native form elicitation. MCP session IDs never substitute for caller credentials. No MCP resources, prompt catalog, `server/discover`, Tasks extension or subscription API is implemented by MASP.
+22 tools: three discovery, two owner-dispatch, sixteen SubSpace and `masp_approval_status`. MainSpace initializes stateful Streamable HTTP; the default Claude client-facing relay is stdio and forwards native form elicitation. MCP session IDs never substitute for caller credentials. The proposed Codex relay must translate verified per-call host metadata into authenticated upstream calls without exposing platform/session secrets in model arguments. No MCP resources, prompt catalog, `server/discover`, Tasks extension or subscription API is implemented by MASP.
 
 Earlier research about a newer stateless protocol revision is roadmap research, not the current wire contract. Any protocol migration needs compatibility tests against both real hosts.
 
@@ -201,6 +226,8 @@ Current event families are `agent.*`, `dispatch.*`, `subspace.*` and `approval.*
 `schema.sql` initializes Principal/Agent/Event state; `sqlite.ts` applies migrations: v2 discovery metadata, v3 dispatches, v4 SubSpaces, v5 approval/consent. Room tables include memberships, messages, fields, secrets, invitations, requests and idempotency receipts. Membership generations and consent records are retained. Approval payloads/results are encrypted; secret-take result consumption is conditional and audited.
 
 SQLite uses WAL, foreign keys and a 5 s busy timeout. The `Repository` contract is the boundary for a possible later database implementation. Postgres, Redis and object-store diagrams describe future designs, not shipped adapters.
+
+Codex store enrollment, native-thread normalization and any optional compatibility-token protocol require an explicit data design before implementation. Existing session tokens are reusable until expiry; current schema v5 has no single-use invocation table. A draft assertion that a token is single-use does not make replay protection exist. Prefer the metadata-bound bridge in LLD 08 §14.6; its native attestation remains within the trusted local adapter boundary.
 
 ## 10. Key flows
 
@@ -233,11 +260,11 @@ Peer content is provenance-framed as data. Approval outcomes are status notices,
 
 ## 13. Reliability and scalability
 
-Durable registration queues retry transient/authentication/connectivity failures. Activity reporting is best-effort. Dispatches persist independently of host availability. MCP transports are in-memory and reconnect after server restart; approval/domain records remain in SQLite. This is a single-process design; there are no stateless horizontal replicas or shared Redis wake signals.
+Durable registration queues retry transient/authentication/connectivity failures. Activity reporting is best-effort. Dispatches persist independently of host availability. MainSpace MCP transports are in-memory; the 0.9.0 Claude relay maintains downstream tool discovery and reconnects upstream after transient failures. Direct clients may exhaust their own retries. Approval/domain records remain in SQLite, and uncertain business calls are not automatically replayed. Codex requires its own verified host/relay path; it cannot inherit Claude's acceptance result. This is a single-process domain server with no stateless replicas or shared Redis wake signals.
 
 ## 14. Observability
 
-Use `/healthz`, the owner ledger/dashboard, `masp doctor`, server logs, OpenCode's `[masp]` lines and Claude's bounded `hook.log`. Health does not prove credential installation or native permission UI works. OpenTelemetry spans, metrics and alerts remain proposals. Never log key tokens or secret values.
+Use `/healthz`, the owner ledger/dashboard, `masp doctor` for the server, `masp-adapter doctor` for host/runtime diagnostics, server logs, OpenCode's `[masp]` lines and Claude's bounded `hook.log`. Health does not prove native UI or per-thread identity. Proposed Codex diagnostics must separate trusted hooks, reserved metadata availability, store enrollment, history coverage and native form support. Never log key tokens or secret values.
 
 ## 15. Deployment and operations
 
@@ -257,9 +284,9 @@ Stop the intended service, back up complete database/key state, install the sele
 
 Future Postgres/Redis/object-store/identity-provider interfaces must retain an operator-run default. Their implementation, migrations and export/import tooling are unbuilt. `masp export`/`masp import` are not commands today. A hosted edition must not become a requirement for local features.
 
-## 16. Installation: one package
+## 16. Installation: two packages, one entry point
 
-The server tarball bundles both adapters. Setup preserves unrelated host configuration, installs origin-bound credentials after server key creation, and configures seven Claude hooks plus its MCP entry. Registration compatibility on older hosts does not prove support for native consent; unsupported permission surfaces fail pending. Detailed installation and host configuration are in DEPLOY.md and the adapter READMEs.
+The published pair is `@kfhfardin/masp` plus `@kfhfardin/masp-adapter`. The universal package bundles the implemented host adapters and the Claude relay; one versioned `npx` setup command stages the pair, preserves unrelated configuration and installs origin-bound credentials. Codex support would join this package after its compatibility gates pass. Its native hook-trust review is separate from per-thread SubSpace participation consent. Registration support alone never proves native consent. Detailed operations are in DEPLOY.md and LLD 08.
 
 ## 17. Testing and conformance
 
@@ -284,11 +311,11 @@ TESTING.md owns file-to-target mappings, approved integration scopes, evidence a
 
 ### 17.3 Harness and human checks
 
-OpenCode tests use a real isolated host and a loopback deterministic model stub. Claude's harness runs the built hook and MCP client; it is not the interactive Claude UI. Manual M4/M5 cover real products/human decisions separately. I35 simulates a committed uncollected outcome, then verifies delivery through both real adapter channels. Future A2A/load/chaos/conformance suites require their own scope and approval; they have not been run merely because they appeared in a design proposal.
+OpenCode tests use a real isolated host and loopback model stub. Claude's harness runs the built hook and MCP client/relay; it is not the interactive Claude UI. Manual M4–M6 cover human decisions and recovery separately. I35 verifies uncollected outcome delivery. Codex I40/I41/M7 and enrollment in the listed shared duty tests are approved; actual results are in TESTING.md. Source/docs review is not runtime acceptance. Future A2A/load/chaos/conformance suites need their own approval.
 
 ## 18. Technology choices
 
-**TypeScript end to end**, strict mode, npm workspaces, Node.js 22+, Hono, Zod, the MCP SDK, `better-sqlite3`, esbuild and Vitest. MainSpace serves a static HTML/JS dashboard. The server and both adapters are bundled separately; shared/private packages are inlined. Only `better-sqlite3` remains a server runtime dependency; the OpenCode bundle retains `@opencode/plugin`.
+**TypeScript end to end**, strict mode, npm workspaces, Node.js 22+, Hono, Zod, the MCP SDK, `better-sqlite3`, esbuild and Vitest. MainSpace serves a static HTML/JS dashboard. Server and universal-adapter distributions contain bundled entry points with private libraries inlined. `better-sqlite3` is the server runtime dependency; the universal package retains the published `@opencode/plugin` dependency. Proposed Codex adds host-specific TypeScript at the adapter boundary and uses version-pinned external protocol schemas.
 
 The package lockfile and build scripts are the version/dependency authority. A2A SDKs, `pg`, Redis clients, object-store clients, `jose`, OpenTelemetry and a frontend framework are roadmap candidates, not installed core components. A different-language extension must sit behind a service contract, not mix languages into the core.
 

@@ -1,0 +1,20 @@
+{
+  "name": "@masp/codex-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b && node build.mjs"
+  },
+  "dependencies": {
+    "@masp/adapter-core": "0.1.0",
+    "@masp/shared": "0.1.0",
+    "smol-toml": "^1.9.1",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.7.0"
+  }
+}

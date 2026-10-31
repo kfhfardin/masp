@@ -6,6 +6,8 @@ Validated against the current checkout on **2026-10-31**. See [README](README.md
 
 OpenCode 2.2.5 has the new plugin active. The installed Claude stdio configuration passed a live 22-tool discovery check. Existing Claude sessions need one configuration reload/reconnect to switch from their old HTTP transport; M6 verified subsequent recovery without manual reconnection. Historical acceptance attempts remain separately labeled in TESTING.md.
 
+**0.10.0 is the authorized next release candidate**, adding Codex to the same universal installer. The owner requested publication followed by deployment; final candidate/CI and artifact checks precede the live upgrade. The supported Codex scope is the verified Windows desktop with engine `0.165.0-alpha.1.2`.
+
 ## Supported operating model
 
 ### 0.9.0 universal installer
@@ -27,6 +29,14 @@ npx --yes @kfhfardin/masp-adapter@<release> doctor
 
 Replace `<release>` with the verified published paired version. The adapter package installs every compatible detected host and stages the matching server under `MASP_DATA_DIR/runtime/releases/<version>`. Service/hook/relay paths are durable and do not depend on npx's cache. OpenCode and Claude Code remain separate implementations inside this one adapter distribution.
 
+With 0.10.0, the same command also configures compatible Codex automatically. No per-host package, registration command or manual config edit is required. On an existing installation use the single explicit upgrade command:
+
+```sh
+npx --yes @kfhfardin/masp-adapter@<release> upgrade
+```
+
+The upgrade performs the backup, paired runtime/server update and all detected-host configuration. Codex still asks its human to trust the installed hooks in its native UI; MASP cannot grant that trust or a conversation's SubSpace consent. A running host may need its normal configuration reload to activate a new MCP entry.
+
 Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim has not been installed. Developers should run the repository's `npm install`/build workflow instead. Use `0.9.0` for the current published pair.
 
 GitHub Release assets provide both tarballs for independent digest/content verification: `gh release download v<release> -R kfhfardin/masp -p '*.tgz'`. Downloading assets needs repository access; installing the paired runtime also needs npm access to GitHub Packages and its public dependencies. Existing 0.8.0 is the historical three-package release whose server bundled both adapters; its immutable artifacts are unchanged.
@@ -37,12 +47,12 @@ GitHub Release assets provide both tarballs for independent digest/content verif
 2. Acquire the installation lock, stage exact paired versions, and verify catalog/file integrity and the native SQLite runtime.
 3. Verify an existing matching MainSpace, or start the local server service. A different running version requires explicit `upgrade`.
 4. Install origin-bound credentials from the matching local data directory, preserving existing keys and adapter queues.
-5. Update owned OpenCode and Claude configuration, preserving foreign settings. Claude retains seven hooks; new installations use the local recovery relay by default, while existing managed installations retain their selected transport unless explicitly changed.
+5. Update owned OpenCode, Claude and compatible Codex configuration, preserving foreign settings. Claude retains seven hooks and its selected transport. Codex receives seven lifecycle hooks, a metadata-bound relay entry and a durable store enrollment; its hook trust remains a native human step.
 6. Save installation state and enable all-host reconciliation unless disabled. Host application restarts and native participation approvals are never fabricated by setup.
 
 | Flag | Effect |
 |---|---|
-| `--platform opencode` / `--platform claude-code` | Configure one platform |
+| `--platform opencode` / `--platform claude-code` / `--platform codex` | Optionally configure one platform; omit to configure all compatible detected hosts |
 | `--server URL` | Configure the target origin; a remote URL does not start a local service |
 | `--server http://127.0.0.1:N` | Select the native service origin/port, default 8787 |
 | `--no-service` | Configure adapters without starting/installing MainSpace |
@@ -50,7 +60,7 @@ GitHub Release assets provide both tarballs for independent digest/content verif
 | `--no-watch` / `--watch` | Disable/enable future-host reconciliation |
 | `--claude-transport http|relay` | Select direct HTTP or persistent local stdio relay |
 | `--resume` | Resume the same interrupted operation after inspecting its journal |
-| `--json` | Machine-readable diagnostics (current CLI reports JSON by default) |
+| `--json` | Machine-readable diagnostics; piped output also remains JSON. Interactive setup/upgrade prints a short guided receipt |
 
 **A matching authenticated server must be running for `--no-service`.** Local setup otherwise starts it before installing adapter credentials. Use `enable <platform>` / `disable <platform>` to change managed host policy. Explicit user exclusions and changed config preimages are respected by reconciliation.
 
@@ -63,10 +73,11 @@ Keep the server and adapters on the same `MASP_DATA_DIR` for native local operat
 | `masp.db`, optional `masp.db-wal` / `masp.db-shm` | SQLite state, retained history and ledger; schema migrates forward at startup |
 | `secret.key` or `MASP_SECRET_KEY` | AES-256-GCM key for room secrets and encrypted approval proposals/results; generated lazily when first needed |
 | `owner.key` | Local observer/owner login and signing secret for short-lived local credentials |
-| `adapter-opencode.key`, `adapter-claude-code.key` | Trusted platform-adapter credentials created by the server |
+| `adapter-opencode.key`, `adapter-claude-code.key`, `adapter-codex.key` | Trusted platform-adapter credentials created by the server |
 | `<platform>/auth.json` | Installed `{ "server": "<origin>", "token": "<platform credential>" }`; adapters send it only to that configured origin |
 | `claude-code/meta.json`, `agents.json`, `pending/`, `activity.json`, `backfill.json` | Claude adapter configuration and durable state |
 | OpenCode plugin storage | OpenCode registration mappings and durable queue, stored by the host |
+| `codex/stores/<uuid>.json`, `codex/threads/<store>/<native-id>/` | Codex enrollment, per-thread identity, registration queue and activity state |
 | `masp.pid`, service launcher/log files | Process/service support; not substitutes for checking which process owns the port |
 
 Credentials are written with restrictive Unix modes where applicable; Windows uses directory ACLs. Never put adapter or owner credentials into agent prompts. The registration `agent_key` is a distinct one-time-returned token stored hashed by MainSpace; adapters do not use it as the current transport credential.
@@ -91,6 +102,8 @@ If an operation fails, inspect its phase/error before `--resume`; stale lock rem
 Migrations are forward-only. Do not run an older binary against the upgraded database as a rollback strategy. Restore a complete pre-upgrade snapshot with the matching old build if rollback is needed; changes made after that snapshot need a deliberate recovery plan.
 
 ## Try the checkout in isolation
+
+The 0.10.0 implementation includes a Codex adapter pinned to Windows Codex `0.165.0-alpha.1.2`. Use the isolated I40/I41/shared harnesses and M7 helpers to validate a checkout before publication. `CODEX_BIN` can select the installed executable when it is absent from PATH; setup otherwise detects the local Windows desktop bin directory. Model tokens, shell grants and automatic review cannot approve SubSpace participation. See LLD 08 §14.12 for store-enrollment/recovery limits.
 
 Build without touching the installed service:
 

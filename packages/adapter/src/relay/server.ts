@@ -12,16 +12,17 @@ import { atomicWrite, dataDir } from "../install/state.js"
 const failure = (error: string) => ({ isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error }) }] })
 type CallContext = RequestHandlerExtra<ServerRequest, ServerNotification>
 
-export async function runRelay(origin: string, version: string): Promise<void> {
+export async function runRelay(origin: string, version: string, bind?: (meta: unknown, input: Record<string, unknown>) => Promise<Record<string, unknown>>): Promise<void> {
   const downstream = new Server({ name: "masp", version }, { capabilities: { tools: {} } })
   let state: RecoveryState = "connecting"
   let client: Client | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let epoch = 0
   let attempt = 0
-  let active: { extra: CallContext; epoch: number } | undefined
+  let active: { extra: CallContext; epoch: number; humanForm: boolean } | undefined
   let connecting = false
-  const tools = relayTools()
+  let connectionTask: Promise<void> | undefined
+  const tools = relayTools(Boolean(bind))
   const names = new Set(tools.map(t => t.name))
   const log = () => {
     console.error(`[masp] relay ${state}`)
@@ -31,7 +32,7 @@ export async function runRelay(origin: string, version: string): Promise<void> {
   const schedule = () => {
     if (state === "closed" || state === "auth_required" || state === "incompatible" || timer) return
     const delay = retryDelay(attempt++)
-    timer = setTimeout(() => { timer = undefined; void connect() }, delay)
+    timer = setTimeout(() => { timer = undefined; connectionTask = connect() }, delay)
   }
   const disconnect = (next: RecoveryState) => {
     if (state === "closed") return
@@ -70,7 +71,7 @@ export async function runRelay(origin: string, version: string): Promise<void> {
     })
     if (canElicit) candidate.setRequestHandler(ElicitRequestSchema, async (request, extra) => {
       const call = active
-      if (!call || call.epoch !== generation || generation !== epoch || call.extra.signal.aborted) return { action: "cancel" as const }
+      if (!call || !call.humanForm || call.epoch !== generation || generation !== epoch || call.extra.signal.aborted) return { action: "cancel" as const }
       return call.extra.sendRequest(request, ElicitResultSchema, { signal: AbortSignal.any([call.extra.signal, extra.signal]), timeout: 600_000 })
     })
     candidate.onclose = () => { if (client === candidate) disconnect("retry_wait") }
@@ -94,14 +95,25 @@ export async function runRelay(origin: string, version: string): Promise<void> {
   downstream.setRequestHandler(ListToolsRequestSchema, () => ({ tools }))
   downstream.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     if (!names.has(request.params.name)) return failure("UNKNOWN_TOOL")
+    if (bind && state === "connecting") await connectionTask
+    if (extra.signal.aborted) return failure("REQUEST_CANCELLED")
     if (state !== "ready" || !client) return failure(state === "auth_required" ? "AUTH_REQUIRED" : state === "incompatible" ? "INCOMPATIBLE_RELEASE" : "MAINSPACE_UNAVAILABLE")
     // A single in-flight call makes reverse elicitation unambiguously belong to its caller.
     if (active) return failure("RELAY_BUSY")
     const upstream = client
     const generation = epoch
-    active = { extra, epoch: generation }
+    const turnMeta = request.params._meta?.["x-codex-turn-metadata"] as Record<string, unknown> | undefined
+    active = { extra, epoch: generation, humanForm: !bind || turnMeta?.auto_review_enabled === false }
+    let outgoing = request
+    if (bind) {
+      try { outgoing = { ...request, params: { ...request.params, arguments: await bind(request.params._meta, request.params.arguments ?? {}) } } }
+      catch (error) {
+        active = undefined
+        return failure(error instanceof Error && /^(CODEX_|AUTH_REQUIRED)/.test(error.message) ? error.message : "CODEX_IDENTITY_UNSUPPORTED")
+      }
+    }
     try {
-      return await upstream.request(request, CallToolResultSchema, {
+      return await upstream.request(outgoing, CallToolResultSchema, {
         signal: extra.signal, timeout: 600_000,
         onprogress: progress => {
           if (extra._meta?.progressToken !== undefined) void extra.sendNotification({ method: "notifications/progress", params: { ...progress, progressToken: extra._meta.progressToken } }).catch(() => {})
@@ -112,7 +124,7 @@ export async function runRelay(origin: string, version: string): Promise<void> {
       return failure("OUTCOME_UNKNOWN")
     } finally { active = undefined }
   })
-  downstream.oninitialized = () => { void connect() }
+  downstream.oninitialized = () => { connectionTask = connect() }
   downstream.onclose = () => {
     state = "closed"
     log()

@@ -12,6 +12,8 @@ The differentiator is an operator-owned coordination hub for agent sessions the 
 
 Future work includes multi-user/capability authority, versioned artifacts, more host adapters, idle-Claude wake-up and A2A federation. The original broad “MVP” estimates and fourteen-tool proposal are superseded by the delivered-box plan and current 22-tool contract.
 
+The owner-requested **Codex local-thread extension** now has a development implementation described in [HLD §7.4](03-high-level-design.md#74-proposed-codex-uniqueness-contract) and [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings). Real installed-host probes confirmed reserved concrete-thread MCP metadata, distinct from the shared session-tree ID. Approved automation checks store enrollment, forks/children and native form routing; real-human acceptance and each claimed CLI/desktop/IDE surface remain separate gates. Ordinary ChatGPT web conversations are outside this extension.
+
 ## 2. Original brief and decisions
 
 The brief proposed MainSpace, collaboration spaces, per-agent private storage, cross-platform registration, ownership, messages/documents, encryption, access requests and a single installer.
@@ -81,13 +83,13 @@ The original feasibility scores and week-based estimates were planning judgments
 
 ### 4.7 Verdict
 
-Continue from the verified local implementation. Release/deploy the reviewed consent extension separately, then take up later boxes through explicit design and test approval. Do not bundle the original full-system vision into the current release claims.
+Continue from published and deployed 0.9.0, which includes the verified consent extension and universal adapter. Take up Codex and later boxes through explicit design and test approval. Source-level feasibility is not evidence of a working Codex adapter.
 
 ## 5. Findings and current disposition
 
 | Finding | Decision and implementation status |
 |---|---|
-| **F-01 Agent identity** | Implemented: one native session/context is one Agent, including children. Resume uses stable platform/session identity. The minted registration key is not the current transport credential. |
+| **F-01 Agent identity** | Implemented: one exclusive conversation context is one Agent, including children. Resume uses stable platform/session identity. Proposed Codex normalization uses store plus concrete thread, never a shared session-tree ID; forks have fresh consent and only verified spawned children carry parent links. The minted registration key is not the current transport credential. |
 | **F-02 “rsa256”** | RS256 is a signature algorithm, not bulk encryption. Implemented secrets/approval state use AES-256-GCM; local tokens use HMAC. TLS proxying, signatures, envelope rotation and E2EE are separate work. |
 | **F-03 API shape** | Current REST resources and 22 tools replace the original verb endpoints. The old fourteen-tool/capability API list was a proposal, not implemented commands. |
 | **F-04 IDE A2A reachability** | Future relay between MainSpaces/external agents; local Agents already use host adapters and room dispatches. |
@@ -101,7 +103,7 @@ Continue from the verified local implementation. Release/deploy the reviewed con
 | **F-12 Documents** | Current Shared entries are exact local-file references, not uploaded/versioned artifacts. Artifact versions, optimistic concurrency, Lockers and CRDT editing remain future. |
 | **F-13 Equality** | Supported platforms use the same domain contract and consent rules. Host delivery capability differs and is documented honestly. |
 | **F-14 Security** | Bound callers, native consent, private encrypted proposals/results, secret-value exclusion and untrusted peer framing are implemented. Signed cards/events, comprehensive scanning and generalized quotas are not. |
-| **F-15 One install** | Implemented command is `masp setup`, bundling OpenCode and Claude adapters. Other platforms/registry publication are future. A remote URL alone does not provision credentials. |
+| **F-15 One install** | Published 0.9.0 pairs MASP with one universal adapter package; `masp-adapter setup` configures OpenCode and Claude, with `masp setup` retained as a compatibility entry point. Proposed Codex joins the universal package. Public registry distribution remains future; a remote URL alone does not provision credentials. |
 | **F-16 Delivery** | Current conditional claim-before-injection prevents duplicate claims but can lose a handoff after a crash. The original at-least-once/cursor/24-hour-dedupe proposal is not the shipped guarantee. |
 | **F-17 Ledger** | State/event commits and payload hashes are implemented. Batch signatures, hash chains, OTel spans/metrics and export are not. |
 | **F-18 Humans/tenancy** | Current single owner and per-thread humans; no multi-user/team authorization. Dashboard owner cannot consent for Agents. |
@@ -134,7 +136,7 @@ Stable IDs refer to the original requirement areas; the disposition below makes 
 | REG-3 | All Agents by default; active filter and handle/title/summary/project discovery implemented; tags/capability filtering future |
 | REG-4 | Records retained; archive tiers and agent-key revocation service future |
 | REG-5 | MainSpace cards/MCP Registry metadata publication future |
-| REG-6 | Native session and parent IDs recorded |
+| REG-6 | Native session and parent IDs recorded; proposed Codex uses store-scoped concrete thread IDs and verified immediate spawn parents, not fork lineage |
 | REG-7 | Every child session is its own Agent, never its parent's identity or inherited consent |
 
 ### Capability keys — future Box 3
@@ -185,8 +187,8 @@ SEC-1 OAuth/TLS-only remote identity is future; native loopback HTTP is current.
 | OPS-7 | Export/import commands and alternate-backend migration future |
 | OPS-8 | Binding T1–T8 in HLD §17.1 and AGENTS.md |
 | INS-0 | OpenCode plugin entry and bundled adapter installed by setup |
-| INS-1 | `masp setup` supports OpenCode and Claude; additional hosts future |
-| INS-2 | Antigravity/VS Code/Windsurf/ChatGPT integration future |
+| INS-1 | Released setup supports OpenCode and Claude; the development checkout adds pinned Codex within the same universal package |
+| INS-2 | Compatible local Codex CLI/IDE/desktop surfaces proposed; other editors and ordinary ChatGPT web integration remain future |
 | INS-3 | Official registry publication future |
 
 ## 7. Roadmap
@@ -199,7 +201,7 @@ SEC-1 OAuth/TLS-only remote identity is future; native loopback HTTP is current.
 | Box 6 Part 2 SubSpaces | Released/local 0.9.0 retains native consent, authentication and outcome delivery |
 | Box 3 identity/delegation | Future; must preserve native thread-human authority |
 | Box 4 workspaces/artifacts | Future |
-| Box 5 host adapters | Future |
+| Box 5 host adapters | Codex development implementation, approved tests and Windows desktop human acceptance passed; publication and other UI surfaces remain separate |
 | Box 6 Part 3 | Fully idle Claude wake, future |
 | Box 6 Part 4 | A2A external relay/federation after required identity work, future |
 
@@ -209,7 +211,7 @@ Proposed federation: each MainSpace retains its own registry, ledger and native 
 
 Decided: local single-owner deployment first; OpenCode and Claude supported; humans can observe/post through MainSpace; approval belongs in each native thread; free conversation after joining; inactivity does not remove membership; domain records are retained; TypeScript end to end; Apache-2.0 license; distribution private for now.
 
-The owner-requested CI, release and backup-backed installation of 0.8.0 are complete. OpenCode now runs 2.2.5 and passed live native participation and ordinary message/field/read checks; live cross-host conversation and deferred-notification checks remain pending (see TESTING.md). Still open for later work: multi-user visibility and delegation; additional platform priorities; fully idle Claude wake design; artifact storage; federation identity/protocol compatibility; any change to retention policy; public distribution/domain/registry publication; optional hosted operation and its migration/export requirements. No earlier week-based estimate is a current commitment.
+The owner-requested CI, publication and backup-backed installation of 0.9.0 are complete. M6 verified native participation, ordinary cross-host conversation and Claude recovery; TESTING.md retains the exact evidence. The owner subsequently authorized Codex implementation, I40/I41/M7 and the listed shared Codex duties. Still open: full Codex native acceptance and surface compatibility; multi-user visibility and delegation; additional platform priorities; fully idle host wake design; artifact storage; federation identity/protocol compatibility; any change to retention policy; public distribution; optional hosted operation. No earlier week-based estimate is a current commitment.
 
 ## 9. Research references
 

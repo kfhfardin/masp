@@ -8,12 +8,14 @@ The domain diagrams describe schema-v5 behavior introduced in 0.8.0 and retained
 
 Solid paths below represent current components. Future sections describe design direction, not deployed services or runnable API names. The server runs one SQLite-backed process; OpenCode and Claude Code are the implemented adapters.
 
+The Codex development extension is specified in [HLD §7.4](03-high-level-design.md#74-proposed-codex-uniqueness-contract) and [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings). Its enrolled relay binds reserved concrete-thread metadata to store-scoped Agents; forks and children never inherit participation consent. The topology diagrams below show released 0.9.0, which does not include Codex.
+
 ## 2. Plain-text overview
 
 ```text
 OpenCode session → plugin → authenticated HTTP ┐
 Claude session  → hooks  → registration/context├→ MainSpace → SQLite + ledger
-Claude tools    → MCP    → session binding    │             + local credential/key files
+Claude tools    → stdio relay → bound HTTP MCP│             + local credential/key files
 Owner browser   → dashboard + owner sign-in   ┘
 
 Native human confirmation → guarded action → direct result
@@ -29,9 +31,11 @@ flowchart LR
     OC --> Plugin[OpenCode plugin]
     CC --> Hook[Claude hooks]
     CC --> MCP[MCP client]
+    MCP -->|stdio by default| Relay[Local Claude relay]
     Plugin -->|bound authenticated HTTP| MS[MainSpace]
     Hook -->|registration, activity, context, token binding| MS
-    MCP -->|session-bound tools| MS
+    Relay -->|session-bound HTTP MCP| MS
+    MCP -.->|optional direct HTTP| MS
     Owner[MainSpace owner] --> UI[Dashboard observer sign-in]
     UI --> MS
 ```
@@ -48,10 +52,17 @@ flowchart TB
     App --> Keys[Owner, platform and encryption key files]
     subgraph Package[Server tarball]
       CLI[masp CLI and dashboard]
+    end
+    subgraph Adapter[Universal adapter tarball]
+      Installer[Installer and reconciliation worker]
       Bundles[Both adapter bundles]
+      Relay[Claude recovery relay]
     end
     CLI --> App
+    Installer --> Bundles
     Bundles --> Hosts
+    Hosts --> Relay
+    Relay --> App
 ```
 
 The Docker image packages the same server with `/data` storage. Compose adds Caddy, not additional database/queue/object-store services. Host credential installation is explicit when server state is in a container volume.

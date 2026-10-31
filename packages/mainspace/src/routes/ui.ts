@@ -246,7 +246,7 @@ const PAGE = `<!doctype html>
     <div class="section">
       <div class="controls">
         <input type="search" id="q" placeholder="Search handle, title, directory, id">
-        <select id="platform"><option value="">any platform</option><option value="opencode">OpenCode</option><option value="claude-code">Claude Code</option></select>
+        <select id="platform"><option value="">any platform</option><option value="opencode">OpenCode</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option></select>
         <select id="kind"><option value="">any kind</option><option value="thread">thread</option><option value="subagent">subagent</option></select>
         <select id="origin"><option value="">any origin</option><option value="live">live</option><option value="backfill">history</option></select>
         <select id="presence"><option value="">any presence</option><option value="online">online</option><option value="offline">offline</option></select>
@@ -337,7 +337,7 @@ function fileAction(file, messageID) {
 }
 const byId = (id) => agents.find((a) => a.agent_id === id);
 // Platforms the dashboard knows how to label; an unknown value still renders (as itself), it just has no label.
-const PLATFORM_LABEL = { "opencode": "OpenCode", "claude-code": "Claude Code" };
+const PLATFORM_LABEL = { "opencode": "OpenCode", "claude-code": "Claude Code", "codex": "Codex" };
 const platformLabel = (p) => PLATFORM_LABEL[p] || p;
 const platformBadge = (a) => '<span class="badge plat plat-' + esc(a.platform) + '">' + esc(platformLabel(a.platform)) + '</span>';
 const initials = (a) => esc((a.handle || "?").replace(/^@[a-z]+-/, "").slice(0, 2).toUpperCase());

@@ -53,12 +53,16 @@ const { pathToFileURL } = require('node:url');
 const data = ${JSON.stringify(resolve(data))};
 const state = JSON.parse(fs.readFileSync(path.join(data, 'install', 'state.json'), 'utf8'));
 const action = process.argv[2];
-const entries = { hook: 'adapters/claude-code/hook.js', relay: 'relay.js', watch: 'cli.js', cli: 'cli.js' };
+const entries = { hook: 'adapters/claude-code/hook.js', relay: 'relay.js', 'codex-hook': 'adapters/codex/hook.js', 'codex-relay': 'relay.js', watch: 'cli.js', cli: 'cli.js' };
 if (!Object.hasOwn(entries, action)) throw Error('Unknown MASP launcher action');
 process.env.MASP_DATA_DIR = data;
 process.env.MASP_SERVER = state.server;
+if (action.startsWith('codex-')) {
+  process.env.MASP_CODEX_STORE = process.argv[3];
+  process.env.MASP_RELAY_PLATFORM = 'codex';
+}
 const entry = path.join(state.runtime, 'node_modules', '@kfhfardin', 'masp-adapter', 'dist', entries[action]);
-process.argv = [process.execPath, entry, ...(action === 'watch' ? ['watch'] : process.argv.slice(3))];
+process.argv = [process.execPath, entry, ...(action === 'watch' ? ['watch'] : process.argv.slice(action.startsWith('codex-') ? 4 : 3))];
 import(pathToFileURL(entry).href).catch(() => { process.stderr.write('[masp] launcher failed\\n'); process.exitCode = 1; });
 `
   atomicWrite(file, source)

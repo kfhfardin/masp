@@ -1,9 +1,10 @@
-import { spawn, execFileSync } from "node:child_process"
+import { spawn, execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, delimiter, join } from "node:path"
 import { tmpdir } from "node:os"
+import { promisify } from "node:util"
 import { installLauncher } from "../../packages/adapter/src/install/runtime.js"
 import { saveState } from "../../packages/adapter/src/install/state.js"
 import { patchHostConfig } from "../../packages/adapter/src/hosts/config.js"
@@ -19,22 +20,27 @@ export function runNode(file: string, args: string[], env: NodeJS.ProcessEnv, cw
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [file, ...args], { env, cwd, windowsHide: true, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] })
     let out = "", err = ""
+    let terminating = Promise.resolve()
     const timeout = setTimeout(() => {
       err += "\nFixture command exceeded its 240-second deadline"
       if (!child.pid) return
-      if (process.platform === "win32") spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" })
+      if (process.platform === "win32") terminating = new Promise<void>(done => {
+        const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true })
+        killer.once("exit", () => done()); killer.once("error", () => done())
+      })
       else try { process.kill(-child.pid, "SIGKILL") } catch { /* Already exited. */ }
     }, 240_000)
     child.stdout.on("data", data => { out += String(data) })
     child.stderr.on("data", data => { err += String(data) })
     child.once("error", error => { clearTimeout(timeout); reject(error) })
-    child.once("exit", code => {
+    child.once("exit", async code => {
       clearTimeout(timeout)
-      if (code && /Command failed: .*npm/.test(err)) {
+      await terminating
+      if (code) {
         const logs = join(cwd, "npm-cache", "_logs")
         if (existsSync(logs)) {
           const latest = readdirSync(logs).filter(name => name.endsWith(".log")).sort().at(-1)
-          if (latest) err += "\n" + readFileSync(join(logs, latest), "utf8").split("\n").filter(line => /error|verbose exit/.test(line)).slice(-15).join("\n")
+          if (latest) err += "\n" + readFileSync(join(logs, latest), "utf8").split("\n").filter(line => /error|verbose exit|fetch manifest|http fetch/.test(line)).slice(-25).join("\n")
         }
       }
       resolve({ code: code ?? 1, out, err })
@@ -55,7 +61,7 @@ export function fixtureHome(): { home: string; env: NodeJS.ProcessEnv } {
     ...inherited, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData/Roaming"), LOCALAPPDATA: join(home, "AppData/Local"),
     XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), XDG_STATE_HOME: join(home, ".local/state"), XDG_CACHE_HOME: join(home, ".cache"),
     CLAUDE_CONFIG_DIR: join(home, ".claude"), MASP_DATA_DIR: join(home, ".masp"), MASP_SECRET_KEY: undefined, MASP_SERVER: undefined,
-    OPENCODE_BIN: undefined, CLAUDE_BIN: undefined,
+    OPENCODE_BIN: undefined, CLAUDE_BIN: undefined, CODEX_BIN: undefined, CODEX_HOME: join(home, ".codex"), CODEX_SQLITE_HOME: join(home, ".codex"), MASP_CODEX_STORE: undefined, MASP_RELAY_PLATFORM: undefined,
     npm_config_userconfig: join(home, ".npmrc"), npm_config_globalconfig: join(home, "empty.npmrc"), npm_config_cache: join(home, "npm-cache"),
     npm_config_ignore_scripts: "true", npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false",
     PATH: [bin, dirname(process.execPath), ...(process.platform === "win32" ? [join(process.env.SystemRoot!, "System32"), join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0")] : ["/usr/bin", "/bin"])].join(delimiter),
@@ -81,33 +87,48 @@ export async function localRegistry(home: string, releases: { name: string; vers
   }
   for (const [name, path] of [["@kfhfardin/masp", "mainspace"], ["@kfhfardin/masp-adapter", "adapter"]]) sources.set(name!, new Map([[VERSION, join(root, "packages", path!)]]))
   for (const release of releases) sources.get(release.name)!.set(release.version, release.source)
-  const archives = new Map<string, Buffer>()
+  const archives = new Map<string, Promise<Buffer>>()
+  const tar = promisify(execFile)
+  let packing = 0
+  const waiting: (() => void)[] = []
+  const acquire = async () => {
+    if (packing >= 2) await new Promise<void>(resolve => waiting.push(resolve))
+    else packing++
+  }
+  const release = () => { const next = waiting.shift(); if (next) next(); else packing-- }
   const requests: string[] = []
   let url = ""
   let gate: Promise<void> | undefined
   let releaseGate: (() => void) | undefined
-  const archive = (name: string, version: string, source: string): Buffer => {
+  const archive = (name: string, version: string, source: string): Promise<Buffer> => {
     const key = name + "@" + version
     const cached = archives.get(key)
     if (cached) return cached
-    const target = join(directory, createHash("sha256").update(key).digest("hex").slice(0, 16))
-    const pkg = join(target, "package")
-    mkdirSync(pkg, { recursive: true })
-    if (name.startsWith("@kfhfardin/")) {
-      cpSync(join(source, "package.json"), join(pkg, "package.json"))
-      const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as { files: string[] }
-      for (const file of manifest.files) if (existsSync(join(source, file))) {
-        mkdirSync(dirname(join(pkg, file)), { recursive: true })
-        cpSync(join(source, file), join(pkg, file), { recursive: true })
+    const pending = (async () => {
+      await acquire()
+      try {
+        const target = join(directory, createHash("sha256").update(key).digest("hex").slice(0, 16))
+        const pkg = join(target, "package")
+        mkdirSync(pkg, { recursive: true })
+        if (name.startsWith("@kfhfardin/")) {
+          cpSync(join(source, "package.json"), join(pkg, "package.json"))
+          const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as { files: string[] }
+          for (const file of manifest.files) if (existsSync(join(source, file))) {
+            mkdirSync(dirname(join(pkg, file)), { recursive: true })
+            cpSync(join(source, file), join(pkg, file), { recursive: true })
+          }
+        }
+        const file = join(target, "package.tgz")
+        await tar("tar", name.startsWith("@kfhfardin/")
+          ? ["-czf", file, "-C", target, "package"]
+          : ["-czf", file, "--exclude=node_modules", "-C", dirname(source), basename(source)], { windowsHide: true, timeout: 60_000 })
+        return readFileSync(file)
+      } finally {
+        release()
       }
-    }
-    const file = join(target, "package.tgz")
-    execFileSync("tar", name.startsWith("@kfhfardin/")
-      ? ["-czf", file, "-C", target, "package"]
-      : ["-czf", file, "--exclude=node_modules", "-C", dirname(source), basename(source)], { windowsHide: true, timeout: 60_000 })
-    const bytes = readFileSync(file)
-    archives.set(key, bytes)
-    return bytes
+    })()
+    archives.set(key, pending)
+    return pending
   }
   const server = createServer(async (req, res) => {
     try {
@@ -119,15 +140,15 @@ export async function localRegistry(home: string, releases: { name: string; vers
         const split = key.lastIndexOf("@"), name = key.slice(0, split), version = key.slice(split + 1)
         const source = sources.get(name)?.get(version)
         if (!source) { res.writeHead(404).end(); return }
-        const bytes = archive(name, version, source)
-        res.writeHead(200, { "content-type": "application/octet-stream" }).end(bytes); return
+        const bytes = await archive(name, version, source)
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": bytes.length }).end(bytes); return
       }
       const candidates = sources.get(path)
       if (!candidates) { res.writeHead(404, { "content-type": "application/json" }).end('{"error":"not mirrored"}'); return }
       const versions: Record<string, unknown> = {}
       for (const [version, source] of candidates) {
         const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as Record<string, unknown>
-        const integrity = path.startsWith("@kfhfardin/") ? "sha512-" + createHash("sha512").update(archive(path, version, source)).digest("base64") : undefined
+        const integrity = path.startsWith("@kfhfardin/") ? "sha512-" + createHash("sha512").update(await archive(path, version, source)).digest("base64") : undefined
         versions[version] = { ...manifest, dist: { tarball: url + "/tar/" + encodeURIComponent(path + "@" + version), ...(integrity ? { integrity } : {}) } }
       }
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ name: path, "dist-tags": { latest: [...candidates.keys()].at(-1) }, versions }))
@@ -137,7 +158,10 @@ export async function localRegistry(home: string, releases: { name: string; vers
   const address = server.address()
   if (!address || typeof address === "string") throw new Error("Registry did not bind")
   url = `http://127.0.0.1:${address.port}`
-  return { url, requests, pause() { gate = new Promise(resolve => { releaseGate = resolve }) }, resume() { releaseGate?.(); gate = undefined }, close: () => new Promise<void>(resolve => { releaseGate?.(); server.closeAllConnections(); server.close(() => resolve()) }) }
+  return { url, requests, pause() { gate = new Promise(resolve => { releaseGate = resolve }) }, resume() { releaseGate?.(); gate = undefined }, close: async () => {
+    await new Promise<void>(resolve => { releaseGate?.(); server.closeAllConnections(); server.close(() => resolve()) })
+    await Promise.allSettled(archives.values())
+  } }
 }
 
 export function versionedRelease(home: string, version: string): { name: string; version: string; source: string }[] {

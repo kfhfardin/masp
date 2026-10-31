@@ -10,7 +10,7 @@ export interface RenderOptions {
   saysMax?: number | undefined    // chars of `says:` shown
 }
 
-export const PLATFORM_LABEL: Record<string, string> = { opencode: "OpenCode", "claude-code": "Claude Code" }
+export const PLATFORM_LABEL: Record<string, string> = { opencode: "OpenCode", "claude-code": "Claude Code", codex: "Codex" }
 const label = (p: string) => PLATFORM_LABEL[p] ?? p
 
 export function ago(seconds: number | null | undefined): string {
