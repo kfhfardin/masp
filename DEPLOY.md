@@ -2,15 +2,15 @@
 
 Validated against the current checkout on **2026-10-31**. See [README](README.md#implementation-and-release-status) and [TESTING.md](TESTING.md) for the exact implementation and verification status.
 
-**0.8.0 is published and locally deployed**, with schema v5, local caller authentication, thread-native consent and outcome notifications. The upgrade replaced the 0.7.0/schema-v4 service on port 8787 after a stopped-state backup. The old records and unrelated host settings were retained. See TESTING.md for CI/release links, artifact digest, backup location and live verification.
+**0.9.0 is published and locally deployed**, with the paired universal adapter, schema v5, native consent and default Claude recovery relay. The existing port-8787 service was upgraded from 0.8.0 after a verified stopped-state backup at `~/.masp-backups/before-upgrade-1793458952052`. Records, keys and unrelated host settings were retained. See TESTING.md for artifact/CI/release and live-verification evidence.
 
-The authorized host upgrade now runs OpenCode 2.2.5: live native participation plus ordinary message, field and read operations passed. The former 2.0.28 host left participation at `approval_required`. Live cross-host conversation and deferred-notification checks remain pending; earlier isolated M5 evidence is recorded separately.
+OpenCode 2.2.5 has the new plugin active. The installed Claude stdio configuration passed a live 22-tool discovery check. Existing Claude sessions need one configuration reload/reconnect to switch from their old HTTP transport; M6 verified subsequent recovery without manual reconnection. Historical acceptance attempts remain separately labeled in TESTING.md.
 
 ## Supported operating model
 
-### 0.9.0 universal installer candidate
+### 0.9.0 universal installer
 
-The owner selected **0.9.0** for the paired server/universal-adapter release and authorized sequential publication/deployment after validation. The 67-case migrated Windows suite and M6 human acceptance passed. Do not use a candidate package before publication is verified. The live service remains released 0.8.0 until the deployment record above is updated.
+The 67-case migrated Windows suite, M6 human acceptance and five CI jobs passed before release. Both packages and GHCR were published by the tag workflow. GitHub's billing limit blocked only its final Release-page job, so that page was completed locally using the unchanged verified workflow artifacts. The live rollout used those published package bytes.
 
 One MainSpace process, one SQLite database, one local owner, OpenCode and/or Claude Code. The server defaults to `127.0.0.1:8787` and `$MASP_DATA_DIR` defaults to `~/.masp`.
 
@@ -26,6 +26,8 @@ npx --yes @kfhfardin/masp-adapter@<release> doctor
 ```
 
 Replace `<release>` with the verified published paired version. The adapter package installs every compatible detected host and stages the matching server under `MASP_DATA_DIR/runtime/releases/<version>`. Service/hook/relay paths are durable and do not depend on npx's cache. OpenCode and Claude Code remain separate implementations inside this one adapter distribution.
+
+Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim has not been installed. Developers should run the repository's `npm install`/build workflow instead. Use `0.9.0` for the current published pair.
 
 GitHub Release assets provide both tarballs for independent digest/content verification: `gh release download v<release> -R kfhfardin/masp -p '*.tgz'`. Downloading assets needs repository access; installing the paired runtime also needs npm access to GitHub Packages and its public dependencies. Existing 0.8.0 is the historical three-package release whose server bundled both adapters; its immutable artifacts are unchanged.
 

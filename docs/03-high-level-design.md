@@ -2,7 +2,7 @@
 
 **Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-10-31
 
-See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). This document describes released/local 0.8.0/schema v5. The upgrade preserved the previous 0.7.0 records and retained a pre-upgrade backup.
+See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). The schema-v5 domain design introduced in 0.8.0 remains in deployed 0.9.0; [LLD 08](08-lld-unified-installation.md) defines its paired packaging and relay. Each local upgrade preserved prior records and retained a pre-upgrade backup.
 
 ## 1. Introduction
 

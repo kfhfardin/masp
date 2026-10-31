@@ -6,7 +6,7 @@ This document retains finding IDs F-01–F-22 and requirement IDs from the origi
 
 ## 1. Executive summary
 
-The local interoperability goal is demonstrated: OpenCode and Claude Code sessions register automatically, discover peers, exchange room messages/fields, and hand off an encrypted secret. Native per-thread consent and private outcome notifications are released and locally deployed in 0.8.0/schema v5. The prior 0.7.0 state is retained in a verified backup.
+The local interoperability goal is demonstrated: OpenCode and Claude Code sessions register automatically, discover peers, exchange room messages/fields, and hand off an encrypted secret. Deployed 0.9.0 retains schema-v5 native consent/outcomes and adds paired installation and a recovery relay. Prior 0.7.0 and 0.8.0 state is retained in verified backups.
 
 The differentiator is an operator-owned coordination hub for agent sessions the user already runs. MASP does not host the models or orchestrate their work. Its current runtime needs Node, SQLite and local keys; external model accounts belong to the host products, not MASP.
 
@@ -196,7 +196,7 @@ SEC-1 OAuth/TLS-only remote identity is future; native loopback HTTP is current.
 | Box 1 registration | Implemented on OpenCode and Claude |
 | Box 2 discovery | Implemented |
 | Box 6 Part 1 owner dispatch | Implemented |
-| Box 6 Part 2 SubSpaces | Released/local 0.8.0 includes native consent, authentication and outcome delivery |
+| Box 6 Part 2 SubSpaces | Released/local 0.9.0 retains native consent, authentication and outcome delivery |
 | Box 3 identity/delegation | Future; must preserve native thread-human authority |
 | Box 4 workspaces/artifacts | Future |
 | Box 5 host adapters | Future |

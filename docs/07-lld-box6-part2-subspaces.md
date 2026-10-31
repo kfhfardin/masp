@@ -2,7 +2,7 @@
 
 **Document 7** · Current collaboration, native consent and outcome delivery · Reviewed 2026-10-31
 
-The earlier local 0.7.0/schema-v4 build introduced SubSpaces. Released/local **0.8.0/schema v5** adds authenticated callers, per-thread native consent and automatic private outcome notices. See [status](README.md), [DEPLOY.md](../DEPLOY.md) and [TESTING.md](../TESTING.md).
+The earlier local 0.7.0/schema-v4 build introduced SubSpaces. **0.8.0/schema v5** added authenticated callers, per-thread native consent and automatic private outcome notices, retained in deployed **0.9.0** with the [universal adapter](08-lld-unified-installation.md). See [status](README.md), [DEPLOY.md](../DEPLOY.md) and [TESTING.md](../TESTING.md).
 
 ## 1. Scope
 

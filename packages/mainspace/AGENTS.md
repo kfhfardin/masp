@@ -1,7 +1,7 @@
 # masp (MainSpace server)
 
 ## Purpose
-The MainSpace server: authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces, native-consent enforcement, private outcome notifications and the dashboard. Released/local 0.8.0 uses SQLite/schema v5; loopback by default. I33–I35/M5 are approved and passing. Pre-upgrade 0.7.0 state is backed up; see TESTING.md and DEPLOY.md.
+The MainSpace server: authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces, native-consent enforcement, private outcome notifications and the dashboard. Released/local 0.9.0 uses SQLite/schema v5; loopback by default. Domain/host acceptance and the backup-backed 0.8.0 → 0.9.0 rollout are recorded in TESTING.md and DEPLOY.md.
 
 ## Layout
 

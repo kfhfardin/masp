@@ -2,7 +2,7 @@
 
 **Document 2** · Current implementation, with roadmap diagrams labeled separately · Reviewed 2026-10-31
 
-The diagrams describe released/local 0.8.0/schema v5 unless explicitly marked **future**. See [documentation status](README.md), [HLD](03-high-level-design.md), [SubSpace LLD](07-lld-box6-part2-subspaces.md) and [DEPLOY.md](../DEPLOY.md).
+The domain diagrams describe schema-v5 behavior introduced in 0.8.0 and retained in deployed 0.9.0, unless marked **future**. The 0.9.0 packaging/relay path is in [LLD 08](08-lld-unified-installation.md). See [documentation status](README.md), [HLD](03-high-level-design.md), [SubSpace LLD](07-lld-box6-part2-subspaces.md) and [DEPLOY.md](../DEPLOY.md).
 
 ## 1. How to read this document
 

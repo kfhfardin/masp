@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Universal Adapter and Installation
 
-**Document 8** · **0.9.0 candidate; local automated and M6 acceptance passed** · 2026-10-31
+**Document 8** · **0.9.0 published and locally deployed** · 2026-10-31
 
 The owner selected **MASP + one universal adapter package** on 2026-10-31. This document specifies that distribution and its one-command installation experience. Writing this LLD does not authorize publication, a live upgrade, new host support, or the pending integration tests.
 

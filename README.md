@@ -53,15 +53,15 @@ As of **2026-10-31**:
 
 | Build | Status |
 |---|---|
-| Installed local service | Released **0.8.0**, schema v5, at `http://127.0.0.1:8787`; upgraded with a verified backup and retained history |
-| Current release | **0.8.0**: authenticated callers, native per-thread participation consent, simpler confirmations and automatic approval-outcome delivery; published privately |
-| 0.9.0 candidate verification | **97 unit cases**, **67 integration cases**, and the real-human M6 check passed locally; see [TESTING.md](TESTING.md) |
+| Installed local service | Released **0.9.0**, schema v5, at `http://127.0.0.1:8787`; verified backup, retained history and matching adapters |
+| Current release | **0.9.0**: paired server/universal-adapter packages, durable installation, host reconciliation and default Claude recovery relay; published privately |
+| Verification | **97 unit cases**, **67 integration cases**, real-human M6 and five CI jobs passed; see [TESTING.md](TESTING.md) |
 
-The two publishable checkout packages and lockfile declare `0.9.0`. The earlier [v0.8.0](https://github.com/kfhfardin/masp/releases/tag/v0.8.0) remains published and locally installed until the new rollout completes. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
+The two publishable packages and lockfile declare `0.9.0`. [v0.9.0](https://github.com/kfhfardin/masp/releases/tag/v0.9.0) is published and the local rollout is complete. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
 
-The operating descriptions below refer to the **0.9.0 universal adapter design** unless marked otherwise: two packages, one setup command, durable runtimes and a default Claude recovery relay. Publication/deployment gates are tracked in TESTING.md.
+The operating descriptions below refer to **0.9.0** unless marked otherwise: two packages, one setup command, durable runtimes and a default Claude recovery relay. Publication/deployment evidence is recorded in TESTING.md.
 
-M6 verified native participation, free conversation and real Claude recovery through backend outages. It used isolated state; this is acceptance evidence rather than a claim that the new release has already replaced the live service.
+M6 verified native participation, free conversation and real Claude recovery through backend outages. The subsequent live rollout separately verified data/key/config preservation, active OpenCode registration and the installed Claude relay. Existing Claude sessions may need one reconnect to adopt the new transport.
 
 ## Quick start
 

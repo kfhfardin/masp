@@ -1,21 +1,19 @@
 # @kfhfardin/claude-code-masp
 
-The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). The server package bundles this hook, so the normal installation is:
-
-The following commands describe released 0.8.0. In the unreleased LLD 08 checkout this workspace is a private build input to `@kfhfardin/masp-adapter`, which owns installation, the hook bundle and the opt-in recovery relay. Integration/native acceptance is pending.
+The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). This workspace is a private build input to released `@kfhfardin/masp-adapter@0.9.0`, which bundles the hook and default recovery relay.
 
 ```sh
-masp setup --platform claude-code
-masp doctor --platform claude-code
+npx --yes @kfhfardin/masp-adapter@0.9.0 setup --platform claude-code
+npx --yes @kfhfardin/masp-adapter@0.9.0 doctor
 ```
 
-Use a selected published server version. The 0.8.0/schema-v5 consent/authentication release is published privately and installed locally with its matching seven-hook configuration. Existing Claude sessions may need configuration reload or a new session to pick up newly added hooks.
+Use a published paired release. Version 0.9.0/schema v5 is published privately and locally deployed with seven hooks and the stdio relay. Existing Claude sessions may need one configuration reload/reconnect to adopt the new transport.
 
 ## What it installs
 
-- `$MASP_DATA_DIR/claude-code/hook.js`, adapter state and `meta.json`.
+- A durable versioned hook/relay runtime and stable launcher, with retained adapter state and `meta.json` under `$MASP_DATA_DIR/claude-code/`.
 - `auth.json`, bound to the configured MainSpace origin, after the local server has created its platform credential.
-- A user-scoped HTTP MCP entry named `masp`, pointing at `<server>/mcp`.
+- A user-scoped stdio MCP entry named `masp`; its local relay reconnects upstream to `<server>/mcp`. Direct HTTP remains an explicit option.
 - Seven hook events in Claude settings, preserving unrelated settings. `SessionStart`, `UserPromptSubmit`, `Stop` and `PreToolUse` are synchronous; `SubagentStart`, `SubagentStop` and `SessionEnd` are asynchronous.
 
 The hooks register sessions and subagents, backfill retained transcripts, report activity and inject roster/dispatch context. `PreToolUse` binds MASP calls to the actual native session/subagent and injects its short-lived token; it does not approve participation.

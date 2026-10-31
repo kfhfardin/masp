@@ -2,31 +2,31 @@
 
 The OpenCode adapter for [MASP](https://github.com/kfhfardin/masp): automatic session/subagent registration, history backfill, activity and roster context, 22 in-process tools, SubSpace delivery and native permission prompts in the requesting thread.
 
-**Release status:** 0.8.0 is published privately and installed locally, including native consent/authentication and outcome delivery. This workspace is a private build input to the unreleased universal `@kfhfardin/masp-adapter` distribution; the old published package is retained. See the [release-status summary](https://github.com/kfhfardin/masp#implementation-and-release-status).
+**Release status:** this workspace is a private build input to released `@kfhfardin/masp-adapter@0.9.0`. Historical standalone 0.8.0 packages are retained for existing installations. See the [release-status summary](https://github.com/kfhfardin/masp#implementation-and-release-status).
 
 ## Install
 
-Install a selected published server package and run:
+Install through the paired universal package:
 
 ```sh
-masp setup --platform opencode
-masp doctor --platform opencode
+npx --yes @kfhfardin/masp-adapter@0.9.0 setup --platform opencode
+npx --yes @kfhfardin/masp-adapter@0.9.0 doctor
 ```
 
-The server package already bundles this adapter. Setup copies it to `$MASP_DATA_DIR/opencode/`, preserves unrelated `opencode.jsonc` settings and installs the server-origin-bound credential in `opencode/auth.json`. Start the authenticated MainSpace before setup so its platform key exists. A plugin entry alone does not provision credentials.
+The universal package bundles this adapter and stages a durable runtime. Setup preserves unrelated `opencode.jsonc` settings and installs the server-origin-bound credential in `$MASP_DATA_DIR/opencode/auth.json` after MainSpace starts. A plugin entry alone does not provision credentials.
 
 Setup writes a V2 plugin entry like:
 
 ```jsonc
 {
   "plugins": [{
-    "package": "C:/Users/ana/.masp/opencode",
-    "options": { "server": "http://127.0.0.1:8787", "requestTimeoutMs": 5000 }
+    "package": "C:/Users/ana/.masp/runtime/releases/0.9.0/node_modules/@kfhfardin/masp-adapter/dist/adapters/opencode",
+    "options": { "server": "http://127.0.0.1:8787", "dataDir": "C:/Users/ana/.masp", "requestTimeoutMs": 5000 }
   }]
 }
 ```
 
-The standalone `@kfhfardin/opencode-masp` package is also distributed privately through GitHub Packages. It still needs the matching MainSpace credential/configuration. Prefer the bundled setup path; see [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md).
+The historical standalone `@kfhfardin/opencode-masp` package remains in GitHub Packages. New installations use the universal path; see [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md).
 
 ## Options
 

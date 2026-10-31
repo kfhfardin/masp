@@ -2,7 +2,7 @@
 
 The universal MASP installer: one distribution with OpenCode and Claude Code adapters.
 
-**0.9.0 release candidate for [LLD 08](../../docs/08-lld-unified-installation.md).** The migrated local suite passed 67 integration cases, including both hosts and the relay. M6 human acceptance passed; other native service-manager variants remain separately qualified. Publication/deployment status is recorded in the repository's TESTING.md.
+**0.9.0 release for [LLD 08](../../docs/08-lld-unified-installation.md), published and locally deployed.** The migrated local suite passed 67 integration cases, including both hosts and the relay. M6 human acceptance passed; other native service-manager variants remain separately qualified. Detailed evidence is recorded in the repository's TESTING.md.
 
 After a paired release is published and GitHub Packages credentials are configured:
 
