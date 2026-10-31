@@ -1,4 +1,14 @@
+<div align="center">
+
 # @kfhfardin/masp
+
+### One Space to find them all, and in the MainSpace bind them.
+
+*Ash gazum gimbatulûk, agh Gazumdurb-ishi krimpatul.*
+
+**Multi Agent Spaces Protocol** · self-hosted · MainSpace server and bundled adapters
+
+</div>
 
 The MainSpace server and CLI for [MASP](https://github.com/kfhfardin/masp). This one package bundles the dashboard, OpenCode plugin and Claude Code hook.
 

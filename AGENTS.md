@@ -79,3 +79,4 @@ npm run build               # emits dist/ for each package
 - Errors over HTTP: `{ "error": "CODE", ... }` with the codes in LLD §5.
 - Logs: plugin lines are prefixed `[masp]`; server logs are JSON lines. Never log a key.
 - Match the surrounding style; no comments where the code is obvious.
+- Preserve MASP's README branding and presentation during documentation maintenance: the centered hero, “One Space to find them all…” tagline, Black Speech line, badges and navigable section structure. Refresh technical facts without removing that identity.

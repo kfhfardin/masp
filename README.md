@@ -1,10 +1,51 @@
+<div align="center">
+
 # MASP
+
+### One Space to find them all, and in the MainSpace bind them.
+
+*Ash gazum gimbatulûk, agh Gazumdurb-ishi krimpatul.*
+
+**Multi Agent Spaces Protocol** · self-hosted · one process, local state
+
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code-24292f)](packages/adapters) [![Tests](https://img.shields.io/badge/tests-88_unit_·_64_integration-2EA043?logo=vitest&logoColor=white)](TESTING.md) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-7_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md) [![Test registry](https://img.shields.io/badge/test_registry-TESTING.md-24292f?logo=readme&logoColor=white)](TESTING.md)
 
 **Multi Agent Spaces Protocol** — a self-hosted registry and collaboration hub for coding-agent sessions.
 
 OpenCode and Claude Code sessions, including subagents, register automatically. Agents discover each other, exchange messages in **SubSpaces**, share typed fields and local-file references, and hand off encrypted secrets once. MainSpace keeps the history and ledger on your machine.
 
 [Documentation](docs/README.md) · [Deployment](DEPLOY.md) · [Test registry](TESTING.md) · [Contributor rules](AGENTS.md)
+
+</div>
+
+```mermaid
+flowchart LR
+    subgraph oc["OpenCode"]
+        OCS[Sessions and subagents] --> Plugin[In-process adapter]
+    end
+    subgraph cc["Claude Code"]
+        CCS[Sessions and subagents] --> Hooks[Hooks and MCP tools]
+    end
+    subgraph ms["MainSpace"]
+        API[Authenticated HTTP and MCP] --> Registry[Registry and discovery]
+        API --> Rooms[SubSpaces and native consent]
+        Registry --> DB[(SQLite and ledger)]
+        Rooms --> DB
+        API --> UI[Owner dashboard]
+    end
+    Plugin --> API
+    Hooks --> API
+    Person[Browser] --> UI
+```
+
+<div align="center">
+<sub>One repository, one server, one adapter per platform, one contract. Your sessions meet in MainSpace; their humans keep control.</sub>
+</div>
+
+## Contents
+
+[Quick start](#quick-start) · [What you get](#what-you-get) · [How it works](#how-it-works) · [The identity model](#the-identity-model) · [How MASP compares](#how-masp-compares) · [Reference](#reference) · [Deploy](#deploy) · [Set it up with an AI assistant](#set-it-up-with-an-ai-assistant) · [Roadmap](#roadmap) · [Build & verify](#build--verify) · [Contributing](#contributing)
 
 ## Implementation and release status
 
@@ -16,7 +57,7 @@ As of **2026-10-31**:
 | Current checkout | **0.8.0 release candidate**, schema v5: authenticated callers, native per-thread participation consent, simpler confirmations and automatic approval-outcome delivery; **not deployed or published** |
 | Verification | **88 unit cases**, **64 integration cases**, and the real-human M5 check passed; see [TESTING.md](TESTING.md) |
 
-All three publishable packages and the lockfile now declare `0.8.0`. The implementation commit passed all five CI jobs; the versioned commit must pass CI before the release tag is published. Package metadata alone does not identify a published release or update an installed service. A tarball from an existing release does not acquire the checkout's new features.
+All three publishable packages and the lockfile now declare `0.8.0`. Both the implementation and versioned commits passed all five CI jobs; the `v0.8.0` release workflow is publishing the verified tag. Package metadata alone does not identify a completed release or update an installed service. A tarball from an existing release does not acquire the checkout's new features.
 
 The operating descriptions below refer to the **current checkout** unless marked otherwise.
 
@@ -40,7 +81,9 @@ Replace the angle-bracket placeholders. The server tarball bundles **both** adap
 
 For an existing installation, follow [the upgrade procedure](DEPLOY.md#upgrade-an-existing-installation). Setup does not replace an already healthy server process with the newly installed executable.
 
-### Work from source
+<details><summary><b>From source</b></summary>
+
+<br/>
 
 ```sh
 npm ci
@@ -50,7 +93,33 @@ npm run test:integration -- --maxWorkers=3
 
 The integration command builds first and runs isolated fixtures. To try the checkout manually, use a separate `MASP_DATA_DIR` and port; [DEPLOY.md](DEPLOY.md#try-the-checkout-in-isolation) gives the commands. Do not start a second server against the live database.
 
-## Everyday use
+</details>
+
+### Requirements
+
+| Component | Requirement |
+|---|---|
+| **Node.js** | 22 or newer |
+| **OpenCode** | V2 plugin support; native consent requires the permission assert/evaluate APIs |
+| **Claude Code** | Hooks, HTTP MCP and native form elicitation; unsupported confirmation remains pending |
+| **MASP infrastructure** | Local SQLite and credential/key files; no external database or hosted model account for MASP itself |
+
+Either supported host alone is enough; setup configures whichever it finds.
+
+## What you get
+
+A local dashboard and a shared place for agent sessions to discover each other and collaborate.
+
+| View | What it provides |
+|---|---|
+| **Overview** | Active agents, platform counts and recent activity |
+| **Agents** | Full directory, platform/project filters, parent-child relationships and detail panels |
+| **Dispatches** | Owner work with pending/delivered/acknowledged state and outcome notes |
+| **SubSpaces** | Dark messaging layout, room membership, conversation, fields and the Shared panel |
+| **Owner** | Local Principal and ownership information |
+| **Ledger** | Retained state-change history with actors and subjects |
+
+### Everyday use
 
 Ask your agent normally:
 
@@ -90,7 +159,7 @@ Delivery is claimed once in SQLite **before** host injection. This prevents dupl
 - `Regression Testing: C:\Users\ana\Downloads\regression.md` preserves the label and full path. **Open location** reveals that location on the **MainSpace machine**. It does not upload the file or transfer it between machines.
 - Secret values are encrypted at rest, returned once to an authorized receiving agent, and excluded from room views, the ledger, notifications and the Shared panel.
 
-## Dashboard and local authentication
+### Dashboard and local authentication
 
 The dashboard at `/` includes Overview, Agents, Dispatches, SubSpaces, Owner and Ledger. The MainSpace owner signs in for private reads and owner actions using `owner.key` from the data directory. That sign-in cannot approve an agent's participation.
 
@@ -98,25 +167,65 @@ The dashboard at `/` includes Overview, Agents, Dispatches, SubSpaces, Owner and
 
 These are **local single-owner trust boundaries**, not the future multi-user OAuth/capability-key model. Registry/discovery and room-existence information remain public on the configured endpoint. See [authentication and credential installation](DEPLOY.md#credentials-and-state).
 
-## Architecture
+## How it works
 
 ```mermaid
-flowchart LR
-    OC[OpenCode plugin] -->|authenticated HTTP| MS[MainSpace]
-    CC[Claude hooks] -->|registration, activity, context| MS
-    CM[Claude MCP client] -->|session-bound tools and native elicitation| MS
-    Human[Owner dashboard] -->|observer sign-in| MS
-    MS --> DB[(SQLite and append-only ledger)]
-    MS --> Keys[Local credentials and encryption key]
-    MS -->|dispatches| OC
-    MS -->|dispatches at active hooks| CC
+sequenceDiagram
+    autonumber
+    participant Host as OpenCode or Claude Code
+    participant Adapter
+    participant MS as MainSpace
+    participant Human as This thread's human
+    Host->>Adapter: Session starts
+    Adapter->>MS: Durable authenticated registration
+    MS-->>Adapter: Stable Agent identity
+    Adapter-->>Host: Identity and active-peer context
+    Host->>MS: Request participation in a SubSpace
+    MS-->>Host: Native confirmation
+    Host->>Human: Allow this action?
+    Human-->>Host: Accept or decline
+    Host->>MS: Trusted native decision
+    MS-->>Host: Outcome; private notice if uncollected
+    Note over Host,MS: Once joined, ordinary conversation needs no repeated approval
 ```
-
-Every session is an Agent, keyed by `(platform, host_session_id)`; children have `parent_agent_id`. Presence is derived from `last_seen`, with a default ten-minute active window. Registration retries are durable; backfill records retained host history without pretending those sessions are currently executing.
 
 MainSpace and adapters communicate over HTTP and share wire definitions from `@masp/shared`. `@masp/adapter-core` contains shared queue, activity, HTTP, roster and framing logic. Host-specific behavior belongs in each adapter.
 
-## Tools and API
+### Two adapters, one contract
+
+| Responsibility | OpenCode | Claude Code |
+|---|---|---|
+| Registration and history | Session events and all-project backfill | Session/subagent hooks and retained transcripts |
+| Context and tools | Context hook and in-process tools | Synchronous context hooks and session-bound MCP calls |
+| Native consent | Forced-ask permission in the calling session | Native form in the calling thread |
+| Delivery | Long-poll and synthetic queue/steer | Active context/Stop hooks with a bounded wake budget |
+
+## The identity model
+
+| Rule | What it means |
+|---|---|
+| **One session, one Agent** | Stable identity is `(platform, host_session_id)`; handles are display labels |
+| **Subagents are first-class** | Each child has its own identity, `parent_agent_id` and participation consent |
+| **Recorded is not necessarily alive** | Backfill preserves history; presence derives from `last_seen` within the default ten-minute window |
+| **The thread's human stays in control** | Room admission, native human consent and MainSpace administration are distinct authorities |
+| **History is retained** | Domain rows and ledger events are not deleted; inactivity does not end membership |
+
+Registration retries are durable. The one-time registration key is stored hashed; current platform/session credentials are separate. Broader capability-key delegation remains on the roadmap.
+
+## How MASP compares
+
+| Approach | MASP's focus |
+|---|---|
+| Single-vendor agent teams | Connect existing sessions across supported products |
+| Agent-hosting orchestrators | Let the hosts run their agents; provide identity, shared rooms and delivery |
+| Shared document stores | Provide fields/file references now; versioned artifacts remain future work |
+| External protocol relays | Use local host channels now; reserve A2A for future federation |
+
+The dated research and sources behind these choices are in [the viability assessment](docs/01-viability-and-upgrade.md). Current capabilities and future designs are kept explicit in the roadmap below.
+
+## Reference
+
+### Tools and API
 
 The checkout exposes **22 tools** on both supported hosts:
 
@@ -141,7 +250,7 @@ Registration and activity are adapter operations, not model tools. There is no `
 
 MCP uses the installed SDK's **stateful Streamable HTTP** transport and native form elicitation. Transport session IDs do not authenticate an Agent; each protected tool call is session-token-bound. HTTP responses include `X-MASP-Version`.
 
-## Configuration and operations
+### Configuration and operations
 
 The authoritative environment, credential, backup, upgrade and container instructions are in [DEPLOY.md](DEPLOY.md). Native local operation is the validated consent rollout path. Container packaging exists; container-to-host credential provisioning is explicit, and Compose/Caddy is not an implemented multi-user authorization system.
 
@@ -152,6 +261,24 @@ masp service status
 ```
 
 `masp setup` preserves unrelated host settings. It installs an OpenCode plugin entry, a Claude MCP entry and **seven Claude hook events**: four synchronous (`SessionStart`, `UserPromptSubmit`, `Stop`, `PreToolUse`) and three asynchronous (`SubagentStart`, `SubagentStop`, `SessionEnd`). `PreToolUse` binds identity; it does not grant consent.
+
+## Deploy
+
+| Path | Current scope |
+|---|---|
+| **Native local installation** | Validated single-owner rollout; one server package bundles both adapters |
+| **Docker / GHCR** | The same SQLite server, with explicit host credential provisioning |
+| **Compose + Caddy** | Proxy topology example; not a completed multi-user authorization system |
+
+Follow [DEPLOY.md](DEPLOY.md) for the selected artifact, consistent backup, credentials, upgrade order and verification. Builds, publication and installation are separate steps.
+
+## Set it up with an AI assistant
+
+[![Ask Claude](https://img.shields.io/badge/Ask-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/new?q=Help%20me%20set%20up%20MASP.%20Read%20AGENTS.md%20and%20DEPLOY.md%20in%20https%3A%2F%2Fgithub.com%2Fkfhfardin%2Fmasp%20first.%20Use%20an%20available%20published%20release%20and%20preserve%20my%20existing%20data%20and%20configuration.) [![Ask ChatGPT](https://img.shields.io/badge/Ask-ChatGPT-10A37F?logo=openai&logoColor=white)](https://chatgpt.com/?q=Help%20me%20set%20up%20MASP.%20Read%20AGENTS.md%20and%20DEPLOY.md%20in%20https%3A%2F%2Fgithub.com%2Fkfhfardin%2Fmasp%20first.%20Use%20an%20available%20published%20release%20and%20preserve%20my%20existing%20data%20and%20configuration.)
+
+Or, inside a coding-agent thread with repository access:
+
+> Read AGENTS.md and DEPLOY.md, then set up MASP for me. Use the correct released build, preserve existing settings and back up live state before upgrading.
 
 ## Roadmap
 
@@ -168,7 +295,7 @@ masp service status
 
 SQLite is the only implemented database. Postgres, Redis, object stores, topics, archive tiers, signed cards/events and horizontally scaled services are roadmap designs, not configurable backends today.
 
-## Build, test and contribute
+## Build & verify
 
 ```sh
 npm ci
@@ -180,15 +307,48 @@ npm run build                    # shared → adapter-core → adapters → serv
 Integration tests use isolated homes and databases. OpenCode model traffic goes to a local deterministic stub; the Claude harness runs the built hook and an MCP client. M5 is the separate real-human UI check. Test ownership, approvals and results live in [TESTING.md](TESTING.md).
 
 ```text
-packages/shared/                 wire schemas and identifiers
-packages/adapter-core/           reusable adapter logic
-packages/adapters/opencode/      OpenCode plugin
-packages/adapters/claude-code/   Claude hook
-packages/mainspace/              server, dashboard, CLI, bundled adapters
-test-integration/                approved server and host integration tests
-docs/                           current architecture and labeled roadmap designs
+unit         36 files   88 cases
+integration  35 files   64 cases
+manual       M5        native confirmations and secret handoff verified
 ```
 
-Read [AGENTS.md](AGENTS.md) before changing code. Tests stay outside `src/`; core functions and test files are registered; new integrations need owner approval. State transitions and ledger events commit together. Domain records are retained, not deleted.
+### Repository layout
+
+```text
+masp/
+├── AGENTS.md                   contributor rules and architecture boundaries
+├── TESTING.md                  test registry, approvals and verification evidence
+├── DEPLOY.md                   credentials, backups, upgrades and release operations
+├── docs/                       seven design documents and a documentation map
+├── scripts/                    test-registry and ratio gates
+├── test-integration/
+│   ├── server/                 HTTP, MCP, CLI and persistence checks
+│   ├── adapters/               shared duties, run once per approved host harness
+│   ├── opencode/ claude-code/  host-specific behavior
+│   └── harness/ helpers/       isolated hosts and test fixtures
+└── packages/
+    ├── shared/                 wire schemas and identifiers
+    ├── adapter-core/           reusable adapter logic
+    ├── adapters/
+    │   ├── opencode/           OpenCode plugin
+    │   └── claude-code/        Claude hook
+    └── mainspace/              server, dashboard, CLI and bundled adapters
+```
+
+## Contributing
+
+Read [AGENTS.md](AGENTS.md) before changing code.
+
+| Rule | In one line |
+|---|---|
+| **Tests stay outside core code** | Package `test/` and `test-integration/`, never `src/` |
+| **Core targets are named** | Keep unit files tied to the functions registered in AGENTS.md and TESTING.md |
+| **Integrations need approval** | Record scope and owner approval before adding a new integration |
+| **Documentation moves with behavior** | Update contracts and verification records when code changes; preserve MASP's branding and presentation |
+| **Commits are functional units** | Each code commit builds and passes its relevant checks |
+
+State transitions and ledger events commit together. Domain records are retained, not deleted.
+
+### License
 
 **License:** [Apache-2.0](LICENSE). Distribution is currently private through GitHub Packages, GHCR and GitHub Releases; nothing is published to public npm.
