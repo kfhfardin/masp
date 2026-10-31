@@ -1,8 +1,8 @@
 # MASP MainSpace. Build from the repository root:  docker build -t masp .
 # Run:  docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/kfhfardin/masp
 #
-# Box 1 has no authentication. The image binds 0.0.0.0 inside the container so Docker can map the port; publish it
-# on 127.0.0.1 (as above) or put a TLS proxy in front (see docker-compose.yml). Never expose 8787 to the internet.
+# The image binds 0.0.0.0 inside its container; publish on host loopback. Current local credentials do not create
+# a multi-user service. Host adapter credentials must be provisioned from the server volume; see DEPLOY.md.
 
 FROM node:22-bookworm-slim AS build
 WORKDIR /src

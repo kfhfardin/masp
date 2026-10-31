@@ -1,10 +1,10 @@
-# MASP team deployment: MainSpace behind Caddy, which terminates TLS and is the only thing reachable from outside.
+# MASP proxy topology example: MainSpace behind Caddy. This is not multi-user authorization.
 #
 #   MASP_DOMAIN=masp.team.example docker compose up -d        # Caddy obtains a Let's Encrypt certificate
 #   docker compose up -d                                       # no domain: plain http on localhost:8080 for trying it out
 #
-# MainSpace itself is never published; it listens only on the compose network. Box 1 has no authentication, so
-# restrict who can reach Caddy (firewall, VPN, or Caddy basic_auth in the Caddyfile) until Box 2's bearer token lands.
+# MainSpace itself is not published. The current checkout uses local platform/session/owner credentials;
+# remote provisioning and browser proxy-origin behavior need explicit verification. See DEPLOY.md.
 
 services:
   masp:

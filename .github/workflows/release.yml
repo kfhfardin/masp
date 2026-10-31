@@ -1,13 +1,12 @@
 # Tag a release and three PRIVATE artifacts ship from one commit, all tied to this repository's visibility:
-#   git tag v0.1.0 && git push origin v0.1.0
+#   tag and push the reviewed commit as v<version>, matching all three publishable packages
 #     -> GitHub Packages (npm): @kfhfardin/masp, @kfhfardin/opencode-masp and @kfhfardin/claude-code-masp
 #     -> GHCR: ghcr.io/kfhfardin/masp:<version>, :<major.minor>, :latest
-#     -> a GitHub Release with the two .tgz tarballs
+#     -> a GitHub Release with all three .tgz tarballs
 #
 # No secrets to configure: everything uses the built-in GITHUB_TOKEN. Nothing is published to the public npm
 # registry. Consumers need read access to this repository and a token with read:packages (see DEPLOY.md).
-# To go public later: drop the @kfhfardin scope and publishConfig in both package.json files, switch registry-url
-# below to https://registry.npmjs.org with an NPM_TOKEN, and add --provenance --access public.
+# Public npm publication, scope or visibility changes require a separate owner decision; see DEPLOY.md.
 
 name: release
 
@@ -120,7 +119,7 @@ jobs:
           generate_release_notes: true
           files: tarballs/*.tgz
           body: |
-            Private release. You need read access to this repository and a GitHub token with `read:packages`; see DEPLOY.md.
+            Private release. Repository access is required for release assets; GitHub Packages/GHCR additionally require package read access. See DEPLOY.md for credential installation and safe upgrades. Setup does not replace an already healthy older server process.
 
             ```bash
             gh release download v${{ steps.v.outputs.version }} -R ${{ github.repository }} -p 'kfhfardin-masp-*.tgz'

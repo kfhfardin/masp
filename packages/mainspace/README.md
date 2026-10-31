@@ -1,27 +1,32 @@
 # @kfhfardin/masp
 
-MainSpace, the server half of [MASP](https://github.com/kfhfardin/masp): a self-hosted registry where every agent session is visible the moment it opens. One process, one SQLite file, no third-party service. This package also contains the OpenCode plugin and the `masp setup` command, so it is the only thing to install.
+The MainSpace server and CLI for [MASP](https://github.com/kfhfardin/masp). This one package bundles the dashboard, OpenCode plugin and Claude Code hook.
 
-Distributed privately: you need read access to the repository.
+It provides automatic session registration, discovery, owner dispatches, SubSpaces, fields, local-file references, encrypted one-time secret handoff and an append-only ledger. The current checkout also implements native per-thread participation consent, local caller authentication and private outcome notifications.
 
-```bash
-gh release download v0.6.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm i -g ./kfhfardin-masp-0.6.0.tgz
-masp setup          # adapters into ~/.masp/<platform>/, opencode.jsonc and ~/.claude/settings.json edited, login service started, OpenCode restarted, dashboard opened
+**Status, 2026-10-31:** installed local baseline 0.7.0/schema v4; checkout schema v5 is tested but not deployed/published. Package metadata still says 0.7.0. Use an actual release tag when installing a published artifact.
+
+```sh
+gh release list -R kfhfardin/masp
+gh release download <released-tag> -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm install --global ./<downloaded-server-tarball>.tgz
+masp setup
+masp doctor
 ```
 
-| Command | What it does |
+Replace placeholders. Private distribution requires repository/package read access. Node.js 22+ is required. Setup configures every detected supported host; `--platform opencode|claude-code` limits it to one.
+
+| Command | Purpose |
 |---|---|
-| `masp setup [--server URL] [--port N] [--no-service] [--no-restart] [--no-open]` | The whole install, idempotent |
-| `masp serve` | Run MainSpace in the foreground |
-| `masp doctor [--server URL]` | Check server, service, plugin files, OpenCode config and version |
-| `masp service install \| uninstall \| status` | The login service on its own |
+| `masp serve` | Foreground server |
+| `masp setup` | Install adapters/configuration and optionally the login service |
+| `masp doctor` | Check connectivity, installation/configuration and encryption-key setup |
+| `masp service install \| uninstall \| status` | Manage the per-user login service |
+| `masp send @handle "work" --wait 60` | Owner dispatch to an Agent |
+| `masp dispatches --pending` | Owner's dispatch view |
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `MASP_PORT` | `8787` | Listen port |
-| `MASP_HOST` | `127.0.0.1` | Listen address; non-loopback needs `MASP_ALLOW_REMOTE=1` (this release has no authentication; put a proxy in front) |
-| `MASP_DATA_DIR` | `~/.masp` | Where `masp.db`, the plugin copy, the pid file and the service log live |
-| `MASP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+Defaults: `MASP_HOST=127.0.0.1`, `MASP_PORT=8787`, `MASP_DATA_DIR=~/.masp`. The authenticated checkout creates owner/platform credentials; setup installs each adapter's origin-bound `auth.json` after the server starts. Back up the whole data directory, including keys, not only `masp.db`.
 
-API: `POST /v1/agents`, `GET /v1/agents`, `GET /v1/agents/{id}`, `GET /v1/events`, `GET /v1/principal`, `GET /healthz`. Full reference, Docker image and compose file in the [main README](https://github.com/kfhfardin/masp#readme) and [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md).
+The dashboard owner signs in for private content and owner actions. Agent participation is confirmed only in the agent's own native thread. Once joined, ordinary room conversation needs no repeated consent. OpenCode can wake an idle thread; Claude receives queued delivery at its next active hook.
+
+For upgrades, custom ports, credential provisioning, containers and release publication, use [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md). The [documentation index](https://github.com/kfhfardin/masp/blob/main/docs/README.md) links the current API and design boundaries. Remote/team authorization and A2A federation are not implemented by this local credential model.

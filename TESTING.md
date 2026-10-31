@@ -14,15 +14,15 @@ Full integration run before the notification extension: **62 cases in 34 files p
 
 Approved fixture design: I33 uses raw HTTP with explicit credentials; I34 answers real OpenCode permission requests and Claude MCP elicitation through the adapter harnesses, including independent children and broad grants. Existing domain fixtures authenticate and explicitly approve their setup actions; those helpers are never used for negative consent assertions. Initial invitation lists retain configured room-size validation. MCP retains structured output alongside text.
 
-Updated with every source/test change (HLD §17.1, T7). `npm run test:registry` checks registered files/approvals and source-directory rules; `npm run test:ratio` prints counts for maintaining the table. The comprehensive documentation overhaul is recorded in the following documentation commit.
+Updated with every source/test change (HLD §17.1, T7). `npm run test:registry` checks registered files/approvals and source-directory rules; `npm run test:ratio` prints counts for maintaining the table. Documentation overhaul on 2026-10-31 aligned all guides, contracts, package instructions and deployment comments with the implementation, and checked local links/anchors. Runtime results above are the preceding code verification, not a claim that documentation changes reran the full suite.
 
 Historical 0.7.0 verification (2026-10-31): I28–I32/M4 passed with 81 unit and 57 integration cases, including v3 upgrade/restart, room HTTP/MCP flows, secret contention, shared-file reveal and both harnesses. That build exposed 21 tools. It was installed on the existing 8787 service with a pre-upgrade backup; temporary 8788/8789 servers and overrides were removed. This was a local deployment, not release publication. The current checkout exposes 22 tools and has the totals above.
 
 Existing subspace unit files cover directed-recipient deduplication, cross-room idempotency conflicts, configured size limits, full-room invitation rollback, Principal/observer separation and failed-decryption rollback. I28 verifies HTTP query validation and configured member limits. The OpenCode harness uses a loopback model stub, captures the actual model request, and never depends on a hosted model's replies.
 
-Historical 0.7.0 commit-boundary verification: backend `40c7720` built in a clean worktree with 79 units and 28 server integration cases; adapter `c38d3d9` built with 81 units and both I31 host cases; UI/version `8e13729` built and passed I8. These results do not attest to new uncommitted release boundaries. Windows fixture cleanup uses bounded retries for delayed SQLite/WAL handle release.
+Historical 0.7.0 commit-boundary verification: backend `40c7720` built in a clean worktree with 79 units and 28 server integration cases; adapter `c38d3d9` built with 81 units and both I31 host cases; UI/version `8e13729` built and passed I8. These historical results do not replace verification of newer revisions. Windows fixture cleanup uses bounded retries for delayed SQLite/WAL handle release.
 
-Consent commit-boundary verification: foundation `78720b8` was exported from the staged index into an isolated directory with its own dependency install. Build/check gates, 87 unit cases and all 28 existing server integration cases passed. Its schema-v5 services are deliberately not activated by external routes until the following server/adapter wiring commit.
+Consent commit-boundary verification: foundation `78720b8` was exported from the staged index into an isolated directory with its own dependency install. Build/check gates, 87 unit cases and all 28 existing server integration cases passed. Its services are activated by server/adapter wiring commit `6665002`, whose isolated staged snapshot passed build/check gates, 88 unit cases and all 64 integration cases on both harnesses. The following documentation-only commit passed local link/anchor, registry and whitespace checks.
 
 ## Real code (T3)
 
@@ -218,5 +218,3 @@ The Claude harness runs by default and in its own CI job. Historical 2026-10-29 
 | plugin: unload stops the watcher | I14 | passing |
 
 The current approved suite covers registration, discovery, dispatch, local SubSpaces, authentication, native consent and private outcome delivery. I1–I35 pass; real-human M4/M5 results and the historical partial M1 record are recorded separately. No roadmap A2A, multi-user, alternate-storage or fully-idle Claude wake capability is implied by these passes.
-
-Runtime integration commit checkpoint: the complete staged server/adapter snapshot was exported into the isolated validation directory and passed build/check gates, 88 unit cases and all 64 integration cases on both harnesses.

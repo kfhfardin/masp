@@ -1,0 +1,29 @@
+# @kfhfardin/claude-code-masp
+
+The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). The server package bundles this hook, so the normal installation is:
+
+```sh
+masp setup --platform claude-code
+masp doctor --platform claude-code
+```
+
+Use a selected published server version. The current checkout's schema-v5 consent/authentication work is tested locally but not yet published or installed over the 0.7.0 baseline.
+
+## What it installs
+
+- `$MASP_DATA_DIR/claude-code/hook.js`, adapter state and `meta.json`.
+- `auth.json`, bound to the configured MainSpace origin, after the local server has created its platform credential.
+- A user-scoped HTTP MCP entry named `masp`, pointing at `<server>/mcp`.
+- Seven hook events in Claude settings, preserving unrelated settings. `SessionStart`, `UserPromptSubmit`, `Stop` and `PreToolUse` are synchronous; `SubagentStart`, `SubagentStop` and `SessionEnd` are asynchronous.
+
+The hooks register sessions and subagents, backfill retained transcripts, report activity and inject roster/dispatch context. `PreToolUse` binds MASP calls to the actual native session/subagent and injects its short-lived token; it does not approve participation.
+
+## Confirmation and delivery
+
+MCP tools use a native confirmation in the caller's thread. **Allow** is preselected; **Accept** submits it, while **Decline** refuses it. The agent handles internal IDs and can resume its latest pending confirmation without asking the user to copy one. Once joined, ordinary messages, fields and file references do not require repeated consent. Secrets and governance retain separate prompts.
+
+Tool allowlists do not replace consent. Clients without a working native form remain pending. An entirely idle Claude session is not remotely awakened: pending messages and approval outcomes arrive at its next active hook. `Stop` can continue a finishing turn within the configured wake budget.
+
+Transcript backfill reads metadata from files Claude still retains; it cannot recover transcripts already removed by Claude's own retention policy. MASP retains the records it has received.
+
+See [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md) for credentials, upgrades and state backup; [TESTING.md](https://github.com/kfhfardin/masp/blob/main/TESTING.md) distinguishes the built-hook/MCP harness from real-human M5 checks.

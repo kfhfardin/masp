@@ -1,185 +1,183 @@
 # Deploying MASP
 
-How to run MainSpace without cloning the repository, and how you (or an agent) see what is in it. Everything here is self-hosted: nothing depends on a third-party service (design rule F-22).
+Validated against the current checkout on **2026-10-31**. See [README](README.md#implementation-and-release-status) and [TESTING.md](TESTING.md) for the exact implementation and verification status.
 
-| | Install | Best for | UI at |
-|---|---|---|---|
-| **Your machine** | `gh release download …`, `npm i -g …`, `masp setup` | One developer, one machine | `http://127.0.0.1:8787/` (opens by itself) |
-| **Docker (GHCR)** | `docker run … ghcr.io/kfhfardin/masp` | A VM, a NAS, a homelab, anyone without Node | `http://127.0.0.1:8787/` on the host, or via SSH tunnel |
-| **Docker Compose + Caddy** | `docker compose up -d` | A team: TLS, one shared MainSpace | `https://masp.team.example/` |
+The existing local service is packaged **0.7.0** with schema v4. The checkout adds schema v5, local caller authentication, thread-native consent and outcome notifications. It has passed tests but has **not** been installed over that service or published. All three publishable package versions still say `0.7.0`; select a new version before a release.
 
-Box 1 has **no authentication**. Every option below keeps MainSpace off the public internet; the Box 2 bearer token is what will make a bare exposed port acceptable.
+## Supported operating model
 
-MASP is distributed **privately** for now: the only prerequisite is **read access to the repository** `kfhfardin/masp` (the owner adds you as a collaborator). One package contains everything: the server, the dashboard, the OpenCode plugin and the `masp setup` command.
+One MainSpace process, one SQLite database, one local owner, OpenCode and/or Claude Code. The server defaults to `127.0.0.1:8787` and `$MASP_DATA_DIR` defaults to `~/.masp`.
 
----
+The native local path is the validated consent rollout. Docker packaging and a Compose/Caddy profile exist, but they do not add multi-user identity, automatic remote credential provisioning, OAuth, federation or idle-Claude wake-up. Those remain roadmap work.
 
-## 1. Your machine (single developer)
+## Install a published package
 
-Three lines, using the GitHub CLI you already have (`gh auth login` once if you have never used it). They are the same in PowerShell, bash and zsh:
+Distribution is private. The GitHub Release path needs repository access and an authenticated `gh` CLI:
 
-```bash
-gh release download v0.6.0 -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
-npm i -g ./kfhfardin-masp-0.6.0.tgz
+```sh
+gh release list -R kfhfardin/masp
+gh release download <released-tag> -R kfhfardin/masp -p 'kfhfardin-masp-*.tgz'
+npm install --global ./<downloaded-server-tarball>.tgz
 masp setup
+masp doctor
 ```
 
-`masp setup` does the rest and prints what it did:
+Replace the placeholders with an actual tag and downloaded server filename. The server package bundles both adapters; installing the adapter packages separately is unnecessary for this path. A published tarball contains only the features of that tagged commit.
 
-```
-✓ MainSpace service       runs at logon; log: ~/.masp/masp.log
-✓ MainSpace running       http://127.0.0.1:8787
-✓ OpenCode plugin         ~/.masp/opencode
-✓ OpenCode configured     ~/.config/opencode/opencode.jsonc (existing settings kept)
-✓ OpenCode restarted      plugin loads on the next thread
-✓ Claude Code hook        ~/.masp/claude-code/hook.js
-✓ Claude Code configured  ~/.claude/settings.json (existing settings kept); hooks load with each new session
-✓ Claude Code 2.1.308
-✓ Claude Code history     backfilling in the background from ~/.claude
-✓ opening http://127.0.0.1:8787/
-```
+Alternatively, configure GitHub Packages for `@kfhfardin` using your package-registry credentials and install a selected published `@kfhfardin/masp` version. Keep registry tokens out of repository files. OpenCode can load the adapter copy installed by setup without separate package-registry credentials.
 
-Open a project in OpenCode and open a thread; it appears on the dashboard within a second. Run `masp doctor` any time to check every piece; `masp service uninstall` removes the login service; running `masp setup` again is always safe.
+### What setup does
 
-| `masp setup` flag | Effect |
+1. Detect supported platforms, or use `--platform opencode|claude-code`.
+2. For a local URL, use an already healthy MainSpace or install/start its login service.
+3. Copy bundled adapters to `$MASP_DATA_DIR/<platform>/`.
+4. If the local server's platform key exists, write the adapter's origin-bound `auth.json`.
+5. Preserve unrelated settings while adding the OpenCode plugin, Claude MCP entry and seven Claude hooks.
+6. Optionally restart OpenCode, backfill Claude transcripts and open the dashboard.
+
+| Flag | Effect |
 |---|---|
-| `--server URL` | Point the plugin at a shared MainSpace instead of starting one here (see section 3) |
-| `--port N` | Local port (default 8787) |
-| `--no-service` | Configure OpenCode but do not install the login service; run `masp serve` yourself |
-| `--no-restart` | Do not restart OpenCode (do it yourself when convenient) |
-| `--no-open` | Do not open the dashboard |
+| `--platform opencode` / `--platform claude-code` | Configure one platform |
+| `--server URL` | Configure the target origin; a remote URL does not start a local service |
+| `--port N` | Local service port, default 8787 |
+| `--no-service` | Configure adapters without starting/installing MainSpace |
+| `--no-restart` | Skip OpenCode restart |
+| `--no-open` | Skip opening the dashboard |
+| `--wait` | Wait for Claude transcript backfill |
 
-<details><summary><b>Without <code>gh</code>: GitHub Packages with a token</b></summary>
+**Start the authenticated server before installing its adapter credentials.** If you used `--no-service` before the first server start, run setup again after `masp serve` has created its keys. A healthy older server is not upgraded by rerunning setup alone.
 
-<br/>
+## Credentials and state
 
-Create a GitHub **classic** personal access token with `read:packages` (Settings → Developer settings → Tokens (classic)), then:
+Keep the server and adapters on the same `MASP_DATA_DIR` for native local operation.
 
-```
-# ~/.npmrc
-@kfhfardin:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=ghp_your_token_here
-```
-```bash
-npx @kfhfardin/masp setup
-```
-
-Same result. The plugin is installed from the package itself, so OpenCode never needs the token.
-
-</details>
-
-| Variable | Default |
+| File/state | Purpose |
 |---|---|
-| `MASP_PORT` | `8787` |
-| `MASP_DATA_DIR` | `~/.masp` |
-| `MASP_LOG_LEVEL` | `info` |
+| `masp.db`, optional `masp.db-wal` / `masp.db-shm` | SQLite state, retained history and ledger; schema migrates forward at startup |
+| `secret.key` or `MASP_SECRET_KEY` | AES-256-GCM key for room secrets and encrypted approval proposals/results; generated lazily when first needed |
+| `owner.key` | Local observer/owner login and signing secret for short-lived local credentials |
+| `adapter-opencode.key`, `adapter-claude-code.key` | Trusted platform-adapter credentials created by the server |
+| `<platform>/auth.json` | Installed `{ "server": "<origin>", "token": "<platform credential>" }`; adapters send it only to that configured origin |
+| `claude-code/meta.json`, `agents.json`, `pending/`, `activity.json`, `backfill.json` | Claude adapter configuration and durable state |
+| OpenCode plugin storage | OpenCode registration mappings and durable queue, stored by the host |
+| `masp.pid`, service launcher/log files | Process/service support; not substitutes for checking which process owns the port |
 
-Backup: copy `~/.masp/masp.db` (and `-wal`, `-shm` if present). Upgrade: download the new tarball, `npm i -g` it, `masp setup` again.
+Credentials are written with restrictive Unix modes where applicable; Windows uses directory ACLs. Never put adapter or owner credentials into agent prompts. The registration `agent_key` is a distinct one-time-returned token stored hashed by MainSpace; adapters do not use it as the current transport credential.
 
----
+The owner signs in through the dashboard's **Owner sign-in** form using `owner.key`. That enables private observer reads and owner actions; it cannot approve an Agent. Agents confirm participation inside their own host. Existing v4 memberships remain recorded after upgrade, but content delivery/reads require consent review for the current membership generation.
 
-## 2. Docker (one container)
+Claude's synchronous `PreToolUse` hook replaces model-supplied identity with a session/subagent-bound token. A broad MCP allowlist is not participation consent. If the client cannot display native confirmation, the action remains pending.
 
-```bash
-docker run -d --name masp \
-  -p 127.0.0.1:8787:8787 \
-  -v masp-data:/data \
-  ghcr.io/kfhfardin/masp:latest
+## Upgrade an existing installation
+
+This is a rollout procedure, not permission to deploy. Preserve the existing database and use **one** MainSpace process on the intended port.
+
+1. **Prepare the artifact.** Commit/review the checkout, choose a new version for all three published packages, update the lockfile, run CI and build/pack the selected commit. Do not present the current `0.7.0` metadata as a new published release.
+2. **Stop the existing process/service.** `masp service uninstall` stops/removes the login service and leaves application data. For a manually started server, stop that specific process. Check that the intended port is free.
+3. **Back up the complete state while stopped.** Copy the data directory to a separate backup location outside it, including database sidecars if present, `secret.key`, owner/adapter keys and adapter state. Preserve an externally supplied `MASP_SECRET_KEY` separately. A live, uncoordinated copy of SQLite/WAL files is not a reliable backup; use SQLite's backup API if a live backup is necessary.
+4. **Install the selected server tarball.** Use the same owner account and `MASP_DATA_DIR`. Retain the previous artifact and backup for recovery.
+5. **Run `masp setup` from the new installation.** It starts the new server, migrates v4 → v5 and installs matching adapter credentials/bundles. Use `--no-restart` if an OpenCode restart must be scheduled; current V2 hosts reload changed plugin bundles, but verify that the intended adapter is active. Start a new Claude session or reload its configuration as supported by that host.
+6. **Verify the deployment.** Check `masp doctor`, `/healthz`, the running executable/version, registration on both hosts, native confirmation in each thread, free messages after joining, secret metadata/value separation and private outcome notifications. Health alone does not prove adapter authentication or human consent works.
+
+Migrations are forward-only. Do not run an older binary against the upgraded database as a rollback strategy. Restore a complete pre-upgrade snapshot with the matching old build if rollback is needed; changes made after that snapshot need a deliberate recovery plan.
+
+## Try the checkout in isolation
+
+Build without touching the installed service:
+
+```sh
+npm ci
+npm run check
+npm run test:integration -- --maxWorkers=3
 ```
 
-- The image is private (it inherits the repository's visibility): `echo <token> | docker login ghcr.io -u <github-username> --password-stdin` first, with a classic token that has `read:packages`.
-- Runs as the unprivileged `node` user; data lives on the `masp-data` volume at `/data/masp.db`.
-- The container binds `0.0.0.0` *inside* its network namespace so Docker can map the port. The `-p 127.0.0.1:8787:8787` above publishes it on the host's loopback only. **Do not write `-p 8787:8787`** on a machine with a public address.
-- Image tags: `latest`, `0.1`, `0.1.0`. `linux/amd64` and `linux/arm64`.
-- Health: `docker inspect masp --format '{{.State.Health.Status}}'`.
+For a foreground server, choose an unused port and a fresh directory. PowerShell example:
 
-On the same machine, configure OpenCode with `masp setup --no-service` (the plugin defaults to `http://127.0.0.1:8787`). Plugins on **other** machines need option 3, or an SSH tunnel per developer:
-
-```bash
-ssh -N -L 8787:127.0.0.1:8787 user@that-host      # now 127.0.0.1:8787 on your laptop is the remote MainSpace
+```powershell
+$env:MASP_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Temp\opencode\masp-trial'
+$env:MASP_PORT = '18787'
+node packages/mainspace/dist/cli.js serve
 ```
 
-**See the UI:** <http://127.0.0.1:8787/> on the host, or through the same SSH tunnel from anywhere. The tunnel is the recommended way to look at a remote Box 1 MainSpace: SSH is the authentication.
+POSIX shell example:
 
-Build it yourself instead of pulling: `docker build -t masp .` from the repository root.
-
----
-
-## 3. Docker Compose with Caddy (team)
-
-```bash
-git clone https://github.com/kfhfardin/masp && cd masp     # only for the compose file and Caddyfile; no build needed
-MASP_DOMAIN=masp.team.example docker compose up -d
+```sh
+MASP_DATA_DIR="$HOME/.masp-trial" MASP_PORT=18787 node packages/mainspace/dist/cli.js serve
 ```
 
-What you get:
+Adapter configuration must target that same server origin and data directory. The automated harnesses isolate host homes as well as server data. Running setup against your ordinary host configuration changes that host's MASP target, so use the integration/manual harness for a fully isolated host trial. Stop temporary processes after the check; retain evidence as needed.
 
-- `masp` (the image above) on a private compose network, **not** published on any host port.
-- `caddy` on 80/443, terminating TLS with an automatic Let's Encrypt certificate for `MASP_DOMAIN`, proxying to `masp:8787`.
-- Without `MASP_DOMAIN`: plain `http://localhost:8080` for a local trial.
+## Server configuration
 
-Each developer then runs, on their own machine:
+| Variable | Default | Meaning |
+|---|---|---|
+| `MASP_PORT` | `8787` | TCP port, 1–65535 |
+| `MASP_HOST` | `127.0.0.1` | Listen address |
+| `MASP_ALLOW_REMOTE` | off | `1` permits a non-loopback bind; it does not enable a team identity model |
+| `MASP_DATA_DIR` | `~/.masp` | Database, local keys and installed adapter state |
+| `MASP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `MASP_ACTIVE_WINDOW_MIN` | `10` | Positive number of minutes used to derive online presence |
+| `MASP_ROSTER_MAX` | `200` | Active-roster cap, clamped to 1–1000 |
+| `MASP_MCP` | enabled | `0` disables `/mcp` |
+| `MASP_DISPATCH_WAIT_MAX_S` | `30` | Long-poll cap, at most 120 seconds; the current parser treats numeric zero as the default 30 |
+| `MASP_SUBSPACE_MAX_MEMBERS` | `16` | Agent-member cap, 1–16, excluding the Principal observer |
+| `MASP_MESSAGE_MAX` | `16000` | Room-message character cap, 1–16000 |
+| `MASP_SECRET_KEY` | local `secret.key` | Base64url encoding of 32 key bytes |
+| `MASP_SERVER` | local default for CLI/hook | Target origin for the Claude hook and owner CLI credential forwarding; OpenCode uses its configured plugin `server` option |
 
-```bash
-masp setup --server https://masp.team.example
+The CLI owner credential is sent only when the requested origin matches `MASP_SERVER`, or its default derived from `MASP_PORT`. Set these consistently when using a custom `--server` target.
+
+`masp doctor` checks service/host configuration, connectivity and secret-key setup. It does not perform the full native consent workflow or prove every credential is installed correctly.
+
+## Container packaging
+
+Build a local image from the selected checkout, or use an explicitly selected published GHCR tag:
+
+```sh
+docker build -t masp:local .
+docker run -d --name masp -p 127.0.0.1:18787:8787 -v masp-data:/data masp:local
+docker inspect masp --format '{{.State.Health.Status}}'
 ```
 
-which installs the plugin, points it at the team MainSpace, restarts OpenCode, and starts no local server.
+This trial uses host port 18787 to avoid the normal native service port; choose another unused port if necessary. The image runs as the unprivileged `node` user, stores data under `/data`, and binds `0.0.0.0` only inside the container. GHCR artifacts are private and need package read access. Release tags are `<version>`, `<major.minor>` and `latest`; use the selected version for reproducibility.
 
-**Restrict access until Box 2.** Caddy is reachable by anyone who can reach the host. Pick one:
+### Host adapters need the container's credentials
 
-- Put the host behind your VPN or a firewall rule limited to your team's addresses.
-- Uncomment `basic_auth` in `Caddyfile` (`docker run --rm caddy:2 caddy hash-password --plaintext 'secret'`). Plugins then need the credentials in the URL (`masp setup --server https://user:secret@masp.team.example`) until the plugin grows an auth option in Box 2.
+A named Docker volume is **not** your host's `~/.masp`. Setup does not retrieve keys over HTTP. For a trusted single-owner host, copy the corresponding server-created platform keys into the host data directory before running `masp setup --no-service`; setup can then create its origin-bound `auth.json` files. Copy `owner.key` only to the owner's CLI machine if that CLI will send work. Do not copy credentials from an unrelated MainSpace or leave another origin in `auth.json`.
 
-**See the UI:** <https://masp.team.example/>. Updating: `docker compose pull && docker compose up -d`. Backup: the `masp-data` volume.
+On a POSIX host, for example, after the container starts, use a separate client data directory rather than overwriting another installation's credentials:
 
----
-
-## How a human sees it
-
-The dashboard at `/` has four views: **Overview** (counts, recently opened, what later boxes add), **Agents** (every session, subagents nested, filters, a detail panel with the agent's ledger), **Owner** (the Principal who owns the MainSpace), **Ledger** (the append-only event log). It refreshes every two seconds and is read-only.
-
-| Deployment | URL |
-|---|---|
-| npm or Docker on your machine | `http://127.0.0.1:8787/` |
-| Docker on another machine | `ssh -N -L 8787:127.0.0.1:8787 user@host`, then the same URL |
-| Compose with a domain | `https://<MASP_DOMAIN>/` |
-
-## How an agent sees it
-
-The dashboard is for people. An agent reads the same registry over plain HTTP; every page on the dashboard is one of these calls:
-
-| What | Request |
-|---|---|
-| Everyone registered, last used first | `GET /v1/agents?limit=200` |
-| Only what is alive right now | `GET /v1/agents?presence=online` |
-| One agent | `GET /v1/agents/{agent_id}` |
-| The subagents of one agent | `GET /v1/agents?parent_agent_id={agent_id}` |
-| What happened, in order | `GET /v1/events?since=0` |
-| The life of one agent | `GET /v1/events?subject_id={agent_id}` |
-| Who owns this MainSpace | `GET /v1/principal` |
-| Is it up | `GET /healthz` |
-
-```bash
-curl -s http://127.0.0.1:8787/v1/agents?presence=online | jq '.agents[] | {handle, kind, title, directory}'
+```sh
+export MASP_DATA_DIR="$HOME/.masp-container-client"
+export MASP_SERVER="http://127.0.0.1:18787"
+mkdir -p "$MASP_DATA_DIR"
+docker cp masp:/data/adapter-opencode.key "$MASP_DATA_DIR/adapter-opencode.key"
+docker cp masp:/data/adapter-claude-code.key "$MASP_DATA_DIR/adapter-claude-code.key"
+docker cp masp:/data/owner.key "$MASP_DATA_DIR/owner.key"
+chmod 600 "$MASP_DATA_DIR/"*.key
+masp setup --server "$MASP_SERVER" --no-service --no-restart
 ```
 
-From inside OpenCode, an agent can do this today with its shell or fetch tool against the same base URL the plugin uses. **Box 2 adds the MCP tools** (`masp_register`, `masp_heartbeat`, then `masp_agents`) so an agent can ask "who else is here?" as a first-class tool call instead of an HTTP request; the JSON shapes stay the same as above.
+Both host processes must inherit that same `MASP_DATA_DIR`, not just the setup command. Launch/restart them in the configured environment; setup changes their MASP target, so use isolated host homes for a side-by-side trial. This is manual credential provisioning, not a verified cross-machine/team installer. Back up the **whole server volume**, including its encryption key; backing up only the host adapter directory cannot restore server secrets. **Open location** runs a file manager on the server machine; a headless container cannot reveal a file in your laptop's desktop.
 
-Rules that hold at every surface: the response never contains an agent key or its hash; `agent.registered` means recorded, `agent.online` means alive now; nothing is ever deleted.
+## Compose, reverse proxies and remote access
 
----
+`docker-compose.yml` contains MainSpace on a private container network and Caddy as the published frontend. It does not contain Postgres, Redis or MinIO. `MASP_DOMAIN` selects Caddy's address; without it the profile uses `http://localhost:8080`.
 
-## Releasing (maintainers)
+The files are a packaging/topology starting point, not a completed multi-user deployment. Local credentials authorize a trusted platform adapter across its sessions; sharing them among unrelated users is not per-user authorization. `masp setup --server https://…` writes a URL and host integration but does not provision remote credentials. Authenticated browser mutations require matching origins, so an HTTPS reverse-proxy deployment also needs its origin behavior verified; the native loopback tests do not establish that behavior.
 
-```bash
-# bump both package versions to the same number, commit, then:
-git tag v0.3.0
-git push origin v0.3.0
-```
+An SSH tunnel can transport a connection to a remote single-owner MainSpace, but it does not replace MASP's credentials. Do not use `https://user:password@host` as an adapter-auth workaround. Proxy Basic authentication also occupies the `Authorization` header used by MASP's bearer credential; it is not a drop-in replacement for application identity.
 
-`.github/workflows/release.yml` verifies the tag matches both `package.json` versions, runs the gates and the server integration tests, then publishes `@kfhfardin/masp` (server + dashboard + bundled plugin + `setup`) and `@kfhfardin/opencode-masp` (the plugin alone, for people who prefer to reference it by name) to **GitHub Packages**, pushes `ghcr.io/kfhfardin/masp:{version,major.minor,latest}` for amd64 and arm64, and creates a GitHub Release whose tarballs are what `gh release download` fetches. All of it stays private with the repository. No secrets to configure; everything uses the built-in `GITHUB_TOKEN`.
+## Release workflow
 
-**Going public later** is a small change: drop the `@kfhfardin/` scope and `publishConfig` from both `package.json` files, point the `packages` job at `https://registry.npmjs.org` with an `NPM_TOKEN` secret and `--provenance --access public`, and make the repository public. The install then becomes `npx masp setup`.
+The publishable packages must all have the selected release version:
 
-`.github/workflows/ci.yml` runs on every push and pull request: typecheck, unit tests, the registry and ratio gates, the server integration tests, the plugin integration tests inside a real OpenCode, and a Docker build that must answer `/healthz`.
+- `packages/mainspace/package.json`
+- `packages/adapters/opencode/package.json`
+- `packages/adapters/claude-code/package.json`
+
+Update the lockfile, commit the release state, verify CI, then tag that reviewed commit `v<version>` and push the tag after release authorization. Private `@masp/shared` and `@masp/adapter-core` are bundled, not published.
+
+`.github/workflows/release.yml` validates all three package versions, runs gates/build/server integrations, publishes three npm packages to GitHub Packages, pushes the amd64/arm64 GHCR image, and attaches three tarballs to a GitHub Release. It uses `GITHUB_TOKEN`; publishing to public npm or changing scope/visibility requires a separate owner decision.
+
+`.github/workflows/ci.yml` runs gates/build, server integrations, both adapter harness jobs and a Docker health check on pushes to `main` and pull requests. The release workflow's verification job does not replace the adapter CI jobs or the recorded manual acceptance checks.

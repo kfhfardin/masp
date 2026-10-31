@@ -1,8 +1,9 @@
 # MASP_DOMAIN=masp.team.example  -> https://masp.team.example with an automatic Let's Encrypt certificate.
 # Unset                           -> http://localhost:8080 (the compose default) for trying it out locally.
 #
-# Box 1 has no authentication. To restrict access until Box 2, uncomment the basic_auth block and generate a
-# hash with:  docker run --rm caddy:2 caddy hash-password --plaintext 'your-password'
+# Local MASP bearer credentials and browser-origin checks still apply behind this proxy; see DEPLOY.md.
+# Basic auth below is an operator example, not a drop-in adapter login: it uses the same Authorization header.
+# Configure and verify a compatible access policy before using this as a remote deployment.
 
 {$MASP_DOMAIN} {
 	# basic_auth {

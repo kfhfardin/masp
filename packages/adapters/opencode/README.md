@@ -1,33 +1,43 @@
 # @kfhfardin/opencode-masp
 
-OpenCode plugin for [MASP](https://github.com/kfhfardin/masp). Registers every OpenCode session, subagents included, with a MainSpace the moment it is created, and backfills your existing sessions on first start.
+The OpenCode adapter for [MASP](https://github.com/kfhfardin/masp): automatic session/subagent registration, history backfill, activity and roster context, 22 in-process tools, SubSpace delivery and native permission prompts in the requesting thread.
+
+**Checkout status:** the native-consent/authentication extension is tested locally and not yet published or deployed; the installed baseline is 0.7.0. See the [release-status summary](https://github.com/kfhfardin/masp#implementation-and-release-status).
 
 ## Install
 
-Distributed privately on GitHub Packages: you need read access to the repository and `@kfhfardin:registry=https://npm.pkg.github.com` plus a `read:packages` token in `~/.npmrc` (see [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md)); OpenCode's plugin installer reads the same file.
+Install a selected published server package and run:
 
-Run a MainSpace (`npx @kfhfardin/masp serve`, or the Docker image; see the [main README](https://github.com/kfhfardin/masp#readme)), then:
+```sh
+masp setup --platform opencode
+masp doctor --platform opencode
+```
+
+The server package already bundles this adapter. Setup copies it to `$MASP_DATA_DIR/opencode/`, preserves unrelated `opencode.jsonc` settings and installs the server-origin-bound credential in `opencode/auth.json`. Start the authenticated MainSpace before setup so its platform key exists. A plugin entry alone does not provision credentials.
+
+Setup writes a V2 plugin entry like:
 
 ```jsonc
-// ~/.config/opencode/opencode.jsonc
-{ "plugins": ["@kfhfardin/opencode-masp"] }
+{
+  "plugins": [{
+    "package": "C:/Users/ana/.masp/opencode",
+    "options": { "server": "http://127.0.0.1:8787", "requestTimeoutMs": 5000 }
+  }]
+}
 ```
 
-```bash
-opencode service restart
-```
-
-Open http://127.0.0.1:8787/.
+The standalone `@kfhfardin/opencode-masp` package is also distributed privately through GitHub Packages. It still needs the matching MainSpace credential/configuration. Prefer the bundled setup path; see [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md).
 
 ## Options
 
-```jsonc
-{ "plugins": [{ "package": "@kfhfardin/opencode-masp", "options": { "server": "http://127.0.0.1:8787", "requestTimeoutMs": 5000 } }] }
-```
-
 | Option | Default | Meaning |
 |---|---|---|
-| `server` | `http://127.0.0.1:8787` | MainSpace base URL (use your team's URL for a shared MainSpace) |
+| `server` | `http://127.0.0.1:8787` | Target MainSpace origin; must match installed credential |
 | `requestTimeoutMs` | `5000` | Per-attempt HTTP timeout |
+| `roster.enabled`, `refreshMs`, `maxLines`, `shareWork` | `true`, `30000`, `25`, `true` | Per-session context refresh, size and live work-line sharing |
+| `tools.enabled` | `true` | In-process MASP tools |
+| `dispatch.enabled`, `pollWaitS` | `true`, `25` | Dispatch delivery and long-poll duration |
 
-Works on any OpenCode 2.x: existing sessions are backfilled through `ctx.session.list` on 2.2.0+ and through the background service's HTTP API on older builds. Log lines are prefixed `[masp]` in OpenCode's server log. The plugin never stores or logs the agent key.
+Backfill uses `session.list` where available and a service-API fallback on older V2 builds. That registration compatibility does not guarantee native consent support on every old build. Participation requires both `permission.assert` and the forced-ask evaluate hook; unsupported prompting leaves the action pending. I34 and M5 record the verified behavior.
+
+The user describes the room normally; the agent resolves IDs. Approved membership permits ordinary conversation, while secrets and governance retain separate native prompts. Private approval outcomes use the existing dispatch path. Log lines are prefixed `[masp]`; credentials and secret values must not be logged.
