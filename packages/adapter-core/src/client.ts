@@ -44,7 +44,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     const query = method === "GET" ? "?" + new URLSearchParams(Object.entries(payload).filter(([, v]) => v !== undefined).map(([k, v]): [string, string] => [k, String(v)])) : ""
     try {
       const response = await this.fetchImpl(this.base + base + suffix + query, {
-        method, headers: { "content-type": "application/json" },
+        method, headers: { "content-type": "application/json", ...this.authHeaders(agentID) },
         ...(method === "GET" ? {} : { body: JSON.stringify(payload) }), signal: AbortSignal.timeout(this.timeoutMs),
       })
       const result = await response.json() as Record<string, unknown>
@@ -56,7 +56,21 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     private readonly base: string,
     private readonly timeoutMs: number,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly authHeaders: (agentID?: string) => Record<string, string> = () => ({}),
   ) {}
+
+  async sessionToken(agentID: string): Promise<string | undefined> {
+    try {
+      const response = await this.fetchImpl(`${this.base}/v1/auth/session`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: JSON.stringify({ agent_id: agentID }), signal: AbortSignal.timeout(this.timeoutMs) })
+      return response.ok ? ((await response.json()) as { agent_token: string }).agent_token : undefined
+    } catch { return undefined }
+  }
+
+  async approval(agentID: string, approvalID = "pending", preview = false, decision?: "approve_once" | "deny"): Promise<Record<string, unknown>> {
+    const path = `/v1/approvals/${encodeURIComponent(approvalID)}${decision ? "/decision" : preview ? "/preview" : ""}`
+    const response = await this.fetchImpl(this.base + path, { method: decision ? "POST" : "GET", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, ...(decision ? { body: JSON.stringify({ decision, collect: true }) } : {}), signal: AbortSignal.timeout(this.timeoutMs) })
+    return await response.json() as Record<string, unknown>
+  }
 
   async activity(agentID: string, at: number, title?: string, workingOn?: string): Promise<boolean> {
     try {
@@ -65,7 +79,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
       if (workingOn !== undefined) body.working_on = workingOn
       const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/activity`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...this.authHeaders(agentID) },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(this.timeoutMs),
       })
@@ -79,7 +93,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     try {
       const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/describe`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...this.authHeaders(agentID) },
         body: JSON.stringify(patch),
         signal: AbortSignal.timeout(this.timeoutMs),
       })
@@ -116,7 +130,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     const timeout = AbortSignal.timeout((opts.wait ?? 0) * 1000 + this.timeoutMs)
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout
     try {
-      const res = await this.fetchImpl(`${this.base}/v1/dispatches?${q}`, { signal })
+      const res = await this.fetchImpl(`${this.base}/v1/dispatches?${q}`, { signal, headers: this.authHeaders(opts.agentID) })
       if (!res.ok) return undefined
       const parsed = DispatchListResponse.safeParse(await res.json())
       return parsed.success ? parsed.data.dispatches : undefined
@@ -129,7 +143,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     try {
       const res = await this.fetchImpl(`${this.base}/v1/dispatches/${encodeURIComponent(dispatchID)}/delivered`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...this.authHeaders(agentID) },
         body: JSON.stringify({ agent_id: agentID, via }),
         signal: AbortSignal.timeout(this.timeoutMs),
       })
@@ -147,7 +161,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     try {
       const q = new URLSearchParams({ limit: String(limit) })
       if (state === "pending") q.set("state", "pending")
-      const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/dispatches?${q}`, { signal: AbortSignal.timeout(this.timeoutMs) })
+      const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/dispatches?${q}`, { signal: AbortSignal.timeout(this.timeoutMs), headers: this.authHeaders(agentID) })
       const body = (await res.json().catch(() => null)) as { dispatches?: Dispatch[] } | null
       if (!res.ok || !body?.dispatches) return { error: `HTTP ${res.status}` }
       // Reading pending ones delivers them (tool.inbox), as the service's inbox() does over MCP.
@@ -167,7 +181,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     try {
       const res = await this.fetchImpl(`${this.base}/v1/dispatches/${encodeURIComponent(dispatchID)}/ack`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...this.authHeaders(agentID) },
         body: JSON.stringify(note === undefined ? { agent_id: agentID } : { agent_id: agentID, note }),
         signal: AbortSignal.timeout(this.timeoutMs),
       })
@@ -180,7 +194,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
 
   async whoami(agentID: string): Promise<Record<string, unknown> | { error: string }> {
     try {
-      const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/whoami`, { signal: AbortSignal.timeout(this.timeoutMs) })
+      const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/whoami`, { signal: AbortSignal.timeout(this.timeoutMs), headers: this.authHeaders(agentID) })
       const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
       return res.ok && body ? body : { error: `HTTP ${res.status}` }
     } catch (e) {
@@ -192,7 +206,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     try {
       const res = await this.fetchImpl(`${this.base}/v1/agents`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...this.authHeaders() },
         body: JSON.stringify(req),
         signal: AbortSignal.timeout(this.timeoutMs),
       })

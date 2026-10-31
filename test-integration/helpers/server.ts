@@ -1,11 +1,11 @@
 // Starts the real built `masp serve` (packages/mainspace/dist/cli.js) on a temp data dir and a free port.
 // Test-only; nothing under src/ may import this.
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { RegisterRequest } from "@masp/shared"
+import type { Platform, RegisterRequest } from "@masp/shared"
 
 export interface RunningServer {
   baseUrl: string
@@ -15,6 +15,60 @@ export interface RunningServer {
 }
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
+const dataDirs = new Map<string, string>()
+
+export function fixtureDataDir(base: string): string {
+  const dir = dataDirs.get(base)
+  if (!dir) throw new Error("No isolated MainSpace fixture for " + base)
+  return dir
+}
+
+export function authHeaders(base: string, agentID?: string, platform: Platform = "opencode"): Record<string, string> {
+  const dir = dataDirs.get(base)
+  if (!dir) throw new Error("No isolated MainSpace fixture for " + base)
+  return { "content-type": "application/json", origin: base,
+    authorization: "Bearer " + readFileSync(join(dir, agentID ? `adapter-${platform}.key` : "owner.key"), "utf8").trim(),
+    ...(agentID ? { "x-masp-agent": agentID } : {}),
+  }
+}
+
+export function registrationHeaders(base: string, platform: Platform = "opencode"): Record<string, string> {
+  const headers = authHeaders(base, "registration", platform)
+  delete headers["x-masp-agent"]
+  return headers
+}
+
+export function installCredentials(base: string, home: string, platform: Platform): void {
+  const dir = dataDirs.get(base)
+  if (!dir) return // I11 installs while MainSpace is unavailable; credentials are provisioned when it starts.
+  const target = join(home, ".masp")
+  mkdirSync(target, { recursive: true })
+  if (dir !== target) copyFileSync(join(dir, `adapter-${platform}.key`), join(target, `adapter-${platform}.key`))
+  mkdirSync(join(target, platform), { recursive: true })
+  writeFileSync(join(target, platform, "auth.json"), JSON.stringify({ server: base, token: readFileSync(join(dir, `adapter-${platform}.key`), "utf8").trim() }), { mode: 0o600 })
+}
+
+// Existing domain tests select their authenticated fixture actor from the request. Consent-boundary
+// tests use raw fetch with explicit headers instead, so missing/wrong credentials are never repaired.
+export async function fixtureFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const url = new URL(input), base = url.origin
+  const body = typeof init.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : {}
+  const agent = typeof body.agent_id === "string" ? body.agent_id : url.searchParams.get("agent_id") ?? url.pathname.match(/^\/v1\/agents\/([^/]+)\/(activity|describe|whoami)$/)?.[1]
+  let headers = authHeaders(base)
+  if (url.pathname === "/v1/agents" && init.method === "POST") headers = registrationHeaders(base, body.platform === "claude-code" ? "claude-code" : "opencode")
+  else if (agent && agent !== "prn_local") {
+    const row = await fetch(base + "/v1/agents/" + agent).then(r => r.json()) as { platform?: Platform }
+    if (row.platform) headers = authHeaders(base, agent, row.platform)
+  }
+  const merged = new Headers(headers)
+  new Headers(init.headers).forEach((v, k) => merged.set(k, v))
+  return fetch(input, { ...init, headers: merged })
+}
+
+export async function sessionToken(base: string, agent: string): Promise<string | undefined> {
+  const response = await fixtureFetch(base + "/v1/auth/session", { method: "POST", body: JSON.stringify({ agent_id: agent }) })
+  return (await response.json() as { agent_token?: string }).agent_token
+}
 
 export async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -36,14 +90,19 @@ export async function startServer(opts: { dataDir?: string; port?: number; env?:
   })
   const baseUrl = `http://127.0.0.1:${port}`
   await waitFor(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), 10_000, "server to start")
+  dataDirs.set(baseUrl, dataDir)
   return {
     baseUrl,
     dataDir,
     proc,
     async stop() {
-      proc.kill()
-      await new Promise((r) => proc.once("exit", r))
-      if (!opts.dataDir) rmSync(dataDir, { recursive: true, force: true })
+      if (proc.exitCode === null && proc.signalCode === null) {
+        const exited = new Promise((r) => proc.once("exit", r))
+        proc.kill()
+        await exited
+      }
+      dataDirs.delete(baseUrl)
+      if (!opts.dataDir) rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     },
   }
 }
@@ -98,7 +157,7 @@ export async function startCountingProxy(target: string): Promise<{ url: string;
     try {
       const upstream = await fetch(target + (req.url ?? "/"), {
         method: req.method,
-        headers: { "content-type": req.headers["content-type"] ?? "application/json" },
+        headers: { "content-type": req.headers["content-type"] ?? "application/json", ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}), ...(req.headers["x-masp-agent"] ? { "x-masp-agent": String(req.headers["x-masp-agent"]) } : {}) },
         body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks),
       })
       res.statusCode = upstream.status
@@ -111,15 +170,17 @@ export async function startCountingProxy(target: string): Promise<{ url: string;
   })
   const port = await freePort()
   await new Promise<void>((r) => proxy.listen(port, "127.0.0.1", r))
+  const proxyURL = `http://127.0.0.1:${port}`
+  dataDirs.set(proxyURL, dataDirs.get(target)!)
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: proxyURL,
     posts: () => count,
-    stop: () => new Promise((r) => { proxy.closeAllConnections(); proxy.close(() => r()) }),
+    stop: () => new Promise((r) => { dataDirs.delete(proxyURL); proxy.closeAllConnections(); proxy.close(() => r()) }),
   }
 }
 
 export async function post(baseUrl: string, body: unknown): Promise<{ status: number; json: any }> {
-  const res = await fetch(`${baseUrl}/v1/agents`, {
+  const res = await fixtureFetch(`${baseUrl}/v1/agents`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -128,6 +189,6 @@ export async function post(baseUrl: string, body: unknown): Promise<{ status: nu
 }
 
 export async function get(baseUrl: string, path: string): Promise<{ status: number; json: any; headers: Headers }> {
-  const res = await fetch(`${baseUrl}${path}`)
+  const res = await fixtureFetch(`${baseUrl}${path}`)
   return { status: res.status, json: await res.json().catch(() => null), headers: res.headers }
 }

@@ -6,17 +6,19 @@ The only place integration tests live. An integration test is anything that runs
 
 Do not create a file here unless its id has `status: approved` in `TESTING.md`. Propose first: add a row with id, file name, what it exercises, why it must exist, what it proves, status `pending`. Wait for the owner. For a file under `adapters/`, the row also lists which harnesses it runs on; adding a harness to an existing row needs approval too.
 
-## Layout (LLD §9.1, §13.2)
+## Layout
 
 | Directory | Holds | Runs |
 |---|---|---|
 | `server/` | Platform-agnostic tests of `masp serve`, the HTTP API, the dashboard, the CLI and the login service | once |
-| `adapters/` | **One file per adapter duty** (live registration, subagent, backfill, backfill across projects, activity and title, retry, setup and doctor), written against the `AdapterHarness` interface | once per harness: `I9 [opencode]`, `I9 [claude-code]`, … |
+| `adapters/` | Shared registration, discovery, delivery, conversation, consent and outcome-notification duties through `AdapterHarness` | once per approved harness |
 | `opencode/`, `claude-code/` | Only behaviour that one platform alone has | once |
 | `harness/` | `harness.ts` (the interface), one file per platform, `index.ts` (the list; `MASP_HARNESSES=a,b` selects) | — |
-| `helpers/` | `server.ts` (masp serve on a temp dir, HTTP, `waitFor`), `opencode.ts` (an isolated OpenCode service) | — |
+| `helpers/` | Isolated servers/hosts, authenticated domain fixtures, uncollected-outcome setup and the separate M5 manual driver | — |
 
 Shared behaviour is tested once. If a test you are about to write for platform B asserts the same thing an `adapters/` test asserts for platform A, it is not a new test: it is the same test with harness B.
+
+Consent revision: I33/I34/M5 and I35 were approved on 2026-10-31. `fixtureFetch` authenticates existing domain fixtures; `consentedRequest` and `consentedTool` explicitly approve their fixture actions. I33's negative checks use raw fetch with explicit credentials and never those convenience wrappers. I34's shared scenario waits for a real host permission request before replying through each harness. Claude's harness uses the built PreToolUse hook and an MCP client, not the interactive Claude executable. I35's `approval-outcome.ts` fixture records a committed native decision without collecting it, then reconnects the real host to verify durable notification; it does not replace I34's decision-path checks. `helpers/manual-consent.ts` prepares isolated M5 fixtures and a real Claude launcher; it never answers native prompts. Keep the manual result distinct from automated results.
 
 OpenCode harness model traffic goes to a loopback deterministic SSE stub; do not let tests depend on a hosted/free default model. `modelContext` exposes the captured model request, while `modelInputs` exposes synthetic host messages. I31 checks a batch within one input, avoiding a race against whichever notice happened to arrive last. I28–I31 and M4 have owner approval recorded in `TESTING.md`.
 
@@ -26,7 +28,7 @@ OpenCode harness model traffic goes to a loopback deterministic SSE stub; do not
 
 ## Running
 
-`npm run test:integration` (vitest project `integration`, 60 s timeout), or `npx vitest run --project integration test-integration/<dir>`. Tests must start what they need (a `masp serve` on a temp data dir, a platform rig) and stop it, leaving nothing behind. A harness whose platform is absent on the machine reports `available() === false` and its runs are skipped, not failed.
+`npm run test:integration` builds first, then runs the integration project; use `-- --maxWorkers=3` to bound parallel host processes. A direct `npx vitest run --project integration test-integration/<dir>` requires an up-to-date build. Default timeout is 60 s, with explicit longer host-case timeouts. Automated fixtures start/stop their own processes and clean up; the M5 manual driver retains isolated evidence and requires its stop signal. An unavailable host reports `available() === false` and its cases are skipped, not passed.
 
 ## Do not
 

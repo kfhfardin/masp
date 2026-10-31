@@ -1,8 +1,7 @@
 # adapters/opencode (`@kfhfardin/opencode-masp`, the OpenCode plugin)
 
 ## Purpose
-Part 2 adds sixteen subspace tools using the existing session binding, per-agent roster caching, and room-message batching through `session.synthetic`. The context extractor skips room frames. I31 uses a local deterministic model endpoint to inspect the actual model request and synthetic delivery; M4 verifies a real model.
-The OpenCode adapter (LLD Part B). Runs inside OpenCode. Registers every session, subagents included, with MainSpace the moment it is created, reports activity and titles, and backfills every pre-existing session on start. Nothing else in Box 1: no tools, no prompts, no key use. The shared duties (queue, activity reporter, client, handles) come from `@masp/adapter-core`; only what is OpenCode-specific lives here.
+The in-process OpenCode adapter: registration/backfill, activity, per-Agent context, 22 tools, native participation confirmation and room/owner/approval-outcome delivery through `session.synthetic`. Shared mechanics come from `@masp/adapter-core`; host APIs stay here. I31 captures actual model requests against a local deterministic endpoint; I34/I35 verify consent and outcome delivery; M4/M5 record human checks.
 
 ## Layout
 - `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.
@@ -15,10 +14,12 @@ The OpenCode adapter (LLD Part B). Runs inside OpenCode. Registers every session
 - `src/lister.ts` — `httpSessionLister`: lists sessions through the service's own `GET /api/session` with the credentials from `~/.local/state/opencode/service.json`, for runtimes older than 2.2.0. Not core on its own; it is the fallback path of `Backfill.run` and is tested there with a fake fetch.
 - `src/store.ts` — `PluginStore`: the `AdapterStore` over `ctx.storage` (throttle state in memory, the process is long-lived). Not core.
 - `src/context.ts` — Box 2 D6: `buildSystemPart` decides, per request, whether to append the active table (primary requests only: those with tools) and which work line to report (the latest user message through `excerpt`, when changed). **Core.** Wired through `ctx.session.hook("context")`.
-- `src/tools.ts` — Box 2 D7: `masp_whoami`, `masp_agents`, `masp_describe` (Box 6: `masp_inbox`, `masp_ack`) as in-process tools from the shared definitions; the calling `sessionID` is the agent, so `agent_id` is never needed. Not core (thin HTTP forwarding; I23, I26). Also the `masp.tool` RPC for scripts and the harness.
+- `src/tools.ts` — the 22 in-process tools plus `masp.tool` RPC. The calling session supplies identity; models do not select an arbitrary Agent. Thin HTTP forwarding delegates pending confirmations to `consent.ts`. `masp_approval_status {}` resolves the caller's latest pending proposal.
+- `src/consent.ts` — `confirmParticipation`: forced-ask native permission with a readable preview; the private decision request collects its result and consumes the outcome notice. The user never needs to copy an approval ID.
 - `src/deliver.ts` — Box 6 Part 1 D8: `SessionStatusMap` (idle / running from the activity events), `decideDelivery` (pure: status + mode + gone → synthetic / steer / hold, **core**), `makeDeliverer` (claim then `session.synthetic({ delivery })`, the message the model sees as injected context; spike S8). Wired through `DispatchPoller` from `adapter-core`, long-polling `GET /v1/dispatches?state=pending&platform=opencode`.
 
 ## Core functions (the only unit-test targets)
+- `confirmParticipation` → `test/confirmParticipation.test.ts`: prompt through `permission.assert` in the exact calling session, with a forced-ask `masp.consent` evaluate hook. Only after it resolves does the private adapter report approval. No host prompt means pending; reject propagates. I34 verifies the real permission API, wildcard grants and independent children; M5 verifies the human UI.
 - `SessionFilter.acceptsLive` → `test/acceptsLive.test.ts`
 - `RegistrationBuilder.build` → `test/build.test.ts`
 - `Backfill.run` → `test/backfillRun.test.ts` (including the HTTP fallback for runtimes without `session.list`)
@@ -30,7 +31,9 @@ The OpenCode adapter (LLD Part B). Runs inside OpenCode. Registers every session
 ## Unique operations (for the TESTING.md coverage matrix)
 Adapter duties D1–D5 (tested once per harness in `test-integration/adapters/`): live registration on `session.created`; subagent registered with parent present; subagent before parent, later linked; retry after outage with `pending/` surviving reload; backfill of all sessions across projects, oldest first; activity events reported so a working session stays online; `session.renamed` reported so a new thread gets its title. OpenCode only (`test-integration/opencode/`): live event for another location ignored; unload stops timers and stream.
 
-## OpenCode shapes confirmed against `@opencode/plugin` 2.2.0 and a live `@opencode/cli` 2.2.0 (spike, LLD §7.5)
+## OpenCode shapes verified during registration/discovery spikes (LLD 04 §7)
+
+The original observations below used `@opencode/plugin`/CLI 2.2.0 and the noted desktop 2.0.28 build. Native confirmation is separately covered by I34/M5; do not infer every feature's compatibility from registration backfill support.
 - `session.created` event: `event.data.sessionID`, `event.data.parentID?`, `event.data.location.directory`.
 - `ctx.session.list({ limit, cursor, archived?, directory? })` → `{ data: SessionInfo[], cursor: { next?: string | null } }`. Omitting `directory` lists every project. **Absent on OpenCode < 2.2.0** (the desktop-bundled 2.0.28 CLI has no `session.list`). On those runtimes the plugin lists through the background service's HTTP API instead: `GET /api/session?limit&cursor&archived` with Basic `opencode:<password>`, both read from `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`), same response shape. Verified on 2.0.28: all projects, subagents with `parentID`, paginated.
 - `SessionInfo`: `id`, `parentID?`, `projectID`, `model?`, `title?`, `time.{created,updated}`, `location.directory`.
@@ -45,9 +48,9 @@ Adapter duties D1–D5 (tested once per harness in `test-integration/adapters/`)
 
 ## Boundaries
 - Depends on `@opencode/plugin`, `@masp/adapter-core`, `@masp/shared`, `zod`. Nothing else. Never imports from `packages/mainspace` or another adapter.
-- Talks to MainSpace only over the `@masp/adapter-core` client (`/v1/agents`, `…/activity`, `/v1/roster`, `/v1/directory`, `…/describe`, `/v1/dispatches` and its `delivered` / `ack`, `…/dispatches`).
-- Never stores or logs the agent key (Box 2 adds the key store).
-- The only `any` is in `types.ts` at the OpenCode boundary; everything else is typed.
+- Talks to MainSpace only through adapter-core's authenticated HTTP client, including SubSpace and approval routes.
+- Never stores/logs the registration agent key or exposes the private platform credential in model inputs/results. The platform credential comes from the installed origin-bound `auth.json`.
+- Keep host shapes in `types.ts`; retain strict typing and the repository's boundary rules.
 - Does not register for `session.deleted` or `session.archived` (later boxes).
 
 ## Testing
@@ -55,6 +58,6 @@ Adapter duties D1–D5 (tested once per harness in `test-integration/adapters/`)
 - Anything that loads this plugin into a real OpenCode is an integration test, driven through `test-integration/harness/opencode.ts`: propose in `TESTING.md`, wait for approval.
 
 ## Do not
-- Put anything in front of the model except the Box 2 system part, the five shared tools, and a framed dispatch through `session.synthetic`.
+- Inject unframed peer content or treat approval-result notices as fresh user instructions. Supported model-facing surfaces are roster context, the 22 tools and provenance-framed dispatches.
 - Re-implement anything `@masp/adapter-core` provides.
 - Add a core function without adding it here and to `TESTING.md`.

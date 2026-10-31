@@ -1,6 +1,6 @@
 # MASP repository
 
-Read this before changing anything. The design lives in `docs/`; this file is the working rules.
+Read this before changing anything. This file is the working rules. Start at `docs/README.md` for documentation scope and `DEPLOY.md` for operational instructions.
 
 ## What this repository is
 
@@ -10,24 +10,26 @@ One repository, one server, one adapter per platform, one contract:
 |---|---|---|---|
 | `packages/mainspace` | `@kfhfardin/masp` (bin `masp`) | Its own process: `masp serve` | MainSpace: registry, ledger, HTTP API, UI, `masp setup` / `doctor` / `service`; bundles every adapter under `dist/adapters/` |
 | `packages/adapters/opencode` | `@kfhfardin/opencode-masp` | Inside OpenCode, loaded from `opencode.jsonc` | OpenCode adapter: registers every OpenCode session as an Agent the moment it is created |
-| `packages/adapters/claude-code` (0.4.0, designed in LLD Part C) | `@kfhfardin/claude-code-masp` | Spawned by Claude Code hooks, one process per event | Claude Code adapter: registers on `SessionStart` / `SubagentStart`, backfills from transcripts |
-| `packages/adapter-core` (0.4.0) | `@masp/adapter-core` (internal, bundled) | Inside every adapter | Shared adapter logic: durable queue, activity reporter, client, handles |
+| `packages/adapters/claude-code` | `@kfhfardin/claude-code-masp` | Spawned by Claude Code hooks, one process per event | Registration, backfill, context/dispatch delivery and PreToolUse identity binding; tools use MainSpace MCP |
+| `packages/adapter-core` | `@masp/adapter-core` (internal, bundled) | Inside every adapter | Durable queue, activity, authenticated client, roster caching, dispatch framing and polling |
 | `packages/shared` | `@masp/shared` (internal, bundled) | Imported by all | The wire contract (Zod schemas), `Platform` enum, id helpers |
 
-Adapters and the server share **only** `@masp/shared` and talk **only** over HTTP (registration, activity, discovery, dispatch and subspace routes). Never import one into the other. The server never branches on agent platform: a new platform is one enum value, one handle prefix and one adapter (LLD §1.2).
+Adapters and the server share **only** `@masp/shared` and talk **only** over HTTP. Never import one into the other. Domain behavior stays platform-neutral; host APIs belong in adapters. Local authentication maps trusted platform credentials and native decision channels explicitly. A new platform needs its enum/handle, adapter duties, authenticated session binding and approved host tests.
 
-Shipped scope is **Box 1** (`docs/04-lld-box1-registration.md`, registration on every supported platform), **Box 2** (`docs/05-lld-box2-discovery.md`, agent discovery: the identity line and the active table in every session's context, the full directory and `masp_whoami` / `masp_agents` / `masp_describe`, self-set handle and summary, the live `working_on` line) and **Box 6 Part 1** (`docs/06-lld-box6-part1-dispatch.md`, dispatch: the Principal sends work to one agent, it reaches the model inside the session through the host channel, adapter duty D8, `masp_inbox` / `masp_ack`, every dispatch kept with a derived state). Tools run in process in OpenCode and over `/mcp` in Claude Code. No agent → agent messaging yet (Part 2), no waking an idle Claude Code session (Part 3), no spaces table, no keys beyond the agent key, no auth, loopback only, SQLite only. Do not add features from later boxes or parts.
+Implemented scope: **Box 1 registration**, **Box 2 discovery**, **Box 6 Part 1 owner dispatch**, **Part 2 SubSpaces**, and the approved native-consent/notification extension in LLD 07 §17. The checkout has 22 tools, served in process in OpenCode and over stateful `/mcp` in Claude Code. SQLite is the only database. Explicit project workspaces, artifacts/Lockers, capability-key delegation/OAuth, more host adapters, completely idle Claude wake-up and A2A federation remain roadmap work. Do not implement those later features without approval.
 
 ## Non-negotiable design rules
+
+Approved local implementation work: LLD 07 §17 native-thread participation permission. The human approves within the agent's own host, never MainSpace; after joining, ordinary room conversation is free. Initial collaborators are invitations. Secrets and governance remain separately guarded. Local caller authentication and schema-v5 consent records are prerequisites included in this work. The owner approved I33–I35/M5 on 2026-10-31, including private approval-outcome notifications through the existing dispatch path; record outcomes in TESTING.md. Deployment is separate; 0.7.0 remains the running baseline.
 
 Current local version 0.7.0 adds LLD 07 subspaces (Box 6 Part 2): messages, typed fields, encrypted one-time secrets, owner invitations/access requests, persistent membership, the dashboard and shared local-file locations. I28–I32 and M4 are approved. Additional mutations are the documented subspace lifecycle transitions; no inactivity-based removal and no deletion. A package version is not a published release until tagged through the release workflow.
 
 - An Agent is a session with exclusive context (F-01). Every OpenCode session, **including subagent child sessions**, is an Agent (REG-7). Children carry `parent_agent_id`.
-- Nothing is ever deleted. There is no `DELETE` statement in this codebase. The only `UPDATE`s are `linkWaitingChildren` (parent backfill), `touchAgent` (activity: `last_seen` moves forward, never back; mirrors `title` and `working_on`), `describeAgent` (the agent's own handle and summary, with `agent.described`) and the two conditional dispatch transitions `markDelivered` / `acknowledgeDispatch` (each only while its timestamp is NULL: once-only delivery is a database rule, not adapter memory).
+- Domain records are retained; there is no SQL `DELETE`. Allowed mutations are parent backfill, monotonic activity, self-description, conditional dispatch delivery/acknowledgement, field upsert, monotonic read cursors, one-time membership end/join-flow answer/secret take/room close, and conditional approval decisions/result storage/result consumption. Rejoining appends a membership generation; consent records are append-only. See `packages/mainspace/src/db/AGENTS.md` and LLD 07. Adapter queue/config cleanup is not deletion of domain history.
 - Every state change writes its ledger event in the same transaction. `agent.registered` = recorded; `agent.online` = alive now (actor is the Agent), written on live registration and on every offline → online transition caused by activity. A backfilled Agent gets no `agent.online` until it is seen active.
 - Presence is **derived, never stored as truth**: an Agent is `online` if `last_seen` is within the active window (`MASP_ACTIVE_WINDOW_MIN`, default 10 minutes). The plugin reports OpenCode session activity events (throttled to one per session per 30 s) to `POST /v1/agents/{id}/activity`.
 - The agent key is returned once and stored only as a SHA-256 hash. It never appears in logs, events, or list responses.
-- Self-hosted first (F-22): no feature may depend on a third-party service. Box 1 depends on nothing but Node and a local file.
+- Self-hosted first (F-22): no MASP feature may require a third-party service. Current runtime state is SQLite plus local credentials/encryption keys, not just one portable database file.
 - TypeScript end to end (HLD §18). `strict` on. No `any` except at the one OpenCode event-shape boundary in `watcher.ts`.
 
 ## Testing rules (HLD §17.1, binding)
@@ -54,28 +56,24 @@ npm test                    # unit tests only (packages/*/test)
 npm run test:integration    # approved integration tests only (test-integration/)
 npm run test:registry       # fails if a test file is missing from TESTING.md or unapproved
 npm run test:ratio          # prints real-code lines and unit-test count per package
-npm run check               # all of the above
+npm run check               # typecheck + unit tests + test registry + ratio; not integrations
 npm run build               # emits dist/ for each package
 ```
 
-Run the server locally: `npm run -w packages/mainspace dev` (listens on http://127.0.0.1:8787, data in `~/.masp`).
+`npm run -w packages/mainspace dev` uses the normal environment/defaults. For development beside an installed server, set a separate `MASP_DATA_DIR` and unused `MASP_PORT`; see `DEPLOY.md`. Do not start a second process against the live database.
 
 ## Packaging and release
 
 - Published packages are **single-file esbuild bundles**: `packages/mainspace/dist/cli.js` (runtime dependency: `better-sqlite3` only), `packages/adapters/opencode/dist/index.js` (runtime dependency: `@opencode/plugin` only), and `packages/adapters/claude-code/dist/hook.js`. `@masp/shared`, `hono`, `zod` and the server MCP SDK are inlined. Never add a runtime `dependencies` entry that is not on npm; `@masp/shared` is private.
 - `npm run build` builds `shared` first, on purpose; the workspaces order would build `mainspace` before its dependency.
-- `Dockerfile` builds the server image (`node:22-bookworm-slim`, non-root, `/data` volume, binds `0.0.0.0` inside the container only). `docker-compose.yml` + `Caddyfile` are the team topology. `DEPLOY.md` documents all three paths and how a human or an agent views the registry in each.
+- `Dockerfile` builds the server image (`node:22-bookworm-slim`, non-root, `/data` volume, binds `0.0.0.0` inside the container only). Compose/Caddy supplies a topology example, not multi-user authorization or automatic credential provisioning. `DEPLOY.md` documents the native rollout and container/remote limitations.
 - Distribution is **private** for now: scoped `@kfhfardin/*` packages on GitHub Packages (`publishConfig.registry`), the image on GHCR, both inheriting the repository's visibility. Nothing goes to the public npm registry. Do not drop the scope or change the registry without the owner deciding to go public.
-- Releases: tag `v<version>` with both `package.json` versions equal to it; `.github/workflows/release.yml` publishes to GitHub Packages, GHCR (amd64, arm64) and a GitHub Release using only `GITHUB_TOKEN`. `ci.yml` runs gates, server and plugin integration tests, and a Docker health check on every push.
+- Releases: tag `v<version>` with all three publishable package versions equal to it and the lockfile updated. `release.yml` publishes three packages/tarballs and GHCR (amd64, arm64) using `GITHUB_TOKEN`. `ci.yml` runs gates, server integrations, both host harness jobs and Docker health on pushes to `main` and pull requests. Passing local tests is not a published release or an authorized live deployment.
 
 ## Conventions
 
-- Identifiers: `prn_`, `agt_`, `evt_` + UUIDv7; key tokens `mk_` + base64url.
+- Identifiers: `agt_`, `evt_`, `dsp_`, `sub_`, `msg_`, `sec_`, `inv_`, `req_` use UUIDv7 helpers. The local Principal is `prn_local`; current approval IDs are `apr_` + `randomUUID()` (UUIDv4). Registration key tokens are `mk_` + base64url. Do not confuse those with platform credentials or session tokens.
 - Timestamps: unix milliseconds, integers.
 - Errors over HTTP: `{ "error": "CODE", ... }` with the codes in LLD §5.
 - Logs: plugin lines are prefixed `[masp]`; server logs are JSON lines. Never log a key.
 - Match the surrounding style; no comments where the code is obvious.
-
-## Approved consent foundation checkpoint
-
-The owner approved local schema-v5 authentication/approval/consent work and private outcome notices. This commit adds the reusable services and tests; routes and both native host paths switch in the next functional commit. Participation approval belongs in each thread, never the dashboard. Once approved, ordinary room conversation is free. Conditional approval decisions/result consumption and append-only consent records extend the allowed persistence mutations. Do not deploy this transitional foundation.

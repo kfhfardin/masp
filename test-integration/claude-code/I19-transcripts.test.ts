@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { get, startServer, type RunningServer } from "../helpers/server.js"
+import { get, startServer, installCredentials, type RunningServer } from "../helpers/server.js"
 
 const HOOK = join(process.cwd(), "packages", "mainspace", "dist", "adapters", "claude-code", "hook.js")
 const skip = !existsSync(HOOK)
@@ -41,6 +41,7 @@ beforeAll(async () => {
   if (skip) return
   server = await startServer()
   home = mkdtempSync(join(tmpdir(), "masp-cc19-"))
+  installCredentials(server.baseUrl, home, "claude-code")
   projects = join(home, ".claude", "projects")
   env = { ...process.env, HOME: home, USERPROFILE: home, MASP_DATA_DIR: join(home, ".masp"), CLAUDE_CONFIG_DIR: join(home, ".claude"), MASP_SERVER: server.baseUrl }
   const A = "C:\\w\\projA", B = "C:\\w\\projB"

@@ -1,12 +1,13 @@
 import { expect, it } from "vitest"
 import type { SubspaceView } from "@masp/shared"
-import { harnesses } from "../harness/index.js"
+import { harnesses, consentedTool, type Rig } from "../harness/index.js"
 import { startServer, waitFor } from "../helpers/server.js"
-import { ok } from "../helpers/subspaces.js"
+import { consented as ok } from "../helpers/subspaces.js"
 
 for (const h of harnesses) it.skipIf(!h.available())(`I31 [${h.platform}]: subspace tools, batch delivery, invitations and caller context`, async () => {
   const server = await startServer()
   const rig = await h.open()
+  const tool: Rig["callTool"] = (session, name, input) => consentedTool(rig, session, name, input)
   try {
     await rig.install(server.baseUrl)
     const a = await rig.openSession("Room owner"), b = await rig.openSession("Room member"), c = await rig.openSession("Invitee")
@@ -14,16 +15,17 @@ for (const h of harnesses) it.skipIf(!h.available())(`I31 [${h.platform}]: subsp
     await waitFor(async () => (await rows()).length >= 3, 10000, "all sessions registered")
     const find = async (id: string) => (await rows()).find(r => r.host_session_id === id)!.agent_id
     const aID = await find(a.id), bID = await find(b.id), cID = await find(c.id)
-    const room = await rig.callTool(a, "masp_subspace_open", { purpose: "Adapter review", members: [bID] })
+    const room = await tool(a, "masp_subspace_open", { purpose: "Adapter review", members: [bID] })
     expect(room.error).toBeUndefined()
     const id = String(room.subspace_id), root = "/v1/subspaces/" + id
+    await tool(b, "masp_subspace_accept", { subspace_id: id })
     await rig.prompt(b, "read the room notice")
     await waitFor(async () => (await rig.modelInputs(b)).some(t => t.includes(id)), 15000, "room open notice")
-    await rig.callTool(b, "masp_subspace_read", { subspace_id: id })
+    await tool(b, "masp_subspace_read", { subspace_id: id })
+    await tool(a, "masp_secret_put", { subspace_id: id, name: "token", for: bID, value: "synthetic-only" })
     await rig.pauseDelivery()
     await ok(server.baseUrl, root + "/messages", { agent_id: aID, text: "batch-first" })
     await ok(server.baseUrl, root + "/messages", { agent_id: aID, text: "batch-second" })
-    await ok(server.baseUrl, root + "/secrets", { agent_id: aID, name: "token", for: bID, value: "synthetic-only" })
     await rig.install(server.baseUrl)
     const block = await rig.prompt(b, "read the batched messages")
     await waitFor(async () => (await rig.modelInputs(b)).some(text => text.includes("batch-first") && text.includes("batch-second")), 15000, "one host input with both messages")
@@ -35,16 +37,16 @@ for (const h of harnesses) it.skipIf(!h.available())(`I31 [${h.platform}]: subsp
     if (block) expect(block).toContain("Your subspace " + id)
     await waitFor(async () => (await rig.modelContext(b, bID))?.includes("Your subspace " + id) === true, 10000, "subspace in the model's own context")
     expect(await rig.modelContext(b, bID)).toContain("token")
-    const read = await rig.callTool(b, "masp_subspace_read", { subspace_id: id }) as unknown as SubspaceView
+    const read = await tool(b, "masp_subspace_read", { subspace_id: id }) as unknown as SubspaceView
     expect(read.messages.map(m => m.text)).toEqual(expect.arrayContaining(["batch-first", "batch-second"]))
     expect(read.unread).toBe(0)
-    const invited = await rig.callTool(a, "masp_subspace_invite", { subspace_id: id, agent: cID })
+    const invited = await tool(a, "masp_subspace_invite", { subspace_id: id, agent: cID })
     expect(invited.error, JSON.stringify(invited)).toBeUndefined()
     await rig.prompt(c, "check invitation")
     await waitFor(async () => (await rig.modelInputs(c)).some(t => t.includes("invites you")), 15000, "invitation")
-    const accepted = await rig.callTool(c, "masp_subspace_accept", { subspace_id: id })
+    const accepted = await tool(c, "masp_subspace_accept", { subspace_id: id })
     expect(accepted, JSON.stringify(accepted)).toMatchObject({ relation: "member" })
-    expect((await rig.callTool(a, "masp_subspace_say", { subspace_id: id, text: "welcome-new-member" })).error).toBeUndefined()
+    expect((await tool(a, "masp_subspace_say", { subspace_id: id, text: "welcome-new-member" })).error).toBeUndefined()
     await rig.prompt(c, "read welcome")
     await waitFor(async () => (await rig.modelInputs(c)).some(t => t.includes("welcome-new-member")), 15000, "new member delivery")
   } finally { await rig.close(); await server.stop() }

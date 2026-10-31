@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer as httpServer } from "node:http"
 import { parse } from "jsonc-parser"
-import { freePort, waitFor } from "./server.js"
+import { freePort, waitFor, installCredentials } from "./server.js"
 
 const PASSWORD = "masp-it"
 
@@ -49,6 +49,7 @@ export function makeHome(): OpenCodeHome {
     project2,
     configDir,
     writePluginConfig(maspServer) {
+      installCredentials(maspServer, home, "opencode")
       const pluginDir = join(process.cwd(), "packages", "adapters", "opencode").replace(/\\/g, "/")
       writeFileSync(configFile, JSON.stringify({ plugins: [{ package: pluginDir, options: { server: maspServer } }] }, null, 2))
     },
@@ -104,6 +105,7 @@ export async function startOpenCode(homeDir: OpenCodeHome): Promise<RunningOpenC
       XDG_DATA_HOME: join(homeDir.home, ".local", "share"),
       XDG_CACHE_HOME: join(homeDir.home, ".cache"),
       XDG_STATE_HOME: join(homeDir.home, ".local", "state"),
+      MASP_DATA_DIR: join(homeDir.home, ".masp"),
       OPENCODE_PASSWORD: PASSWORD,
     },
     stdio: ["ignore", "pipe", "pipe"],

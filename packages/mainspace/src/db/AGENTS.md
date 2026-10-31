@@ -1,28 +1,26 @@
 # db
 
 ## Purpose
-Persistence. `schema.sql` is the schema; `repository.ts` is the interface the services use; `sqlite.ts` implements it with `better-sqlite3`. A later box adds a Postgres implementation of the same interface (HLD §15.4) without touching services.
+Persistence. `schema.sql` contains the initial schema; `sqlite.ts` applies the forward migrations through v5 and implements `repository.ts` with `better-sqlite3`. SQLite is the only implementation. Alternative storage backends remain roadmap work (HLD §15.4).
+
+Consent revision adds schema v5: encrypted `action_approval` payload/results, conditional pending→decided transitions and once-only secret-result retrieval; `membership_consent` is append-only and keyed by Agent and membership generation. Existing memberships are preserved without invented consent.
 
 ## Core functions (the only unit-test targets)
 - `SqliteRepository.linkWaitingChildren` → `test/linkWaitingChildren.test.ts` — touches exactly the waiting rows for one parent and returns them.
 
-Everything else here is a prepared statement or a one-line mapping and is exercised by the `register` and `list` tests.
+Other repository methods are exercised through the registry, discovery, dispatch, SubSpace and approval service tests. Real file-backed migration/restart behavior is covered by integrations.
 
 ## Boundaries
-- Only `services/` may import from here. `routes/` never touches the database.
-- No `DELETE`. Allowed updates: parent backfill, monotonic activity, self-description, conditional dispatch transitions, typed field upsert, monotonic read cursor, and one-time membership end, invitation/request answer, secret take and subspace close. Each domain transition has a ledger event in the same transaction.
+- Services use the Repository contract; CLI bootstrap constructs the SQLite implementation. Routes do not query the database (they may map a repository-contract error such as `InvalidCursor`).
+- No SQL `DELETE`. Allowed updates: parent backfill, monotonic activity, self-description, conditional dispatch transitions, typed field upsert, monotonic read cursor, one-time membership end/join-flow answer/secret take/room close, and conditional approval decisions/result storage/result consumption. Each domain transition has its ledger event in the same transaction.
 - Schema v4 adds subspaces, membership generations (rejoin appends; ended rows remain), messages, fields, encrypted secrets, invitations, requests and idempotency receipts. `readCiphertext` is the only secret read returning ciphertext; discovery queries select metadata columns explicitly.
 - Migrations are forward-only and idempotent (`CREATE ... IF NOT EXISTS`); `schema_version` records the applied version.
-- `agent_key_hash` is written once and never read back out of the repository in Box 1.
+- `agent_key_hash` is internal persistence data and never serialized in public responses or logs. Local transport credentials are separate from that registration key.
 - Busy timeout 5 s; WAL mode; foreign keys on.
 
 ## Testing
-Use `:memory:` and exercise through the registry, dispatch and subspace service unit tests, or directly for `linkWaitingChildren`. I28 verifies file-backed v3 upgrade and idempotent restart; I29 verifies secret persistence across restart.
+Use `:memory:` through service unit tests, or directly for `linkWaitingChildren`. I28 verifies v3 upgrade/restart; I29 verifies secret persistence; I33 verifies legacy membership review and v5 consent persistence; I35 verifies durable uncollected outcome delivery.
 
 ## Do not
 - Add columns or tables from later boxes.
 - Put SQL in services.
-
-## Approved schema-v5 addition
-
-`action_approval` retains encrypted immutable payloads, snapshots, conditional terminal decisions/results and once-only result consumption. `membership_consent` appends per-Agent/per-generation consent. No existing membership is assigned invented consent. Approval decisions/results are additional allowed conditional updates; their domain events commit in the same transaction. The migration assertion in I28 expects v5.

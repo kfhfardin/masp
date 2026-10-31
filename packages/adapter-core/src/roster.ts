@@ -103,6 +103,7 @@ export function excerpt(text: string | null | undefined, max = WORKING_ON_MAX): 
 export interface RosterClientDeps {
   base: string
   agentID?: string
+  authHeaders?: (agentID?: string) => Record<string, string>
   fetchImpl?: typeof fetch
   timeoutMs?: number
   log?: Logger
@@ -146,7 +147,7 @@ export class RosterClient {
     const t = this.now()
     if (!opts.force && this.view && t - this.fetchedAt < this.cacheMs) return this.view
     try {
-      const headers: Record<string, string> = {}
+      const headers: Record<string, string> = this.deps.authHeaders?.(this.deps.agentID) ?? {}
       if (this.etag) headers["if-none-match"] = this.etag
       const suffix = this.deps.agentID ? `?agent_id=${encodeURIComponent(this.deps.agentID)}` : ""
       const res = await this.fetchImpl(`${this.deps.base}/v1/roster${suffix}`, { headers, signal: AbortSignal.timeout(this.timeoutMs) })

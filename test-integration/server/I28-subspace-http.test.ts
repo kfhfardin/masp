@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
 import type { SubspaceSummary, SubspaceView, Message, Dispatch } from "@masp/shared"
 import { registerBody, startServer, type RunningServer } from "../helpers/server.js"
-import { agents, ok, request } from "../helpers/subspaces.js"
+import { agents, consented as ok, consentedRequest as request, joinMembers } from "../helpers/subspaces.js"
 import Database from "better-sqlite3"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
@@ -43,8 +43,9 @@ it("I28: HTTP room lifecycle, invitations, requests, fields, scoped reads and pe
   const [a, b, c, d] = await agents(base, ["http-owner", "http-member", "http-requester", "http-invitee"])
   const payload = { agent_id: a, purpose: "HTTP review", members: [b], idempotency_key: "open" }
   const opened = await request<SubspaceSummary>(base, "/v1/subspaces", payload)
-  expect(opened.status).toBe(201)
+  expect(opened.status).toBe(200)
   const id = opened.body.subspace_id, root = "/v1/subspaces/" + id
+  await joinMembers(base, id, [b!])
   expect((await ok<SubspaceSummary>(base, "/v1/subspaces", payload)).subspace_id).toBe(id)
   expect((await request(base, "/v1/subspaces", { ...payload, members: ["@no-agent"], idempotency_key: "bad" })).status).toBe(400)
   expect((await request(base, "/v1/subspaces", { ...payload, members: [b, c, d], idempotency_key: "cap" })).status).toBe(400)
@@ -61,7 +62,7 @@ it("I28: HTTP room lifecycle, invitations, requests, fields, scoped reads and pe
   const page = await ok<SubspaceView>(base, root + `?agent_id=${b}&since_seq=${m1.seq - 1}&limit=1`)
   expect(page.messages.map(m => m.message_id)).toEqual([m1.message_id])
   const pending = await ok<{ dispatches: Dispatch[] }>(base, "/v1/dispatches?state=pending&agent_id=" + b)
-  expect(pending.dispatches.map(x => x.ref)).toEqual([m2.message_id])
+  expect(pending.dispatches.filter(x => x.kind === "message").map(x => x.ref)).toEqual([m2.message_id])
   for (const [type, value] of [["text", "draft"], ["number", 2], ["bool", true], ["json", { a: 1 }], ["agent", b], ["url", "https://example.invalid/report"]]) {
     await ok(base, root + "/fields/" + type, { agent_id: a, type, value }, "PUT")
   }
@@ -72,6 +73,7 @@ it("I28: HTTP room lifecycle, invitations, requests, fields, scoped reads and pe
   expect((await request(base, root + "/invitations/answer", { agent_id: d, answer: "accept" })).status).toBe(409)
   await ok(base, root + "/requests", { agent_id: c, note: "can help" })
   await ok(base, root + "/requests/answer", { agent_id: a, agent: c, answer: "approve" })
+  await joinMembers(base, id, [c!])
   await ok(base, root + "/requests", { agent_id: d, note: "request instead" })
   await ok(base, root + "/requests/answer", { agent_id: a, agent: d, answer: "deny", reason: "not needed" })
   expect((await request(base, root + "/requests", { agent_id: d, note: "again" })).status).toBe(429)

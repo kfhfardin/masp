@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
+import { fixtureFetch as fetch, sessionToken } from "../helpers/server.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
@@ -20,7 +21,7 @@ afterAll(async () => {
 })
 
 const call = async (name: string, args: Record<string, unknown>) =>
-  (await client.callTool({ name, arguments: args })) as { isError?: boolean; structuredContent?: Record<string, unknown>; content: { text: string }[] }
+  (await client.callTool({ name, arguments: { ...args, ...(typeof args.agent_id === "string" ? { agent_token: await sessionToken(server.baseUrl, args.agent_id) } : {}) } })) as { isError?: boolean; structuredContent?: Record<string, unknown>; content: { text: string }[] }
 const send = async (agent: string, text: string) => (await (await fetch(`${server.baseUrl}/v1/agents/${agent}/dispatches`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })).json()).dispatch_id as string
 
 it("I25: masp_inbox shows the caller's dispatches and delivers them; masp_ack closes one with a note; another agent's ack is refused", async () => {

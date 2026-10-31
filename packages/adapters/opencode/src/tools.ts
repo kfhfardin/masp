@@ -1,12 +1,14 @@
 import { DISCOVERY_TOOLS, DISCOVERY_TOOL_JSON_SCHEMAS as J, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, SUBSPACE_TOOL_JSON_SCHEMAS, type AgentsInput } from "@masp/shared"
 import type { AdapterStore, Logger, MainSpaceClient } from "@masp/adapter-core"
 import type { ToolEditorLike, ToolInfoLike } from "./types.js"
+import type { PluginHost } from "./types.js"
+import { confirmParticipation } from "./consent.js"
 
 // The discovery tools, in process (LLD 05 §7.2). Same names, descriptions and shapes as /mcp; the difference is
 // identity: the calling session is the agent, so `agent_id` is never taken. Inputs are declared as plain JSON
 // Schema (OpenCode's catalog cannot convert Zod: it skipped the registration silently for the model, found on
 // 2.0.28) and validated here with the shared Zod definitions.
-export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterStore; log: Logger }): ToolInfoLike[] {
+export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterStore; log: Logger; host?: PluginHost }): ToolInfoLike[] {
   const self = async (sessionID: string) => (await deps.store.getAgent(sessionID))?.agentID
   const notRegistered = { error: "NOT_REGISTERED", hint: "this session is not registered with MainSpace yet; try again in a moment" }
 
@@ -89,10 +91,24 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
       if (!id) return { content: JSON.stringify(notRegistered) }
       const parsed = SUBSPACE_TOOLS[name].input.safeParse(input ?? {})
       if (!parsed.success) return { content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
-      return { content: JSON.stringify(await deps.client.subspaceCall(name, parsed.data, id)) }
+      const output = await deps.client.subspaceCall(name, parsed.data, id)
+      return { content: JSON.stringify(deps.host ? await confirmParticipation(deps.host, deps.client, ctx.sessionID, id, output) : output) }
     },
   }))
-  return [whoami, agents, describe, inbox, ack, ...subspaceTools]
+  const approval: ToolInfoLike = {
+    name: "masp_approval_status", description: "Resume this thread's latest pending native confirmation; no ID is needed. Handle IDs yourself rather than asking the user to copy them. An explicit approval_id checks a particular result.",
+    input: { type: "object", properties: { approval_id: { type: "string" } } },
+    execute: async (input, ctx) => {
+      const id = await self(ctx.sessionID)
+      if (!id) return { content: JSON.stringify(notRegistered) }
+      const approvalID = (input as { approval_id?: unknown })?.approval_id
+      if (approvalID !== undefined && typeof approvalID !== "string") return { content: '{"error":"VALIDATION"}' }
+      const out = await deps.client.approval(id, approvalID)
+      if (out.status !== "pending" || !deps.host) return { content: JSON.stringify(out) }
+      return { content: JSON.stringify(await confirmParticipation(deps.host, deps.client, ctx.sessionID, id, { ...out, status: "approval_required" })) }
+    },
+  }
+  return [whoami, agents, describe, inbox, ack, ...subspaceTools, approval]
 }
 
 export const TOOL_NAMESPACE = { name: "masp", description: "MASP: who you are, which other agents are active and what they are doing, your own handle and summary, dispatches sent to you and their acknowledgement." }

@@ -8,7 +8,7 @@ import { adapterInstallDir, bundledAdapterDir, home } from "./paths.js"
 // its user-scope settings.json; we add one exec-form command hook per lifecycle event, pointing at the hook
 // script this package ships, and never touch anything else in that file.
 
-export const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd"] as const
+export const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse"] as const
 
 export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.CLAUDE_CONFIG_DIR ?? join(home(env), ".claude")
@@ -78,7 +78,7 @@ const FORMAT: ModificationOptions = { formattingOptions: { insertSpaces: true, t
 // Only a synchronous hook's stdout reaches the model, so the two events that inject the active table run
 // synchronously (LLD 05 §8.1), and Stop, whose block continues a turn with a pending dispatch (LLD 06 §8.2);
 // the rest stay async so they never delay Claude.
-export const SYNC_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "UserPromptSubmit", "Stop"])
+export const SYNC_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"])
 
 function handlerFor(opts: ClaudeHookOptions, event: string) {
   return SYNC_EVENTS.has(event)

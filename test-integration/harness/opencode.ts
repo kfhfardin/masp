@@ -5,10 +5,15 @@ import { join } from "node:path"
 import { parse } from "jsonc-parser"
 import { findOpenCode, makeHome, removeHome, startOpenCode, type OpenCodeHome, type RunningOpenCode } from "../helpers/opencode.js"
 import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
+import { installCredentials } from "../helpers/server.js"
+import { recordOutcome } from "../helpers/approval-outcome.js"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
 
 class OpenCodeRig implements Rig {
+  recordOutcome(base: string, agentID: string, id: string, decision: "approve_once" | "deny", collect = false): void {
+    recordOutcome(base, agentID, id, decision, "opencode.permission", collect)
+  }
   readonly home: string
   readonly projectA: string
   readonly projectB: string
@@ -48,7 +53,9 @@ class OpenCodeRig implements Rig {
   }
 
   async install(serverUrl: string, opts?: { activate?: string[] }): Promise<void> {
-    this.h.writePluginConfig(serverUrl)
+    installCredentials(serverUrl, this.home, "opencode")
+    const setup = this.masp("setup", "--platform", "opencode", "--server", serverUrl, "--no-service", "--no-restart", "--no-open")
+    if (setup.code !== 0) throw new Error(setup.out)
     const oc = await this.restart()
     for (const dir of [this.projectA, ...(opts?.activate ?? [])]) await oc.activateLocation(dir)
   }
@@ -123,6 +130,26 @@ class OpenCodeRig implements Rig {
     const body = (await res.json().catch(() => ({}))) as { data?: { output?: Record<string, unknown> } & Record<string, unknown>; output?: Record<string, unknown> }
     if (!res.ok) throw new Error(`rpc masp.tool: ${res.status} ${JSON.stringify(body).slice(0, 200)}`)
     return (body.data?.output ?? body.output ?? body.data ?? body) as Record<string, unknown>
+  }
+
+  async allowAllTools(s: HostSession): Promise<void> {
+    const oc = await this.running()
+    const res = await fetch(`${oc.baseUrl}/api/session/${s.id}`, { method: "PATCH", headers: oc.headers, body: JSON.stringify({ permissions: [{ action: "*", resource: "*", effect: "allow" }] }) })
+    if (!res.ok) throw new Error(`session permission rules: ${res.status} ${await res.text()}`)
+  }
+
+  async consentPrompts(s: HostSession): Promise<{ id: string; text: string }[]> {
+    const oc = await this.running()
+    const res = await fetch(`${oc.baseUrl}/api/session/${s.id}/permission`, { headers: oc.headers })
+    if (!res.ok) throw new Error(`permission list: ${res.status} ${await res.text()}`)
+    const body = await res.json() as { data: { id: string; action: string; resources: string[]; metadata?: unknown }[] }
+    return body.data.filter(p => p.action === "masp.consent").map(p => ({ id: p.id, text: JSON.stringify(p) }))
+  }
+
+  async replyConsent(s: HostSession, id: string, decision: "approve" | "deny"): Promise<void> {
+    const oc = await this.running()
+    const res = await fetch(`${oc.baseUrl}/api/session/${s.id}/permission/${id}/reply`, { method: "POST", headers: oc.headers, body: JSON.stringify({ decision: decision === "approve" ? "once" : "reject" }) })
+    if (!res.ok) throw new Error(`permission reply: ${res.status} ${await res.text()}`)
   }
 
   seedForeignConfig(): void {

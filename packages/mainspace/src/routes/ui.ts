@@ -206,6 +206,7 @@ const PAGE = `<!doctype html>
   <header>
     <h1 id="title">MainSpace</h1>
     <span class="chip" id="owner-chip"></span>
+    <button class="close" id="owner-signin-toggle">Owner sign-in</button>
     <span class="chip" id="conn">connecting</span>
     <span class="spacer"></span>
     <span class="muted" id="version"></span>
@@ -213,6 +214,13 @@ const PAGE = `<!doctype html>
     <label class="muted"><input type="checkbox" id="auto" checked> auto-refresh</label>
     <button class="close" id="refresh">Refresh</button>
   </header>
+  <form id="owner-signin" class="section" hidden>
+    <label for="owner-key">Local owner key (from your MainSpace data directory's owner.key)</label>
+    <input id="owner-key" type="password" autocomplete="off" required>
+    <button class="close" type="submit">Sign in</button>
+    <span id="owner-signin-status" role="status"></span>
+    <p class="muted">This unlocks your private dashboard. Agent participation is approved only inside each agent's thread.</p>
+  </form>
 
   <section class="view" id="view-overview">
     <div class="cards" id="cards"></div>
@@ -369,7 +377,7 @@ async function loadSubspace() {
     const response = await fetch('/v1/subspaces/' + encodeURIComponent(id) + '?since_seq=' + threadSeq + '&limit=200');
     const s = await response.json();
     if (selectedSubspace !== id) return;
-    if (!response.ok) { $("subspace-meta").textContent = s.error || 'Unable to load'; return; }
+    if (!response.ok) { $("subspace-meta").textContent = response.status === 401 || response.status === 403 ? 'Owner sign-in required to read this room' : s.error || 'Unable to load'; return; }
     const firstLoad = threadMessages.length === 0;
     const scroll = $("chat-scroll"), previousScroll = scroll.scrollTop;
     const followLatest = firstLoad || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100;
@@ -550,7 +558,7 @@ async function renderDetail() {
     ["opened", full(a.host_created_at)], ["registered", full(a.created_at)], ["last seen", full(a.last_seen)], ["first online", full(a.first_online_at)],
   ];
   let evs = [];
-  try { evs = (await (await fetch("/v1/events?subject_id=" + encodeURIComponent(a.agent_id) + "&limit=200")).json()).events; } catch {}
+  try { evs = (await (await fetch("/v1/events?subject_id=" + encodeURIComponent(a.agent_id) + "&limit=200")).json()).events || []; } catch {}
   const mine = dispatches.filter((d) => d.agent_id === a.agent_id);
   panel.innerHTML = '<h2><span>' + avatar(a) + esc(a.handle) + '</span><button class="close" id="close">close</button></h2>'
     + '<dl>' + fields.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join("") + '</dl>'
@@ -629,7 +637,7 @@ async function refresh() {
       fetch("/v1/dispatches?limit=200").then((r) => r.ok ? r.json() : null).catch(() => null),
       fetchSubspaces().catch(() => null),
     ]);
-    owner = p; agents = list.agents; events = ev.events; roster = ro; dispatches = di ? di.dispatches : [];
+    owner = p; agents = list.agents; events = ev.events || []; roster = ro; dispatches = di?.dispatches || [];
     subspaces = spaces ? spaces.subspaces : [];
     const pendingN = dispatches.filter((d) => d.state === "pending").length;
     $("nav-dispatches").textContent = pendingN ? pendingN + " pending" : (dispatches.length || "");
@@ -712,6 +720,16 @@ $("subspace-post").onsubmit = async (e) => {
   finally { postingMessage = false; $("subspace-submit").disabled = $("subspace-text").disabled; }
 };
 $("refresh").onclick = refresh;
+$("owner-signin-toggle").onclick = () => { $("owner-signin").hidden = !$("owner-signin").hidden; };
+$("owner-signin").onsubmit = async e => {
+  e.preventDefault();
+  try {
+    const response = await fetch('/v1/auth/human', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: $("owner-key").value }) });
+    $("owner-key").value = '';
+    $("owner-signin-status").textContent = response.ok ? 'Signed in' : 'Sign-in failed';
+    if (response.ok) { $("owner-signin").hidden = true; await refresh(); }
+  } catch { $("owner-signin-status").textContent = 'MainSpace unavailable'; }
+};
 showView();
 refresh();
 setInterval(() => { if ($("auto").checked) refresh(); }, 2000);

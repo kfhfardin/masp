@@ -1,4 +1,7 @@
 import type { Dispatch, DispatchMode } from "@masp/shared"
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
 // `masp send` and `masp dispatches` (LLD 06 §5.7): the Principal's command-line face, over the same HTTP the
 // dashboard uses. Nothing here touches the database.
@@ -6,7 +9,13 @@ import type { Dispatch, DispatchMode } from "@masp/shared"
 interface AgentLite { agent_id: string; handle: string; presence: string; platform: string; title: string | null; last_seen: number }
 
 async function json<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T }> {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) })
+  const headers = new Headers(init?.headers)
+  const origin = new URL(url).origin
+  const configured = new URL(process.env.MASP_SERVER ?? `http://127.0.0.1:${process.env.MASP_PORT ?? 8787}`).origin
+  if (origin === configured) {
+    try { headers.set("authorization", "Bearer " + readFileSync(join(process.env.MASP_DATA_DIR ?? join(homedir(), ".masp"), "owner.key"), "utf8").trim()); headers.set("origin", origin) } catch { /* server returns authentication required */ }
+  }
+  const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(10_000) })
   return { status: res.status, body: (await res.json().catch(() => null)) as T }
 }
 

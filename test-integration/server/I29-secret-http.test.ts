@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { expect, it } from "vitest"
 import { startServer, type RunningServer } from "../helpers/server.js"
-import { agents, ok, request } from "../helpers/subspaces.js"
+import { agents, consented as ok, consentedRequest as request, joinMembers } from "../helpers/subspaces.js"
 
 it("I29: encrypted persistence, single consumption under contention and no plaintext in other responses", async () => {
   const dir = mkdtempSync(join(tmpdir(), "masp-secret-it-"))
@@ -13,6 +13,7 @@ it("I29: encrypted persistence, single consumption under contention and no plain
     let base = server.baseUrl
     const [a, b, c] = await agents(base, ["secret-owner", "secret-member", "secret-other"])
     const { subspace_id: id } = await ok<{ subspace_id: string }>(base, "/v1/subspaces", { agent_id: a, purpose: "Secrets", members: [b, c] })
+    await joinMembers(base, id, [b!, c!])
     const root = "/v1/subspaces/" + id, value = "synthetic-secret-not-a-real-credential"
     const put = { agent_id: a, name: "token", value, for: b, idempotency_key: "secret" }
     await ok(base, root + "/secrets", put)
@@ -24,7 +25,8 @@ it("I29: encrypted persistence, single consumption under contention and no plain
     await server.stop(); server = undefined
     server = await startServer({ dataDir: dir }); base = server.baseUrl
     expect(readFileSync(join(dir, "secret.key"), "utf8")).toBe(key)
-    for (const who of [a, c, "prn_local"]) expect((await request(base, root + "/secrets/token/take", { agent_id: who })).status).toBe(403)
+    for (const who of [a, c]) expect((await request(base, root + "/secrets/token/take", { agent_id: who })).status).toBe(403)
+    expect((await request(base, root + "/secrets/token/take", { agent_id: "prn_local" })).status).toBe(401)
     for (const path of [root + "?agent_id=" + a, "/v1/events?limit=500", "/v1/dispatches?agent_id=" + b, "/v1/roster?agent_id=" + b]) expect(JSON.stringify(await ok(base, path))).not.toContain(value)
     const race = await Promise.all([request(base, root + "/secrets/token/take", { agent_id: b }), request(base, root + "/secrets/token/take", { agent_id: b })])
     expect(race.map(r => r.status).sort()).toEqual([200, 409])

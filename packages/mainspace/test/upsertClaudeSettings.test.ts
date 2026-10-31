@@ -7,7 +7,7 @@ const asyncOurs = { type: "command", command: opts.nodePath, args: [opts.hookPat
 const syncOurs = { type: "command", command: opts.nodePath, args: [opts.hookPath], timeout: 20 }
 // SessionStart and UserPromptSubmit inject context and Stop may block with a dispatch, so they run synchronously;
 // the others never delay Claude.
-const oursFor = (ev: string) => (ev === "SessionStart" || ev === "UserPromptSubmit" || ev === "Stop" ? syncOurs : asyncOurs)
+const oursFor = (ev: string) => (["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"].includes(ev) ? syncOurs : asyncOurs)
 const ours = asyncOurs
 const read = (text: string) => parse(text, [], { allowTrailingComma: true }) as { hooks: Record<string, { matcher?: string; hooks: unknown[] }[]>; [k: string]: unknown }
 
@@ -32,9 +32,9 @@ describe("upsertClaudeSettings", () => {
     const out = upsertClaudeSettings(input, opts)
     const doc = read(out)
     expect(doc.permissions).toEqual({ allow: ["Bash(git *)"] })
-    expect(doc.hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "./block-rm.sh" }] }])
+    expect(doc.hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "./block-rm.sh" }] }, { hooks: [syncOurs] }])
     expect(doc.hooks.Stop).toEqual([{ hooks: [{ type: "command", command: "say done" }] }, { hooks: [syncOurs] }])   // appended after the foreign one
-    for (const ev of HOOK_EVENTS.filter((e) => e !== "Stop")) expect(doc.hooks[ev]).toEqual([{ hooks: [oursFor(ev)] }])
+    for (const ev of HOOK_EVENTS.filter((e) => e !== "Stop" && e !== "PreToolUse")) expect(doc.hooks[ev]).toEqual([{ hooks: [oursFor(ev)] }])
     expect(out).toContain('"permissions": { "allow": ["Bash(git *)"] }')                                          // untouched bytes
     expect(maspHookEvents(out).sort()).toEqual([...HOOK_EVENTS].sort())
   })

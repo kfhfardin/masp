@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { join } from "node:path"
 import { afterAll, beforeAll, expect, it } from "vitest"
+import { fixtureFetch as fetch, authHeaders } from "../helpers/server.js"
 import { get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
@@ -9,7 +10,7 @@ let a: string, b: string
 
 const masp = (...args: string[]) => {
   try {
-    return { code: 0, out: execFileSync(process.execPath, [CLI, ...args, "--server", server.baseUrl], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 }) }
+    return { code: 0, out: execFileSync(process.execPath, [CLI, ...args, "--server", server.baseUrl], { env: { ...process.env, MASP_DATA_DIR: server.dataDir, MASP_SERVER: server.baseUrl }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 }) }
   } catch (e) {
     const err = e as { status: number; stdout: string; stderr: string }
     return { code: err.status, out: err.stdout + err.stderr }
@@ -57,10 +58,11 @@ it("I27: masp send resolves a handle or id, creates the dispatch and can follow 
   // is a detached node process that delivers and acks the newest dispatch for A after a moment.
   const actor = `
     const b = ${JSON.stringify(server.baseUrl)}, a = ${JSON.stringify(a)}
+    const headers = ${JSON.stringify(authHeaders(server.baseUrl, a))}
     await new Promise((r) => setTimeout(r, 2000))
-    const { dispatches } = await (await fetch(b + "/v1/dispatches?state=pending&agent_id=" + a)).json()
+    const { dispatches } = await (await fetch(b + "/v1/dispatches?state=pending&agent_id=" + a, { headers })).json()
     const id = dispatches[0].dispatch_id
-    const post = (p, body) => fetch(b + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    const post = (p, body) => fetch(b + p, { method: "POST", headers, body: JSON.stringify(body) })
     await post("/v1/dispatches/" + id + "/delivered", { agent_id: a, via: "opencode.synthetic" })
     await new Promise((r) => setTimeout(r, 1200))
     await post("/v1/dispatches/" + id + "/ack", { agent_id: a, note: "done by the fake adapter" })

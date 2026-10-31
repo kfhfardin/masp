@@ -1,12 +1,12 @@
 # services
 
 ## Purpose
-Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the Repository.
+Business rules plus local identity, key and file-location helpers. Routes call services; persistence uses the Repository interface. No SQL or outbound HTTP here. `AuthService` inspects Request headers at the caller-identity boundary.
 
 ## Core functions (the only unit-test targets)
-- `ApprovalService.command` → `test/approvalCommand.test.ts`: participation consent, free ordinary conversation, legacy review and membership generations.
-- `ApprovalService.decide` → `test/approvalDecide.test.ts`: atomic native decisions, stale/expired/replayed proposals, encrypted once-only results and private outcome notices.
-- `AuthService.identify` → `test/identify.test.ts`: local platform/session credentials and separate owner authority.
+- `ApprovalService.command` → `test/approvalCommand.test.ts`: consent is per Agent/membership generation; approved participation permits ordinary conversation, not secrets or new membership grants.
+- `ApprovalService.decide` → `test/approvalDecide.test.ts`: immutable encrypted proposals, stale-context checks, expiry, denial, transactionally executed native-host decisions and one private outcome dispatch in the same transaction. Status/result retrieval consumes the notice through `tool.approval`. There is no human-dashboard decision path.
+- `AuthService.identify` → `test/identify.test.ts`: local platform adapter credentials, session-bound call tokens and separate observer identity. These are local trust-boundary credentials, not full Box 3 delegation.
 - `fileReferences` → `test/fileReferences.test.ts`: explicit `Label: absolute-path` messages are indexed verbatim; no file contents are read.
 - `revealFileLocation` → `test/revealFileLocation.test.ts`: validate local absolute paths and spawn the file manager without a shell. The dashboard route resolves paths against the room's shared-file index before invoking it.
 - `SubspaceService.open` → `test/subspaceOpen.test.ts`: room creation, public existence, atomic rollback.
@@ -22,21 +22,22 @@ Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the 
 - `DiscoveryService.describe` → `test/describe.test.ts`. Box 2: the agent's own handle and summary; the handle must not be held by another *active* agent (`HandleTaken`); summary cleaned to one line, empty clears; `agent.described` (actor = the Agent) in the same transaction; a no-op writes nothing; never touches `last_seen`.
 - `DiscoveryService.active` → `test/active.test.ts` (with `directory` and `whoami`). Box 2: the active table (window slice, newest first, space derived from the directory, parent handle, `working_on` with its own age, `seen_ago_s`) and an etag that changes only when something visible changes; `directory` is `RegistryService.list` in roster shape with `active_only`, `space`, `query`, and `self` marked.
 
-- `DispatchService.create` → `test/dispatchCreate.test.ts` (with `list`, `pending`, `waitForPending`). Box 6 Part 1: one message from the Principal to one Agent; idempotent on `(sender, idempotency_key)`; `dispatch.created` (actor the Principal, payload hash and length, never the text); the in-process notifier wakes `waitForPending` long-polls that match (agent, platform).
+- `DispatchService.create` → `test/dispatchCreate.test.ts` (with `list`, `pending`, `waitForPending`). Owner work, room fan-out and private approval outcomes share this path. Idempotent on `(sender, idempotency_key)`; `dispatch.created` records the acting sender, text hash/length rather than text. The in-process notifier wakes matching long-polls after commit.
 - `DispatchService.markDelivered` → `test/markDelivered.test.ts` (with `acknowledge`, `inbox`). Once only: the repository's conditional `UPDATE … WHERE delivered_at IS NULL` is the guarantee, `AlreadyDelivered` carries the first channel; `DispatchNotYours` for another agent; `acknowledge` delivers first (`tool.ack`) when still pending, cleans the note, `AlreadyAcknowledged` the second time; `inbox` delivers what it shows (`tool.inbox`). Every transition writes its event with the Agent as actor.
 
 `Ledger.append` is not core (one INSERT plus a hash; exercised by every register test). `RegistryService.touch` also mirrors `working_on` (with `working_on_at` when it changes), covered by `touch.test.ts`.
 
 ## Boundaries
-- Import only from `../db` (the `Repository` interface, never `sqlite.ts`), `../crypto`, `@masp/shared`.
+- Use the `../db` Repository contract (never `sqlite.ts`), sibling services, shared schemas and Node primitives needed for local credentials, encryption and file-location operations.
 - Never import `hono`, `better-sqlite3`, or anything from `../routes`.
 - Every state change writes its ledger event inside the same `repo.transaction`.
 - Subspaces separate public existence from member-only content. Inactivity never ends membership. Ended members read only their historical message range, without current field, secret or join-flow metadata. A read acknowledges only messages actually returned in its page.
-- `secret.ts` uses AES-256-GCM with room/name AAD and a lazily loaded key. Only explicit secret take returns plaintext; put/read/list/context/ledger never return it. Local caller IDs are not authentication; authenticated Principals and administrator visibility remain Box 3.
-- No `DELETE`. The only `UPDATE`s are `repo.linkWaitingChildren` (from `register`), `repo.touchAgent` (from `touch`), `repo.describeAgent` (from `describe`), and the two conditional ones on `dispatch`: `markDelivered` and `acknowledgeDispatch`, each only while its timestamp is NULL.
-- Nothing here knows a platform. The discovery tools are defined in `@masp/shared` (`tools.ts`) and served by `routes/mcp.ts` and the OpenCode plugin alike; both call this service.
+- `secret.ts` uses AES-256-GCM with room/name AAD for secrets and approval-id/payload-or-result AAD for encrypted approval state. Secret plaintext reaches only the bound, once-only result path, never lists/context/ledger. `AuthService` supplies local owner/adapter/session identities; full multi-user capability delegation remains future work.
+- No SQL deletion. Conditional mutations follow the list in `../db/AGENTS.md`; membership generations and consent records append rather than replacing ended history.
+- Domain services remain host-neutral. Authentication recognizes platform credentials and native decision-source labels; SDK calls and host behavior stay in adapters/transports. Discovery and SubSpace tools share definitions in `@masp/shared`.
 - Event payloads never contain the key or its hash.
 - Approved Part 2 adds field upsert, monotonic read cursor and one-time close/end/answer/take updates. Rejoining inserts a new membership generation rather than rewriting the ended one.
+- Schema v5 adds proposal decisions/results and append-only membership consents. `auth.ts` provisions local credentials; `approval.ts` guards HTTP/MCP commands, renders human-readable previews, supports no-ID pending lookup and queues private outcome notices. `SubspaceService.open` validates the member cap even when initial collaborators are invitees. I33–I35/M5 are approved and passing; deployment is separate.
 
 ## Testing
 - Unit tests in `../../test/`, one file per core function, against a migrated `SqliteRepository` on `:memory:`. No approval needed; list each in `TESTING.md`.
@@ -45,7 +46,3 @@ Business rules for MainSpace. No HTTP, no SQL here: routes call us, we call the 
 ## Do not
 - Add test helpers or fixtures here.
 - Add a core function without adding it to this list and to `TESTING.md`.
-
-## Approved consent foundation
-
-The new auth/approval services and consent hooks are introduced before their external route wiring. Authentication uses local Node crypto/filesystem helpers. Approval records/results are encrypted and session-bound; decisions append private outcome dispatches, and result retrieval consumes notices through tool.approval. Ordinary messages and fields need no repeated approval after participation consent. Conditional approval mutations and append-only membership consents extend the allowed persistence operations.

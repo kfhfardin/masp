@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, join } from "node:path"
 import type { Platform } from "@masp/shared"
 import { claudeConfigDir, claudeDetected, claudeSettingsFile, claudeVersion, ensureClaudeMcp, findClaude, installClaudeHook, runClaudeBackfill, upsertClaudeSettings, writeClaudeMeta } from "./claude.js"
 import { upsertOpenCodeConfig } from "./config.js"
 import { findOpenCode, openCodeVersion, restartOpenCode, supportsBackfill } from "./opencode.js"
-import { openCodeConfigDir, openCodeConfigFile } from "./paths.js"
+import { openCodeConfigDir, openCodeConfigFile, dataDir, adapterInstallDir } from "./paths.js"
 import { installPlugin } from "./plugin.js"
 import { installService, startDetached } from "./service.js"
 
@@ -63,6 +63,14 @@ export async function setup(opts: SetupOptions): Promise<number> {
   // 2. one adapter per platform
   if (platforms.length === 0) say(`! no supported agent platform found on this machine (OpenCode, Claude Code); nothing to configure`)
   for (const p of platforms) {
+    if (local) {
+      const credential = join(dataDir(env), `adapter-${p}.key`)
+      if (existsSync(credential)) {
+        const dir = adapterInstallDir(p, env)
+        mkdirSync(dir, { recursive: true, mode: 0o700 })
+        writeFileSync(join(dir, "auth.json"), JSON.stringify({ server: opts.server, token: readFileSync(credential, "utf8").trim() }), { mode: 0o600 })
+      }
+    }
     if (p === "opencode") setupOpenCode(opts, env, say)
     if (p === "claude-code") setupClaudeCode(opts, env, say)
   }

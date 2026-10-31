@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
+import { sessionToken } from "../helpers/server.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
@@ -23,13 +24,14 @@ afterAll(async () => {
 })
 
 const call = async (name: string, args: Record<string, unknown>) => {
-  const r = await client.callTool({ name, arguments: args })
+  const r = await client.callTool({ name, arguments: { ...args, ...(typeof args.agent_id === "string" ? { agent_token: await sessionToken(server.baseUrl, args.agent_id) } : {}) } })
+  if (!r.structuredContent && Array.isArray(r.content)) r.structuredContent = JSON.parse((r.content[0] as { text: string }).text)
   return r as { isError?: boolean; structuredContent?: Record<string, unknown>; content: { type: string; text: string }[] }
 }
 
 it("I20a: the MCP server lists the three discovery tools and answers whoami and agents (all, and active only)", async () => {
   const tools = await client.listTools()
-  expect(tools.tools).toHaveLength(21)
+  expect(tools.tools).toHaveLength(22)
   expect(tools.tools.map((t) => t.name)).toEqual(expect.arrayContaining(["masp_ack", "masp_agents", "masp_describe", "masp_inbox", "masp_whoami"]))
 
   const me = await call("masp_whoami", { agent_id: a })

@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { ActivityReporter, FileStore, MainSpaceClient, RegistrationQueue, RosterClient } from "@masp/adapter-core"
+import { ActivityReporter, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders } from "@masp/adapter-core"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
@@ -61,7 +61,8 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     const meta = readMeta(dir)
     const server = (env.MASP_SERVER ?? meta.server ?? DEFAULT_SERVER).replace(/\/+$/, "")
     const store = new FileStore(dir)
-    const client = new MainSpaceClient(server, 5_000)
+    const authHeaders = adapterHeaders("claude-code", join(dir, ".."), server)
+    const client = new MainSpaceClient(server, 5_000, fetch, authHeaders)
     const queue = new RegistrationQueue({ client, store, log, retry: "next-drain" })
     const reporter = new ActivityReporter({ client, store, log })
     const builder = new ClaudeRequestBuilder(meta.hostVersion ?? "unknown")
@@ -94,13 +95,28 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     const dispatcher = new HookDispatcher({
       store, queue, reporter, builder, log,
       readHead: (p) => (existsSync(p) ? readHead(p) : undefined),
-      roster: rosterOn ? new RosterClient({ base: server, timeoutMs: 3_000, log, cacheMs: 0 }) : undefined,
+      roster: rosterOn ? new RosterClient({ base: server, timeoutMs: 3_000, log, cacheMs: 0, authHeaders }) : undefined,
       rosterMaxLines: meta.roster?.maxLines,
       shareWork: meta.roster?.shareWork,
       dispatch: meta.dispatch?.enabled === false ? undefined : client,
       wakeBudget: meta.dispatch?.wakeBudget,
     })
     const out = await dispatcher.handle(input)
+    if (input.hook_event_name === "PreToolUse") {
+      const tool = input as unknown as { tool_name?: string; tool_input?: Record<string, unknown>; agent_id?: string }
+      if (!tool.tool_name?.startsWith("mcp__masp__")) return
+      const nativeID = tool.agent_id ?? input.session_id
+      const rec = await store.getAgent(nativeID)
+      const token = rec ? await client.sessionToken(rec.agentID) : undefined
+      if (!token) {
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "MASP cannot bind this thread. Registration/authentication must complete first." } }) + "\n")
+        return
+      }
+      // Bind to the host event's session/subagent, never to a model-supplied identity. This grants
+      // tool identity only: native MCP elicitation separately asks the user for participation consent.
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...tool.tool_input, agent_id: rec!.agentID, agent_token: token } } }) + "\n")
+      return
+    }
     await queue.idle(5_000)
     // The only stdout this script ever produces: documented hook JSON, on the events Claude Code reads it from.
     if (out?.additionalContext && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {

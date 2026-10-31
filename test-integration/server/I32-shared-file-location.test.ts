@@ -2,8 +2,8 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
 import { expect, it } from "vitest"
 import type { Message, SubspaceView } from "@masp/shared"
-import { startServer, waitFor } from "../helpers/server.js"
-import { agents, ok } from "../helpers/subspaces.js"
+import { startServer, waitFor, authHeaders } from "../helpers/server.js"
+import { agents, consented as ok, joinMembers } from "../helpers/subspaces.js"
 
 it("I32: only same-origin shared file locations can be revealed; metadata never exposes secret values", async () => {
   const server = await startServer()
@@ -11,6 +11,7 @@ it("I32: only same-origin shared file locations can be revealed; metadata never 
     const base = server.baseUrl
     const [a, b] = await agents(base, ["file-owner", "file-member"])
     const { subspace_id: id } = await ok<{ subspace_id: string }>(base, "/v1/subspaces", { agent_id: a, purpose: "File sharing", members: [b] })
+    await joinMembers(base, id, [b!])
     const path = join(server.dataDir, "regression testing & notes.md")
     writeFileSync(path, "synthetic file content\n")
     const root = "/v1/subspaces/" + id
@@ -20,7 +21,7 @@ it("I32: only same-origin shared file locations can be revealed; metadata never 
     expect(view.shared_files).toEqual([expect.objectContaining({ label: "Regression Testing", path, message_id: message.message_id })])
     expect(JSON.stringify(view)).not.toContain("never-visible-in-the-shared-panel")
     const reveal = async (payload: unknown, origin?: string) => fetch(base + root + "/files/reveal", {
-      method: "POST", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify(payload),
+      method: "POST", headers: { "content-type": "application/json", authorization: authHeaders(base).authorization!, ...(origin ? { origin } : {}) }, body: JSON.stringify(payload),
     })
     expect((await reveal({ message_id: message.message_id, path })).status).toBe(403)
     expect((await reveal({ message_id: message.message_id, path }, "https://unrelated.invalid")).status).toBe(403)
@@ -48,7 +49,7 @@ it("I32: only same-origin shared file locations can be revealed; metadata never 
         const [owner] = await agents(child.baseUrl, ["os-owner"])
         const room = await ok<{ subspace_id: string }>(child.baseUrl, "/v1/subspaces", { agent_id: owner, purpose: "OS handoff", members: [] })
         const msg = await ok<Message>(child.baseUrl, `/v1/subspaces/${room.subspace_id}/messages`, { agent_id: owner, text: "File: " + path })
-        const r = await fetch(`${child.baseUrl}/v1/subspaces/${room.subspace_id}/files/reveal`, { method: "POST", headers: { "content-type": "application/json", origin: child.baseUrl }, body: JSON.stringify({ message_id: msg.message_id, path }) })
+        const r = await fetch(`${child.baseUrl}/v1/subspaces/${room.subspace_id}/files/reveal`, { method: "POST", headers: authHeaders(child.baseUrl), body: JSON.stringify({ message_id: msg.message_id, path }) })
         expect(r.status).toBe(200)
         await waitFor(async () => { try { return readFileSync(log, "utf8").includes(process.platform === "darwin" ? path : dirname(path)) } catch { return false } }, 3000, "file-manager invocation")
       } finally { await child.stop() }

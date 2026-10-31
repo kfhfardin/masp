@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { join } from "node:path"
 import { harnesses, type Rig } from "../harness/index.js"
 import { freePort, get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
@@ -13,7 +14,11 @@ for (const h of harnesses) {
       if (skip) return
       port = await freePort()
       rig = await h.open()
-      await rig.install(`http://127.0.0.1:${port}`) // nothing is listening there yet
+      server = await startServer({ port, dataDir: join(rig.home, ".masp") })
+      await rig.install(server.baseUrl)
+      // Establish credentials first, then exercise an actual outage with durable adapter state.
+      await server.stop()
+      server = undefined
     }, 120_000)
 
     afterAll(async () => {
@@ -26,7 +31,7 @@ for (const h of harnesses) {
       const s = await rig.openSession("created while down")
       await new Promise((r) => setTimeout(r, 2_500)) // the first attempt fails; the request is now pending on the adapter's side
 
-      server = await startServer({ port })
+      server = await startServer({ port, dataDir: join(rig.home, ".masp") })
       // A long-lived adapter retries on its own timer; a per-event adapter retries at its next event. One more
       // event is harmless for the first and necessary for the second, so the body is the same for both.
       await rig.act(s)

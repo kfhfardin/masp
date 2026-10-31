@@ -39,6 +39,7 @@ for (const h of harnesses) {
     it.skipIf(skip)("I16b: doctor fails while MainSpace is down and passes once everything is up", async () => {
       expect(rig.masp("doctor", "--platform", h.platform, "--server", `http://127.0.0.1:${port}`).code).toBe(1)
       server = await startServer({ port, dataDir: join(rig.home, ".masp") })
+      expect(rig.masp("setup", "--platform", h.platform, "--port", String(port), "--no-service", "--no-restart", "--no-open", "--wait").code).toBe(0)
       const r = rig.masp("doctor", "--platform", h.platform, "--server", `http://127.0.0.1:${port}`)
       expect(r.code).toBe(0)
       expect(r.out).toContain("all good")

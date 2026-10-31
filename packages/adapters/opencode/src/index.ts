@@ -1,5 +1,7 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, adapterHeaders } from "@masp/adapter-core"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { buildSystemPart } from "./context.js"
@@ -22,7 +24,8 @@ export default Plugin.define({
     const host = ctx as unknown as PluginHost
     const options = parseOptions(host.options, log.warn)
     const store = new PluginStore(host.storage)
-    const client = new MainSpaceClient(options.server, options.requestTimeoutMs)
+    const authHeaders = adapterHeaders("opencode", process.env.MASP_DATA_DIR ?? join(homedir(), ".masp"), options.server)
+    const client = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, authHeaders)
     const queue = new RegistrationQueue({ client, store, log })
     const builder = new RegistrationBuilder(host.app.version)
     const filter = new SessionFilter(host.location.directory)
@@ -68,8 +71,11 @@ export default Plugin.define({
     // 4. Box 2, D6: the identity line and the active table in every primary request's system prompt, and the
     //    work line from the latest user message (LLD 05 §7.1). Older runtimes without session.hook get neither.
     const registrations: Registration[] = []
+    if (typeof host.permission?.hook === "function") registrations.push(await host.permission.hook("evaluate", event => {
+      if (event.action === "masp.consent" && typeof event.metadata?.maspApprovalID === "string" && event.effect !== "deny") event.effect = "ask"
+    }))
     if (options.roster.enabled && typeof host.session.hook === "function") {
-      const roster = new RosterClient({ base: options.server, timeoutMs: options.requestTimeoutMs, log, cacheMs: options.roster.refreshMs })
+      const roster = new RosterClient({ base: options.server, timeoutMs: options.requestTimeoutMs, log, cacheMs: options.roster.refreshMs, authHeaders })
       registrations.push(
         await host.session.hook("context", async (c) => {
           const rec = await store.getAgent(c.sessionID)
@@ -84,7 +90,7 @@ export default Plugin.define({
 
     // 5. Box 2, D7: the discovery tools in process; the calling session is the agent (LLD 05 §7.2).
     if (options.tools.enabled && host.tool) {
-      const tools = discoveryTools({ client, store, log })
+      const tools = discoveryTools({ client, store, log, host })
       registrations.push(await host.tool.transform((editor) => registerTools(editor, tools)))
       // Sessions open before this (re)load keep their assembled tool set until it is rebuilt.
       if (host.tool.reload) await host.tool.reload().catch((e) => log.debug("tool.reload failed; open sessions get the tools on their next rebuild", e))

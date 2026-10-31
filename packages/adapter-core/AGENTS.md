@@ -1,9 +1,10 @@
 # @masp/adapter-core
 
 ## Purpose
-What every platform adapter shares, so a duty is implemented once (LLD §1.2, §9.3): the durable registration queue, the activity reporter, the MainSpace client, handle generation, and the adapter store (interface plus the generic file-backed implementation). Private and bundled into each adapter; never published on its own.
+Reusable adapter mechanics: durable registration queue, activity reporter, authenticated MainSpace client, roster rendering/cache, dispatch frames/poller, handle generation and adapter stores. See LLD 04 §1.2 and §9. Private and bundled into each host adapter; never published on its own.
 
 ## Layout
+- `src/auth.ts` — reads the platform adapter credential installed for one configured MainSpace origin, without exposing it in tool inputs/results. `MainSpaceClient` supplies authenticated session headers and approval transport methods; `RosterClient` keeps auth and cache state per Agent. Credentials are local adapter trust, not user-consent decisions.
 - `src/store.ts` — `AdapterStore` interface (`agents/`, `pending/`, activity throttle state) and `AgentRecord`. Not core.
 - `src/file-store.ts` — `FileStore`: `AdapterStore` over one directory (`agents.json`, `pending/<id>.json`, `activity.json`, atomic writes), for adapters that run as a process per event. Parameterised by directory only; knows no platform. Not core: exercised through the Claude Code harness in every adapter duty test.
 - `src/queue.ts` — `RegistrationQueue.attempt` (+ `enqueue`, `drain(budgetMs?)`, `idle`, `stop`). Retry mode `timers` (long-lived adapter) or `next-drain` (per-event adapter leaves the request pending). **Core.**
@@ -25,8 +26,9 @@ What every platform adapter shares, so a duty is implemented once (LLD §1.2, §
 
 ## Boundaries
 - Part 2 adds HTTP subspace tool forwarding and peer-message framing. Per-agent roster caches must never share subspace sections across sessions. Batch delivery groups room messages by recipient and room. I31 verifies both adapter paths using isolated hosts.
-- Depends on `@masp/shared` only (and `node:crypto`, `node:fs`, `node:path`). Never imports a platform SDK or anything from `packages/mainspace` or `packages/adapters/*`.
-- Talks to MainSpace only via `POST /v1/agents` and `POST /v1/agents/{id}/activity`.
+- Approval outcomes reuse system dispatches with an `apr_` reference and no room-content attachment. They have a private status frame, not owner/peer instructions, and never carry secret values. I35 verifies delivery on both harnesses; ordinary live result retrieval consumes the notice to avoid unnecessary follow-up delivery.
+- Depends on `@masp/shared` and Node primitives. Never imports a platform SDK, MainSpace internals or another adapter.
+- Talks to MainSpace through authenticated registration/activity, discovery/roster, dispatch, SubSpace, session-token and approval HTTP routes. Native decisions use the private adapter channel; credentials are never model tool arguments.
 - Never stores or logs the agent key.
 - Nothing platform-specific lives here. If only one adapter needs it, it belongs in that adapter.
 
@@ -36,7 +38,3 @@ What every platform adapter shares, so a duty is implemented once (LLD §1.2, §
 ## Do not
 - Add a store implementation for a specific platform's storage API here (that is the adapter's).
 - Add a core function without adding it here and to `TESTING.md`.
-
-## Approval-result framing
-
-System dispatches with an `apr_` reference have a private permission-result frame. They are status, not new owner work or a peer message, and never carry secret values. Existing frame tests cover this branch.

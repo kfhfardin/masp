@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { fixtureFetch as fetch } from "../helpers/server.js"
 import { harnesses, type Rig } from "../harness/index.js"
 import { get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 

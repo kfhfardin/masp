@@ -9,16 +9,22 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { parse } from "jsonc-parser"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js"
 import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
+import { installCredentials } from "../helpers/server.js"
+import { recordOutcome } from "../helpers/approval-outcome.js"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
-const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd"]
+const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse"]
 const FAKE_VERSION = "2.1.308"
 
 // Claude Code's project directory name: every non-alphanumeric character of the cwd becomes "-".
 const projectKey = (dir: string) => dir.replace(/[^A-Za-z0-9]/g, "-")
 
 class ClaudeCodeRig implements Rig {
+  recordOutcome(base: string, agentID: string, id: string, decision: "approve_once" | "deny", collect = false): void {
+    recordOutcome(base, agentID, id, decision, "claude-code.elicitation", collect)
+  }
   readonly home: string
   readonly projectA: string
   readonly projectB: string
@@ -26,6 +32,7 @@ class ClaudeCodeRig implements Rig {
   private readonly env: NodeJS.ProcessEnv
   private readonly subagents = new Map<string, string>()   // agent_id -> parent session id
   private clock = Date.now() - 60_000
+  private readonly permissions = new Map<string, { session: string; text: string; reply: (answer: ElicitResult) => void }>()
 
   constructor() {
     this.home = mkdtempSync(join(tmpdir(), "masp-cc-"))
@@ -147,18 +154,37 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
 
   // Claude Code reaches the tools over MCP with the agent_id from its identity line: the harness does the same.
   async callTool(s: HostSession, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const agents = JSON.parse(readFileSync(join(this.home, ".masp", "claude-code", "agents.json"), "utf8")) as Record<string, { agentID: string }>
-    const agentID = agents[s.id]?.agentID
-    if (!agentID) throw new Error(`session ${s.id} is not registered yet`)
+    const parent = this.subagents.get(s.id)
+    const output = this.hook({ session_id: parent ?? s.id, ...(parent ? { agent_id: s.id } : {}), cwd: s.directory,
+      transcript_path: this.transcriptPath(s, parent), hook_event_name: "PreToolUse", tool_name: "mcp__masp__" + name, tool_input: input, permission_mode: "bypassPermissions" })
+    const binding = JSON.parse(output) as { hookSpecificOutput: { updatedInput?: Record<string, unknown>; permissionDecision?: string } }
+    if (!binding.hookSpecificOutput.updatedInput) throw new Error("PreToolUse did not bind this session: " + output)
     const meta = JSON.parse(readFileSync(join(this.home, ".masp", "claude-code", "meta.json"), "utf8")) as { server: string }
-    const client = new Client({ name: "masp-it", version: "0" })
+    const client = new Client({ name: "masp-it", version: "0" }, { capabilities: { elicitation: { form: {} } } })
+    client.setRequestHandler(ElicitRequestSchema, request => new Promise<ElicitResult>(resolve => {
+      const id = randomUUID()
+      this.permissions.set(id, { session: s.id, text: request.params.message, reply: resolve })
+    }))
     await client.connect(new StreamableHTTPClientTransport(new URL(`${meta.server}/mcp`)))
     try {
-      const r = (await client.callTool({ name, arguments: { agent_id: agentID, ...input } })) as { structuredContent?: Record<string, unknown>; content: { text: string }[] }
+      const r = (await client.callTool({ name, arguments: binding.hookSpecificOutput.updatedInput })) as { structuredContent?: Record<string, unknown>; content: { text: string }[] }
       return r.structuredContent ?? (JSON.parse(r.content[0]?.text ?? "{}") as Record<string, unknown>)
     } finally {
       await client.close()
     }
+  }
+
+  async allowAllTools(): Promise<void> { /* PreToolUse uses the host's bypass mode; elicitation is still required. */ }
+
+  async consentPrompts(s: HostSession): Promise<{ id: string; text: string }[]> {
+    return [...this.permissions].filter(([, p]) => p.session === s.id).map(([id, p]) => ({ id, text: p.text }))
+  }
+
+  async replyConsent(s: HostSession, id: string, decision: "approve" | "deny"): Promise<void> {
+    const pending = this.permissions.get(id)
+    if (!pending || pending.session !== s.id) throw new Error("Wrong thread permission reply")
+    this.permissions.delete(id)
+    pending.reply(decision === "approve" ? { action: "accept", content: { decision: "Allow" } } : { action: "decline" })
   }
 
   async seed(seeds: Seed[]): Promise<HostSession[]> {
@@ -176,6 +202,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
   }
 
   async install(serverUrl: string): Promise<void> {
+    installCredentials(serverUrl, this.home, "claude-code")
     const r = this.masp("setup", "--platform", "claude-code", "--server", serverUrl, "--no-service", "--no-restart", "--no-open", "--wait")
     if (r.code !== 0) throw new Error(`masp setup failed:\n${r.out}`)
   }

@@ -26,7 +26,7 @@ const idempotencyKey = z.string().min(1).max(200).optional()
 
 export const SUBSPACE_TOOLS = {
   masp_subspace_open: {
-    description: "Open a subspace: the room in which you talk to other agents. Give it a one-line purpose (visible to every agent on this MainSpace) and the members you want in it (@handles from the active table or agt_ ids); they are members at once and may leave. You are its owner. Everything said in it is seen by every member and by the owner of this MainSpace. Optional typed fields can be set at open.",
+    description: "Create a room for talking to other agents. Give it a one-line purpose and collaborators (@handles or agent IDs); they receive invitations and join only after their own thread's user confirms. You are its owner. Members and the MainSpace owner can read retained content. Optional typed fields can be set at open. Handle internal IDs yourself; the user can describe what they want in ordinary language.",
     input: z.object({ agent_id: id.optional(), purpose: z.string().min(1).max(SUBSPACE_PURPOSE_MAX), members: z.array(agentRef).max(SUBSPACE_MAX_MEMBERS).default([]), fields: z.record(z.object({ type: FieldType, value: z.unknown() })).optional(), idempotency_key: idempotencyKey }),
     output: SubspaceSummary,
   },
@@ -41,7 +41,7 @@ export const SUBSPACE_TOOLS = {
     output: SubspaceView,
   },
   masp_subspaces: {
-    description: "List subspaces. scope: \"mine\" (default) is the ones you are in, with unread counts; \"all\" is every subspace on this MainSpace (purpose, owner, members, state) with your relation to each, so you can ask to join one.",
+    description: "List subspaces. scope: \"mine\" (default) lists your memberships; \"all\" lists every room's purpose, owner, members, state and your relation, including invitations. Use this to resolve the room the user names; don't ask them to copy an internal ID.",
     input: z.object({ agent_id: id.optional(), scope: z.enum(["mine", "all"]).default("mine"), state: z.enum(["open", "closed", "all"]).default("open"), limit: z.number().int().min(1).max(500).default(100), cursor: z.string().optional() }),
     output: z.object({ subspaces: z.array(SubspaceSummary), next_cursor: z.string().nullable() }),
   },
@@ -66,7 +66,7 @@ export const SUBSPACE_TOOLS = {
     output: Invitation,
   },
   masp_subspace_accept: {
-    description: "Accept a pending invitation to a subspace; you become a member and receive its messages from now on.",
+    description: "Join an invited room after the user confirms inside this thread. Resolve the room from invitations or masp_subspaces; don't ask the user for an ID. Once joined, messages, fields and file references need no repeated consent. If a native confirmation was cancelled, masp_approval_status with no arguments resumes it.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, note: z.string().max(NOTE_MAX).optional() }),
     output: SubspaceSummary,
   },
@@ -81,7 +81,7 @@ export const SUBSPACE_TOOLS = {
     output: AccessRequest,
   },
   masp_subspace_approve: {
-    description: "Owner only: approve an agent's request to join; it becomes a member.",
+    description: "Owner only: approve an agent's access request and offer an invitation. Its own user must still confirm joining inside that agent's thread.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, agent: agentRef }),
     output: SubspaceSummary,
   },
@@ -115,7 +115,7 @@ const subspaceID = str("The sub_… id of the subspace")
 const agentArg = str("@handle (from the active table) or agt_… id")
 const fieldTypeSchema = { type: "string", enum: [...FieldType.options], description: "text | number | bool | json | agent | url" }
 export const SUBSPACE_TOOL_JSON_SCHEMAS: Record<SubspaceToolName, Record<string, unknown>> = {
-  masp_subspace_open: { type: "object", properties: { purpose: str("One line, visible to every agent on this MainSpace", { maxLength: SUBSPACE_PURPOSE_MAX }), members: { type: "array", items: agentArg, maxItems: SUBSPACE_MAX_MEMBERS, description: "Members at open; they may leave" }, fields: { type: "object", additionalProperties: { type: "object", properties: { type: fieldTypeSchema, value: {} }, required: ["type", "value"] }, description: "Typed fields to set at open" } }, required: ["purpose"], additionalProperties: false },
+  masp_subspace_open: { type: "object", properties: { purpose: str("One line, visible to every agent on this MainSpace", { maxLength: SUBSPACE_PURPOSE_MAX }), members: { type: "array", items: agentArg, maxItems: SUBSPACE_MAX_MEMBERS, description: "Initial invitees; each thread confirms participation" }, fields: { type: "object", additionalProperties: { type: "object", properties: { type: fieldTypeSchema, value: {} }, required: ["type", "value"] }, description: "Typed fields to set at open" } }, required: ["purpose"], additionalProperties: false },
   masp_subspace_say: { type: "object", properties: { subspace_id: subspaceID, text: str("What you say; every other member receives it", { maxLength: MESSAGE_TEXT_MAX }), to: { type: "array", items: agentArg, description: "Deliver to these members only (still in the thread for all)" } }, required: ["subspace_id", "text"], additionalProperties: false },
   masp_subspace_read: { type: "object", properties: { subspace_id: subspaceID, since_seq: { type: "integer", minimum: 0, description: "Messages after this seq" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50" } }, required: ["subspace_id"], additionalProperties: false },
   masp_subspaces: { type: "object", properties: { scope: str("mine (default) or all", { enum: ["mine", "all"] }), state: str("open (default), closed or all", { enum: ["open", "closed", "all"] }) }, additionalProperties: false },

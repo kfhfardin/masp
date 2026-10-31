@@ -2,6 +2,7 @@
 // is written against this interface and runs once per harness; the harness turns each abstract step into the
 // platform's real mechanism (LLD §13.2). Nothing under src/ may import this.
 import type { Platform, SubspaceToolName } from "@masp/shared"
+import { waitFor } from "../helpers/server.js"
 
 export interface HostSession {
   // The platform's native id: an OpenCode ses_…, a Claude Code session UUID or subagent agent_id.
@@ -47,8 +48,12 @@ export interface Rig {
   prompt(s: HostSession, text: string): Promise<string | undefined>
   // Box 2 D7: call a discovery tool the way this platform's model would (OpenCode: the in-process tool bound to
   // the session; Claude Code: MCP with the session's agent_id). Returns the tool's structured output.
-  callTool(s: HostSession, name: "masp_whoami" | "masp_agents" | "masp_describe" | "masp_inbox" | "masp_ack" | SubspaceToolName, input: Record<string, unknown>): Promise<Record<string, unknown>>
+  callTool(s: HostSession, name: "masp_whoami" | "masp_agents" | "masp_describe" | "masp_inbox" | "masp_ack" | "masp_approval_status" | SubspaceToolName, input: Record<string, unknown>): Promise<Record<string, unknown>>
   pauseDelivery(): Promise<void>
+  allowAllTools(s: HostSession): Promise<void>
+  consentPrompts(s: HostSession): Promise<{ id: string; text: string }[]>
+  replyConsent(s: HostSession, id: string, decision: "approve" | "deny"): Promise<void>
+  recordOutcome(base: string, agentID: string, approvalID: string, decision: "approve_once" | "deny", collect?: boolean): void
 
   // Box 6 Part 1, duty D8. What the platform last put in front of the session's model through its delivery
   // channel, when observable (OpenCode: the latest synthetic message on the session, read through the service
@@ -77,3 +82,16 @@ export interface Rig {
 
 // Normalise a directory for comparison across OS path styles.
 export const normDir = (p: string) => p.replace(/\\/g, "/").toLowerCase()
+
+// Existing room-domain fixtures deliberately approve prompts. I34 separately asserts that prompts
+// exist, are session-bound and prevent execution until answered.
+export async function consentedTool(rig: Rig, session: HostSession, name: Parameters<Rig["callTool"]>[1], input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  let done = false
+  const result = rig.callTool(session, name, input).finally(() => { done = true })
+  void result.catch(() => {})
+  await waitFor(async () => {
+    for (const prompt of await rig.consentPrompts(session)) await rig.replyConsent(session, prompt.id, "approve")
+    return done
+  }, 20000, "consented tool fixture " + name)
+  return result
+}

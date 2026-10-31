@@ -7,6 +7,10 @@ import { dispatchesRoutes } from "./routes/dispatches.js"
 import { directoryRoutes, rosterRoutes } from "./routes/roster.js"
 import { subspacesRoutes } from "./routes/subspaces.js"
 import { uiRoutes } from "./routes/ui.js"
+import { approvalsRoutes } from "./routes/approvals.js"
+import { AuthError, type AuthService } from "./services/auth.js"
+import type { ApprovalService } from "./services/approval.js"
+import type { ContentfulStatusCode } from "hono/utils/http-status"
 import type { DiscoveryService } from "./services/discovery.js"
 import type { DispatchService } from "./services/dispatch.js"
 import type { SubspaceService } from "./services/subspace.js"
@@ -17,6 +21,8 @@ export interface AppDeps {
   discovery: DiscoveryService
   dispatch: DispatchService
   subspaces: SubspaceService
+  approvals: ApprovalService
+  auth: AuthService
   version: string
   dispatchWaitMaxS?: number | undefined
   log?: (line: Record<string, unknown>) => void
@@ -24,7 +30,7 @@ export interface AppDeps {
   mcp?: Hono | undefined
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, version, log, mcp, dispatchWaitMaxS }: AppDeps): Hono {
+export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version, log, mcp, dispatchWaitMaxS }: AppDeps): Hono {
   const app = new Hono()
 
   app.use("*", async (c, next) => {
@@ -33,15 +39,50 @@ export function createApp({ registry, discovery, dispatch, subspaces, version, l
   })
 
   app.onError((err, c) => {
+    if (err instanceof AuthError) return c.json({ error: err.code }, err.status as ContentfulStatusCode)
     const requestID = crypto.randomUUID()
     log?.({ level: "error", msg: "unhandled", request_id: requestID, path: c.req.path, error: err.message, stack: err.stack })
     return c.json({ error: "INTERNAL", request_id: requestID }, 500)
   })
 
+  app.use("/v1/*", async (c, next) => {
+    const path = c.req.path, method = c.req.method
+    const who = auth.identify(c.req.raw)
+    if (path === "/v1/events") auth.human(c.req.raw)
+    if (path === "/v1/agents" && method === "POST") {
+      if (who?.kind !== "adapter") throw new AuthError()
+      const input = await c.req.raw.clone().json() as { platform?: string }
+      if (input.platform !== who.platform) throw new AuthError("FORBIDDEN", 403)
+    }
+    const ownPath = path.match(/^\/v1\/agents\/([^/]+)\/(activity|describe|whoami|dispatches)$/)
+    if (ownPath) {
+      if (ownPath[2] === "dispatches" && method === "POST") auth.human(c.req.raw)
+      else if (who?.kind !== "human") auth.agent(c.req.raw, ownPath[1])
+      if (method !== "GET" && who?.kind === "human") auth.human(c.req.raw)
+    }
+    if (path.startsWith("/v1/dispatches")) {
+      if (!who || who.kind === "human") auth.human(c.req.raw)
+      else if (method === "GET" && path === "/v1/dispatches") {
+        if (who.kind === "agent" && c.req.query("agent_id") !== who.agentID) throw new AuthError("FORBIDDEN", 403)
+        if (who.kind === "adapter" && c.req.query("platform") !== who.platform) throw new AuthError("FORBIDDEN", 403)
+      } else {
+        const d = dispatch.get(path.split("/")[3]!)
+        const actor = auth.agent(c.req.raw, d?.agent_id)
+        if (method !== "GET") {
+          const input = await c.req.raw.clone().json() as { agent_id?: string }
+          if (input.agent_id !== actor.agentID) throw new AuthError("FORBIDDEN", 403)
+        }
+      }
+    }
+    if (path === "/v1/roster" && c.req.query("agent_id") && who?.kind !== "human") auth.agent(c.req.raw, c.req.query("agent_id"))
+    await next()
+  })
+
   app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30))
   app.route("/v1/roster", rosterRoutes(discovery, subspaces))
-  app.route("/v1/subspaces", subspacesRoutes(subspaces))
+  app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
+  app.route("/v1", approvalsRoutes(approvals, auth))
   app.route("/v1/directory", directoryRoutes(discovery))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
