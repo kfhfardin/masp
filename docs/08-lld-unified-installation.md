@@ -657,7 +657,7 @@ Publication/deployment checkpoint: 0.10.0 was published at `993c8ba` after all f
 
 The owner approved execution on 2026-10-31, prioritizing macOS ARM64 and GitHub-hosted automation. This section retains the source audit; implementation and per-platform results are recorded in TESTING.md. The objective remains one `npx` setup/upgrade command for every compatible installed host, with native human trust/participation preserved.
 
-### 15.1 Evidence and concrete gaps
+### 15.1 Initial audit and concrete gaps
 
 | Area | Verified current evidence | Gap to close |
 |---|---|---|
@@ -671,7 +671,7 @@ The owner approved execution on 2026-10-31, prioritizing macOS ARM64 and GitHub-
 | Codex tests | Native fixture lookup is Windows-specific and I40 writes PowerShell syntax into both command fields | Make fixture discovery and shell commands OS-correct before enrolling Linux/macOS |
 | Compatibility catalog | Host version lists have no OS/architecture/surface dimension | Record verified OS, architecture, host surface and engine version together; a Windows version string does not prove a macOS/Linux contract |
 
-These are static findings. Existing 0.10.0 runtime behavior and published acceptance remain as recorded in TESTING.md.
+These are the initial static findings, retained to explain the work. Development branch `parity/native-platforms` now contains native service serialization, canonical staging/process ownership, POSIX config ownership and Codex discovery/fixture fixes. `.github/workflows/parity.yml` runs native builds, the three adapter contracts and strict real-manager lifecycle tests on four runner tuples. TESTING.md records actual results and diagnostic attempts; 0.10.0 remains the published/installed release.
 
 Local inventory: WSL **2.5.10.0**, WSLg **1.0.66**, and WSL2 distributions `Ubuntu-24.04`, `Ubuntu` and `docker-desktop` are installed and were stopped when inspected. Docker CLI and its `desktop-linux` context exist. QEMU, VirtualBox and VMware commands were not found on PATH; installation elsewhere was not ruled out. No VM, distribution, desktop app or service was started by this audit, and no Mac runner access was established.
 
@@ -714,3 +714,7 @@ Only one new automated operation is needed: **I42**, persistence across a real g
 - [Codex/ChatGPT Linux desktop](https://learn.chatgpt.com/docs/linux/linux-app.md): supported preview distributions, architectures and Wayland qualification.
 
 Execution choice: GitHub-hosted macOS ARM64 first, with Intel and both Linux architectures also enrolled. The pinned Codex npm version advertises native packages for all four tuples. No self-hosted runner is registered in the repository; an interactive Mac/Apple-silicon VM and an external guest controller still need to be provided for M8/I42.
+
+The owner subsequently selected **automated checks for now**. I42/M8 stay deferred; this phase proves the headless native engines and hook/MCP contracts. OpenCode uses pinned `@opencode/cli` **2.2.0**; Codex uses native **0.165.0-alpha.1.2** app-server engines, with reserved metadata captured in artifacts; Claude uses the built **2.1.316-contract** hook/MCP fixture, not interactive Claude UI. Each required lane rejects missing/skipped cases and includes I17/I36/I38 against real launchd or systemd user managers. Native-human GUI consent, desktop-only distribution acceptance and logout/reboot remain separate evidence cells.
+
+Automated checkpoint: run [41261204287](https://github.com/kfhfardin/masp/actions/runs/41261204287), commit `ae18847`, passed all four native lanes: **108 unit + 85 integration cases each**, with zero skipped tests. TESTING.md records image/Node/architecture tuples, scope and earlier failures. Parity changes are on `parity/native-platforms`; the published/deployed 0.10.0 baseline remains the release checkpoint.
