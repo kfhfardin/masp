@@ -347,6 +347,8 @@ Each lane comprises server **30**, real OpenCode **17**, Claude hook/MCP **17**,
 
 The user-facing packages remain version **0.10.0**; this is source-branch verification, not publication/deployment of the parity changes. Existing 0.10.0 release/live evidence remains separate. I42 logout/reboot and M8 native-human desktop acceptance are **deferred**, not counted among these 85 cases. No new I42 test file was created without an external guest controller.
 
+The owner requested merging the verified parity work into `main`. The native parity workflow now also runs on pushes to `main`, alongside the existing CI; the branch run above remains the verified pre-merge evidence. No release or deployment is implied by this merge.
+
 ### Current and proposed operation coverage
 
 | path or operation | covered by | status |

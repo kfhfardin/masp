@@ -3,7 +3,7 @@ name: native parity
 on:
   workflow_dispatch:
   push:
-    branches: ["parity/**"]
+    branches: [main, "parity/**"]
   pull_request:
     paths:
       - "packages/**"
