@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { Catalog, type Catalog as CatalogType } from "../catalog.js"
 import { atomicWrite, hash } from "./state.js"
@@ -34,10 +34,10 @@ export function stageRuntime(data: string, catalog: CatalogType, local: boolean)
   mkdirSync(stage, { recursive: true, mode: 0o700 })
   atomicWrite(join(stage, "package.json"), JSON.stringify({ name: "masp-managed-runtime", private: true }))
   const packages = [`@kfhfardin/masp-adapter@${catalog.version}`, ...(local ? [`@kfhfardin/masp@${catalog.serverVersion}`] : [])]
-  run(npm, ["install", "--prefix", stage, "--omit=dev", "--no-audit", "--no-fund", "--workspaces=false", ...packages], process.env, 300_000)
+  run(npm, ["install", "--prefix", realpathSync.native(stage), "--omit=dev", "--no-audit", "--no-fund", "--workspaces=false", ...packages], process.env, 300_000)
   validate(stage, catalog, local)
   const lock = JSON.parse(readFileSync(join(stage, "package-lock.json"), "utf8")) as { packages: Record<string, { integrity?: string }> }
-  for (const name of ["masp-adapter", ...(local ? ["masp"] : [])]) if (!lock.packages[`node_modules/@kfhfardin/${name}`]?.integrity) throw new Error("Missing installed package integrity")
+  for (const name of ["masp-adapter", ...(local ? ["masp"] : [])]) if (!lock.packages[`node_modules/@kfhfardin/${name}`]?.integrity) throw new Error(`Missing installed package integrity: @kfhfardin/${name}`)
   atomicWrite(join(stage, "integrity.json"), JSON.stringify({ lockHash: hash(readFileSync(join(stage, "package-lock.json"))), version: catalog.version }))
   renameSync(stage, target)
   return target

@@ -1,15 +1,14 @@
 import { afterAll, expect, it } from "vitest"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { freePort, waitFor } from "../helpers/server.js"
 
-// Runs on whichever OS the test runs on. Everything is redirected to a temp home so no real startup entry,
-// launchd agent or systemd unit is touched: HOME/USERPROFILE, APPDATA (Windows), XDG_CONFIG_HOME (Linux).
-// On Linux the systemd user instance may be unavailable in CI; the test then expects install to report failure.
+// HOME redirects files, not the UID's service-manager domain. Strict POSIX runs
+// require a disposable runner user and execute service scenarios sequentially.
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
-const home = mkdtempSync(join(tmpdir(), "masp-svc-"))
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), process.platform === "win32" ? "masp-svc-" : "masp svc & % $ ü ' -")))
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   HOME: home,
@@ -46,7 +45,7 @@ it("I17: service install starts MainSpace at logon and uninstall removes every t
   expect(masp("service", "status").out).toBe("not installed")
 
   const install = masp("service", "install", "--port", String(port))
-  if (install.code !== 0 && process.platform === "linux" && /systemctl|dbus|Failed to connect/i.test(install.out)) {
+  if (process.env.MASP_NATIVE_SERVICES !== "1" && install.code !== 0 && process.platform === "linux" && /systemctl|dbus|Failed to connect/i.test(install.out)) {
     // No systemd user session on this runner; the code path that reports it is what we can verify here.
     expect(install.out).toMatch(/✗/)
     return

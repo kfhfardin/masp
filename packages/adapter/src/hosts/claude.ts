@@ -11,6 +11,7 @@ export const claudeMcp = () => process.env.CLAUDE_CONFIG_DIR ? join(claudeDirect
 const events = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse"]
 const sync = new Set(["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"])
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
+const normalize = (value: string) => process.platform === "win32" ? value.replace(/\\/g, "/").toLowerCase() : value
 export function patchClaude(text: string, options: HostConfigOptions, kind: "settings" | "mcp"): string {
   const doc = parseConfig(text)
   if (kind === "mcp") {
@@ -24,7 +25,7 @@ export function patchClaude(text: string, options: HostConfigOptions, kind: "set
   }
   if (doc.hooks !== undefined && (typeof doc.hooks !== "object" || Array.isArray(doc.hooks) || !doc.hooks)) throw new Error("Invalid Claude hooks configuration")
   let out = text
-  const legacy = join(options.data, "claude-code", "hook.js").replace(/\\/g, "/").toLowerCase()
+  const legacy = normalize(join(options.data, "claude-code", "hook.js"))
   for (const event of events) {
     const current = record(parseConfig(out).hooks)[event]
     if (current !== undefined && !Array.isArray(current)) throw new Error("Invalid Claude hook group")
@@ -35,8 +36,8 @@ export function patchClaude(text: string, options: HostConfigOptions, kind: "set
       const hooks = g.hooks.filter(raw => {
         const h = record(raw)
         const args = Array.isArray(h.args) ? h.args : []
-        const path = String(args[0] ?? h.command ?? "").replace(/\\/g, "/").toLowerCase()
-        return path !== legacy && path !== options.launcher.replace(/\\/g, "/").toLowerCase()
+        const path = normalize(String(args[0] ?? h.command ?? ""))
+        return path !== legacy && path !== normalize(options.launcher)
       })
       return hooks.length ? [{ ...g, hooks }] : []
     })

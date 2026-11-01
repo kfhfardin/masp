@@ -8,6 +8,9 @@ export type ServiceStatus = "running" | "installed" | "not installed"
 const TASK_NAME = "MASP MainSpace"
 const LAUNCHD_LABEL = "dev.masp.mainspace"
 const SYSTEMD_UNIT = "masp.service"
+const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+const unitValue = (s: string) => '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%").replace(/\n/g, "\\n").replace(/\r/g, "\\r") + '"'
+const unitArg = (s: string) => unitValue(s.replace(/\$/g, "$$$$"))
 
 export interface ServiceOptions {
   port: number
@@ -45,10 +48,10 @@ export function installService(opts: ServiceOptions): { ok: boolean; detail: str
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${LAUNCHD_LABEL}</string>
-  <key>ProgramArguments</key><array><string>${node}</string><string>${cli}</string><string>serve</string></array>
-  <key>EnvironmentVariables</key><dict><key>MASP_PORT</key><string>${opts.port}</string><key>MASP_DATA_DIR</key><string>${data}</string></dict>
+  <key>ProgramArguments</key><array><string>${xml(node)}</string><string>${xml(cli)}</string><string>serve</string></array>
+  <key>EnvironmentVariables</key><dict><key>MASP_PORT</key><string>${opts.port}</string><key>MASP_DATA_DIR</key><string>${xml(data)}</string></dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${log}</string><key>StandardErrorPath</key><string>${log}</string>
+  <key>StandardOutPath</key><string>${xml(log)}</string><key>StandardErrorPath</key><string>${xml(log)}</string>
 </dict></plist>
 `)
       try { run("launchctl", ["unload", plist]) } catch { /* not loaded yet */ }
@@ -63,16 +66,16 @@ Description=MASP MainSpace
 After=network.target
 
 [Service]
-ExecStart=${node} ${cli} serve
+ExecStart=${unitArg(node)} ${unitArg(cli)} serve
 Environment=MASP_PORT=${opts.port}
-Environment=MASP_DATA_DIR=${data}
+Environment=${unitValue("MASP_DATA_DIR=" + data)}
 Restart=on-failure
 
 [Install]
 WantedBy=default.target
 `)
     run("systemctl", ["--user", "daemon-reload"])
-    run("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT])
+    run("systemctl", ["--user", "enable", "--now", join(dir, SYSTEMD_UNIT)])
     return { ok: true, detail: `systemd user unit ${SYSTEMD_UNIT}; logs: journalctl --user -u masp` }
   } catch (e) {
     return { ok: false, detail: e instanceof Error ? e.message : String(e) }

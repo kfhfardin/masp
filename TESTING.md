@@ -295,17 +295,74 @@ On 2026-10-31 the owner approved implementing LLD 08 §14 and running tests agai
 | Discovery/context/tools and dispatch/room delivery | I22/I23/I26/I31, add Codex harness | approved owner / 2026-10-31 |
 | Native consent and private approval outcomes | I34/I35, add Codex harness | approved owner / 2026-10-31 |
 
+### Linux/macOS parity — execution approved
+
+The owner approved execution on 2026-10-31, prioritizing macOS ARM64 and GitHub-hosted automation, including the proposed I42/M8 and existing-scenario extensions below. [LLD 08 §15](docs/08-lld-unified-installation.md#15-linux-and-macos-parity-plan--proposed) records the audit and acceptance gates. The four native automated lanes passed as recorded below. M8 requires actual native human decisions, and I42 requires an external controller and disposable guest; the owner selected automated checks only for this phase. No self-hosted runner was registered when checked.
+
+| id | file | exercises | why it must exist | proves | status | approved by / date |
+|---|---|---|---|---|---|---|
+| I42 | test-integration/server/I42-user-session-persistence.test.ts | Dedicated Linux/macOS guest logout/login or reboot, followed by MainSpace and reconciliation-service recovery with retained identities, keys, settings and no duplicated workers | Existing single-session install/upgrade tests cannot prove persistence across a real user-session or OS boundary | POSIX login-service persistence and recovery | approved | owner / 2026-10-31 |
+| M8 | (manual, no file) | Native Linux/macOS OpenCode, Claude and supported Codex desktop surfaces: trust, allow/deny, independent thread consent, ordinary messages/fields, separate synthetic secrets, private outcomes and recovery | Protocol mocks, containers and headless runner success do not prove native UI consent | Linux/macOS human-visible adapter parity | approved | owner / 2026-10-31 |
+
+| Existing scenario group | Proposed scope extension | Approval |
+|---|---|---|
+| Service lifecycle | I17 strict successful systemd-user/launchd paths in dedicated guest users; retain no-manager diagnostics as negative coverage only | approved owner / 2026-10-31 |
+| Paired setup, reconciliation and upgrade | I36 and I38 real-manager Linux/macOS variants, cache-independent launch, paths/permissions, backup preservation and fault/resume | approved owner / 2026-10-31 |
+| Shared adapter contract | I9–I13, I18, I22/I23/I26/I31/I34/I35 on target OS/architecture/host tuples not already evidenced | approved owner / 2026-10-31 |
+| Relay and Codex-native contract | I39/I40/I41 Linux/macOS enrollment after native binary discovery, POSIX command and schema fixes | approved owner / 2026-10-31 |
+
+Required parity jobs must fail on missing binaries/managers or unexpected skipped cases; existing Ubuntu successes and allowed no-systemd results must not be relabeled full parity. No duplicate integration files are proposed for already-owned paths/operations.
+
+Implementation checkpoint: `.github/workflows/parity.yml` enrolls macOS 15 ARM64 first, macOS 15 Intel, Ubuntu 24.04 x64 and ARM64, recording runner/Node/Codex identities and JSON case results. I17/I36/I38 use real managers only on disposable runner users (`MASP_NATIVE_SERVICES=1`), sequentially, with POSIX paths containing spaces, punctuation and Unicode. Runtime changes escape service arguments/environment/XML, retain watcher discovery environment, read Linux argv boundaries and match complete macOS installed runtime paths. The existing `patchHostConfig` unit target adds case-sensitive foreign-entry retention; I40 uses OS-correct capture hooks. Local Windows `npm run check` passed 108 cases and the build passed. I42/M8 remain blocked on a guest/controller and interactive native Mac access respectively.
+
+The parity Codex step retains synthetic direct/code-mode reserved metadata from I41 as an artifact. Its pinned npm binary lives under `vendor/<target>/bin/codex`; fixture shell wrappers quote full paths without expanding user-controlled path characters.
+
+Codex POSIX discovery includes standalone `~/.local/bin/codex` and standard macOS `Codex.app/Contents/Resources/codex` locations. I40 installs through those paths with `CODEX_BIN` unset, using a symlink to the pinned native engine; this proves automatic engine discovery, not desktop UI acceptance. Linux desktop packaging remains unclaimed until an actual desktop install is available.
+
+Run `41258765805` at `223b41d`: all four native runners passed build and 108 unit cases; integration steps did not execute because the workflow searched the wrong Codex package subdirectory. Corrected to the pinned distribution's `vendor/<target>/bin/codex`. Windows I40/I41 passed all six cases after the portable hook change. The owner selected **automated checks for now**; I42/M8 remain deferred, with no interactive Mac provisioning requested in this phase.
+
+macOS process ownership compares full-width `ps` output against complete known runtime paths and their canonical aliases, including `/var` → `/private/var`; truncated command text must not determine a service's ownership.
+The macOS watcher restarts failed exits only, matching systemd's on-failure policy; intentional disable/version handoff is a successful exit. Parity shell steps use explicit Bash with pipefail so piped evidence capture cannot hide a failed architecture/version check.
+
+Run `41259018559` at `f6efaf1`: Linux x64/ARM64 passed all **85 integration cases per lane**, including real systemd I17/I36/I38, with no skips. Both Macs passed server 30/30, OpenCode 17/17 and Claude 17/17; Codex passed 16/18 (I9/I13 compared `/var` against the native engine's canonical `/private/var`). macOS lifecycle exposed missing npm lock integrity under aliased temp paths and cleanup selecting the candidate server instead of the still-installed previous server. Follow-up changes canonicalize fixture homes and npm staging prefixes, retain the integrity requirement, and clean up the recorded installed runtime before removing fixture files. These fixes require another native run.
+
+Windows regression at `9d2fb55`: the build and I36/I38 both passed (281 s combined), verifying that the portable staging and installed-generation cleanup changes retain the existing bootstrap, reconciliation, ownership rejection, backup and upgrade-resume behavior.
+
+Run `41259762690` at `9d2fb55`: both Linux lanes again passed 85/85. macOS ARM64 passed 82/82 server/adapter cases and I17/I36; only I38 failed because the restricted service PATH omitted `/usr/sbin/lsof`. Intel passed the same scopes except I9's 2-second latency bound (2685 ms under concurrent native Codex load). Use the absolute macOS system utility path and serialize Codex cases; keep the timing assertion unchanged. Canonical staging resolved the missing-integrity errors, and installed-generation cleanup resolved the leaked launchd job.
+
+Run `41260430752` at `354edd5`: **macOS ARM64 and Linux x64/ARM64 each passed 108 unit and 85 integration cases**, including all native lifecycle cases, with no skipped tests. macOS Intel passed 108 unit and 84/85 integration cases; I9 measured 2014 ms for complete session/hook/context work. I9 now checks the MainSpace `created_at` registration timestamp against the local session-opening start (same machine/clock), requiring a new registration and the unchanged `< 2000 ms` registration bound. It no longer includes post-registration context delivery and child-process teardown in that metric. Full hook completion and registered-row content remain required.
+
+#### Verified automated parity checkpoint
+
+GitHub run [41261204287](https://github.com/kfhfardin/masp/actions/runs/41261204287) passed all four jobs at **`ae1884707c184176ff3b384289fb9b55b7606922`**, on development branch `parity/native-platforms`. All lanes passed typecheck/build, 108 unit cases, registry/ratio gates and **85 integration cases with zero skipped/todo tests**. Downloaded JSON reports and direct/code-mode Codex metadata artifacts were checked against that commit.
+
+| Native runner | Architecture | Image version | Node | Integration result |
+|---|---|---|---|---|
+| `macos-15` | ARM64 | `20261028.0489.1` | `22.23.4` | 85/85 |
+| `macos-15-intel` | x64 | `20260824.0482.1` | `22.23.2` | 85/85 |
+| `ubuntu-24.04` | x64 | `20261026.354.1` | `22.23.4` | 85/85 |
+| `ubuntu-24.04-arm` | ARM64 | `20261026.166.1` | `22.23.4` | 85/85 |
+
+Each lane comprises server **30**, real OpenCode **17**, Claude hook/MCP **17**, native Codex/shared duties **18**, and real-manager lifecycle **3** cases. OpenCode is the lockfile-pinned **2.2.0** CLI; Codex is the native **0.165.0-alpha.1.2** app-server for each OS/architecture, including reserved direct/code-mode metadata. Claude uses the built **2.1.316-contract** hook/MCP harness. The Claude interactive executable/UI is not exercised by that harness. I17/I36/I38 prove service start/stop, cache-independent launch, automatic later-host reconciliation, wrong-PID refusal, retained keys/rows/settings and upgrade fault/resume through real launchd/systemd.
+
+The user-facing packages remain version **0.10.0**; this is source-branch verification, not publication/deployment of the parity changes. Existing 0.10.0 release/live evidence remains separate. I42 logout/reboot and M8 native-human desktop acceptance are **deferred**, not counted among these 85 cases. No new I42 test file was created without an external guest controller.
+
+The owner requested merging the verified parity work into `main`. The native parity workflow now also runs on pushes to `main`, alongside the existing CI; the branch run above remains the verified pre-merge evidence. No release or deployment is implied by this merge.
+
 ### Current and proposed operation coverage
 
 | path or operation | covered by | status |
 |---|---|---|
-| Codex hook/config enrollment and per-store thread discovery | I40 | implemented; pinned Windows validation passed |
-| Codex reserved-metadata caller binding, authenticated upstream translation and native consent | I41 | implemented; pinned Windows validation passed |
+| Linux/macOS persistence across real user-session/VM restart | I42 | approved; disposable guest and external controller pending |
+| Linux/macOS native human UX | M8 | approved; deferred by owner for this phase, interactive access pending |
+| Linux/macOS strict automated platform enrollment | existing scenario extensions | passing on all four native runner tuples above |
+| Codex hook/config enrollment and per-store thread discovery | I40 | passing on Windows and native Linux/macOS x64/ARM64 engines |
+| Codex reserved-metadata caller binding, authenticated upstream translation and native consent | I41 | protocol passing on Windows and native Linux/macOS x64/ARM64 engines; M8 human UX deferred |
 | Codex shared adapter duties and three-host native collaboration | existing harness additions above, M7 | 12 shared duties and Windows desktop human acceptance passed |
-| Paired-package bootstrap and cache-independent runtime | I36 | passing on Windows |
-| Universal host reconciliation and activation diagnostics | I36 (includes former I37) | passing on Windows, both host adapters |
-| Managed paired upgrade and installer-journal recovery | I38 | passing on Windows; POSIX native-manager variants deferred |
-| Claude stdio relay and backend reconnection | I39, M6 | passing in the documented Windows/real-Claude scope |
+| Paired-package bootstrap and cache-independent runtime | I36 | passing on Windows and all four native POSIX runner tuples |
+| Universal host reconciliation and activation diagnostics | I36 (includes former I37) | passing on Windows and all four native POSIX runner tuples, both host adapters |
+| Managed paired upgrade and installer-journal recovery | I38 | passing on Windows and all four native POSIX runner tuples |
+| Claude stdio relay and backend reconnection | I39, M6 | protocol passing on Windows and all four native POSIX tuples; real-Claude M6 remains Windows evidence |
 | `GET /healthz` | I1 | passing |
 | `POST /v1/agents` live → 201 | I2 | passing |
 | `GET /v1/agents/{agent_id}` 200 | I2 | passing |

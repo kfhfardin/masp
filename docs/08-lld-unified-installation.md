@@ -652,3 +652,69 @@ I40/I41 use the real installed binary with isolated homes and loopback model tra
 Windows acceptance checkpoint: I40/I41 and all 12 shared Codex duties passed; existing regressions passed across the completed targeted runs. M7 passed in the actual installed Windows desktop app, alongside native OpenCode and Claude. It verified distinct thread identity, human-only participation and denial, ordinary messages/fields, separately approved once-only secret access, private stale-outcome delivery and recovery without MCP reconnection. The desktop test used an isolated Codex home plus Chromium profile and a direct link to the prepared invited conversation. The standalone terminal attempt was not desktop evidence; CLI/IDE UI remains unclaimed. See TESTING.md for retained evidence and corrected scripted-fixture limitations.
 
 Publication/deployment checkpoint: 0.10.0 was published at `993c8ba` after all five CI jobs passed; both packages and both image architectures were verified. The live upgrade preserved the 0.9.0 database, keys and unrelated configuration with a stopped-state backup. Normal-profile Codex hook trust and live registration were verified. Backfill registered 27 supported Codex histories; 619 historical guardian records without native immediate-parent evidence are retained locally as deferred, rather than guessed into the registry.
+
+## 15. Linux and macOS parity plan — proposed
+
+The owner approved execution on 2026-10-31, prioritizing macOS ARM64 and GitHub-hosted automation. This section retains the source audit; implementation and per-platform results are recorded in TESTING.md. The objective remains one `npx` setup/upgrade command for every compatible installed host, with native human trust/participation preserved.
+
+### 15.1 Initial audit and concrete gaps
+
+| Area | Verified current evidence | Gap to close |
+|---|---|---|
+| Linux automation | Existing CI jobs use Ubuntu and exercise the server, real OpenCode harness and Claude hook/MCP harness | This is partial Linux evidence, not full installation/login/desktop parity |
+| macOS automation | No macOS job exists in `ci.yml` | Build, native dependencies, all host adapters and launchd need target-OS runs |
+| User services | `I17` permits a Linux no-systemd failure; `I36` uses `--no-service` and explicit reconcile on POSIX; `I38` skips every non-Windows OS | Require successful real service-manager paths, automatic reconciliation and backup-backed upgrades on parity runners |
+| Service serialization | MainSpace's Linux `ExecStart`/environment fields are unquoted; its macOS plist interpolates paths without XML escaping | Fix and exercise spaces, quotes, percent signs, ampersands and Unicode paths; the adapter watcher has separate serialization that must agree |
+| Process ownership | `identifyServer` parses `ps` command text with a path regex | Unquoted paths containing spaces can be ambiguous; verify exact PID/port/runtime ownership without guessing or killing unrelated processes |
+| Path ownership | OpenCode and Claude configuration ownership checks lowercase paths on every OS | Respect case-sensitive filesystems; do not remove a differently cased foreign entry |
+| Codex discovery | PATH/explicit binary lookup exists; desktop fallback searches Windows `codex.exe` locations | Discover actual macOS app bundles and Linux packages, including desktop-only installs; explicit `CODEX_BIN` must not hide missing automatic discovery in acceptance |
+| Codex tests | Native fixture lookup is Windows-specific and I40 writes PowerShell syntax into both command fields | Make fixture discovery and shell commands OS-correct before enrolling Linux/macOS |
+| Compatibility catalog | Host version lists have no OS/architecture/surface dimension | Record verified OS, architecture, host surface and engine version together; a Windows version string does not prove a macOS/Linux contract |
+
+These are the initial static findings, retained to explain the work. Development branch `parity/native-platforms` now contains native service serialization, canonical staging/process ownership, POSIX config ownership and Codex discovery/fixture fixes. `.github/workflows/parity.yml` runs native builds, the three adapter contracts and strict real-manager lifecycle tests on four runner tuples. TESTING.md records actual results and diagnostic attempts; 0.10.0 remains the published/installed release.
+
+Local inventory: WSL **2.5.10.0**, WSLg **1.0.66**, and WSL2 distributions `Ubuntu-24.04`, `Ubuntu` and `docker-desktop` are installed and were stopped when inspected. Docker CLI and its `desktop-linux` context exist. QEMU, VirtualBox and VMware commands were not found on PATH; installation elsewhere was not ruled out. No VM, distribution, desktop app or service was started by this audit, and no Mac runner access was established.
+
+### 15.2 Verification environments
+
+| Target | Recommended environment | Evidence boundary |
+|---|---|---|
+| Linux x64 development | A new disposable Ubuntu 24.04 WSL2 distribution with systemd and a dedicated test user; leave existing distributions alone | Fast real-Linux iteration; confirm PID 1, user D-Bus and `systemctl --user` before testing |
+| Linux x64 release acceptance | Full Ubuntu 24.04 desktop VM, using a hardware-backed hypervisor or QEMU | Own boot/login lifecycle and native host UIs; WSL shutdown/start is not identical to desktop login/reboot |
+| Linux arm64 | Native `ubuntu-24.04-arm` CI, plus QEMU full-system arm64 guest when needed for reproducible boot/lifecycle testing | QEMU checks behavior; do not use emulated timings as performance claims |
+| macOS arm64 | Explicit `macos-15` or `macos-26` CI image; interactive macOS VM on an Apple-silicon Mac for GUI/login acceptance | Run macOS itself. Apple's Virtualization framework supplies a real guest OS on Apple silicon |
+| macOS x64 | `macos-15-intel` or `macos-26-intel`, only for host products that actually ship supported Intel binaries | Record unsupported host/architecture combinations explicitly; do not infer them from arm64 |
+
+Pin runner/image versions and verify `uname`/architecture in job output. GitHub-hosted macOS arm64 does not support nested virtualization: use it directly for headless jobs, not as a host for another macOS VM. Docker is useful for packaging/protocol checks, but does not replace launchd, a real user-login manager or native permission UI. Windows-only macOS emulation is not the release acceptance path.
+
+Current OpenAI documentation advertises a Linux desktop preview for Ubuntu 24.04/26.04, Debian 13, Fedora 43/44 and Arch, with x64/arm64 packages. Start with Ubuntu 24.04 x64 and verify the exact packaged engine and interfaces; the Windows `0.165.0-alpha.1.2` pin may not be available on every target. Other distributions remain unclaimed until their own smoke matrix passes. Native Wayland is documented as experimental; begin with the supported default desktop/XWayland path and qualify native Wayland separately if needed.
+
+### 15.3 Execution order
+
+1. **Provision disposable targets.** Capture base image and toolchain identities, install pinned native Node and host binaries, and take a clean snapshot. Fetch packages during provisioning; test traffic and loopback model stubs stay local to each guest. Use a guest-only test account and guest-owned data/config/cache directories. Merely changing `HOME` does not isolate the real UID's systemd user bus or launchd domain. Never bind-mount the user's Windows home, reuse live credentials, or shut down all existing WSL distributions to run a test.
+2. **Close the portability gaps.** Correct service escaping/ownership checks, case-sensitive config matching, native binary detection and POSIX fixture commands. Keep absolute durable launch paths so login-service PATH differs safely from an interactive shell. Add OS/architecture/surface-aware capability evidence instead of loosening Codex's identity gate globally.
+3. **Reuse the existing contract suite.** Run native builds and SQLite load checks, then the same registration, discovery, messaging, caller isolation, consent and relay tests through each supported host. Pin real Codex binaries, capture reserved per-call metadata, and exercise roots, user forks, nested children, deferred/code-mode calls and cancellation. Keep parentless internal records deferred rather than fabricating identity.
+4. **Prove the one-command lifecycle.** In the dedicated guest user session, run setup twice, automatic later-host discovery, cache removal, service restart, a real upgrade with stopped-state backup, fault/resume paths, and login/reboot persistence. Verify original IDs, ledger rows, keys, foreign settings, permissions and ownership. Installers run as the ordinary guest user; VM provisioning is a separate step. Exercise both MainSpace and the reconciliation service.
+5. **Prove native UX.** Run M8 on each claimed Linux/macOS desktop surface: native hook review, allow/deny, independent thread consent, free post-join conversation/fields, separately approved synthetic secrets, private outcomes and same-relay recovery. A simulated MCP client or virtual display does not count as a human seeing and answering the real host form.
+6. **Promote evidence to release gates.** Required matrix lanes fail if a host binary, native service manager or required case is missing/skipped. Keep unsupported combinations explicitly deferred rather than green. Run fast headless lanes on changes, expensive VM/session scenarios on relevant changes and release candidates, and native manual acceptance when host versions or consent/activation behavior change. Compare results across OSes against the same domain contract; cross-VM networking/federation is not required for local adapter parity.
+
+Acceptance cells record OS/image, CPU architecture, Node version, MASP commit/artifact digests, host binary/version/surface, runtime/schema capture, executed case IDs, any skips and the native human outcome. A multi-architecture Docker build alone is not adapter support evidence. Published 0.10.0 and the active Windows installation remain unchanged during this work; a later version needs its own release authorization.
+
+### 15.4 Minimal additional test scope
+
+Reuse I17 for service install/status/uninstall, I36 for installer/reconciliation and I38 for backup-backed upgrade. Enroll their strict real-manager Linux/macOS variants rather than copying the tests. Reuse the existing shared host duties and I39/I40/I41 for transport/Codex-specific behavior.
+
+Only one new automated operation is needed: **I42**, persistence across a real guest user logout/login or VM reboot, orchestrated from outside that session. It must not reboot a hosted CI runner that is running its own test controller. **M8** supplies the separate Linux/macOS native-human acceptance. Both and the existing-scope extensions are approved in TESTING.md; guest/controller and interactive Mac access remain pending.
+
+### 15.5 Sources and open decisions
+
+- [WSL systemd support](https://learn.microsoft.com/en-us/windows/wsl/systemd): WSL 0.67.6+ supports systemd; systemd services do not themselves keep WSL alive.
+- [GitHub-hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners): explicit Linux/macOS architecture labels, private-repository runner availability and macOS nested-virtualization limitation. Private hosted jobs use the account's included/paid compute.
+- [Apple macOS VM guidance](https://developer.apple.com/documentation/virtualization/running-macos-in-a-virtual-machine-on-apple-silicon): real macOS guests and GUI on Apple silicon. Pin an appropriate guest image/tool version rather than assuming the sample project's newest deployment target.
+- [Codex/ChatGPT Linux desktop](https://learn.chatgpt.com/docs/linux/linux-app.md): supported preview distributions, architectures and Wayland qualification.
+
+Execution choice: GitHub-hosted macOS ARM64 first, with Intel and both Linux architectures also enrolled. The pinned Codex npm version advertises native packages for all four tuples. No self-hosted runner is registered in the repository; an interactive Mac/Apple-silicon VM and an external guest controller still need to be provided for M8/I42.
+
+The owner subsequently selected **automated checks for now**. I42/M8 stay deferred; this phase proves the headless native engines and hook/MCP contracts. OpenCode uses pinned `@opencode/cli` **2.2.0**; Codex uses native **0.165.0-alpha.1.2** app-server engines, with reserved metadata captured in artifacts; Claude uses the built **2.1.316-contract** hook/MCP fixture, not interactive Claude UI. Each required lane rejects missing/skipped cases and includes I17/I36/I38 against real launchd or systemd user managers. Native-human GUI consent, desktop-only distribution acceptance and logout/reboot remain separate evidence cells.
+
+Automated checkpoint: run [41261204287](https://github.com/kfhfardin/masp/actions/runs/41261204287), commit `ae18847`, passed all four native lanes: **108 unit + 85 integration cases each**, with zero skipped tests. TESTING.md records image/Node/architecture tuples, scope and earlier failures. Parity changes are on `parity/native-platforms`; the published/deployed 0.10.0 baseline remains the release checkpoint.

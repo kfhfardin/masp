@@ -1,12 +1,13 @@
 import { spawn, execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, delimiter, join } from "node:path"
 import { tmpdir } from "node:os"
 import { promisify } from "node:util"
 import { installLauncher } from "../../packages/adapter/src/install/runtime.js"
-import { saveState } from "../../packages/adapter/src/install/state.js"
+import { readState, saveState } from "../../packages/adapter/src/install/state.js"
+import { waitFor } from "./server.js"
 import { patchHostConfig } from "../../packages/adapter/src/hosts/config.js"
 import type { Platform } from "@masp/shared"
 
@@ -52,7 +53,7 @@ export function runNode(file: string, args: string[], env: NodeJS.ProcessEnv, cw
 export function fixtureHome(): { home: string; env: NodeJS.ProcessEnv } {
   const temp = process.platform === "win32" && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : tmpdir()
   mkdirSync(temp, { recursive: true })
-  const home = mkdtempSync(join(temp, "masp-universal-"))
+  const home = realpathSync.native(mkdtempSync(join(temp, process.env.MASP_NATIVE_SERVICES === "1" && process.platform !== "win32" ? "masp universal & % $ ü ' -" : "masp-universal-")))
   const bin = join(home, "bin")
   for (const dir of [bin, join(home, ".config"), join(home, "AppData/Roaming"), join(home, "AppData/Local")]) mkdirSync(dir, { recursive: true })
   writeFileSync(join(home, "empty.npmrc"), "")
@@ -207,7 +208,8 @@ export function versionExecutable(home: string, name: string, version: string): 
   const script = join(home, "bin", `${name}-version.cjs`)
   writeFileSync(script, `if(process.argv[2]!=='--version')process.exit(2);console.log(require('node:fs').readFileSync(${JSON.stringify(versionFile)},'utf8'))`)
   const bin = join(home, "bin", name + (process.platform === "win32" ? ".cmd" : ""))
-  writeFileSync(bin, process.platform === "win32" ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`)
+  const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'"
+  writeFileSync(bin, process.platform === "win32" ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`)
   chmodSync(bin, 0o755)
   return { bin, versionFile }
 }
@@ -258,17 +260,28 @@ export function harnessCommand(home: string, env: NodeJS.ProcessEnv, args: strin
 }
 
 export async function cleanupHome(home: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const plist = join(home, "Library/LaunchAgents/dev.masp.adapters.plist")
+  const unit = join(home, ".config/systemd/user/masp-adapters.service")
+  if (process.platform === "darwin" && existsSync(plist)) execFileSync("launchctl", ["unload", plist], { env })
+  if (process.platform === "linux" && existsSync(unit)) execFileSync("systemctl", ["--user", "disable", "--now", "masp-adapters.service"], { env })
   const watch = join(home, ".masp/install/watch.lock")
   if (existsSync(watch)) {
     const pid = Number(readFileSync(watch, "utf8"))
     if (pid > 0 && Number.isSafeInteger(pid)) try { process.kill(pid) } catch { /* Already stopped. */ }
   }
-  const server = installedServer(home)
-  if (existsSync(server)) await runNode(server, ["service", "uninstall"], env, home)
+  const state = readState(join(home, ".masp"))
+  const server = state?.local ? join(state.runtime, "node_modules/@kfhfardin/masp/dist/cli.js") : installedServer(home)
+  if (existsSync(server)) {
+    const result = await runNode(server, ["service", "uninstall"], env, home)
+    if (result.code) throw new Error("Fixture service cleanup failed: " + result.out + result.err)
+  }
   const pidfile = join(home, ".masp/masp.pid")
   if (existsSync(pidfile)) {
     const pid = Number(readFileSync(pidfile, "utf8"))
-    if (pid > 0 && Number.isSafeInteger(pid)) try { process.kill(pid) } catch { /* Already stopped. */ }
+    if (pid > 0 && Number.isSafeInteger(pid)) {
+      try { process.kill(pid) } catch { /* Already stopped. */ }
+      await waitFor(async () => { try { process.kill(pid, 0); return false } catch { return true } }, 10_000, "fixture server to exit")
+    }
   }
   rmSync(home, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 })
 }

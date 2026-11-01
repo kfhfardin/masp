@@ -34,6 +34,8 @@ Codex I40/I41, M7 and the listed shared duties were approved on 2026-10-31. `cod
 
 `npm run test:integration` builds first, then runs the integration project; use `-- --maxWorkers=3` to bound parallel host processes. A direct `npx vitest run --project integration test-integration/<dir>` requires an up-to-date build. Default timeout is 60 s, with explicit longer host-case timeouts. Automated fixtures start/stop their own processes and clean up; the M5 manual driver retains isolated evidence and requires its stop signal. An unavailable host reports `available() === false` and its cases are skipped, not passed.
 
+Linux/macOS parity scopes (I42/M8 and existing-test extensions) are approved. `.github/workflows/parity.yml` enrolls native macOS ARM64/Intel and Linux ARM64/x64. Required lanes reject skipped cases. I17/I36/I38 use `MASP_NATIVE_SERVICES=1` on disposable hosted-runner users, run sequentially and exercise special-character paths; this flag must not be set in an ordinary user's service-manager domain. HOME/XDG redirection alone does not isolate launchd/systemd. I40 proves POSIX engine discovery with native-binary symlinks and OS-correct hooks; I41 can retain synthetic metadata in `MASP_PARITY_EVIDENCE`. These are protocol tests, not desktop human acceptance. The owner selected automated checks for now; I42/M8 remain deferred until external guest control and interactive access exist.
+
 ## Do not
 
 - Put helpers that core code could import here; nothing under `src/` may import from this directory.

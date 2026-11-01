@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { appendFileSync, existsSync, readFileSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { NativeHost, codexBinary } from "./native.js"
 import { sessionToken, startServer, waitFor } from "../helpers/server.js"
@@ -76,6 +76,7 @@ describe.skipIf(!codexBinary())("I41 native Codex caller metadata", () => {
       expect(nested._meta.threadId).toBe(codeThread.id)
       expect(nested._meta["x-codex-turn-metadata"].thread_id).toBe(codeThread.id)
       expect(nested.arguments._meta.threadId).toBe("forged")
+      if (process.env.MASP_PARITY_EVIDENCE) writeFileSync(join(process.env.MASP_PARITY_EVIDENCE, "codex-metadata.json"), JSON.stringify({ platform: process.platform, arch: process.arch, version: VERSION, direct: call._meta, codeMode: nested._meta }, null, 2))
     } finally { await host.close() }
   }, 60000)
   it("rejects malformed bindings, suppresses automatic consent and recovers the same relay after an outage", async () => {

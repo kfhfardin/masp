@@ -4,6 +4,14 @@ import { parseConfig, patchHostConfig } from "../src/hosts/config.js"
 const options = { data: "/user/custom-masp", server: "http://127.0.0.1:8787", plugin: "/runtime/adapter/opencode", launcher: "/user/custom-masp/runtime/adapter-launcher.cjs", node: "/bin/node", transport: "relay" as const }
 
 describe("patchHostConfig", () => {
+  it("preserves differently cased foreign paths on case-sensitive hosts", () => {
+    const foreignPlugin = options.plugin.replace("runtime", "Runtime")
+    const foreignHook = options.launcher.replace("custom-masp", "Custom-masp")
+    const plugin = patchHostConfig("opencode", JSON.stringify({ plugins: [foreignPlugin] }), options)
+    const hooks = patchHostConfig("claude-code", JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: options.node, args: [foreignHook] }] }] } }), options)
+    expect(plugin.includes(foreignPlugin)).toBe(process.platform !== "win32")
+    expect(hooks.includes(foreignHook)).toBe(process.platform !== "win32")
+  })
   it("preserves Codex TOML, explicit disable and foreign hooks without duplicating owned handlers", () => {
     const opts = { ...options, codex: { id: "01900000-0000-7000-8000-000000000003", home: "/user/.codex", sqlite: "/user/.codex", server: options.server, binary: "/bin/codex", hostVersion: "0.165.0-alpha.1.2" } }
     const source = '# keep comment\nmodel = "chosen"\n[mcp_servers.foreign]\ncommand = "foreign"\n'

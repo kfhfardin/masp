@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { atomicWrite } from "./state.js"
 import { findExecutable, run, launch } from "./process.js"
@@ -23,13 +23,26 @@ export async function waitHealthy(origin: string, version: string): Promise<void
 export function runningCommand(pid: number): string {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid service PID")
   if (process.platform === "win32") return run("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`])
-  return run("ps", ["-p", String(pid), "-o", "args="])
+  return run("ps", ["-ww", "-p", String(pid), "-o", "args="])
 }
 export function identifyServer(data: string, origin: string): { pid: number; cli: string } {
   const pid = Number(readFileSync(join(data, "masp.pid"), "utf8").trim())
   const line = runningCommand(pid)
   const match = /(?:"([^"]*[\\/]@kfhfardin[\\/]masp[\\/]dist[\\/]cli\.js)"|([^\s"]*[\\/]@kfhfardin[\\/]masp[\\/]dist[\\/]cli\.js))\s+serve\b/.exec(line)
-  const cli = match?.[1] ?? match?.[2]
+  let cli = match?.[1] ?? match?.[2]
+  if (process.platform === "linux") {
+    const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean)
+    cli = args.length === 3 && args[2] === "serve" ? args[1] : undefined
+  } else if (process.platform === "darwin") {
+    // ps does not retain argv boundaries. Match complete known runtime paths,
+    // including spaces, instead of treating a path suffix as the executable.
+    const releases = join(data, "runtime", "releases")
+    const paths = existsSync(releases) ? readdirSync(releases).map(version => join(releases, version, "node_modules/@kfhfardin/masp/dist/cli.js")).filter(existsSync) : []
+    const candidates = paths.flatMap(path => [path, realpathSync.native(path)])
+    const nodes = [process.execPath, realpathSync.native(process.execPath)]
+    cli = candidates.find(candidate => nodes.some(node => line.trim() === `${node} ${candidate} serve`))
+  }
+  if (cli && !/[\\/]@kfhfardin[\\/]masp[\\/]dist[\\/]cli\.js$/.test(cli)) cli = undefined
   if (!cli || !existsSync(cli)) throw new Error("Cannot identify the installed MainSpace process; stop the intended server explicitly before continuing")
   const url = new URL(origin)
   const port = Number(url.port || (url.protocol === "https:" ? 443 : 80))
@@ -40,7 +53,7 @@ export function identifyServer(data: string, origin: string): { pid: number; cli
     const output = run("powershell.exe", ["-NoProfile", "-Command", `(Get-NetTCPConnection -LocalPort ${port} -ErrorAction Stop).OwningProcess`])
     owners = output.split(/\s+/).map(Number)
   } else if (process.platform === "darwin") {
-    owners = run("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]).split(/\s+/).map(Number)
+    owners = run("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]).split(/\s+/).map(Number)
   } else {
     const output = run("ss", ["-ltnp", `sport = :${port}`])
     owners = [...output.matchAll(/pid=(\d+)/g)].map(m => Number(m[1]))
@@ -102,6 +115,7 @@ export function startServer(data: string, cli: string, port: number): void {
 
 export function installWatcher(data: string, launcher: string): void {
   const node = process.execPath
+  const environment = Object.fromEntries(["HOME", "PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_SQLITE_HOME"].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]!]]))
   if (process.platform === "win32") {
     if (!process.env.APPDATA) throw new Error("APPDATA is required to install the per-user watcher")
     const startup = join(process.env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "MASP Adapters.vbs")
@@ -111,15 +125,19 @@ export function installWatcher(data: string, launcher: string): void {
     const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     const home = process.env.HOME!
     const file = join(home, "Library", "LaunchAgents", "dev.masp.adapters.plist")
-    atomicWrite(file, `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>dev.masp.adapters</string><key>ProgramArguments</key><array><string>${escape(node)}</string><string>${escape(launcher)}</string><string>watch</string></array><key>RunAtLoad</key><true/></dict></plist>`)
+    const variables = Object.entries(environment).map(([key, value]) => `<key>${key}</key><string>${escape(value)}</string>`).join("")
+    atomicWrite(file, `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>dev.masp.adapters</string><key>ProgramArguments</key><array><string>${escape(node)}</string><string>${escape(launcher)}</string><string>watch</string></array><key>EnvironmentVariables</key><dict>${variables}</dict><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict></dict></plist>`)
     try { run("launchctl", ["unload", file]) } catch { /* New service. */ }
     run("launchctl", ["load", file])
   } else {
     const config = process.env.XDG_CONFIG_HOME ?? join(process.env.HOME!, ".config")
-    const escape = (s: string) => '"' + s.replace(/%/g, "%%").replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'
-    atomicWrite(join(config, "systemd", "user", "masp-adapters.service"), `[Unit]\nDescription=MASP adapter reconciliation\n[Service]\nExecStart=${escape(node)} ${escape(launcher)} watch\nRestart=on-failure\n[Install]\nWantedBy=default.target\n`)
+    const escape = (s: string) => '"' + s.replace(/%/g, "%%").replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r") + '"'
+    const argument = (s: string) => escape(s.replace(/\$/g, "$$$$"))
+    const variables = Object.entries(environment).map(([key, value]) => `Environment=${escape(key + "=" + value)}\n`).join("")
+    const file = join(config, "systemd", "user", "masp-adapters.service")
+    atomicWrite(file, `[Unit]\nDescription=MASP adapter reconciliation\n[Service]\nExecStart=${argument(node)} ${argument(launcher)} watch\n${variables}Restart=on-failure\n[Install]\nWantedBy=default.target\n`)
     run("systemctl", ["--user", "daemon-reload"])
-    run("systemctl", ["--user", "enable", "--now", "masp-adapters.service"])
+    run("systemctl", ["--user", "enable", "--now", file])
   }
   if (process.platform === "win32") launch(node, [launcher, "watch"], { ...process.env, MASP_DATA_DIR: data })
 }
