@@ -2,13 +2,19 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { createServer } from "node:http"
 import { createInterface } from "node:readline"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { fixtureHome, installedCli, prepareHarnessRuntime, runNode } from "../helpers/universal.js"
 import { installCredentials, waitFor } from "../helpers/server.js"
 import { randomUUID } from "node:crypto"
 
 export function codexBinary(): string | undefined {
   if (process.env.CODEX_BIN && existsSync(process.env.CODEX_BIN)) return process.env.CODEX_BIN
+  if (process.platform !== "win32") {
+    const candidates = (process.env.PATH ?? "").split(delimiter).filter(Boolean).map(dir => join(dir, "codex"))
+    candidates.push(join(process.env.HOME ?? "", ".local/bin/codex"))
+    if (process.platform === "darwin") candidates.push(join(process.env.HOME ?? "", "Applications/Codex.app/Contents/Resources/codex"), "/Applications/Codex.app/Contents/Resources/codex")
+    return candidates.find(existsSync)
+  }
   const dir = join(process.env.LOCALAPPDATA ?? "", "OpenAI/Codex/bin")
   if (existsSync(dir)) for (const name of readdirSync(dir).reverse()) {
     const file = join(dir, name, "codex.exe")

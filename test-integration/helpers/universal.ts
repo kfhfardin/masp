@@ -207,7 +207,8 @@ export function versionExecutable(home: string, name: string, version: string): 
   const script = join(home, "bin", `${name}-version.cjs`)
   writeFileSync(script, `if(process.argv[2]!=='--version')process.exit(2);console.log(require('node:fs').readFileSync(${JSON.stringify(versionFile)},'utf8'))`)
   const bin = join(home, "bin", name + (process.platform === "win32" ? ".cmd" : ""))
-  writeFileSync(bin, process.platform === "win32" ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`)
+  const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'"
+  writeFileSync(bin, process.platform === "win32" ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`)
   chmodSync(bin, 0o755)
   return { bin, versionFile }
 }

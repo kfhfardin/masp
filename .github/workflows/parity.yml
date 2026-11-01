@@ -47,35 +47,43 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+        id: build
       - name: Install pinned native Codex
         run: |
           npm install --prefix "$RUNNER_TEMP/masp-codex" --no-audit --no-fund @openai/codex@0.165.0-alpha.1.2
-          CODEX_BIN=$(find "$RUNNER_TEMP/masp-codex/node_modules" -type f -path '*/codex/codex' | head -1)
+          CODEX_BIN=$(find "$RUNNER_TEMP/masp-codex/node_modules" -type f -path '*/vendor/*/bin/codex' | head -1)
           test -n "$CODEX_BIN"
           "$CODEX_BIN" --version | tee parity-results/codex-version.txt
           grep -Fx 'codex-cli 0.165.0-alpha.1.2' parity-results/codex-version.txt
           echo "CODEX_BIN=$CODEX_BIN" >> "$GITHUB_ENV"
       - name: Server contract
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npx vitest run --project integration test-integration/server --exclude '**/I17-*' --exclude '**/I38-*' --reporter=default --reporter=json --outputFile=parity-results/server.json --maxWorkers=3
       - name: OpenCode contract
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           MASP_HARNESSES: opencode
         run: npx vitest run --project integration test-integration/adapters test-integration/opencode --exclude '**/I36-*' --reporter=default --reporter=json --outputFile=parity-results/opencode.json --maxWorkers=2
       - name: Claude hook and relay contract
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           MASP_HARNESSES: claude-code
         run: npx vitest run --project integration test-integration/adapters test-integration/claude-code --exclude '**/I36-*' --reporter=default --reporter=json --outputFile=parity-results/claude.json --maxWorkers=2
       - name: Codex native protocol and shared contract
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CODEX_BIN != '' }}
         env:
           MASP_HARNESSES: codex
+          MASP_PARITY_EVIDENCE: parity-results
         run: npx vitest run --project integration test-integration/adapters test-integration/codex --exclude '**/I16-*' --exclude '**/I36-*' --reporter=default --reporter=json --outputFile=parity-results/codex.json --maxWorkers=2
       - name: Prepare disposable Linux user manager
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         run: |
           sudo loginctl enable-linger "$(id -un)"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
       - name: Require real native manager and unused service identities
+        id: manager
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             systemctl --user show-environment
@@ -86,10 +94,12 @@ jobs:
             ! grep -E 'dev\.masp\.(mainspace|adapters)' parity-results/launchd-before.txt
           fi
       - name: Strict native lifecycle, one service scenario at a time
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         env:
           MASP_NATIVE_SERVICES: "1"
         run: npx vitest run --project integration test-integration/server/I17-service-lifecycle.test.ts test-integration/adapters/I36-universal-install.test.ts test-integration/server/I38-managed-upgrade.test.ts --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=json --outputFile=parity-results/lifecycle.json
       - name: Require every enrolled case to execute
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           node --input-type=module -e 'import fs from "node:fs"; for(const name of ["server","opencode","claude","codex","lifecycle"]){const r=JSON.parse(fs.readFileSync(`parity-results/${name}.json`));if(!r.success||r.numPendingTests||r.numTodoTests||!r.numTotalTests||r.numPassedTests!==r.numTotalTests)throw Error(`${name}: failed or skipped cases`);console.log(`${name}: ${r.numPassedTests} passed`)}'
       - uses: actions/upload-artifact@v4

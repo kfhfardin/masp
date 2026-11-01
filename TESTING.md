@@ -315,6 +315,12 @@ Required parity jobs must fail on missing binaries/managers or unexpected skippe
 
 Implementation checkpoint: `.github/workflows/parity.yml` enrolls macOS 15 ARM64 first, macOS 15 Intel, Ubuntu 24.04 x64 and ARM64, recording runner/Node/Codex identities and JSON case results. I17/I36/I38 use real managers only on disposable runner users (`MASP_NATIVE_SERVICES=1`), sequentially, with POSIX paths containing spaces, punctuation and Unicode. Runtime changes escape service arguments/environment/XML, retain watcher discovery environment, read Linux argv boundaries and match complete macOS installed runtime paths. The existing `patchHostConfig` unit target adds case-sensitive foreign-entry retention; I40 uses OS-correct capture hooks. Local Windows `npm run check` passed 108 cases and the build passed; hosted results remain pending. I42/M8 remain blocked on a guest/controller and interactive native Mac access respectively.
 
+The parity Codex step retains synthetic direct/code-mode reserved metadata from I41 as an artifact. Its pinned npm binary lives under `vendor/<target>/bin/codex`; fixture shell wrappers quote full paths without expanding user-controlled path characters.
+
+Codex POSIX discovery includes standalone `~/.local/bin/codex` and standard macOS `Codex.app/Contents/Resources/codex` locations. I40 installs through those paths with `CODEX_BIN` unset, using a symlink to the pinned native engine; this proves automatic engine discovery, not desktop UI acceptance. Linux desktop packaging remains unclaimed until an actual desktop install is available.
+
+Run `41258765805` at `223b41d`: all four native runners passed build and 108 unit cases; integration steps did not execute because the workflow searched the wrong Codex package subdirectory. Corrected to the pinned distribution's `vendor/<target>/bin/codex`. Windows I40/I41 passed all six cases after the portable hook change. The owner selected **automated checks for now**; I42/M8 remain deferred, with no interactive Mac provisioning requested in this phase.
+
 ### Current and proposed operation coverage
 
 | path or operation | covered by | status |

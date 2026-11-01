@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest"
 import { NativeHost, codexBinary } from "./native.js"
 import { startServer, waitFor } from "../helpers/server.js"
 import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { installedCli, runNode } from "../helpers/universal.js"
 
 describe.skipIf(!codexBinary())("I40 Codex native onboarding", () => {
@@ -86,6 +86,12 @@ describe.skipIf(!codexBinary())("I40 Codex native onboarding", () => {
     const host = new NativeHost(), server = await startServer()
     try {
       await host.open(); host.disableHooks = true
+      if (process.platform !== "win32") {
+        const discoveryPath = join(host.home, process.platform === "darwin" ? "Applications/Codex.app/Contents/Resources/codex" : ".local/bin/codex")
+        mkdirSync(dirname(discoveryPath), { recursive: true })
+        symlinkSync(codexBinary()!, discoveryPath)
+        host.env.CODEX_BIN = undefined
+      }
       appendFileSync(join(host.codexHome, "config.toml"), '\n# foreign comment retained\n[mcp_servers.foreign]\ncommand = "unused-fixture-command"\nenabled = false\n')
       await host.install(server.baseUrl)
       const config = readFileSync(join(host.codexHome, "config.toml"), "utf8")
@@ -97,6 +103,10 @@ describe.skipIf(!codexBinary())("I40 Codex native onboarding", () => {
       expect(readFileSync(join(host.codexHome, "config.toml"), "utf8")).toBe(config)
       const registry = join(host.home, ".masp/codex/stores")
       expect(readdirSync(registry).filter(name => /^[0-9a-f-]{36}\.json$/.test(name))).toHaveLength(1)
+      if (process.platform !== "win32") {
+        const enrolled = JSON.parse(readFileSync(join(registry, host.storeID + ".json"), "utf8"))
+        expect(enrolled.binary).toContain(process.platform === "darwin" ? "Codex.app/Contents/Resources/codex" : ".local/bin/codex")
+      }
       const alias = join(host.home, "codex-alias")
       symlinkSync(host.codexHome, alias, process.platform === "win32" ? "junction" : "dir")
       expect((await run({ ...host.env, CODEX_HOME: alias, CODEX_SQLITE_HOME: alias }, ["--plan"])).code).toBe(0)

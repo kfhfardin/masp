@@ -19,6 +19,13 @@ export interface CodexEnrollment { id: string; home: string; sqlite: string; ser
 export function codexBinary(): string | undefined {
   const explicit = findExecutable("codex", process.env.CODEX_BIN)
   if (explicit) return explicit
+  if (process.platform !== "win32") {
+    const candidates = [
+      join(home(), ".local/bin/codex"),
+      ...(process.platform === "darwin" ? [join(home(), "Applications/Codex.app/Contents/Resources/codex"), "/Applications/Codex.app/Contents/Resources/codex"] : []),
+    ]
+    return candidates.find(file => existsSync(file) && statSync(file).isFile())
+  }
   const root = join(process.env.LOCALAPPDATA ?? join(home(), "AppData/Local"), "OpenAI/Codex/bin")
   if (!existsSync(root)) return undefined
   const files = readdirSync(root).map(name => join(root, name, "codex.exe")).filter(existsSync)
