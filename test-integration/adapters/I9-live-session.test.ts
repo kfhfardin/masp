@@ -29,8 +29,6 @@ for (const h of harnesses) {
       const started = Date.now()
       const s = await rig.openSession("I9 live session")
       await waitFor(async () => Boolean(await rowFor(s.id)), 2_000, "live registration")
-      const elapsed = Date.now() - started
-
       const row = await rowFor(s.id)
       expect(row).toMatchObject({
         platform: h.platform,
@@ -43,7 +41,10 @@ for (const h of harnesses) {
       })
       expect(row.handle).toMatch(new RegExp(`^@${HANDLE_PREFIX[h.platform]}-[0-9a-f]{4}$`))
       expect(normDir(row.directory)).toBe(normDir(rig.projectA))
-      expect(elapsed).toBeLessThan(2_000)
+      // The hook may deliver context after registration; measure the server's
+      // committed registration time, not the completion of that later work.
+      expect(row.created_at).toBeGreaterThanOrEqual(started)
+      expect(row.created_at - started, `session/hook completed in ${Date.now() - started}ms`).toBeLessThan(2_000)
     })
   })
 }

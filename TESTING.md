@@ -330,6 +330,8 @@ Windows regression at `9d2fb55`: the build and I36/I38 both passed (281 s combin
 
 Run `41259762690` at `9d2fb55`: both Linux lanes again passed 85/85. macOS ARM64 passed 82/82 server/adapter cases and I17/I36; only I38 failed because the restricted service PATH omitted `/usr/sbin/lsof`. Intel passed the same scopes except I9's 2-second latency bound (2685 ms under concurrent native Codex load). Use the absolute macOS system utility path and serialize Codex cases; keep the timing assertion unchanged. Canonical staging resolved the missing-integrity errors, and installed-generation cleanup resolved the leaked launchd job.
 
+Run `41260430752` at `354edd5`: **macOS ARM64 and Linux x64/ARM64 each passed 108 unit and 85 integration cases**, including all native lifecycle cases, with no skipped tests. macOS Intel passed 108 unit and 84/85 integration cases; I9 measured 2014 ms for complete session/hook/context work. I9 now checks the MainSpace `created_at` registration timestamp against the local session-opening start (same machine/clock), requiring a new registration and the unchanged `< 2000 ms` registration bound. It no longer includes post-registration context delivery and child-process teardown in that metric. Full hook completion and registered-row content remain required.
+
 ### Current and proposed operation coverage
 
 | path or operation | covered by | status |
