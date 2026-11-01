@@ -1,6 +1,6 @@
 import { afterAll, expect, it } from "vitest"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { freePort, waitFor } from "../helpers/server.js"
@@ -8,7 +8,7 @@ import { freePort, waitFor } from "../helpers/server.js"
 // HOME redirects files, not the UID's service-manager domain. Strict POSIX runs
 // require a disposable runner user and execute service scenarios sequentially.
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
-const home = mkdtempSync(join(tmpdir(), process.platform === "win32" ? "masp-svc-" : "masp svc & % $ ü ' -"))
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), process.platform === "win32" ? "masp-svc-" : "masp svc & % $ ü ' -")))
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   HOME: home,

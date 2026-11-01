@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { atomicWrite } from "./state.js"
 import { findExecutable, run, launch } from "./process.js"
@@ -23,7 +23,7 @@ export async function waitHealthy(origin: string, version: string): Promise<void
 export function runningCommand(pid: number): string {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid service PID")
   if (process.platform === "win32") return run("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`])
-  return run("ps", ["-p", String(pid), "-o", "args="])
+  return run("ps", ["-ww", "-p", String(pid), "-o", "args="])
 }
 export function identifyServer(data: string, origin: string): { pid: number; cli: string } {
   const pid = Number(readFileSync(join(data, "masp.pid"), "utf8").trim())
@@ -37,8 +37,10 @@ export function identifyServer(data: string, origin: string): { pid: number; cli
     // ps does not retain argv boundaries. Match complete known runtime paths,
     // including spaces, instead of treating a path suffix as the executable.
     const releases = join(data, "runtime", "releases")
-    const candidates = existsSync(releases) ? readdirSync(releases).map(version => join(releases, version, "node_modules/@kfhfardin/masp/dist/cli.js")) : []
-    cli = candidates.find(candidate => line.trim() === `${process.execPath} ${candidate} serve`)
+    const paths = existsSync(releases) ? readdirSync(releases).map(version => join(releases, version, "node_modules/@kfhfardin/masp/dist/cli.js")).filter(existsSync) : []
+    const candidates = paths.flatMap(path => [path, realpathSync.native(path)])
+    const nodes = [process.execPath, realpathSync.native(process.execPath)]
+    cli = candidates.find(candidate => nodes.some(node => line.trim() === `${node} ${candidate} serve`))
   }
   if (cli && !/[\\/]@kfhfardin[\\/]masp[\\/]dist[\\/]cli\.js$/.test(cli)) cli = undefined
   if (!cli || !existsSync(cli)) throw new Error("Cannot identify the installed MainSpace process; stop the intended server explicitly before continuing")
@@ -124,7 +126,7 @@ export function installWatcher(data: string, launcher: string): void {
     const home = process.env.HOME!
     const file = join(home, "Library", "LaunchAgents", "dev.masp.adapters.plist")
     const variables = Object.entries(environment).map(([key, value]) => `<key>${key}</key><string>${escape(value)}</string>`).join("")
-    atomicWrite(file, `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>dev.masp.adapters</string><key>ProgramArguments</key><array><string>${escape(node)}</string><string>${escape(launcher)}</string><string>watch</string></array><key>EnvironmentVariables</key><dict>${variables}</dict><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>`)
+    atomicWrite(file, `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>dev.masp.adapters</string><key>ProgramArguments</key><array><string>${escape(node)}</string><string>${escape(launcher)}</string><string>watch</string></array><key>EnvironmentVariables</key><dict>${variables}</dict><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict></dict></plist>`)
     try { run("launchctl", ["unload", file]) } catch { /* New service. */ }
     run("launchctl", ["load", file])
   } else {

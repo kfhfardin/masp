@@ -321,6 +321,11 @@ Codex POSIX discovery includes standalone `~/.local/bin/codex` and standard macO
 
 Run `41258765805` at `223b41d`: all four native runners passed build and 108 unit cases; integration steps did not execute because the workflow searched the wrong Codex package subdirectory. Corrected to the pinned distribution's `vendor/<target>/bin/codex`. Windows I40/I41 passed all six cases after the portable hook change. The owner selected **automated checks for now**; I42/M8 remain deferred, with no interactive Mac provisioning requested in this phase.
 
+macOS process ownership compares full-width `ps` output against complete known runtime paths and their canonical aliases, including `/var` → `/private/var`; truncated command text must not determine a service's ownership.
+The macOS watcher restarts failed exits only, matching systemd's on-failure policy; intentional disable/version handoff is a successful exit. Parity shell steps use explicit Bash with pipefail so piped evidence capture cannot hide a failed architecture/version check.
+
+Run `41259018559` at `f6efaf1`: Linux x64/ARM64 passed all **85 integration cases per lane**, including real systemd I17/I36/I38, with no skips. Both Macs passed server 30/30, OpenCode 17/17 and Claude 17/17; Codex passed 16/18 (I9/I13 compared `/var` against the native engine's canonical `/private/var`). macOS lifecycle exposed missing npm lock integrity under aliased temp paths and cleanup selecting the candidate server instead of the still-installed previous server. Follow-up changes canonicalize fixture homes and npm staging prefixes, retain the integrity requirement, and clean up the recorded installed runtime before removing fixture files. These fixes require another native run.
+
 ### Current and proposed operation coverage
 
 | path or operation | covered by | status |

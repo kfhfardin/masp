@@ -1,3 +1,5 @@
 # Installation
 
 Durable runtime staging, exclusive operations, journals, backup, server CLI coordination and reconciliation. Core: `planHost`, tested with pure input/output in `test/planHost.test.ts`. Never use npx cache paths as runtime launch targets, silently downgrade a server, discard state after a migration, or overwrite a changed config preimage. I36/I38 and M6 passed in the documented Windows scope; I37 is merged into I36. Other native-manager variants remain separately qualified.
+
+Linux/macOS parity extensions of I36/I38 are approved. `service.ts` must quote native service arguments independently of environment serialization, preserve the watcher's discovery environment, and verify PID/port ownership with complete runtime paths. Linux reads NUL-delimited proc argv; macOS uses full-width ps output and known canonical runtime paths. Run strict POSIX lifecycle cases sequentially only in a disposable user-manager domain; temporary HOME alone is not isolation. See TESTING.md for actual per-platform results.
