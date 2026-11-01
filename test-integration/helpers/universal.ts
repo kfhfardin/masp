@@ -52,7 +52,7 @@ export function runNode(file: string, args: string[], env: NodeJS.ProcessEnv, cw
 export function fixtureHome(): { home: string; env: NodeJS.ProcessEnv } {
   const temp = process.platform === "win32" && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : tmpdir()
   mkdirSync(temp, { recursive: true })
-  const home = mkdtempSync(join(temp, "masp-universal-"))
+  const home = mkdtempSync(join(temp, process.env.MASP_NATIVE_SERVICES === "1" && process.platform !== "win32" ? "masp universal & % $ ü ' -" : "masp-universal-"))
   const bin = join(home, "bin")
   for (const dir of [bin, join(home, ".config"), join(home, "AppData/Roaming"), join(home, "AppData/Local")]) mkdirSync(dir, { recursive: true })
   writeFileSync(join(home, "empty.npmrc"), "")
@@ -258,6 +258,10 @@ export function harnessCommand(home: string, env: NodeJS.ProcessEnv, args: strin
 }
 
 export async function cleanupHome(home: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const plist = join(home, "Library/LaunchAgents/dev.masp.adapters.plist")
+  const unit = join(home, ".config/systemd/user/masp-adapters.service")
+  if (process.platform === "darwin" && existsSync(plist)) execFileSync("launchctl", ["unload", plist], { env })
+  if (process.platform === "linux" && existsSync(unit)) execFileSync("systemctl", ["--user", "disable", "--now", "masp-adapters.service"], { env })
   const watch = join(home, ".masp/install/watch.lock")
   if (existsSync(watch)) {
     const pid = Number(readFileSync(watch, "utf8"))

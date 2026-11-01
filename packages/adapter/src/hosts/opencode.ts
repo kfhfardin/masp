@@ -6,7 +6,10 @@ import { edit, parseConfig, type HostConfigOptions } from "./config.js"
 import type { HostEvidence } from "../install/policy.js"
 
 export const openCodeConfig = () => join(process.env.XDG_CONFIG_HOME ?? join(home(), ".config"), "opencode", "opencode.jsonc")
-const normalize = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+const normalize = (value: string) => {
+  const path = value.replace(/\\/g, "/").replace(/\/+$/, "")
+  return process.platform === "win32" ? path.toLowerCase() : path
+}
 export function patchOpenCode(text: string, options: HostConfigOptions): string {
   const doc = parseConfig(text)
   if (doc.plugins !== undefined && !Array.isArray(doc.plugins)) throw new Error("Invalid OpenCode plugins configuration")

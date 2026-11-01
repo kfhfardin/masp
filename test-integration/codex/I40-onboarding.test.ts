@@ -38,8 +38,10 @@ describe.skipIf(!codexBinary())("I40 Codex native onboarding", () => {
       appendFileSync(join(host.codexHome, "config.toml"), "\n[agents]\nmax_depth = 3\n")
       const capture = join(host.home, "hooks.jsonl")
       host.env.MASP_CAPTURE = capture
-      const command = `& '${process.execPath}' '${join(process.cwd(), "test-integration/codex/capture.cjs")}' hook`
-      writeFileSync(join(host.codexHome, "hooks.json"), JSON.stringify({ hooks: Object.fromEntries(["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop"].map(event => [event, [{ hooks: [{ type: "command", command, commandWindows: command }] }]])) }))
+      const args = [process.execPath, join(process.cwd(), "test-integration/codex/capture.cjs"), "hook"]
+      const command = args.map(arg => "'" + arg.replace(/'/g, "'\\''") + "'").join(" ")
+      const commandWindows = "& " + args.map(arg => "'" + arg.replace(/'/g, "''") + "'").join(" ")
+      writeFileSync(join(host.codexHome, "hooks.json"), JSON.stringify({ hooks: Object.fromEntries(["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop"].map(event => [event, [{ hooks: [{ type: "command", command, commandWindows }] }]])) }))
       await host.stop(); await host.start(); await host.trustFixtureHooks()
       const result = await host.call("thread/start", { cwd: host.project, model: "gpt-5.2-codex" })
       const thread = result.thread as Record<string, unknown>

@@ -8,9 +8,8 @@ import { fixtureHome, localRegistry, configureRegistry, executionCopy, versioned
 import { freePort, registerBody, waitFor } from "../helpers/server.js"
 import { universalOpenCode } from "../harness/opencode.js"
 
-// Native Windows Startup service is redirected entirely into the fixture APPDATA.
-// POSIX user-manager service replacement needs its own isolated native runner.
-it.skipIf(process.platform !== "win32")("I38: paired upgrade refuses the wrong PID, serializes changes, preserves state and resumes a failed config commit", async () => {
+// POSIX runs are explicitly enrolled only on a disposable native runner user.
+it.skipIf(process.platform !== "win32" && process.env.MASP_NATIVE_SERVICES !== "1")("I38: paired upgrade refuses the wrong PID, serializes changes, preserves state and resumes a failed config commit", async () => {
   const { home, env } = fixtureHome()
   const previousVersion = VERSION + "-fixture.1"
   const old = versionedRelease(home, previousVersion)

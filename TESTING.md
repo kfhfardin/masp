@@ -295,10 +295,32 @@ On 2026-10-31 the owner approved implementing LLD 08 §14 and running tests agai
 | Discovery/context/tools and dispatch/room delivery | I22/I23/I26/I31, add Codex harness | approved owner / 2026-10-31 |
 | Native consent and private approval outcomes | I34/I35, add Codex harness | approved owner / 2026-10-31 |
 
+### Linux/macOS parity — execution approved
+
+The owner approved execution on 2026-10-31, prioritizing macOS ARM64 and GitHub-hosted automation, including the proposed I42/M8 and existing-scenario extensions below. [LLD 08 §15](docs/08-lld-unified-installation.md#15-linux-and-macos-parity-plan--proposed) records the audit and acceptance gates. Approval is not a passing result: M8 requires actual native human decisions, and I42 requires an external controller and disposable guest. No self-hosted runner was registered when checked. The pinned Codex npm distribution lists native packages for Linux/macOS x64/ARM64; native protocol verification is still required.
+
+| id | file | exercises | why it must exist | proves | status | approved by / date |
+|---|---|---|---|---|---|---|
+| I42 | test-integration/server/I42-user-session-persistence.test.ts | Dedicated Linux/macOS guest logout/login or reboot, followed by MainSpace and reconciliation-service recovery with retained identities, keys, settings and no duplicated workers | Existing single-session install/upgrade tests cannot prove persistence across a real user-session or OS boundary | POSIX login-service persistence and recovery | approved | owner / 2026-10-31 |
+| M8 | (manual, no file) | Native Linux/macOS OpenCode, Claude and supported Codex desktop surfaces: trust, allow/deny, independent thread consent, ordinary messages/fields, separate synthetic secrets, private outcomes and recovery | Protocol mocks, containers and headless runner success do not prove native UI consent | Linux/macOS human-visible adapter parity | approved | owner / 2026-10-31 |
+
+| Existing scenario group | Proposed scope extension | Approval |
+|---|---|---|
+| Service lifecycle | I17 strict successful systemd-user/launchd paths in dedicated guest users; retain no-manager diagnostics as negative coverage only | approved owner / 2026-10-31 |
+| Paired setup, reconciliation and upgrade | I36 and I38 real-manager Linux/macOS variants, cache-independent launch, paths/permissions, backup preservation and fault/resume | approved owner / 2026-10-31 |
+| Shared adapter contract | I9–I13, I18, I22/I23/I26/I31/I34/I35 on target OS/architecture/host tuples not already evidenced | approved owner / 2026-10-31 |
+| Relay and Codex-native contract | I39/I40/I41 Linux/macOS enrollment after native binary discovery, POSIX command and schema fixes | approved owner / 2026-10-31 |
+
+Required parity jobs must fail on missing binaries/managers or unexpected skipped cases; existing Ubuntu successes and allowed no-systemd results must not be relabeled full parity. No duplicate integration files are proposed for already-owned paths/operations.
+
+Implementation checkpoint: `.github/workflows/parity.yml` enrolls macOS 15 ARM64 first, macOS 15 Intel, Ubuntu 24.04 x64 and ARM64, recording runner/Node/Codex identities and JSON case results. I17/I36/I38 use real managers only on disposable runner users (`MASP_NATIVE_SERVICES=1`), sequentially, with POSIX paths containing spaces, punctuation and Unicode. Runtime changes escape service arguments/environment/XML, retain watcher discovery environment, read Linux argv boundaries and match complete macOS installed runtime paths. The existing `patchHostConfig` unit target adds case-sensitive foreign-entry retention; I40 uses OS-correct capture hooks. Local Windows `npm run check` passed 108 cases and the build passed; hosted results remain pending. I42/M8 remain blocked on a guest/controller and interactive native Mac access respectively.
+
 ### Current and proposed operation coverage
 
 | path or operation | covered by | status |
 |---|---|---|
+| Linux/macOS persistence across real user-session/VM restart | I42 | approved; disposable guest and external controller pending |
+| Linux/macOS native human UX and strict platform enrollment above | M8 and existing scenario extensions | approved; runs and interactive Mac access pending |
 | Codex hook/config enrollment and per-store thread discovery | I40 | implemented; pinned Windows validation passed |
 | Codex reserved-metadata caller binding, authenticated upstream translation and native consent | I41 | implemented; pinned Windows validation passed |
 | Codex shared adapter duties and three-host native collaboration | existing harness additions above, M7 | 12 shared duties and Windows desktop human acceptance passed |

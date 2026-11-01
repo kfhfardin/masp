@@ -16,15 +16,14 @@ it.skipIf(!findOpenCode())("I36: one durable installation detects, activates and
   let cc: ReturnType<typeof universalClaude> | undefined
   const port = await freePort(), origin = `http://127.0.0.1:${port}`
   let foreground: RunningServer | undefined
+  const native = process.platform === "win32" || process.env.MASP_NATIVE_SERVICES === "1"
   const call = (file: string, args: string[]) => runNode(file, args, env, home)
-  const setupArgs = ["setup", "--server", origin, "--no-watch", ...(process.platform === "win32" ? [] : ["--no-service"])]
+  const setupArgs = ["setup", "--server", origin, "--no-watch", ...(native ? [] : ["--no-service"])]
   try {
     const plan = await call(bootstrap, [...setupArgs, "--plan"])
     expect(plan, plan.err).toMatchObject({ code: 0 })
     expect(existsSync(join(home, ".masp"))).toBe(false)
-    // POSIX host-service acceptance stays in the native service matrix; this test never
-    // touches a real systemd/launchd user manager outside its isolated configuration tree.
-    if (process.platform !== "win32") foreground = await startServer({ port, dataDir: join(home, ".masp") })
+    if (!native) foreground = await startServer({ port, dataDir: join(home, ".masp") })
     const installed = await call(bootstrap, setupArgs)
     expect(installed, installed.err + "\nRegistry requests: " + JSON.stringify(registry.requests)).toMatchObject({ code: 0 })
     expect(registry.requests).toContain("@kfhfardin/masp")
@@ -42,16 +41,16 @@ it.skipIf(!findOpenCode())("I36: one durable installation detects, activates and
     rmSync(join(home, "npm-cache"), { recursive: true, force: true })
     expect(existsSync(bootstrap)).toBe(false)
     expect(await call(installedServer(home), ["verify-state", "--runtime-only"])).toMatchObject({ code: 0 })
-    if (process.platform === "win32") {
+    if (native) {
       expect((await call(installedServer(home), ["service", "uninstall"])).code).toBe(0)
       await waitFor(() => fetch(origin + "/healthz").then(() => false).catch(() => true), 10_000, "isolated service stop")
       expect((await call(installedServer(home), ["service", "install", "--port", String(port)])).code).toBe(0)
       await waitFor(() => fetch(origin + "/healthz").then(r => r.ok).catch(() => false), 15_000, "cache-independent service start")
     }
 
-    if (process.platform === "win32") expect((await call(installedCli(home), ["setup", "--watch", "--no-service"])).code).toBe(0)
+    if (native) expect((await call(installedCli(home), ["setup", "--watch", "--no-service"])).code).toBe(0)
     cc = universalClaude(home, env)
-    if (process.platform === "win32") {
+    if (native) {
       await waitFor(async () => {
         const state = JSON.parse(readFileSync(join(home, ".masp/install/state.json"), "utf8")) as { hosts: Record<string, { status: string }> }
         return state.hosts["claude-code"]?.status === "configured_pending_activation"

@@ -1,0 +1,99 @@
+name: native parity
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["parity/**"]
+  pull_request:
+    paths:
+      - "packages/**"
+      - "test-integration/**"
+      - ".github/workflows/parity.yml"
+      - "package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.runner }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify native architecture and record environment
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p parity-results
+          node -e 'if(process.arch!==process.env.EXPECTED_ARCH)throw Error("Wrong architecture"); console.log(JSON.stringify({platform:process.platform,arch:process.arch,node:process.version,sha:process.env.GITHUB_SHA,image:process.env.ImageVersion},null,2))' | tee parity-results/environment.json
+          uname -a
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - name: Install pinned native Codex
+        run: |
+          npm install --prefix "$RUNNER_TEMP/masp-codex" --no-audit --no-fund @openai/codex@0.165.0-alpha.1.2
+          CODEX_BIN=$(find "$RUNNER_TEMP/masp-codex/node_modules" -type f -path '*/codex/codex' | head -1)
+          test -n "$CODEX_BIN"
+          "$CODEX_BIN" --version | tee parity-results/codex-version.txt
+          grep -Fx 'codex-cli 0.165.0-alpha.1.2' parity-results/codex-version.txt
+          echo "CODEX_BIN=$CODEX_BIN" >> "$GITHUB_ENV"
+      - name: Server contract
+        run: npx vitest run --project integration test-integration/server --exclude '**/I17-*' --exclude '**/I38-*' --reporter=default --reporter=json --outputFile=parity-results/server.json --maxWorkers=3
+      - name: OpenCode contract
+        env:
+          MASP_HARNESSES: opencode
+        run: npx vitest run --project integration test-integration/adapters test-integration/opencode --exclude '**/I36-*' --reporter=default --reporter=json --outputFile=parity-results/opencode.json --maxWorkers=2
+      - name: Claude hook and relay contract
+        env:
+          MASP_HARNESSES: claude-code
+        run: npx vitest run --project integration test-integration/adapters test-integration/claude-code --exclude '**/I36-*' --reporter=default --reporter=json --outputFile=parity-results/claude.json --maxWorkers=2
+      - name: Codex native protocol and shared contract
+        env:
+          MASP_HARNESSES: codex
+        run: npx vitest run --project integration test-integration/adapters test-integration/codex --exclude '**/I16-*' --exclude '**/I36-*' --reporter=default --reporter=json --outputFile=parity-results/codex.json --maxWorkers=2
+      - name: Prepare disposable Linux user manager
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+      - name: Require real native manager and unused service identities
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            systemctl --user show-environment
+            ! systemctl --user cat masp.service
+            ! systemctl --user cat masp-adapters.service
+          else
+            launchctl list > parity-results/launchd-before.txt
+            ! grep -E 'dev\.masp\.(mainspace|adapters)' parity-results/launchd-before.txt
+          fi
+      - name: Strict native lifecycle, one service scenario at a time
+        env:
+          MASP_NATIVE_SERVICES: "1"
+        run: npx vitest run --project integration test-integration/server/I17-service-lifecycle.test.ts test-integration/adapters/I36-universal-install.test.ts test-integration/server/I38-managed-upgrade.test.ts --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=json --outputFile=parity-results/lifecycle.json
+      - name: Require every enrolled case to execute
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; for(const name of ["server","opencode","claude","codex","lifecycle"]){const r=JSON.parse(fs.readFileSync(`parity-results/${name}.json`));if(!r.success||r.numPendingTests||r.numTodoTests||!r.numTotalTests||r.numPassedTests!==r.numTotalTests)throw Error(`${name}: failed or skipped cases`);console.log(`${name}: ${r.numPassedTests} passed`)}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-${{ matrix.runner }}-${{ matrix.arch }}
+          path: parity-results/

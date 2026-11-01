@@ -25,6 +25,8 @@ The two publishable manifests and lockfile declare **0.10.0**, published at veri
 
 Release 0.10.0 adds **Codex thread support** beside OpenCode and Claude Code. [HLD §7.4](03-high-level-design.md#74-proposed-codex-uniqueness-contract) defines concrete-thread/store uniqueness; [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings) records the installed `0.165.0-alpha.1.2` pin, native metadata findings and implementation limits. Verification passed 107 unit cases, 85 integration cases across completed runs and M7 real Windows desktop human acceptance. CLI/IDE UI and future releases remain separate gates.
 
+[LLD 08 §15](08-lld-unified-installation.md#15-linux-and-macos-parity-plan--proposed) records the approved Linux/macOS parity work: macOS ARM64-first GitHub automation, four native OS/architecture lanes, strict native-manager coverage and approved I42/M8 plus existing-test OS extensions. TESTING.md tracks actual results; interactive Mac/guest-controller access remains pending.
+
 The numbered documents retain identifiers and dated delivery evidence so earlier decisions can be traced. Historical release counts are labeled with their release/date; they are not the current test totals. Roadmap protocol examples do not describe the SDK transport currently running in MainSpace.
 
 ## Authority and maintenance
