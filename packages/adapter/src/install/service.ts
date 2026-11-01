@@ -53,7 +53,7 @@ export function identifyServer(data: string, origin: string): { pid: number; cli
     const output = run("powershell.exe", ["-NoProfile", "-Command", `(Get-NetTCPConnection -LocalPort ${port} -ErrorAction Stop).OwningProcess`])
     owners = output.split(/\s+/).map(Number)
   } else if (process.platform === "darwin") {
-    owners = run("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]).split(/\s+/).map(Number)
+    owners = run("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]).split(/\s+/).map(Number)
   } else {
     const output = run("ss", ["-ltnp", `sport = :${port}`])
     owners = [...output.matchAll(/pid=(\d+)/g)].map(m => Number(m[1]))

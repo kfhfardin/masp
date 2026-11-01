@@ -326,6 +326,10 @@ The macOS watcher restarts failed exits only, matching systemd's on-failure poli
 
 Run `41259018559` at `f6efaf1`: Linux x64/ARM64 passed all **85 integration cases per lane**, including real systemd I17/I36/I38, with no skips. Both Macs passed server 30/30, OpenCode 17/17 and Claude 17/17; Codex passed 16/18 (I9/I13 compared `/var` against the native engine's canonical `/private/var`). macOS lifecycle exposed missing npm lock integrity under aliased temp paths and cleanup selecting the candidate server instead of the still-installed previous server. Follow-up changes canonicalize fixture homes and npm staging prefixes, retain the integrity requirement, and clean up the recorded installed runtime before removing fixture files. These fixes require another native run.
 
+Windows regression at `9d2fb55`: the build and I36/I38 both passed (281 s combined), verifying that the portable staging and installed-generation cleanup changes retain the existing bootstrap, reconciliation, ownership rejection, backup and upgrade-resume behavior.
+
+Run `41259762690` at `9d2fb55`: both Linux lanes again passed 85/85. macOS ARM64 passed 82/82 server/adapter cases and I17/I36; only I38 failed because the restricted service PATH omitted `/usr/sbin/lsof`. Intel passed the same scopes except I9's 2-second latency bound (2685 ms under concurrent native Codex load). Use the absolute macOS system utility path and serialize Codex cases; keep the timing assertion unchanged. Canonical staging resolved the missing-integrity errors, and installed-generation cleanup resolved the leaked launchd job.
+
 ### Current and proposed operation coverage
 
 | path or operation | covered by | status |
