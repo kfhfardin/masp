@@ -22,6 +22,7 @@ The two publishable manifests and lockfile declare **0.10.0**, published at veri
 | [06 — Dispatch](06-lld-box6-part1-dispatch.md) | Delivery channels, once-only claim, acknowledgements and host wake limits |
 | [07 — SubSpaces](07-lld-box6-part2-subspaces.md) | Collaboration, membership, secrets, local file references and native consent (§17) |
 | [08 — Universal adapter and installation](08-lld-unified-installation.md) | **0.10.0:** two distributions, one setup command, durable runtimes, Claude recovery and pinned Codex desktop support; published and locally deployed |
+| [09 — Self-spaces](09-lld-self-space.md) | **Design decisions approved, tests postponed, not implemented:** one private SubSpace per Agent, invisible even to the owner, for notes, fields and a re-revealable vault with recovery after compaction; approved member-only confidentiality for every SubSpace, superseding the LLD 07 owner-observer rules (§15) |
 
 Release 0.10.0 adds **Codex thread support** beside OpenCode and Claude Code. [HLD §7.4](03-high-level-design.md#74-proposed-codex-uniqueness-contract) defines concrete-thread/store uniqueness; [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings) records the installed `0.165.0-alpha.1.2` pin, native metadata findings and implementation limits. Verification passed 107 unit cases, 85 integration cases across completed runs and M7 real Windows desktop human acceptance. CLI/IDE UI and future releases remain separate gates.
 

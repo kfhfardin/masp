@@ -261,6 +261,16 @@ The local change starts native confirmation from claimed invitation delivery, in
 
 Owner approved these tests on 2026-11-02 ("test are approved"). I43 implementation/execution and the backup-backed local M9 update may proceed; native answers still come from the human.
 
+### Self-spaces (LLD 09) — proposed 2026-11-02, approval postponed by the owner
+
+The design and the owner's decisions are in [LLD 09](docs/09-lld-self-space.md); the owner postponed test approval (D8) on 2026-11-02. No file below may be created until its status is `approved`. I44 also covers A70 (owner exclusion).
+
+| id | file | exercises | why it must exist | proves | status | approved by / date |
+|---|---|---|---|---|---|---|
+| I44 | test-integration/server/I44-self-space.test.ts | v5→v6 migration on a copied real database; live and lazy provisioning; `self` alias over HTTP/MCP; privacy refusals and `NOT_FOUND`; vault put/reveal/retire; room take with `keep`; value exclusion from events | New room kind, schema, alias resolution and re-revealable secrets change server authorization paths | A62 A63 A64 A65 A66 A67 A69 | pending | — |
+| I45 | test-integration/adapters/I45-compaction-recovery.test.ts | Claude Code, OpenCode and Codex harnesses: compaction signal, marker, once-only digest, ETag refresh and framing | Each host signals compaction differently; unit rendering cannot prove delivery | A68 | pending | — |
+| M10 | (manual, no file) | Real Claude Code and OpenCode threads store fields and a synthetic vault secret, compact for real, recover from the digest and reveal through a human native confirmation | Real compaction and native reveal UI cannot be simulated | Human-visible recovery and reveal | pending | — |
+
 First targeted real-host run: build passed, I31/I35 passed, I43/I34 failed. I43 reached automatic prompts in idle/busy/child threads, then found that plain native rejection interrupts other outstanding prompts in the same thread. I34 exposed that one invitee joining invalidates another already-open preview's membership snapshot. The fix now allows at most one fresh proposal/native ask following an accepted-but-stale preview; it never carries approval forward or retries a refusal/expiry. I43 verifies the fresh answer boundary and closed-room rejection; I34's fixture handles the refreshed prompt. These initial failures are retained here separately from the rerun outcome.
 
 Final automated checkpoint, 2026-11-02: build passed; `npm run check` passed **112 unit cases / 41 files**, typecheck, registry and ratio. I43 passed including real pending native requests in idle/busy/child and second-location sessions, concurrent rooms, explicit accept deduplication, unrelated dispatch delivery, fresh human-response requirement after snapshot change, rejection/cancellation, and room closure before/after prompting. Updated I31/I34 passed on both OpenCode and Claude Code (**5 cases** with I43, zero skipped); OpenCode I35 passed in the initial targeted run (**6 distinct targeted integration cases** across completed runs). Codex was not run for this OpenCode-only change; its installed engine remains outside the pinned support range. Native M9 and local installation evidence follow separately.
