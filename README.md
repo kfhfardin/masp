@@ -57,11 +57,13 @@ As of **2026-10-31**:
 
 | Build | Status |
 |---|---|
-| Installed local service | Released **0.10.0** at `http://127.0.0.1:8787`; schema v5, verified backup, retained records/keys and all three hosts configured |
+| Installed local service | Local main-based **0.10.0** at `http://127.0.0.1:8787`; schema v5, verified backup and retained records/keys. OpenCode automatic invitation prompting passed I43/M9 on 2026-11-02; this local build is separate from the published release |
 | Current release | **0.10.0**: paired server/universal-adapter packages with pinned Windows Codex desktop support; published privately |
 | Verification | **107 unit cases**, **85 integration cases** across completed runs, M7 Windows desktop human acceptance, all five CI jobs and all four publication jobs passed; see [TESTING.md](TESTING.md) |
 
 The two publishable packages and lockfile declare [v0.10.0](https://github.com/kfhfardin/masp/releases/tag/v0.10.0), now published. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
+
+The local invitation fix passed **112 unit cases** and **6 targeted integration cases** across completed runs, plus real-human acceptance through OpenCode's native web UI. The consent request was created 39 ms after invitation creation. Claude Code/Codex retain lifecycle/tool-driven prompting; the locally updated Codex engine is outside the verified release pin. Exact scope and historical release evidence are in [TESTING.md](TESTING.md).
 
 The operating descriptions below cover the **0.10.0 implementation**: two packages, one setup command, durable runtimes and three host adapters. Publication/deployment evidence is recorded separately in TESTING.md.
 

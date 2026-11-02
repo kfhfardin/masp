@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { parse } from "jsonc-parser"
 import { findOpenCode, makeHome, removeHome, startOpenCode, type OpenCodeHome, type RunningOpenCode } from "../helpers/opencode.js"
 import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
-import { installCredentials } from "../helpers/server.js"
+import { installCredentials, waitFor } from "../helpers/server.js"
 import { recordOutcome } from "../helpers/approval-outcome.js"
 import { configureHarnessAdapter, harnessCommand, runtime, versionExecutable } from "../helpers/universal.js"
 import { mkdirSync } from "node:fs"
@@ -96,6 +96,17 @@ class OpenCodeRig implements Rig {
     if (!res.ok) throw new Error(`prompt: ${res.status} ${await res.text()}`)
     await new Promise((r) => setTimeout(r, 1_500))   // the hook runs as the request is built
     return undefined
+  }
+
+  // I43 holds a real model request open so receipt is exercised while the recipient is busy.
+  async holdTurn(s: HostSession): Promise<() => void> {
+    const oc = await this.running(), text = "I43 held model request " + s.id
+    const release = oc.holdModel(text)
+    try {
+      await this.prompt(s, text)
+      await waitFor(async () => oc.modelRequests().some(body => body.includes(text)), 15000, "busy recipient model request")
+      return release
+    } catch (error) { release(); throw error }
   }
 
   // The latest synthetic message the plugin put on the session (D8), through the service API.
@@ -217,10 +228,12 @@ class OpenCodeRig implements Rig {
   }
 }
 
+export const openOpenCode = async () => new OpenCodeRig(makeHome())
+
 export const opencode: AdapterHarness = {
   platform: "opencode",
   available: () => Boolean(findOpenCode()),
-  open: async () => new OpenCodeRig(makeHome()),
+  open: openOpenCode,
 }
 
 // I36 uses the real host against the universal install without changing legacy harness scopes.

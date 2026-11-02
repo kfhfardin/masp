@@ -4,11 +4,11 @@ Reviewed against the checkout on **2026-10-31**. [TESTING.md](../TESTING.md) is 
 
 ## Read the right version
 
-- **Installed release:** published 0.10.0, schema v5, local service on 8787; upgraded from 0.9.0 with a verified backup.
+- **Installed runtime:** local main-based 0.10.0 build, schema v5, service on 8787. The 2026-11-02 OpenCode invitation fix is installed with a verified backup; I43 and M9 passed. Its bytes are distinct from the immutable published 0.10.0 artifacts. See TESTING.md and the installed `main-build-provenance.json` for source/deployment evidence.
 - **Current implementation:** paired universal installer, durable runtimes, three host adapters, metadata-bound Codex relay, native consent and 22 tools. Automation, M7 Windows desktop acceptance, all CI/publication jobs and live preservation checks passed. Normal-profile Codex registration and hook trust were verified. Parentless historical guardian records remain explicitly deferred.
 - **Roadmap:** multi-user capability keys/OAuth, artifacts/Lockers, more host adapters, idle-Claude wake-up, A2A federation and alternative storage backends. These are not available configuration options.
 
-The two publishable manifests and lockfile declare **0.10.0**, published at verified commit `993c8ba` and deployed locally. TESTING.md records the exact release/deployment evidence; a version field alone does not establish publication or deployment.
+The two publishable manifests and lockfile declare **0.10.0**, published at verified commit `993c8ba`. The current local main build includes later changes without a new release. TESTING.md records the exact release/deployment evidence; a version field alone does not establish publication or deployment.
 
 ## Documents
 

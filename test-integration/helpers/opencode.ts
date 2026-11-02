@@ -72,6 +72,7 @@ export interface RunningOpenCode {
   stop(): Promise<void>
   logText(): string
   modelRequests(): readonly string[]
+  holdModel(text: string): () => void
 }
 
 export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.ProcessEnv = {}): Promise<RunningOpenCode> {
@@ -81,10 +82,13 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
   // Keep model traffic local and deterministic. A real/free default model can consume invitations and
   // issue tool calls before the test does; isolation of HOME alone does not disable hosted free models.
   const requests: string[] = []
+  const holds = new Map<string, { wait: Promise<void>; release: () => void }>()
   const model = httpServer(async (req, res) => {
     const parts: Buffer[] = []
     for await (const part of req) parts.push(Buffer.from(part))
-    requests.push(Buffer.concat(parts).toString("utf8"))
+    const body = Buffer.concat(parts).toString("utf8")
+    requests.push(body)
+    for (const [text, hold] of holds) if (body.includes(text)) await hold.wait
     res.writeHead(200, { "content-type": "text/event-stream" })
     const chunk = (delta: object, finish_reason: string | null) => ({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test", choices: [{ index: 0, delta, finish_reason }] })
     res.end(`data: ${JSON.stringify(chunk({ role: "assistant", content: "OK" }, null))}\n\ndata: ${JSON.stringify(chunk({}, "stop"))}\n\ndata: [DONE]\n\n`)
@@ -129,6 +133,12 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     baseUrl,
     headers,
     modelRequests: () => requests,
+    holdModel(text) {
+      let release!: () => void
+      const wait = new Promise<void>(resolve => { release = resolve })
+      holds.set(text, { wait, release })
+      return () => { holds.delete(text); release() }
+    },
     proc,
     async createSession(title, parentID, directory = homeDir.project) {
       const res = await fetch(`${baseUrl}/api/session`, {
@@ -170,6 +180,8 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
       return (await plugins(directory)) ?? { data: [] }
     },
     async stop() {
+      for (const hold of holds.values()) hold.release()
+      holds.clear()
       const alive = proc.exitCode === null && proc.signalCode === null
       const exited = alive ? new Promise((r) => proc.once("exit", r)) : Promise.resolve()
       if (alive && process.platform === "win32" && proc.pid) {

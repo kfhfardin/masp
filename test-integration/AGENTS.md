@@ -24,6 +24,8 @@ OpenCode harness model traffic goes to a loopback deterministic SSE stub; do not
 
 ## Naming
 
+I43/M9 were approved on 2026-11-02. I43 owns automatic OpenCode invitation prompting without model/tool initiation, idle/busy/child and cross-location routing, concurrent invitations, explicit acceptance races, unrelated delivery and closed/stale refusal. The loopback model helper can hold a marked request to prove a busy recipient; it releases held requests on cleanup. I31's invitation fixture now permits the native answer before expecting the model-facing outcome. M9 checks the installed popup with an actual human after a backup-backed local build update; automated permission replies are never M9 evidence.
+
 LLD 08: I36 (former I36/I37), I38, I39, M6 and legacy fixture migration are approved. `helpers/universal.ts` serves a loopback-only registry of checkout artifacts and installed dependencies, isolates HOME/config/cache/startup paths, and disables npm lifecycle scripts so the target-platform SQLite addon is reused without external downloads. The migrated rigs use prepared universal runtimes; I36 owns actual package bootstrap. I38's native service replacement targets Windows, with POSIX manager variants qualified separately. I39 uses `claude-code/relay-fixture.ts` for protocol evidence. M6's manual helpers never answer native prompts; retain its human evidence separately. Do not create an I37 file or expand unrelated test scopes without approval.
 
 `I<n>-<slug>.test.ts`, matching the `TESTING.md` row exactly. Ids are global and permanent across directories. One file per approved id.

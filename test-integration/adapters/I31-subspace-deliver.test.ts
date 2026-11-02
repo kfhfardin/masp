@@ -42,10 +42,13 @@ for (const h of harnesses) it.skipIf(!h.available())(`I31 [${h.platform}]: subsp
     expect(read.unread).toBe(0)
     const invited = await tool(a, "masp_subspace_invite", { subspace_id: id, agent: cID })
     expect(invited.error, JSON.stringify(invited)).toBeUndefined()
-    await rig.prompt(c, "check invitation")
-    await waitFor(async () => (await rig.modelInputs(c)).some(t => t.includes("invites you")), 15000, "invitation")
+    if (h.activeHookDelivery) {
+      await rig.prompt(c, "check invitation")
+      await waitFor(async () => (await rig.modelInputs(c)).some(t => t.includes("invites you")), 15000, "invitation")
+    }
     const accepted = await tool(c, "masp_subspace_accept", { subspace_id: id })
     expect(accepted, JSON.stringify(accepted)).toMatchObject({ relation: "member" })
+    await waitFor(async () => (await rig.modelInputs(c)).some(t => t.includes("invites you")), 15000, "invitation and native outcome")
     expect((await tool(a, "masp_subspace_say", { subspace_id: id, text: "welcome-new-member" })).error).toBeUndefined()
     await rig.prompt(c, "read welcome")
     await waitFor(async () => (await rig.modelInputs(c)).some(t => t.includes("welcome-new-member")), 15000, "new member delivery")

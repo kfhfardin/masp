@@ -10,6 +10,8 @@ OpenCode 2.2.5 has the new plugin active. The installed Claude stdio configurati
 
 ## Supported operating model
 
+Local OpenCode invitation fix (2026-11-02): the checkout starts a native participation ask when the recipient plugin receives an invitation, independently of model execution. I43 passed and the tested adapter/catalog are installed in the existing local 0.10.0 runtime, with local-main provenance recorded in `main-build-provenance.json`. Backup: `~/.masp-backups/before-invitation-fix-1793618200549` (prior adapter/config/keys and verified SQLite online backup); the server stayed running during this adapter-only update. OpenCode 2.2.5 is active. M9 passed: an automatic proposal was created in 39 ms, the human accepted through the normal OpenCode web UI in Review, and read-only verification confirmed execution, membership and prompt clearance. See TESTING.md for the initial navigation confusion and final evidence. Claude Code/Codex retain their lifecycle/tool-driven prompting behavior.
+
 ### 0.10.0 universal installer
 
 The 0.10.0 candidate passed 107 unit cases, all 85 integration cases across completed runs, M7 Windows desktop human acceptance and five CI jobs. All four tag-workflow jobs published both packages, GHCR and the Release page. The live rollout used integrity-verified published package bytes; preservation and native activation evidence is in TESTING.md.

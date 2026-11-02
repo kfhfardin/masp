@@ -30,6 +30,8 @@ Implemented scope: **Box 1 registration**, **Box 2 discovery**, **Box 6 Part 1 o
 
 ## Non-negotiable design rules
 
+Local maintenance authorization/checkpoint, 2026-11-02: the owner approved I43/M9 and requested verification of the local deployment and pushing the invitation fix to `main`. OpenCode now starts recipient-bound native confirmation on invitation receipt, without a model call; no automatic joining. Build, 112 unit cases, six targeted integration cases across completed runs and M9 human acceptance passed. A backup-backed local main build is installed under the existing 0.10.0 runtime; `~/.masp-backups/before-invitation-fix-1793618200549` retains the previous adapter, configuration, keys and verified SQLite online backup. Published 0.10.0 artifacts remain immutable; no new release is authorized by this main-branch push. TESTING.md records the 39 ms live proposal and human-approved join.
+
 Release authorization, 2026-10-31: the owner selected **0.10.0** and requested update, publication and deployment of the Codex extension. Run final candidate checks and CI, then publish the immutable paired release and perform a backup-backed live upgrade. M7 passed on the installed Windows Codex desktop; CLI/IDE UI is not claimed. Existing 0.9.0 artifacts and the live records/keys must be preserved. Native Codex hook trust still requires the human after real-profile configuration.
 
 Original Codex implementation authorization, 2026-10-31: the owner approved LLD 08 §14, I40/I41, the listed shared harness enrollment and M7. Native human responses were obtained and M7 passed on Windows desktop. The subsequent release authorization above now covers 0.10.0 publication and upgrade; it does not authorize later releases.

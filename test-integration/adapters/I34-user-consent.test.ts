@@ -15,7 +15,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: nativ
     await waitFor(async () => (await rows()).length >= 3, 15000, "thread registrations")
     const agents = await rows(), aID = agents.find(r => r.host_session_id === a.id)!.agent_id, bID = agents.find(r => r.host_session_id === b.id)!.agent_id, childID = agents.find(r => r.host_session_id === child.id)!.agent_id
     for (const s of [a, b, child]) await rig.allowAllTools(s)
-    const prompted = async (s: HostSession, name: string, input: Record<string, unknown>, decision: "approve" | "deny" = "approve") => {
+    const prompted = async (s: HostSession, name: string, input: Record<string, unknown>, decision: "approve" | "deny" = "approve", refreshed = false): Promise<Record<string, unknown>> => {
       let settled = false
       const result = rig.callTool(s, name, input).then(value => { settled = true; return value }, error => { settled = true; return { rejected: String(error) } })
       await waitFor(async () => (await rig.consentPrompts(s)).length > 0, 15000, `native prompt in ${s.id}`)
@@ -26,7 +26,9 @@ for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: nativ
       const other = s.id === a.id ? b : a
       expect(await rig.consentPrompts(other)).toEqual([])
       await rig.replyConsent(s, prompt.id, decision)
-      return result
+      const value = await result
+      if (h.platform === "opencode" && name === "masp_subspace_accept" && "status" in value && value.status === "stale" && !refreshed) return prompted(s, name, input, decision, true)
+      return value
     }
     const denied = await prompted(a, "masp_subspace_open", { purpose: "Denied room" }, "deny")
     expect(denied.subspace_id).toBeFalsy()
@@ -37,8 +39,8 @@ for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: nativ
     expect(typeof subspace_id).toBe("string")
     expect(await rig.callTool(child, "masp_whoami", { agent_id: aID })).toMatchObject({ agent_id: childID })
     expect(await rig.callTool(child, "masp_subspace_say", { subspace_id, text: "Parent consent is not mine" })).toHaveProperty("error")
-    await prompted(b, "masp_subspace_accept", { subspace_id })
-    await prompted(child, "masp_subspace_accept", { subspace_id })
+    expect(await prompted(b, "masp_subspace_accept", { subspace_id })).toMatchObject({ relation: "member" })
+    expect(await prompted(child, "masp_subspace_accept", { subspace_id })).toMatchObject({ relation: "member" })
     for (const s of [a, b, child]) {
       expect(await rig.callTool(s, "masp_subspace_say", { subspace_id, text: "Free after joining: " + s.id })).toHaveProperty("message_id")
       expect(await rig.callTool(s, "masp_field_set", { subspace_id, name: "status", type: "text", value: "ready" })).toMatchObject({ value: "ready" })

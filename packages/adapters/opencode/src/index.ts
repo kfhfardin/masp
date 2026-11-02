@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { buildSystemPart } from "./context.js"
+import { confirmParticipation } from "./consent.js"
 import { SessionStatusMap, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
@@ -14,7 +15,7 @@ import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./to
 
 
 const log = consoleLogger("[masp]")
-import type { PluginHost, Registration } from "./types.js"
+import type { PluginHost, Registration, SessionInfo } from "./types.js"
 import { SessionWatcher } from "./watcher.js"
 
 export default Plugin.define({
@@ -106,17 +107,36 @@ export default Plugin.define({
     // 6. Box 6 Part 1, D8: dispatches for this plugin's sessions, long-polled and delivered through
     //    session.synthetic (LLD 06 §7). Sessions another plugin instance registered are left to it.
     let poller: DispatchPoller | undefined
+    const deliveryLifetime = new AbortController()
     if (options.dispatch.enabled) {
+      const delivery = {
+        host, client, statuses, findSession: (id: string) => store.findSession(id), log,
+        acceptsSession: (session: SessionInfo) => filter.acceptsLive(session),
+        signal: deliveryLifetime.signal,
+        ...(typeof host.permission?.assert === "function" && typeof host.permission.hook === "function" ? {
+          confirmInvitation: async (sessionID: string, agentID: string, subspaceID: string) => {
+            for (let attempt = 0; ; attempt++) {
+              if (deliveryLifetime.signal.aborted) return { status: "pending" }
+              const output = await client.subspaceCall("masp_subspace_accept", { subspace_id: subspaceID }, agentID)
+              const result = await confirmParticipation(host, client, sessionID, agentID, output, deliveryLifetime.signal)
+              // Another invitee may join while this preview is open. One fresh preview needs
+              // another real answer; refusal, expiry and a closed room are never retried.
+              if (attempt > 0 || !result || typeof result !== "object" || !("status" in result) || result.status !== "stale") return result
+            }
+          },
+        } : {}),
+      }
       poller = new DispatchPoller({
         client, log, platform: "opencode", waitS: options.dispatch.pollWaitS,
-        deliver: makeDeliverer({ host, client, statuses, findSession: (id) => store.findSession(id), log }),
-        deliverBatch: makeBatchDeliverer({ host, client, statuses, findSession: (id) => store.findSession(id), log }),
+        deliver: makeDeliverer(delivery),
+        deliverBatch: makeBatchDeliverer(delivery),
       })
       poller.start()
     }
 
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
     return () => {
+      deliveryLifetime.abort()
       watcher.stop()
       queue.stop()
       void poller?.stop()
