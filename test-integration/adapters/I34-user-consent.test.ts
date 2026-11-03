@@ -19,6 +19,16 @@ for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: nativ
       let settled = false
       const result = rig.callTool(s, name, input).then(value => { settled = true; return value }, error => { settled = true; return { rejected: String(error) } })
       await waitFor(async () => (await rig.consentPrompts(s)).length > 0, 15000, `native prompt in ${s.id}`)
+      // OpenCode raises an invitation prompt on receipt (I43). Another invitee joining first makes that proposal
+      // stale, so an explicit accept can return "stale" before any answer. Stale never authorizes: clear the
+      // outdated prompt and require a fresh, human-answered confirmation, as after a stale answer below.
+      if (settled && h.platform === "opencode" && name === "masp_subspace_accept" && !refreshed) {
+        const early = await result
+        if ("status" in early && early.status === "stale") {
+          for (const outdated of await rig.consentPrompts(s)) await rig.replyConsent(s, outdated.id, "approve")
+          return prompted(s, name, input, decision, true)
+        }
+      }
       expect(settled).toBe(false)
       const prompt = (await rig.consentPrompts(s))[0]!
       expect(prompt.text).toContain("Allow")
