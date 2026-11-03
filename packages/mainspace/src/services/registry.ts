@@ -32,6 +32,9 @@ export interface ListResult {
 export const DEFAULT_ACTIVE_WINDOW_MS = 10 * 60 * 1000
 
 // Presence is derived, never stored as truth: an Agent is online if it did anything within the active window.
+// A title is one line of host metadata: control characters and line breaks never reach other agents' context.
+const cleanTitle = (title: string | null | undefined): string | undefined => title?.replace(/[\p{Cc}\s]+/gu, " ").trim() || undefined
+
 export class RegistryService {
   // LLD 09 SS-01: work done in the registration transaction of every live Agent (its self-space).
   private registered: (agentID: string, now: number) => void = () => {}
@@ -73,7 +76,7 @@ export class RegistryService {
         host_session_id: req.host_session_id,
         host_parent_session_id: req.host_parent_session_id ?? null,
         handle: req.handle,
-        title: req.title ?? null,
+        title: cleanTitle(req.title) ?? null,
         directory: req.directory,
         project_id: req.project_id ?? null,
         model_provider: req.model?.providerID ?? null,
@@ -175,7 +178,7 @@ export class RegistryService {
       const before = this.repo.getAgent(id)
       if (!before) return undefined
       const wasOnline = before.last_seen >= this.cutoff()
-      this.repo.touchAgent(id, at, title)
+      this.repo.touchAgent(id, at, cleanTitle(title))
       if (!wasOnline) {
         this.ledger.append({
           type: "agent.online",

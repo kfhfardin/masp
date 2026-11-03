@@ -1,4 +1,5 @@
 import { RosterView, type RosterEntry } from "@masp/shared"
+import { oneLine } from "./safe.js"
 import type { Logger } from "./log.js"
 
 // What an agent sees of the others (LLD 05 §6.3): the identity line, the active table, the counts, the tools,
@@ -30,7 +31,7 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
   const lines: string[] = []
 
   if (self) {
-    lines.push(`[MASP] You are ${self.handle} (${self.agent_id}) on ${label(self.platform)}, in space "${self.space.name}" (${self.directory}).`)
+    lines.push(`[MASP] You are ${self.handle} (${self.agent_id}) on ${label(self.platform)}, in space "${oneLine(self.space.name)}" (${oneLine(self.directory)}).`)
   } else {
     lines.push(`[MASP] You are agent ${selfID} (not yet in the active table; your first activity puts you there).`)
   }
@@ -51,9 +52,9 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
   if (view.subspaces) {
     lines.push(`${view.subspaces.total} open subspaces exist; masp_subspaces {scope: "all"} lists them. Only members can read content. Owners invite; other agents may request access.`)
     for (const s of view.subspaces.mine.slice(0, maxLines)) {
-      lines.push(`Your subspace ${s.subspace_id}: ${JSON.stringify(s.purpose)} · with ${s.others.join(", ")} · ${s.unread} unread${s.owner ? ` · owner; ${s.requests_pending} access requests` : ""}${s.secrets_waiting.length ? ` · secrets awaiting you: ${s.secrets_waiting.join(", ")}` : ""}`)
+      lines.push(`Your subspace ${s.subspace_id}: ${JSON.stringify(oneLine(s.purpose))} · with ${s.others.map(oneLine).join(", ")} · ${s.unread} unread${s.owner ? ` · owner; ${s.requests_pending} access requests` : ""}${s.secrets_waiting.length ? ` · secrets awaiting you: ${s.secrets_waiting.join(", ")}` : ""}`)
     }
-    for (const s of view.subspaces.invited.slice(0, maxLines)) lines.push(`Invitation: ${s.subspace_id} ${JSON.stringify(s.purpose)} from ${s.by}; accept or decline with masp_subspace_accept / masp_subspace_decline.`)
+    for (const s of view.subspaces.invited.slice(0, maxLines)) lines.push(`Invitation: ${s.subspace_id} ${JSON.stringify(oneLine(s.purpose))} from ${oneLine(s.by)}; accept or decline with masp_subspace_accept / masp_subspace_decline.`)
     const own = view.subspaces.self
     if (own) {
       const vault = own.vault.length ? own.vault.join(", ") + " (values hidden)" : "empty"
@@ -67,10 +68,10 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
 
 function entryLine(e: RosterEntry, selfHandle: string | undefined, saysMax: number): string {
   const parts: string[] = [e.handle, label(e.platform)]
-  if (e.kind === "subagent") parts.push(e.parent_handle ? (e.parent_handle === selfHandle ? "subagent of you" : `subagent of ${e.parent_handle}`) : "subagent")
-  parts.push(`space ${e.space.name}`)
-  if (e.title) parts.push(`"${cut(e.title, 80)}"`)
-  if (e.summary) parts.push(`says: ${cut(e.summary, saysMax)}`)
+  if (e.kind === "subagent") parts.push(e.parent_handle ? (e.parent_handle === selfHandle ? "subagent of you" : `subagent of ${oneLine(e.parent_handle)}`) : "subagent")
+  parts.push(`space ${oneLine(e.space.name)}`)
+  if (e.title) parts.push(`"${cut(oneLine(e.title), 80)}"`)
+  if (e.summary) parts.push(`says: ${cut(oneLine(e.summary), saysMax)}`)
   parts.push(`seen ${ago(e.seen_ago_s)}`)
   return parts.join(" · ")
 }
