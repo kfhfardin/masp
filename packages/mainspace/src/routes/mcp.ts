@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import type { RequestHandlerExtra, RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js"
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js"
-import { DISCOVERY_TOOLS, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES } from "@masp/shared"
+import { DISCOVERY_TOOLS, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, type Platform } from "@masp/shared"
 import { HandleTaken, type DiscoveryService } from "../services/discovery.js"
 import { AlreadyAcknowledged, DispatchNotYours, type DispatchService } from "../services/dispatch.js"
 import { SubspaceError } from "../services/subspace.js"
@@ -14,7 +14,7 @@ import type { ApprovalService } from "../services/approval.js"
 
 export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string): Hono {
   const r = new Hono()
-  const sessions = new Map<string, { server: McpServer; transport: WebStandardStreamableHTTPServerTransport; touched: number }>()
+  const sessions = new Map<string, { server: McpServer; transport: WebStandardStreamableHTTPServerTransport; touched: number; trusted: Platform | undefined }>()
   const handle = async (req: Request) => {
     for (const [id, session] of sessions) if (Date.now() - session.touched > 30 * 60_000) {
       sessions.delete(id)
@@ -24,15 +24,18 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
     if (sessionID) {
       const session = sessions.get(sessionID)
       if (!session) return new Response(JSON.stringify({ error: "SESSION_NOT_FOUND" }), { status: 404 })
+      // A session ID routes responses; it is not a credential. A trusted session keeps presenting its adapter credential.
+      if (session.trusted && auth.mcpTransport(req) !== session.trusted) return new Response(JSON.stringify({ error: "AUTHENTICATION_REQUIRED" }), { status: 401 })
       session.touched = Date.now()
       const response = await session.transport.handleRequest(req)
       if (req.method === "DELETE") { sessions.delete(sessionID); await session.server.close() }
       return response
     }
     if (sessions.size >= 100) return new Response(JSON.stringify({ error: "TOO_MANY_SESSIONS" }), { status: 503 })
-    const server = buildServer(discovery, dispatch, approvals, auth, version)
+    const trusted = auth.mcpTransport(req)
+    const server = buildServer(discovery, dispatch, approvals, auth, version, trusted)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: false, sessionIdGenerator: randomUUID,
-      onsessioninitialized: id => { sessions.set(id, { server, transport, touched: Date.now() }) },
+      onsessioninitialized: id => { sessions.set(id, { server, transport, touched: Date.now(), trusted }) },
     })
     await server.connect(transport)
     try { return await transport.handleRequest(req) } finally { if (!transport.sessionId) await server.close() }
@@ -46,7 +49,7 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
 const result = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value ?? null) }], ...(value && typeof value === "object" && !Array.isArray(value) ? { structuredContent: value as Record<string, unknown> } : {}), isError })
 const token = z.string().optional().describe("Injected by the host hook. Leave unset; it cannot approve user decisions.")
 
-export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string): McpServer {
+export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, trusted?: Platform): McpServer {
   const server = new McpServer({ name: "masp", version })
   const guarded = async (run: () => unknown | Promise<unknown>) => {
     try { return result(await run()) }
@@ -62,6 +65,10 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     if (!out || typeof out !== "object" || !("approval_id" in out) || !("status" in out) || out.status !== "approval_required") return out
     const id = String(out.approval_id)
     if (!server.server.getClientCapabilities()?.elicitation?.form) return out
+    // Only the trusted relay of this Agent's own host can put a question to its user. Any other client, holding
+    // a copied call token or not, leaves the proposal pending: an answer it supplies is never a decision.
+    let source: ReturnType<AuthService["mcpDecisionSource"]>
+    try { source = auth.mcpDecisionSource(actor, trusted) } catch { return out }
     const preview = approvals.preview(actor, id)
     try {
       const answer = await server.server.elicitInput({
@@ -70,7 +77,7 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
       }, { ...request, timeout: Math.max(1, preview.expires_at - Date.now()) })
       if (answer.action === "cancel") return out
       const decision = answer.action === "accept" && answer.content?.decision === "Allow" ? "approve_once" : "deny"
-      const completed = approvals.decide(actor, id, decision, auth.mcpDecisionSource(actor))
+      const completed = approvals.decide(actor, id, decision, source)
       const collected = approvals.status(actor, id)
       return completed.status === "executed" ? collected.result : collected
     } catch { return out }

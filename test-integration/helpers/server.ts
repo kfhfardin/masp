@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { Platform, RegisterRequest } from "@masp/shared"
 
 export interface RunningServer {
@@ -30,6 +31,13 @@ export function authHeaders(base: string, agentID?: string, platform: Platform =
     authorization: "Bearer " + readFileSync(join(dir, agentID ? `adapter-${platform}.key` : "owner.key"), "utf8").trim(),
     ...(agentID ? { "x-masp-agent": agentID } : {}),
   }
+}
+
+// An MCP transport as the host's relay opens it: it presents the platform adapter credential, so its native
+// elicitation answers count as that host's decisions. A bare transport is any other local client.
+export function mcpTransport(base: string, platform?: Platform): StreamableHTTPClientTransport {
+  const requestInit = platform ? { headers: { authorization: authHeaders(base, "relay", platform).authorization! } } : undefined
+  return new StreamableHTTPClientTransport(new URL(base + "/mcp"), requestInit ? { requestInit } : undefined)
 }
 
 export function registrationHeaders(base: string, platform: Platform = "opencode"): Record<string, string> {

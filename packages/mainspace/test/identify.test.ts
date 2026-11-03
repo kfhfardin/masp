@@ -18,5 +18,18 @@ it("binds transport credentials to the correct platform and session, never to hu
     expect(() => f.auth.agent(new Request("http://localhost", { headers: { authorization: "Bearer cc-secret", "x-masp-agent": f.a } }))).toThrow("FORBIDDEN")
     const human = new Request("http://localhost", { headers: { cookie: "masp_owner=" + f.auth.login("owner-secret") } })
     expect(() => f.auth.adapterDecision(human)).toThrow("FORBIDDEN")
+    // Only a transport that presents a platform adapter credential can carry native decisions, and only for that platform's Agents.
+    const relay = (key?: string) => new Request("http://localhost/mcp", key ? { headers: { authorization: "Bearer " + key } } : undefined)
+    expect(f.auth.mcpTransport(relay("cc-secret"))).toBe("claude-code")
+    expect(f.auth.mcpTransport(relay("cx-secret"))).toBe("codex")
+    expect(f.auth.mcpTransport(relay())).toBeUndefined()
+    expect(f.auth.mcpTransport(relay(token))).toBeUndefined()
+    expect(f.auth.mcpTransport(relay("owner-secret"))).toBeUndefined()
+    expect(() => f.auth.mcpDecisionSource(f.actor(f.a), undefined)).toThrow("FORBIDDEN")
+    expect(() => f.auth.mcpDecisionSource(f.actor(f.a), "claude-code")).toThrow("FORBIDDEN")
+    // A call token left in a transcript stops working within minutes.
+    expect(f.auth.mcp({ agent_token: token }).agentID).toBe(f.a)
+    f.advance(3 * 60_000)
+    expect(() => f.auth.mcp({ agent_token: token })).toThrow()
   } finally { f.repo.close() }
 })

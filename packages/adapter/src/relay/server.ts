@@ -6,13 +6,24 @@ import { CallToolRequestSchema, CallToolResultSchema, ElicitRequestSchema, Elici
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js"
 import { classifyFailure, retryDelay, type RecoveryState } from "./policy.js"
 import { relayTools } from "./tools.js"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { atomicWrite, dataDir } from "../install/state.js"
 
 const failure = (error: string) => ({ isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error }) }] })
 type CallContext = RequestHandlerExtra<ServerRequest, ServerNotification>
 
+// The adapter credential installed for this origin. It authenticates the relay's transport so MainSpace can tell this
+// host's relay from any other MCP client; it never appears in a tool input or result.
+function adapterAuthorization(platform: "claude-code" | "codex", origin: string): string | undefined {
+  try {
+    const config = JSON.parse(readFileSync(join(dataDir(), platform, "auth.json"), "utf8")) as { server?: string; token?: string }
+    return config.token && config.server && new URL(config.server).origin === new URL(origin).origin ? `Bearer ${config.token}` : undefined
+  } catch { return undefined }
+}
+
 export async function runRelay(origin: string, version: string, bind?: (meta: unknown, input: Record<string, unknown>) => Promise<Record<string, unknown>>): Promise<void> {
+  const platform = bind ? "codex" : "claude-code"
   const downstream = new Server({ name: "masp", version }, { capabilities: { tools: {} } })
   let state: RecoveryState = "connecting"
   let client: Client | undefined
@@ -59,8 +70,11 @@ export async function runRelay(origin: string, version: string, bind?: (meta: un
         const controller = new AbortController()
         const timeout = setTimeout(() => controller.abort(), 15_000)
         let response: Response
+        const headers = new Headers(init?.headers)
+        const authorization = adapterAuthorization(platform, origin)
+        if (authorization) headers.set("authorization", authorization)
         try {
-          response = await fetch(input, { ...init, redirect: "error", signal: init?.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal })
+          response = await fetch(input, { ...init, headers, redirect: "error", signal: init?.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal })
         } finally { clearTimeout(timeout) }
         if (!response.ok) {
           httpStatus = response.status

@@ -209,6 +209,8 @@ Parity jobs fail on missing binaries or service managers and on unexpected skipp
 
 On the owner's instruction ("remove the old behaviour completely"), I8, I21, I22, I28, I29 and I33 were updated to LLD 09 behavior on 2026-11-02 and I32 was retired with its route. I44 also covers A70 (owner exclusion).
 
+Security audit Issue #1 (2026-11-03): native MCP elicitation answers count as decisions only on a transport that presents the Agent's platform adapter credential (the host relay), and call tokens live two minutes. I33's headless test now proves that a client holding a valid call token but no adapter credential cannot approve its own pending proposal. I30, I33 and I44 open their `/mcp` clients through `mcpTransport` (adapter credential); the relay-based harnesses, I39 and I41 are unchanged and pass. `identify.test.ts` covers `mcpTransport`, `mcpDecisionSource` and token expiry. Verified: 122 unit cases, the server suite, I34/I35/I45/I46 on OpenCode, Claude Code and pinned Codex, I39, I41 and I38 (alone). A direct `type: "http"` Claude Code entry can no longer carry native confirmations.
+
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
 | I44 | test-integration/server/I44-self-space.test.ts | v5→v6 migration on a copied real database; live and lazy provisioning; `self` alias over HTTP/MCP; privacy refusals and `NOT_FOUND`; vault put/reveal/retire; room take with `keep`; value exclusion from events | New room kind, schema, alias resolution and re-revealable secrets change server authorization paths | A62 A63 A64 A65 A66 A67 A69 A70 | approved | owner / 2026-11-03 |

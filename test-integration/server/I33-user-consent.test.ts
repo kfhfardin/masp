@@ -4,9 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import Database from "better-sqlite3"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { authHeaders, registrationHeaders, registerBody, startServer, waitFor, type RunningServer } from "../helpers/server.js"
+import { authHeaders, mcpTransport, registrationHeaders, registerBody, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
 it("I33: authenticated native decisions, independent membership consent, free conversation and encrypted once-only results", async () => {
   const server = await startServer()
@@ -136,7 +135,7 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     const agent = (await registration.json() as { agent_id: string }).agent_id
     const session = await fetch(server.baseUrl + "/v1/auth/session", { method: "POST", headers: authHeaders(server.baseUrl, agent, "claude-code"), body: JSON.stringify({ agent_id: agent }) })
     const { agent_token } = await session.json() as { agent_token: string }
-    const connect = async (action?: "cancel" | "accept") => {
+    const connect = async (action?: "cancel" | "accept", trusted = true) => {
       const client = new Client({ name: "consent-test", version: "1" }, { capabilities: action ? { elicitation: { form: {} } } : {} })
       if (action) client.setRequestHandler(ElicitRequestSchema, request => {
         expect(request.params.message).toContain("@claude-consent")
@@ -145,7 +144,7 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
         return action === "cancel" ? { action } : { action, content: { decision: "Allow" } }
       })
       clients.push(client)
-      await client.connect(new StreamableHTTPClientTransport(new URL(server.baseUrl + "/mcp")))
+      await client.connect(mcpTransport(server.baseUrl, trusted ? "claude-code" : undefined))
       return client
     }
     const call = async (client: Client, name: string, args: Record<string, unknown>) => {
@@ -155,10 +154,15 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     const headless = await connect()
     const proposal = await call(headless, "masp_subspace_open", { purpose: "Headless pending" })
     expect(proposal.status).toBe("approval_required")
+    // A client that holds the call token but is not the host's authenticated relay cannot answer its own question.
+    const forged = await call(await connect("accept", false), "masp_approval_status", {})
+    expect(forged.status).toBe("approval_required")
+    expect((await (await fetch(`${server.baseUrl}/v1/approvals/${proposal.approval_id}`, { headers: authHeaders(server.baseUrl, agent, "claude-code") })).json()).status).toBe("pending")
+    expect((await (await fetch(server.baseUrl + "/v1/subspaces?scope=all")).json()).subspaces).toEqual([])
     const cancelled = await call(await connect("cancel"), "masp_approval_status", {})
     expect(cancelled.status).toBe("approval_required")
     const disconnected = new Client({ name: "disconnect-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
-    const transport = new StreamableHTTPClientTransport(new URL(server.baseUrl + "/mcp"))
+    const transport = mcpTransport(server.baseUrl, "claude-code")
     let cancel: (() => void) | undefined
     disconnected.setRequestHandler(ElicitRequestSchema, () => new Promise(resolve => { cancel = () => resolve({ action: "cancel" }) }))
     clients.push(disconnected)

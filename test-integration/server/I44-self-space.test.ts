@@ -1,12 +1,11 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import Database from "better-sqlite3"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { authHeaders, registerBody, registrationHeaders, sessionToken, startServer, type RunningServer } from "../helpers/server.js"
+import { authHeaders, mcpTransport, registerBody, registrationHeaders, sessionToken, startServer, type RunningServer } from "../helpers/server.js"
 
 const raw = async (base: string, path: string, headers: Record<string, string>, body?: unknown, method = body === undefined ? "GET" : "POST") => {
   const r = await fetch(base + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
@@ -93,7 +92,7 @@ it("I44: self-spaces — v5→v6 migration, live and lazy provisioning, the self
     const client = new Client({ name: "i44", version: "1" }, { capabilities: { elicitation: { form: {} } } })
     client.setRequestHandler(ElicitRequestSchema, () => ({ action: "accept", content: { decision: "Allow" } }))
     try {
-      await client.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp")))
+      await client.connect(mcpTransport(base, "claude-code"))
       const call = async (name: string, args: Record<string, unknown>) => {
         const r = await client.callTool({ name, arguments: { agent_id: c, agent_token: await sessionToken(base, c), ...args } })
         return { error: Boolean(r.isError), body: (r.structuredContent ?? JSON.parse((r.content as { text: string }[])[0]!.text)) as Record<string, any> }

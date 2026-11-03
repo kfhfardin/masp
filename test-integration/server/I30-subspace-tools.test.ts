@@ -1,9 +1,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { expect, it } from "vitest"
 import { SUBSPACE_TOOL_NAMES } from "@masp/shared"
-import { startServer, sessionToken } from "../helpers/server.js"
+import { mcpTransport, startServer, sessionToken } from "../helpers/server.js"
 import { agents } from "../helpers/subspaces.js"
 
 it("I30: all sixteen subspace tools work through MCP with isolated caller membership", async () => {
@@ -11,7 +10,7 @@ it("I30: all sixteen subspace tools work through MCP with isolated caller member
   const client = new Client({ name: "subspace-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
   client.setRequestHandler(ElicitRequestSchema, () => ({ action: "accept", content: { decision: "Allow" } }))
   try {
-    await client.connect(new StreamableHTTPClientTransport(new URL(server.baseUrl + "/mcp")))
+    await client.connect(mcpTransport(server.baseUrl, "claude-code"))
     const [a, b, c, d] = await agents(server.baseUrl, ["mcp-owner", "mcp-member", "mcp-requester", "mcp-invitee"], "claude-code")
     expect((await client.listTools()).tools.map(t => t.name)).toEqual(expect.arrayContaining([...SUBSPACE_TOOL_NAMES]))
     const call = async (name: string, agent: string, args: Record<string, unknown> = {}, failure = false) => {

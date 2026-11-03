@@ -8,6 +8,7 @@ export type Identity = { kind: "human"; principalID: string } | { kind: "agent";
 export class AuthError extends Error {
   constructor(readonly code = "AUTHENTICATION_REQUIRED", readonly status = 401) { super(code) }
 }
+export const AGENT_TOKEN_MS = 2 * 60_000
 const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
 export class AuthService {
@@ -83,8 +84,15 @@ export class AuthService {
     if (input.agent_id && input.agent_id !== identity.agentID) throw new AuthError("FORBIDDEN", 403)
     return identity
   }
-  mcpDecisionSource(actor: Extract<Identity, { kind: "agent" }>): "claude-code.elicitation" | "codex.elicitation" {
+  // The platform whose trusted adapter relay opened this MCP transport, from its adapter credential. A transport
+  // without that credential can call tools with a call token but its elicitation answers are never decisions.
+  mcpTransport(req: Request): Platform | undefined {
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "") ?? ""
+    return bearer ? PLATFORMS.find(platform => equal(bearer, this.adapterKeys[platform])) : undefined
+  }
+  mcpDecisionSource(actor: Extract<Identity, { kind: "agent" }>, transport: Platform | undefined): "claude-code.elicitation" | "codex.elicitation" {
     const platform = this.repo.getAgent(actor.agentID)?.platform
+    if (!transport || transport !== platform) throw new AuthError("FORBIDDEN", 403)
     if (platform === "codex") return "codex.elicitation"
     if (platform === "claude-code") return "claude-code.elicitation"
     throw new AuthError("FORBIDDEN", 403)
@@ -93,7 +101,8 @@ export class AuthService {
     const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "") ?? ""
     if (!PLATFORMS.some(platform => equal(bearer, this.adapterKeys[platform]))) throw new AuthError("FORBIDDEN", 403)
     const identity = this.agent(req, agentID)
-    return this.token({ ...identity, exp: this.now() + 60 * 60_000 })
+    // A call credential only has to outlive the hook-to-tool hop; a copy left in a transcript expires with it.
+    return this.token({ ...identity, exp: this.now() + AGENT_TOKEN_MS })
   }
   login(key: string): string {
     if (!equal(key, this.ownerKey)) throw new AuthError()
