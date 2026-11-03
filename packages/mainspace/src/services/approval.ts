@@ -13,7 +13,7 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: un
 
 export class ApprovalService {
   constructor(private readonly repo: Repository, private readonly rooms: SubspaceService, private readonly ledger: Ledger,
-    private readonly cipher: SecretKey, private readonly auth: AuthService, private readonly dispatch: DispatchService, private readonly now = Date.now) {
+    private readonly cipher: SecretKey, private readonly auth: AuthService, private readonly dispatch: DispatchService, private readonly now = Date.now, private readonly activeWindowMs = 10 * 60_000) {
     rooms.requireConsent((room, agent) => this.hasConsent(room, agent))
   }
 
@@ -34,7 +34,7 @@ export class ApprovalService {
       if (typeof ref !== "string") throw new SubspaceError("VALIDATION", 400)
       if (ref.startsWith("agt_") && this.repo.getAgent(ref)) return ref
       const handle = ref.startsWith("@") ? ref : "@" + ref
-      const live = this.repo.findActiveByHandle(handle, this.now() - 600_000)
+      const live = this.repo.findActiveByHandle(handle, this.now() - this.activeWindowMs)
       const candidates = live ? [live] : this.repo.listAgents({ limit: 10000 }).filter(a => a.handle === handle)
       if (candidates.length !== 1) throw new SubspaceError("MEMBER_UNKNOWN", 400)
       return candidates[0]!.id
@@ -46,11 +46,18 @@ export class ApprovalService {
 
   private snapshot(actor: Agent, payload: Payload): string {
     const room = typeof payload.subspace_id === "string" ? this.repo.getSubspace(payload.subspace_id) : undefined
+    const roomMembers = room ? this.repo.listMembers(room.id) : []
+    // A prompt names agents by @handle, which any agent may change. Every agent the action touches is bound with its
+    // current handle, so a rename while the user is deciding makes the proposal stale instead of acting on someone else.
+    const named = new Set<string>([actor.agentID, ...roomMembers.map(m => m.member)])
+    for (const key of ["members", "to"]) if (Array.isArray(payload[key])) for (const id of payload[key] as unknown[]) if (typeof id === "string") named.add(id)
+    for (const key of ["agent", "member", "for"]) if (typeof payload[key] === "string" && payload[key] !== "*") named.add(payload[key] as string)
     return this.auth.digest(canonical({ actor: this.identity(actor.agentID), room,
+      handles: [...named].sort().map(id => [id, this.repo.getAgent(id)?.handle ?? null]),
       members: room ? this.repo.listMembers(room.id).map(m => ({ member: m.member, role: m.role, generation: m.generation, ended_at: m.ended_at })) : [],
       invitations: room ? this.repo.listInvitations(room.id).map(i => [i.id, i.answer]) : [],
       requests: room ? this.repo.listRequests(room.id).map(r => [r.id, r.answer]) : [],
-      secret: room && typeof payload.name === "string" ? this.repo.listSecrets(room.id).filter(s => s.name === payload.name).map(s => [s.id, s.for_member, s.taken_at]) : [],
+      secret: room && typeof payload.name === "string" ? this.repo.listSecrets(room.id).filter(s => s.name === payload.name).map(s => [s.id, s.for_member, s.taken_at, s.retired_at ?? null]) : [],
     }))
   }
 

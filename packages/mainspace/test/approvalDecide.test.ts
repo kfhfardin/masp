@@ -67,3 +67,22 @@ it("queues an outcome only once for its thread and consumes the notice with the 
     expect(f.dispatch.pending({ agent_id: f.b })[0]!.text).toContain("Your user declined it")
   } finally { f.repo.close() }
 })
+
+it("goes stale when a named Agent changes its @handle or a vault secret is replaced while the user decides", () => {
+  const f = approvalsFixture({ selfSpaces: true })
+  try {
+    // The prompt names agents by handle; a rename must not let the old answer apply to the renamed agent.
+    const invite = f.approvals.command(f.actor(f.a), "masp_subspace_open", { purpose: "Handle swap", members: [f.b], idempotency_key: "h1" }) as ApprovalRequired
+    f.repo.describeAgent(f.b, { handle: "@someone-else" }, 1)
+    expect(f.approve(f.a, invite.approval_id).status).toBe("stale")
+    expect(f.rooms.list(f.a, "all", "all")).toEqual([])
+    const own = f.approvals.command(f.actor(f.a), "masp_subspace_open", { purpose: "Own rename", members: [], idempotency_key: "h2" }) as ApprovalRequired
+    f.repo.describeAgent(f.a, { handle: "@renamed-owner" }, 2)
+    expect(f.approve(f.a, own.approval_id).status).toBe("stale")
+    // A vault reveal is for the secret the user saw: a newer put retires it and the open prompt goes stale.
+    f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: "self", name: "tok", value: "first" })
+    const reveal = f.approvals.command(f.actor(f.a), "masp_secret_take", { subspace_id: "self", name: "tok" }) as ApprovalRequired
+    f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: "self", name: "tok", value: "second" })
+    expect(f.approve(f.a, reveal.approval_id).status).toBe("stale")
+  } finally { f.repo.close() }
+})

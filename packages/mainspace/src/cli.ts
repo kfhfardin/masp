@@ -143,7 +143,7 @@ function serveForever(): number {
   const subspaces = new SubspaceService(repo, ledger, dispatch, cipher, Date.now, config.activeWindowMin * 60_000, () => safeUsername(), { members: config.subspaceMaxMembers, message: config.messageMax }, { max: config.selfDigestMax, notes: config.selfDigestNotes })
   registry.onLiveRegistration((agentID, now) => { subspaces.provisionSelf(agentID, now) })
   const auth = AuthService.load(repo, config.dataDir, config.allowRemote)
-  const approvals = new ApprovalService(repo, subspaces, ledger, cipher, auth, dispatch)
+  const approvals = new ApprovalService(repo, subspaces, ledger, cipher, auth, dispatch, Date.now, config.activeWindowMin * 60_000)
   dispatch.requireConsent((room, agent) => approvals.hasConsent(room, agent))
   const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 

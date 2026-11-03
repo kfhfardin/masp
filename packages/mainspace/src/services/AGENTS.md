@@ -5,7 +5,7 @@ Business rules plus local identity, key, content-encryption and file-reference h
 
 ## Core functions (the only unit-test targets)
 - `ApprovalService.command` → `test/approvalCommand.test.ts`: consent is per Agent/membership generation; approved participation permits ordinary conversation, not secrets or new membership grants.
-- `ApprovalService.decide` → `test/approvalDecide.test.ts`: immutable encrypted proposals, stale-context checks, expiry, denial, transactionally executed native-host decisions and one private outcome dispatch in the same transaction. Status/result retrieval consumes the notice through `tool.approval`. There is no human-dashboard decision path.
+- `ApprovalService.decide` → `test/approvalDecide.test.ts`: immutable encrypted proposals, stale-context checks (including the current @handle of every agent the action names and a vault secret's retirement), expiry, denial, transactionally executed native-host decisions and one private outcome dispatch in the same transaction. Status/result retrieval consumes the notice through `tool.approval`. There is no human-dashboard decision path.
 - `AuthService.identify` → `test/identify.test.ts`: the human owner (`prn_local`), local platform adapter credentials and session-bound Agent call tokens. These are local trust-boundary credentials, not full Box 3 delegation.
 - `fileReferences` → `test/fileReferences.test.ts`: explicit `Label: absolute-path` lines in member messages become labeled file references in room reads; no file contents are read and nothing is revealed on the host.
 - `SubspaceService.open` → `test/subspaceOpen.test.ts`: room creation, public existence, atomic rollback.
