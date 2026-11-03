@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
-import { sessionToken } from "../helpers/server.js"
+import { authHeaders, sessionToken } from "../helpers/server.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
@@ -49,6 +49,28 @@ it("I20a: the MCP server lists the three discovery tools and answers whoami and 
   const active = (await call("masp_agents", { active_only: true })).structuredContent as { agents: Entry[] }
   expect(active.agents.map((e) => e.agent_id).sort()).toEqual([a, b].sort())
   expect(JSON.stringify(all)).not.toContain("agent_key")
+  // A claimed identity must be the authenticated caller; the anonymous listing above stays open.
+  expect((await client.callTool({ name: "masp_agents", arguments: { agent_id: a } })).isError).toBe(true)
+  expect((await client.callTool({ name: "masp_agents", arguments: { agent_id: a, agent_token: "forged" } })).isError).toBe(true)
+  expect((await client.callTool({ name: "masp_agents", arguments: { agent_id: b, agent_token: await sessionToken(server.baseUrl, a) } })).isError).toBe(true)
+})
+
+it("I20c: untrusted clients cannot exhaust /mcp sessions against a host relay", async () => {
+  const lone = await startServer()
+  const init = (authorization?: string) => fetch(`${lone.baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(authorization ? { authorization } : {}) },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "load", version: "1" } } }),
+  }).then(async r => { await r.body?.cancel(); return r.status })
+  try {
+    let refused = false
+    for (let i = 0; i < 120 && !refused; i++) refused = (await init()) === 503
+    expect(refused).toBe(true)
+    expect(await init()).toBe(503)
+    const relay = authHeaders(lone.baseUrl, "relay", "claude-code").authorization
+    expect(await init(relay)).toBe(200)
+    expect(await init(relay)).toBe(200)
+  } finally { await lone.stop() }
 })
 
 it("I20b: masp_describe sets handle and summary, refuses a handle held by another active agent, and is in the ledger", async () => {

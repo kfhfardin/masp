@@ -145,7 +145,7 @@ function serveForever(): number {
   const auth = AuthService.load(repo, config.dataDir)
   const approvals = new ApprovalService(repo, subspaces, ledger, cipher, auth, dispatch)
   dispatch.requireConsent((room, agent) => approvals.hasConsent(room, agent))
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS })
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

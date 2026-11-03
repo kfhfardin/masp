@@ -8,7 +8,7 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 - `src/protect.ts`: `masp protect-rooms --backup-dir`, the LLD 09 §15.6 one-time migration for rooms created before 0.11.0 (service stopped; verified backup with keys; `sealExistingRooms`; `verify-state` against the backup). Not core.
 - `src/send.ts`: `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory; ambiguity is an error), `--wait` follow. Not core (I27).
 - `src/setup/`: server-side `setup` (delegates to the universal adapter), server-only `doctor`, `service`; see its AGENTS.md. **Core:** `upsertOpenCodeConfig`, `upsertClaudeSettings` (legacy helpers).
-- `src/server.ts`: `createApp(deps)`, the Hono app factory. Not core.
+- `src/server.ts`: `createApp(deps)`, the Hono app factory, with the browser guard on every route: a non-loopback `Host` (DNS rebinding, skipped only with `MASP_ALLOW_REMOTE=1`), `Sec-Fetch-Site: cross-site|same-site` and a foreign `Origin` are refused with 403. CLI and adapter clients send none of those headers. Not core.
 - `src/config.ts`: `MASP_*` environment. Not core.
 - `src/crypto.ts`: `mintKey()`, `sha256hex()`. Not core.
 - `src/routes/`: thin HTTP and MCP handlers and the dashboard; see its AGENTS.md.

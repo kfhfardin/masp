@@ -25,13 +25,39 @@ export interface AppDeps {
   auth: AuthService
   version: string
   dispatchWaitMaxS?: number | undefined
+  // MASP_ALLOW_REMOTE=1: the server is deliberately reachable under a non-loopback name, so the Host check is skipped.
+  allowRemote?: boolean | undefined
   log?: (line: Record<string, unknown>) => void
   // Box 2: the MCP server, mounted at /mcp when given (routes/mcp.ts); absent when MASP_MCP=0.
   mcp?: Hono | undefined
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version, log, mcp, dispatchWaitMaxS }: AppDeps): Hono {
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
+// The hostname a request was addressed to, without port or IPv6 brackets.
+const hostnameOf = (host: string | undefined): string => {
+  const bracketed = (host ?? "").match(/^\[([^\]]+)\](?::\d+)?$/)
+  return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
+}
+
+export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version, log, mcp, dispatchWaitMaxS, allowRemote }: AppDeps): Hono {
   const app = new Hono()
+
+  // Browser guard for every route. A page the user opens cannot reach MainSpace by rebinding a name to loopback
+  // (the Host is not a loopback name), by a cross-site or other-port request (Sec-Fetch-Site, Origin), or by
+  // presenting a foreign Origin. Command-line and adapter clients send none of these browser headers.
+  app.use("*", async (c, next) => {
+    const host = c.req.header("host")
+    if (!allowRemote && !LOOPBACK_HOSTS.has(hostnameOf(host))) return c.json({ error: "FORBIDDEN" }, 403)
+    const site = c.req.header("sec-fetch-site")
+    if (site === "cross-site" || site === "same-site") return c.json({ error: "SAME_ORIGIN_REQUIRED" }, 403)
+    const origin = c.req.header("origin")
+    if (origin) {
+      let foreign = true
+      try { foreign = new URL(origin).host.toLowerCase() !== (host ?? "").toLowerCase() } catch { /* an unparsable Origin is foreign */ }
+      if (foreign) return c.json({ error: "SAME_ORIGIN_REQUIRED" }, 403)
+    }
+    await next()
+  })
 
   app.use("*", async (c, next) => {
     await next()

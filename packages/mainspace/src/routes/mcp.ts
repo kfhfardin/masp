@@ -31,8 +31,14 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
       if (req.method === "DELETE") { sessions.delete(sessionID); await session.server.close() }
       return response
     }
-    if (sessions.size >= 100) return new Response(JSON.stringify({ error: "TOO_MANY_SESSIONS" }), { status: 503 })
     const trusted = auth.mcpTransport(req)
+    if (sessions.size >= 100) {
+      // Untrusted clients cannot lock a host relay out: a trusted initialization evicts the longest-idle untrusted session.
+      const idlest = trusted ? [...sessions].filter(([, s]) => !s.trusted).sort((a, b) => a[1].touched - b[1].touched)[0] : undefined
+      if (!idlest) return new Response(JSON.stringify({ error: "TOO_MANY_SESSIONS" }), { status: 503 })
+      sessions.delete(idlest[0])
+      await idlest[1].server.close()
+    }
     const server = buildServer(discovery, dispatch, approvals, auth, version, trusted)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: false, sessionIdGenerator: randomUUID,
       onsessioninitialized: id => { sessions.set(id, { server, transport, touched: Date.now(), trusted }) },
@@ -82,7 +88,11 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
       return completed.status === "executed" ? collected.result : collected
     } catch { return out }
   }
-  server.registerTool("masp_agents", { description: DISCOVERY_TOOLS.masp_agents.description, inputSchema: DISCOVERY_TOOLS.masp_agents.input.shape }, input => guarded(() => discovery.directory(DISCOVERY_TOOLS.masp_agents.input.parse(input))))
+  // The anonymous listing stays open to local clients; once an identity is claimed it must be the authenticated caller.
+  server.registerTool("masp_agents", { description: DISCOVERY_TOOLS.masp_agents.description, inputSchema: { ...DISCOVERY_TOOLS.masp_agents.input.shape, agent_token: token } }, input => guarded(() => {
+    const asked = DISCOVERY_TOOLS.masp_agents.input.parse(input)
+    return discovery.directory(input.agent_id !== undefined || input.agent_token !== undefined ? { ...asked, agent_id: auth.mcp(input).agentID } : asked)
+  }))
   server.registerTool("masp_whoami", { description: DISCOVERY_TOOLS.masp_whoami.description, inputSchema: { agent_id: z.string().optional(), agent_token: token } }, input => guarded(() => discovery.whoami(auth.mcp(input).agentID)))
   server.registerTool("masp_describe", { description: DISCOVERY_TOOLS.masp_describe.description, inputSchema: { ...DISCOVERY_TOOLS.masp_describe.input.shape, agent_token: token } }, input => guarded(() => discovery.describe(auth.mcp(input).agentID, input)))
   server.registerTool("masp_inbox", { description: DISCOVERY_TOOLS.masp_inbox.description, inputSchema: { ...DISCOVERY_TOOLS.masp_inbox.input.shape, agent_token: token } }, input => guarded(() => dispatch.inbox(auth.mcp(input).agentID, input.state, input.limit)))
