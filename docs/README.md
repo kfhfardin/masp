@@ -4,7 +4,7 @@ Reviewed against the checkout on **2026-10-31**. [TESTING.md](../TESTING.md) is 
 
 ## Read the right version
 
-- **Installed runtime:** local main-based 0.10.0 build, schema v5, service on 8787. The 2026-11-02 OpenCode invitation fix is installed with a verified backup; I43 and M9 passed. Its bytes are distinct from the immutable published 0.10.0 artifacts. See TESTING.md and the installed `main-build-provenance.json` for source/deployment evidence.
+- **Installed runtime:** local main-based build at `4e8991d` (version field 0.10.0), schema v6, service on 8787. LLD 09 self-spaces, member-only sealed rooms and prompt privacy were installed on 2026-11-03 with a verified backup and `protect-rooms`; the 2026-11-02 OpenCode invitation fix is included (I43/M9 passed). Its bytes are distinct from the immutable published 0.10.0 artifacts. See TESTING.md and the installed `main-build-provenance.json` for source/deployment evidence.
 - **Current implementation:** paired universal installer, durable runtimes, three host adapters, metadata-bound Codex relay, native consent and 22 tools. Automation, M7 Windows desktop acceptance, all CI/publication jobs and live preservation checks passed. Normal-profile Codex registration and hook trust were verified. Parentless historical guardian records remain explicitly deferred.
 - **Roadmap:** multi-user capability keys/OAuth, artifacts/Lockers, more host adapters, idle-Claude wake-up, A2A federation and alternative storage backends. These are not available configuration options.
 
@@ -22,7 +22,7 @@ The two publishable manifests and lockfile declare **0.10.0**, published at veri
 | [06 — Dispatch](06-lld-box6-part1-dispatch.md) | Delivery channels, once-only claim, acknowledgements and host wake limits |
 | [07 — SubSpaces](07-lld-box6-part2-subspaces.md) | Collaboration, membership, secrets, local file references and native consent (§17) |
 | [08 — Universal adapter and installation](08-lld-unified-installation.md) | **0.10.0:** two distributions, one setup command, durable runtimes, Claude recovery and pinned Codex desktop support; published and locally deployed |
-| [09 — Self-spaces](09-lld-self-space.md) | **Approved and implemented locally (schema v6), not released or deployed; integration tests postponed:** one private SubSpace per Agent, invisible even to the owner, for notes, fields and a re-revealable vault with recovery after compaction; member-only confidentiality for every SubSpace, superseding the LLD 07 owner-observer rules (§15); prompt text no longer shared in rosters (§16) |
+| [09 — Self-spaces](09-lld-self-space.md) | **Implemented and locally deployed 2026-11-03 (schema v6, not a published release):** one private SubSpace per Agent, invisible even to the owner, for notes, fields and a re-revealable vault with recovery after compaction; member-only confidentiality for every SubSpace, superseding the LLD 07 owner-observer rules (§15); prompt text no longer shared in rosters (§16) |
 
 Release 0.10.0 adds **Codex thread support** beside OpenCode and Claude Code. [HLD §7.4](03-high-level-design.md#74-proposed-codex-uniqueness-contract) defines concrete-thread/store uniqueness; [LLD 08 §14.12](08-lld-unified-installation.md#1412-development-implementation-and-pinned-runtime-findings) records the installed `0.165.0-alpha.1.2` pin, native metadata findings and implementation limits. Verification passed 107 unit cases, 85 integration cases across completed runs and M7 real Windows desktop human acceptance. CLI/IDE UI and future releases remain separate gates.
 

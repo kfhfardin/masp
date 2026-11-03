@@ -1,8 +1,8 @@
 # MASP Low-Level Design — Self-Spaces (per-Agent private memory)
 
-**Document 9** · **Approved 2026-11-02 and implemented in the local checkout (schema v6); not released or deployed; integration tests (D8) postponed** · 2026-11-02
+**Document 9** · **Approved 2026-11-02, implemented (schema v6) and locally deployed 2026-11-03 at `4e8991d`; not a published release; I44/I45/M10 (D8) postponed** · 2026-11-03
 
-**Implementation checkpoint, 2026-11-02:** the owner approved implementing this LLD. The checkout implements §§3–11, §15 and §16 with the adjustments in §17. 121 unit cases passed, plus manual checks on isolated MainSpaces only (TESTING.md). Nothing has been published or applied to the live 8787 service; that needs separate authorization and, for existing rooms, `masp protect-rooms` with a backup.
+**Implementation checkpoint, 2026-11-02:** the owner approved implementing this LLD. The checkout implements §§3–11, §15 and §16 with the adjustments in §17. 121 unit cases passed, plus manual checks on isolated MainSpaces only (TESTING.md). On 2026-11-03 the owner authorized the local deployment: the live 8787 service and adapters run this build, and `masp protect-rooms` sealed the existing rooms after a verified backup (TESTING.md). No package has been published.
 
 The owner requested this design on 2026-11-02: every Agent automatically gets its own dedicated SubSpace, private to that Agent, that holds its important context and secrets. Content survives host compaction, and the Agent can recover it afterwards. On the same day the owner decided that a self-space is visible to **its Agent only, not even to the MainSpace owner**, and required that the same confidentiality apply to every SubSpace (§15). This document records those decisions. It does not authorize the postponed integration tests or a release.
 

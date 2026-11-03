@@ -99,7 +99,7 @@ The block includes self handle/ID/platform/project, generation time, active entr
 
 ### 6.3a Work excerpts
 
-> **Retired (LLD 09 §16, owner decision 2026-11-02; implemented locally, not yet deployed):** adapters no longer report prompt excerpts, MainSpace stores and returns no work line, and the `now:` entry is gone. The text below describes the installed 0.10.0 runtime.
+> **Retired (LLD 09 §16, owner decision 2026-11-02; locally deployed 2026-11-03):** adapters no longer report prompt excerpts, MainSpace stores and returns no work line, and the `now:` entry is gone. The text below is historical.
 
 `excerpt` takes the first eligible prose line, collapses whitespace, limits it to 200 characters, drops fenced/tagged blocks and masks recognized credential patterns. This is best-effort masking, not a comprehensive secret scanner. `roster.shareWork: false` stops future work-line reporting; it does not erase an already stored historical excerpt. OpenCode excludes instruction blocks and MASP frames when selecting user work.
 
