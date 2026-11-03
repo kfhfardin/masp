@@ -1,20 +1,30 @@
 # Codex adapter
 
-Private build input bundled into `@kfhfardin/masp-adapter` **0.11.0**, not a separately published package. The verified Windows Codex engine pin is **0.165.0-alpha.1.2**. M7 passed in the actual Windows desktop app; normal-profile activation was verified after deployment.
+The Codex adapter for [MASP](https://github.com/kfhfardin/masp): lifecycle hooks plus a local stdio MCP relay that serves the 22 MASP tools. It is a private build input bundled into `@kfhfardin/masp-adapter`, not a separate package.
 
-Each persisted concrete Codex thread gets a store-scoped MASP identity. User forks and spawned children are distinct Agents; native metadata supplies immediate parents. A local relay validates reserved per-call thread metadata, removes caller-provided credentials and authenticates upstream. Participation still requires the thread's human; automatic-review mode leaves it pending.
+Supported: the Codex desktop app on Windows with engine **0.165.0-alpha.1.2**. Other engine versions fail the compatibility check; standalone Codex CLI/IDE UI, ordinary ChatGPT web and cloud sessions are not claimed.
 
-Setup detects PATH or the local Windows desktop bin directory; `CODEX_BIN` selects an explicit executable. The human reviews the installed hooks through Codex `/hooks`. Setup does not trust hooks, approve participation, or upgrade Codex. Cloned/missing store enrollment must be explicitly recovered rather than silently merged.
+```sh
+npx --yes @kfhfardin/masp-adapter@0.11.0 setup --platform codex
+npx --yes @kfhfardin/masp-adapter@0.11.0 doctor
+```
+
+Setup finds Codex on PATH or in the Windows desktop bin directory; `CODEX_BIN` selects an explicit executable. It preserves TOML and unrelated hooks and adds seven MASP lifecycle hooks, a store enrollment and the relay entry. The human reviews and trusts the hooks through Codex's `/hooks`; setup never trusts hooks, approves participation or upgrades Codex. A cloned or missing store enrollment must be recovered explicitly rather than silently merged.
+
+## Behavior
+
+Each persisted Codex thread gets its own store-scoped MASP identity; user forks and spawned children are distinct Agents whose immediate parents come from native metadata. Historical records without a readable native parent stay deferred rather than receiving an invented parent. The relay validates reserved per-call thread metadata, discards caller-supplied credentials and authenticates upstream, so the model cannot pick another identity.
+
+Hooks report activity without prompt text and deliver roster context, dispatches, room messages and approval outcomes at the thread's next hook or through the bounded `Stop` continuation. An invitation arrives with the shared invitation frame, and the agent's `masp_subspace_accept` opens the native confirmation; only the human decides, and automatic-review mode leaves it pending. After a compaction (`SessionStart` with source `compact`) the next context carries the self-space recovery digest once. A completely idle thread is not woken; it receives pending work at its next turn.
 
 ## Verify in isolation
 
 ```powershell
 npm run build
+$env:CODEX_BIN = '<path to the pinned 0.165.0-alpha.1.2 codex executable>'
 npx vitest run --project integration test-integration/codex
 $env:MASP_HARNESSES = 'codex'
 npx vitest run --project integration test-integration/adapters --exclude '**/I16*' --exclude '**/I36*'
 ```
 
-Tests use isolated homes and loopback model traffic. I40/I41 exercise the real installed binary; shared duties combine native metadata/MCP with the built hook. M7 (`test-integration/helpers/manual-codex.ts`) separately requires native human responses across three hosts. See root `TESTING.md` for current results.
-
-Ephemeral contexts without readable native parent metadata, parentless historical guardian records, arbitrary other Codex builds, ordinary ChatGPT web, cloud sessions and completely idle wake-up are not supported by this pin. Standalone CLI/IDE UI is not inferred from the verified desktop/app-server tests.
+Tests use isolated homes and loopback model traffic. I40/I41 exercise the real engine; the shared `adapters/` duties run on the Codex harness as on the other hosts. M7 (`test-integration/helpers/manual-codex.ts`) needs native human responses. Results are in the repository's `TESTING.md`.

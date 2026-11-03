@@ -1,5 +1,17 @@
 # Host-specific installation
 
-OpenCode discovery/configuration belongs in opencode.ts, Claude hooks/MCP in claude.ts. Core: `patchHostConfig` combines host-specific pure JSONC edits and is tested in `test/patchHostConfig.test.ts`. No host restart, native approval or host application upgrade is implicit. Config-only discovery is not verified compatibility. I36 includes former I37 and passed on both host paths; M6 real-human acceptance passed. Semantic no-op edits must preserve the original config text.
+## Purpose
+- `opencode.ts`: OpenCode discovery and `opencode.jsonc` configuration.
+- `claude.ts`: Claude Code hooks and MCP entry (relay or HTTP transport).
+- `codex.ts`: Codex desktop/PATH detection, exact-version gating (pinned engine), canonical store enrollment, a lossless marked TOML MCP block and exactly owned JSON hook handlers.
+- `config.ts`: `patchHostConfig`, the pure JSONC/TOML/JSON edit combiner.
 
-`codex.ts` owns desktop/PATH detection, exact-version gating, canonical store enrollment, a lossless marked TOML MCP block and exact owned JSON hook handlers. `patchHostConfig` also tests this TOML/JSON path. Preserve foreign comments/options and disabled MCP choices. Never trust hooks, force old home variables into copied configs or silently re-enroll missing/cloned stores. I40 covers real Codex installation; M7 is human-only.
+## Core functions
+- `patchHostConfig` → `test/patchHostConfig.test.ts` (JSONC and the Codex TOML/JSON path). Semantic no-op edits preserve the original text.
+
+## Boundaries
+- No host restart, native approval or host application upgrade is implicit. Config-only discovery is not verified compatibility.
+- Preserve foreign comments and options and disabled MCP choices. Never trust Codex hooks on the user's behalf, force old home variables into copied configs, or silently re-enroll missing or cloned Codex stores.
+
+## Testing
+Unit test above; integration I36 (OpenCode and Claude Code) and I40 (real Codex installation); M6/M7 are human-only.

@@ -1,22 +1,19 @@
 # masp (MainSpace server)
 
 ## Purpose
-The MainSpace server: authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces, native-consent enforcement, private outcome notifications and the dashboard. Released/local 0.9.0 uses SQLite/schema v5; loopback by default. Domain/host acceptance and the backup-backed 0.8.0 → 0.9.0 rollout are recorded in TESTING.md and DEPLOY.md.
+The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces and self-spaces, native-consent enforcement, private outcome notifications, room confidentiality and the dashboard. SQLite schema v6; loopback by default. It does not bundle host adapters; those ship in `@kfhfardin/masp-adapter`.
 
 ## Layout
-
-LLD 08 / 0.9.0: the server artifact no longer bundles host adapters. `masp setup` delegates to an installed matching universal adapter or prints its command; `masp doctor` is server-only. `verify-state` uses `db/verify.ts` for read-only integrity/baseline checks. Legacy helper functions remain for compatibility/unit targets; new installation lives in `packages/adapter`, never imported by this server. I36/I38/I39, M6 and migrated host fixtures passed in the documented scope. Historical bundling statements below describe released 0.8.0.
-- `src/services/subspace.ts`, `src/services/secret.ts`, `src/routes/subspaces.ts`: room state and encrypted secrets. `src/services/auth.ts`, `src/services/approval.ts`, `src/routes/approvals.ts`: local identities, guarded actions and outcome collection. Schema v4 introduced SubSpaces; v5 adds approval/consent records. Complete service core targets are in `src/services/AGENTS.md` and TESTING.md.
-- `src/cli.ts` — `masp serve | setup | doctor | service | send | dispatches`; env parsing, bind guard, wiring. Not core.
-- `src/protect.ts` — `masp protect-rooms --backup-dir`: LLD 09 §15.6 one-time migration (service must be stopped; verified backup with keys; `sealExistingRooms`; `verify-state` against the backup). Not core.
-- `src/send.ts` — `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory, ambiguity is an error), `--wait` follow. Not core (I27).
-- `src/setup/` — `masp setup`, `doctor`, `service`: adapter install under `~/.masp/<platform>/`, `opencode.jsonc` and `~/.claude/settings.json` editing, `claude mcp add`, login service per OS; see its AGENTS.md. **Core:** `upsertOpenCodeConfig`, `upsertClaudeSettings`.
-- `src/server.ts` — `createApp(deps)`: Hono app factory. Not core.
-- `src/config.ts` — `MASP_*` environment. Not core.
-- `src/crypto.ts` — `mintKey()`, `sha256hex()`. Standard library calls. Not core.
-- `src/routes/` — thin HTTP handlers; see its AGENTS.md.
-- `src/services/` — business rules; see its AGENTS.md. **Core functions live here.**
-- `src/db/` — schema, Repository interface, SQLite implementation; see its AGENTS.md.
+- `src/cli.ts`: `masp serve | setup | doctor | service | send | dispatches | verify-state | protect-rooms`; env parsing, bind guard, wiring. Not core.
+- `src/protect.ts`: `masp protect-rooms --backup-dir`, the LLD 09 §15.6 one-time migration for rooms created before 0.11.0 (service stopped; verified backup with keys; `sealExistingRooms`; `verify-state` against the backup). Not core.
+- `src/send.ts`: `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory; ambiguity is an error), `--wait` follow. Not core (I27).
+- `src/setup/`: server-side `setup` (delegates to the universal adapter), server-only `doctor`, `service`; see its AGENTS.md. **Core:** `upsertOpenCodeConfig`, `upsertClaudeSettings` (legacy helpers).
+- `src/server.ts`: `createApp(deps)`, the Hono app factory. Not core.
+- `src/config.ts`: `MASP_*` environment. Not core.
+- `src/crypto.ts`: `mintKey()`, `sha256hex()`. Not core.
+- `src/routes/`: thin HTTP and MCP handlers and the dashboard; see its AGENTS.md.
+- `src/services/`: business rules; see its AGENTS.md. **Core functions live here.**
+- `src/db/`: schema, Repository interface, SQLite implementation, `verify.ts`; see its AGENTS.md.
 
 ## Core functions (the only unit-test targets)
 - `RegistryService.register` → `test/register.test.ts`
@@ -27,12 +24,11 @@ LLD 08 / 0.9.0: the server artifact no longer bundles host adapters. `masp setup
 - `upsertClaudeSettings` → `test/upsertClaudeSettings.test.ts`
 - `DiscoveryService.describe` → `test/describe.test.ts`; `DiscoveryService.active` → `test/active.test.ts`
 - `DispatchService.create` → `test/dispatchCreate.test.ts`; `DispatchService.markDelivered` → `test/markDelivered.test.ts`
-- SubSpace, shared-file, authentication and approval core functions: the complete list and file mapping are maintained in `src/services/AGENTS.md`.
+- SubSpace, self-space, confidentiality, file-reference, authentication and approval core functions: the complete list and file mapping are in `src/services/AGENTS.md`.
 
 ## Boundaries
 - Depends on `@masp/shared`, `hono`, `@hono/node-server`, `better-sqlite3`, `zod`, `jsonc-parser`, `@modelcontextprotocol/sdk`. Everything but `better-sqlite3` is bundled; the published package has one runtime dependency.
-- Ships every adapter inside `dist/adapters/<platform>/` (copied from `packages/adapters/*/dist` at build time, never imported).
-- Never imports from an adapter package.
+- Never imports from an adapter package and ships no host adapter.
 - No SQL `DELETE`. Allowed conditional state updates are enumerated in `src/db/AGENTS.md`; every domain transition commits its ledger event in the same transaction.
 - Presence is derived at read time from `last_seen` and the active window (`RegistryService`); the `presence` column is a write-time snapshot only and must not be read as truth.
 - Every state change and its ledger event commit in one transaction.
@@ -48,4 +44,5 @@ LLD 08 / 0.9.0: the server artifact no longer bundles host adapters. `masp setup
 
 ## Do not
 - Add fixtures or test helpers under `src/`.
-- Add unapproved future features: capability-key delegation/OAuth, artifacts, project-workspace tables, idle-Claude wake-up, federation or alternative databases.
+- Add unapproved roadmap features: capability-key delegation/OAuth, artifacts, project-workspace tables, idle Claude Code/Codex wake-up, federation or alternative databases.
+- Add any path that lets the owner read or post room content.

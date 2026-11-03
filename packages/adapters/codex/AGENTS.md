@@ -1,9 +1,19 @@
-# Codex adapter
+# adapters/codex (Codex hooks and relay binding)
 
-Private build input of the universal adapter. Owns Codex lifecycle normalization, metadata-only backfill, per-store/per-thread state and reserved-MCP-metadata caller binding. Never import MainSpace or another platform adapter. Reuse adapter-core for registration, activity, context and dispatch. Tokens exist only on the upstream relay request. No transcript parsing, idle wake, hook auto-trust or permission synthesis.
+## Purpose
+The Codex adapter: lifecycle normalization, metadata-only backfill, per-store/per-thread state and reserved-MCP-metadata caller binding. Private build input (workspace `@masp/codex-adapter`, never published); its bundle ships inside `@kfhfardin/masp-adapter`. Supported runtime: Codex desktop on Windows with the pinned engine `0.165.0-alpha.1.2` (`identity.ts` `VERSION`); other engine versions fail the installer's compatibility gate, and Codex CLI/IDE UI is not claimed.
 
-Pinned development runtime: 0.165.0-alpha.1.2 on Windows. I40/I41 and the listed shared harness enrollment are approved on 2026-10-31. Runtime probes are not full release/native acceptance. M7 requires the human.
+Shared behavior (platform uniformity): the adapter never reports prompt text; a new user turn forces a text-free activity report; `SessionStart` with source `compact` reports `compacted: true` so the next context carries the recovery digest once (I45). Invitations arrive at the next hook with the shared frame, and the agent's `masp_subspace_accept` opens the native form (I46). A fully idle thread receives them on its next turn (host limit).
 
-Core functions: `normalizeThread` (identity/parent/time mapping), `callerThread` (reserved native call validation), `CodexAdapter.handle` (lifecycle/context). Unit tests, if added, belong in test/ and TESTING.md. Real I/O is covered by I40/I41 and shared duties.
+## Core functions (the only unit-test targets)
+- `normalizeThread` (store-scoped identity, parents, timestamp units) → `test/normalizeThread.test.ts`
+- `callerThread` (reserved native call metadata validation) → `test/callerThread.test.ts`
+- `CodexAdapter.handle` (lifecycle/context) is core but has no unit file; it is covered by I40/I41 and the shared `test-integration/adapters/` duties on the Codex harness.
 
-LLD 09 and platform uniformity (2026-11-03): the adapter never reports prompt text; a new user turn forces a text-free activity report; `SessionStart` with source `compact` reports `compacted: true` so the next context carries the recovery digest (I45). Invitations arrive at the next hook with the shared frame, and the agent's `masp_subspace_accept` opens the native form (I46). A fully idle thread receives them on its next turn (host limit).
+## Boundaries
+- Never import MainSpace or another host adapter. Reuse adapter-core for registration, activity, context and dispatch.
+- Tokens exist only on the upstream relay request.
+- No transcript parsing, idle wake, hook auto-trust or permission synthesis. Native Codex hook trust is the human's step.
+
+## Testing
+Unit tests in `test/`, listed in `TESTING.md`. Real I/O: I40 (onboarding), I41 (invocation and consent) and the shared adapter tests with `MASP_HARNESSES=codex`; M7 is human acceptance on the Windows desktop.

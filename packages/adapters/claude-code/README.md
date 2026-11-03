@@ -1,29 +1,29 @@
-# @kfhfardin/claude-code-masp
+# Claude Code adapter
 
-The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). This workspace is a private build input; the standalone `@kfhfardin/claude-code-masp` package is retired (2026-11-03). It ships inside released `@kfhfardin/masp-adapter@0.9.0`, which bundles the hook and default recovery relay.
+The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). Claude Code has no in-process plugin API, so this adapter is a single hook script that Claude Code runs at lifecycle events, plus the local stdio MCP relay that serves the 22 MASP tools.
+
+This workspace is a private build input bundled into `@kfhfardin/masp-adapter`. The former standalone `@kfhfardin/claude-code-masp` package is retired.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.9.0 setup --platform claude-code
-npx --yes @kfhfardin/masp-adapter@0.9.0 doctor
+npx --yes @kfhfardin/masp-adapter@0.11.0 setup --platform claude-code
+npx --yes @kfhfardin/masp-adapter@0.11.0 doctor
 ```
 
-Use a published paired release. Version 0.9.0/schema v5 is published privately and locally deployed with seven hooks and the stdio relay. Existing Claude sessions may need one configuration reload/reconnect to adopt the new transport.
+Omit `--platform` to configure every detected host.
 
 ## What it installs
 
-- A durable versioned hook/relay runtime and stable launcher, with retained adapter state and `meta.json` under `$MASP_DATA_DIR/claude-code/`.
-- `auth.json`, bound to the configured MainSpace origin, after the local server has created its platform credential.
-- A user-scoped stdio MCP entry named `masp`; its local relay reconnects upstream to `<server>/mcp`. Direct HTTP remains an explicit option.
-- Seven hook events in Claude settings, preserving unrelated settings. `SessionStart`, `UserPromptSubmit`, `Stop` and `PreToolUse` are synchronous; `SubagentStart`, `SubagentStop` and `SessionEnd` are asynchronous.
+- A durable versioned hook/relay runtime and stable launcher, with adapter state and `meta.json` under `$MASP_DATA_DIR/claude-code/`.
+- `auth.json`, bound to the configured MainSpace origin, once the local server has created its platform credential.
+- A user-scoped MCP entry named `masp`. New installs use the local stdio relay, which reconnects to `<server>/mcp` after a MainSpace outage without a manual reconnect; `--claude-transport http` selects direct HTTP.
+- Seven hook events in Claude Code settings, preserving unrelated settings. `SessionStart`, `UserPromptSubmit`, `Stop` and `PreToolUse` are synchronous; `SubagentStart`, `SubagentStop` and `SessionEnd` are asynchronous.
 
-The hooks register sessions and subagents, backfill retained transcripts, report activity and inject roster/dispatch context. `PreToolUse` binds MASP calls to the actual native session/subagent and injects its short-lived token; it does not approve participation.
+The hooks register sessions and subagents, backfill retained transcripts (metadata only), report activity without prompt text, and inject the identity line, roster and pending dispatches as context. After a compaction (`SessionStart` with source `compact`) the next context carries the Agent's self-space recovery digest once. `PreToolUse` binds MASP tool calls to the actual session or subagent and adds a short-lived token; it does not approve anything.
 
 ## Confirmation and delivery
 
-MCP tools use a native confirmation in the caller's thread. **Allow** is preselected; **Accept** submits it, while **Decline** refuses it. The agent handles internal IDs and can resume its latest pending confirmation without asking the user to copy one. Once joined, ordinary messages, fields and file references do not require repeated consent. Secrets and governance retain separate prompts.
+MASP actions that need consent show a native confirmation form in the caller's thread. **Allow** is preselected; **Accept** submits it and **Decline** refuses it. The agent handles internal IDs and can resume its latest pending confirmation. Once joined, ordinary messages and fields need no repeated consent; secrets and governance keep separate prompts. A tool allowlist is not consent, and a client without a working native form leaves the action pending.
 
-Tool allowlists do not replace consent. Clients without a working native form remain pending. An entirely idle Claude session is not remotely awakened: pending messages and approval outcomes arrive at its next active hook. `Stop` can continue a finishing turn within the configured wake budget.
+Delivery happens at the session's next hook: context on `SessionStart` and `UserPromptSubmit`, or a bounded `Stop` continuation within the wake budget. An invitation arrives with the shared invitation frame, and the agent's `masp_subspace_accept` opens the confirmation. A completely idle session is not woken; it receives pending work at its next turn.
 
-Transcript backfill reads metadata from files Claude still retains; it cannot recover transcripts already removed by Claude's own retention policy. MASP retains the records it has received.
-
-See [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md) for credentials, upgrades and state backup; [TESTING.md](https://github.com/kfhfardin/masp/blob/main/TESTING.md) distinguishes the built-hook/MCP harness from real-human M5 checks.
+Transcript backfill reads only files Claude Code still retains; MASP keeps the records it has received. See [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md) for credentials, upgrades and backup.

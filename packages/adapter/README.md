@@ -1,19 +1,27 @@
 # @kfhfardin/masp-adapter
 
-The universal MASP installer: one distribution with OpenCode, Claude Code and Codex adapters.
+The universal MASP installer and the only adapter package. It bundles the OpenCode, Claude Code and Codex adapters, stages the matching `@kfhfardin/masp` server, and provides the Claude Code and Codex stdio MCP relays. Design: [LLD 08](../../docs/08-lld-unified-installation.md).
 
-**0.11.0:** bundles the LLD 09 adapters (compaction signal, recovery digest, uniform invitations, no prompt text) for OpenCode, Claude Code and Codex. **0.10.0 implementation of [LLD 08](../../docs/08-lld-unified-installation.md).** Codex Windows desktop with engine `0.165.0-alpha.1.2` passed native human acceptance. CLI/IDE UI and other Codex engine versions are not claimed supported. Current release/publication/deployment evidence is recorded in the repository's TESTING.md.
-
-After a paired release is published and GitHub Packages credentials are configured:
+With GitHub Packages credentials configured:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@<release> setup
+npx --yes @kfhfardin/masp-adapter@0.11.0 setup
+npx --yes @kfhfardin/masp-adapter@0.11.0 doctor
 ```
 
-Use `setup --plan` to inspect, `upgrade` for an explicit paired upgrade, `doctor --json` for diagnostics, and `enable`/`disable <platform>` for managed-host policy. The default installation stages durable runtimes and configures compatible detected hosts. `--no-watch` disables future-host reconciliation. `--no-service` attaches without starting a server. Host applications are never silently restarted.
+Setup stages a durable runtime under `$MASP_DATA_DIR/runtime/releases/<version>`, starts the local MainSpace service, installs origin-bound credentials and configures every compatible detected host, preserving unrelated settings. It never restarts a host, trusts Codex hooks or approves participation for you.
 
-Interactive setup/upgrade shows a compact all-host receipt and guides you back to your app. No per-host setup commands are required. Piped output and `--json` remain machine-readable.
+| Command | Purpose |
+|---|---|
+| `setup` | Install or reconcile; `--plan` shows changes without writing, `--platform` limits it to one host |
+| `upgrade` | Backup-backed paired upgrade of an existing installation |
+| `doctor` | JSON diagnostics of runtime, service, hosts and credentials |
+| `enable <platform>` / `disable <platform>` | Managed-host policy |
 
-New installations use the Claude recovery relay by default. `--claude-transport http` selects direct HTTP; existing managed installations retain their selected transport unless explicitly changed. Changing transport requires one reconnect in an existing Claude session. Once the relay is active, MainSpace outages reconnect automatically while that relay and the host remain alive.
+Other flags: `--server <origin>`, `--no-service` (attach to a running server), `--no-watch`/`--watch` (future-host reconciliation), `--claude-transport relay|http`, `--resume`, `--json`. Interactive terminals get a short per-host receipt; piped output and `--json` stay machine-readable.
 
-Codex uses an enrolled local stdio relay with reserved per-call concrete-thread metadata. Setup preserves TOML and unrelated hooks, but the human must review the seven MASP hook definitions in Codex. Hook trust and native SubSpace participation are separate. Normal profiles keep their own model/provider settings; scripted local models exist only in the isolated test fixtures.
+- **OpenCode:** an in-process V2 plugin entry in `opencode.jsonc`.
+- **Claude Code:** seven hooks and a `masp` MCP entry. New installs use the local stdio relay, which reconnects to MainSpace after an outage without a manual reconnect; `--claude-transport http` selects direct HTTP. Existing installs keep their transport.
+- **Codex:** seven lifecycle hooks, a store enrollment and a relay that binds each call to reserved native thread metadata. Supported on the Windows desktop app with engine `0.165.0-alpha.1.2`; the human reviews and trusts the hooks in Codex.
+
+The standalone OpenCode and Claude Code adapter packages are retired; this package replaces them. See [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md) for upgrades and state.

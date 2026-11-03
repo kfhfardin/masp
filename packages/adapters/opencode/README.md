@@ -1,43 +1,38 @@
-# @kfhfardin/opencode-masp
+# OpenCode adapter
 
-The OpenCode adapter for [MASP](https://github.com/kfhfardin/masp): automatic session/subagent registration, history backfill, activity and roster context, 22 in-process tools, SubSpace delivery and native permission prompts in the requesting thread.
+The OpenCode adapter for [MASP](https://github.com/kfhfardin/masp): an in-process V2 plugin that registers every session and subagent, backfills history, reports activity, adds the active roster to each primary request, serves the 22 MASP tools in process and delivers owner dispatches, room messages and approval outcomes through `session.synthetic`, which also starts a turn in an idle session. When an invitation arrives, the plugin opens the native confirmation in the invited thread at once, even when it is idle.
 
-**Release status:** this workspace is a private build input to released `@kfhfardin/masp-adapter@0.9.0`. The standalone `@kfhfardin/opencode-masp` package is retired (2026-11-03); install `@kfhfardin/masp-adapter` instead. See the [current release](https://github.com/kfhfardin/masp/releases/tag/v0.11.0).
+This workspace is a private build input bundled into `@kfhfardin/masp-adapter`. The former standalone `@kfhfardin/opencode-masp` package is retired.
 
 ## Install
 
-Install through the paired universal package:
-
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.9.0 setup --platform opencode
-npx --yes @kfhfardin/masp-adapter@0.9.0 doctor
+npx --yes @kfhfardin/masp-adapter@0.11.0 setup --platform opencode
+npx --yes @kfhfardin/masp-adapter@0.11.0 doctor
 ```
 
-The universal package bundles this adapter and stages a durable runtime. Setup preserves unrelated `opencode.jsonc` settings and installs the server-origin-bound credential in `$MASP_DATA_DIR/opencode/auth.json` after MainSpace starts. A plugin entry alone does not provision credentials.
-
-Setup writes a V2 plugin entry like:
+Omit `--platform` to configure every detected host. Setup preserves unrelated `opencode.jsonc` settings and installs the origin-bound credential at `$MASP_DATA_DIR/opencode/auth.json` after MainSpace starts; a plugin entry alone does not provision credentials. It writes an entry like:
 
 ```jsonc
 {
   "plugins": [{
-    "package": "C:/Users/ana/.masp/runtime/releases/0.9.0/node_modules/@kfhfardin/masp-adapter/dist/adapters/opencode",
+    "package": "C:/Users/ana/.masp/runtime/releases/0.11.0/node_modules/@kfhfardin/masp-adapter/dist/adapters/opencode",
     "options": { "server": "http://127.0.0.1:8787", "dataDir": "C:/Users/ana/.masp", "requestTimeoutMs": 5000 }
   }]
 }
 ```
 
-The historical standalone `@kfhfardin/opencode-masp` package remains in GitHub Packages. New installations use the universal path; see [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md).
+OpenCode reloads the plugin when its entry changes; no restart is needed.
 
 ## Options
 
 | Option | Default | Meaning |
 |---|---|---|
-| `server` | `http://127.0.0.1:8787` | Target MainSpace origin; must match installed credential |
+| `server` | `http://127.0.0.1:8787` | Target MainSpace origin; must match the installed credential |
+| `dataDir` | `$MASP_DATA_DIR` or `~/.masp` | Installation whose credential the plugin uses; written by setup |
 | `requestTimeoutMs` | `5000` | Per-attempt HTTP timeout |
 | `roster.enabled`, `refreshMs`, `maxLines` | `true`, `30000`, `25` | Per-session context refresh and size. `shareWork` is retired and ignored: prompts are never shared (LLD 09 §16) |
 | `tools.enabled` | `true` | In-process MASP tools |
 | `dispatch.enabled`, `pollWaitS` | `true`, `25` | Dispatch delivery and long-poll duration |
 
-Backfill uses `session.list` where available and a service-API fallback on older V2 builds. That registration compatibility does not guarantee native consent support on every old build. Participation requires both `permission.assert` and the forced-ask evaluate hook; unsupported prompting leaves the action pending. I34 and M5 record the verified behavior.
-
-The user describes the room normally; the agent resolves IDs. Approved membership permits ordinary conversation, while secrets and governance retain separate native prompts. Private approval outcomes use the existing dispatch path. Log lines are prefixed `[masp]`; credentials and secret values must not be logged.
+Backfill uses `session.list` where available and the OpenCode service API on older builds. Native participation needs `permission.assert` and the forced-ask evaluate hook; without them the action stays pending. The user describes the room in plain words and the agent resolves IDs. Once joined, ordinary conversation is free; secrets and governance keep their own prompts. After a compaction the next context carries the Agent's self-space recovery digest once. Log lines are prefixed `[masp]`; credentials and secret values are never logged.

@@ -1,7 +1,15 @@
 # Universal adapter entry points
 
-`cli.ts` dispatches install, upgrade, reconcile, watch, enable/disable and doctor. `catalog.ts` validates immutable package metadata. `relay.ts` is the standalone stdio entry and the default new-install Claude transport. No core functions here; unit targets belong to install/hosts/relay. Build/typecheck and I36/I38/I39/M6 passed in the documented scope. I37 is merged into I36.
+## Purpose
+- `cli.ts`: `setup`, `upgrade`, `reconcile`, `watch`, `enable`/`disable` and `doctor`. `printInstall` is presentation only: interactive terminals get a short all-host receipt and one app-first next step; piped output and `--json` keep the machine-readable result. It never restarts a host, grants hook trust or implies native consent.
+- `catalog.ts`: validates the immutable package catalog, including the pinned supported Codex runtime.
+- `relay.ts`: the stdio relay entry, the default Claude Code transport for new installs. When the durable launcher selects the Codex relay (`MASP_RELAY_PLATFORM=codex`) it loads the bundled `adapters/codex/binding.js`; it never imports host-adapter source.
 
-Codex development: `relay.ts` loads the bundled `adapters/codex/binding.js` only when the durable launcher selects `codex-relay`; it never imports host-adapter source. Catalog entries pin supported Codex runtime evidence. I40/I41 and M7 are approved, with results separate from 0.9.0 acceptance.
+## Core functions
+None here; unit targets live in `install/`, `hosts/` and `relay/`.
 
-`printInstall` is presentation-only: interactive terminals get a short all-host receipt and one app-first next step. Piped output and `--json` retain the machine-readable result. It does not restart a host, grant hook trust or imply native consent.
+## Boundaries
+Same as the package `AGENTS.md`: no MainSpace or host-adapter source imports, no tool-call replay.
+
+## Testing
+Typecheck/build, plus integration I36, I38, I39 (Claude Code and OpenCode paths) and I40/I41 (Codex). No test files under `src/`.

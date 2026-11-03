@@ -1,5 +1,18 @@
 # Codex host boundary
 
-`identity.ts` validates concrete native identities and normalizes hook/API metadata. `state.ts` validates installer-owned enrollment and isolates FileStore per concrete thread; never mint an enrollment at runtime. `adapter.ts` uses adapter-core for lifecycle/context and bounded Stop continuation. `discovery.ts` only calls supported metadata APIs against the enrolled local store; never resumes or starts a turn. `hook.ts` emits documented hook JSON. `binding.ts` is a bundled export loaded by the universal relay, discards model auth selectors and injects a session credential upstream.
+## Purpose
+- `identity.ts`: validates concrete native identities and normalizes hook/API metadata (`normalizeThread`, `callerThread`).
+- `state.ts`: validates installer-owned enrollment and isolates one `FileStore` per concrete thread; never mints an enrollment at runtime.
+- `adapter.ts`: `CodexAdapter.handle`, lifecycle/context through adapter-core and the bounded Stop continuation.
+- `discovery.ts`: calls only supported metadata APIs against the enrolled local store; never resumes or starts a turn.
+- `hook.ts`: emits documented hook JSON.
+- `binding.ts`: bundled export loaded by the universal relay; discards model auth selectors and injects a session credential upstream.
 
-Core targets: normalizeThread, callerThread, CodexAdapter.handle. I40/I41 and approved shared Codex harness duties verify real I/O. No secrets in logs/context, no model-selected caller, no inherited consent. Per-thread local locking guards concurrent hook/relay updates; unrelated threads never share a mutable FileStore.
+## Core functions
+`normalizeThread`, `callerThread` (unit tests in `../test/`) and `CodexAdapter.handle` (integration-covered).
+
+## Boundaries
+No secrets in logs or context, no model-selected caller, no inherited consent. Per-thread local locking guards concurrent hook and relay updates; unrelated threads never share a mutable `FileStore`.
+
+## Testing
+See the parent `AGENTS.md`: unit tests in `../test/`, I40/I41 and the shared adapter duties on the Codex harness.

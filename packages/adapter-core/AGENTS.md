@@ -1,41 +1,39 @@
 # @masp/adapter-core
 
 ## Purpose
-Reusable adapter mechanics: durable registration queue, activity reporter, authenticated MainSpace client, roster rendering/cache, dispatch frames/poller, handle generation and adapter stores. See LLD 04 §1.2 and §9. Private and bundled into each host adapter; never published on its own.
+Reusable adapter mechanics shared by every host: durable registration queue, activity reporter, authenticated MainSpace client, roster rendering/cache, dispatch and message frames, the dispatch poller, handle generation and adapter stores. See LLD 04 §1.2 and §9. Private and bundled into `@kfhfardin/masp-adapter`; never published on its own.
 
 ## Layout
-- `src/auth.ts` — reads the platform adapter credential installed for one configured MainSpace origin, without exposing it in tool inputs/results. `MainSpaceClient` supplies authenticated session headers and approval transport methods; `RosterClient` keeps auth and cache state per Agent. Credentials are local adapter trust, not user-consent decisions.
-- `src/store.ts` — `AdapterStore` interface (`agents/`, `pending/`, activity throttle state) and `AgentRecord`. Not core.
-- `src/file-store.ts` — `FileStore`: `AdapterStore` over one directory (`agents.json`, `pending/<id>.json`, `activity.json`, atomic writes), for adapters that run as a process per event. Parameterised by directory only; knows no platform. Not core: exercised through the Claude Code harness in every adapter duty test.
-- `src/queue.ts` — `RegistrationQueue.attempt` (+ `enqueue`, `drain(budgetMs?)`, `idle`, `stop`). Retry mode `timers` (long-lived adapter) or `next-drain` (per-event adapter leaves the request pending). **Core.**
-- `src/activity.ts` — `ActivityReporter.report`: at most one activity report per session per 30 s, only for registered sessions, titles never throttled, throttle state in the store. **Core.**
-- `src/client.ts` — `MainSpaceClient.register` / `.activity`: one `fetch` each. Not core.
-- `src/handle.ts` — `handleFor(platform, hostSessionID)`: `@<prefix>-` + four hex chars of a hash. Not core.
-- `src/log.ts` — `Logger` interface, `consoleLogger(prefix)`, `silentLogger`. Not core.
-- `src/roster.ts` — Box 2 (LLD 05): `renderContext(view, selfID)` renders the identity line, the active table (`says:` / `seen`), the counts, the tools, the summary guidance, the caller's private-memory line and (once after compaction) its recovery digest, and the provenance rule, identically for every platform (**core**). LLD 09 §16 removed `excerpt` and the `now:` work line: no adapter reports the user's words; `RosterClient` fetches `GET /v1/roster` with an etag and a short cache and never throws. `MainSpaceClient` gains `describe`, `agents` (`GET /v1/directory`) and `whoami` for adapters that serve the tools in process.
-
-- `src/dispatch.ts` — Box 6 Part 1 (LLD 06): `frameDispatch` renders the text the model sees (sender, id, time, verbatim body, provenance and the `masp_ack` instruction), identically on every platform (**core**); `DispatchPoller` is the long-poll loop for adapters with a long-lived process (`once` per round, backoff on a failed poll, `stop` aborts the parked request) (**core**); `claimAndDeliver` does report-then-deliver around a host channel (a `409` means someone else delivered it: put nothing). `MainSpaceClient` implements `DispatchClient` (`pending` with `wait=`, `delivered`) plus `inbox` / `ack` for in-process tools.
+- `src/auth.ts`: `adapterHeaders` reads the platform adapter credential installed for one configured MainSpace origin and supplies authenticated session headers, never exposing the credential in tool inputs or results. Credentials are local adapter trust, not user-consent decisions.
+- `src/store.ts`: `AdapterStore` interface (`agents/`, `pending/`, activity throttle state) and `AgentRecord`. Not core.
+- `src/file-store.ts`: `FileStore`, an `AdapterStore` over one directory (`agents.json`, `pending/<id>.json`, `activity.json`, atomic writes) for adapters that run as a process per event. Knows no platform. Not core; exercised through the Claude Code and Codex harnesses.
+- `src/queue.ts`: `RegistrationQueue.attempt` (+ `enqueue`, `drain(budgetMs?)`, `idle`, `stop`). Retry mode `timers` (long-lived adapter) or `next-drain` (per-event adapter leaves the request pending). **Core.**
+- `src/activity.ts`: `ActivityReporter.report`, at most one activity report per session per 30 s, only for registered sessions; titles and `compacted` signals bypass the throttle; throttle state lives in the store. A new user turn forces a text-free report. **Core.**
+- `src/client.ts`: `MainSpaceClient`, one `fetch` per call: register, activity, describe, directory (`GET /v1/directory`), whoami, roster, dispatch `pending`/`delivered`, `inbox`/`ack`, SubSpace tool forwarding and approval transport. Not core.
+- `src/handle.ts`: `handleFor(platform, hostSessionID)`, `@<prefix>-` plus four hex chars of a hash. Not core.
+- `src/log.ts`: `Logger`, `consoleLogger(prefix)`, `silentLogger`. Not core.
+- `src/roster.ts`: `renderContext(view, selfID)` renders the identity line, the active table (`says:` from the agent's own `masp_describe` summary, `seen`), counts, tools, summary guidance, the caller's private-memory (self-space) line, the one-time recovery digest after compaction and the provenance rule, identically for every platform (**core**). There is no prompt excerpt or `now:` line. `RosterClient` fetches `GET /v1/roster` with an etag and a short per-Agent cache and never throws.
+- `src/dispatch.ts`: `frameDispatch`/`frameDispatches` render owner dispatches (sender, id, time, verbatim body, provenance and the `masp_ack` instruction); `frameMessage` renders room messages, invitations and approval outcomes (**core**). `DispatchPoller` is the long-poll loop for long-lived adapters (`once` per round, backoff on a failed poll, `stop` aborts the parked request) (**core**). `claimAndDeliver` claims before delivering through a host channel; a `409` means someone else delivered it.
 
 ## Core functions (the only unit-test targets)
 - `RegistrationQueue.attempt` → `test/attempt.test.ts` (both retry modes)
 - `frameDispatch` (with `frameDispatches`) → `test/frameDispatch.test.ts`
-- `frameMessage` → `test/frameMessage.test.ts`: subspace messages carry peer provenance and a room reply path, never owner authority. Invitations get one frame on every host: open the user's native confirmation now with `masp_subspace_accept`, never decide for the user, never retry a refusal (I46). `RosterClient` isolates per-agent subspace data and caches; `renderContext.test.ts` covers that isolation.
+- `frameMessage` → `test/frameMessage.test.ts`: room messages carry peer provenance and a room reply path, never owner authority. Invitations get one frame on every host: open the user's native confirmation now with `masp_subspace_accept`, never decide for the user, never retry a refusal (I46).
 - `DispatchPoller.once` (with the loop and `claimAndDeliver`) → `test/pollerOnce.test.ts`
-- `ActivityReporter.report` → `test/report.test.ts` (titles and `compacted` signals bypass the throttle; no prompt text is ever sent)
-- `renderContext` → `test/renderContext.test.ts`
+- `ActivityReporter.report` → `test/report.test.ts` (throttle bypasses; no prompt text is ever sent)
+- `renderContext` → `test/renderContext.test.ts` (also per-Agent `RosterClient` isolation of SubSpace sections)
 
 ## Boundaries
-
-Codex reuses these mechanics with one FileStore per concrete thread and local serialization in its own adapter, avoiding concurrent cross-thread map overwrites. The roster label includes Codex; all native protocol interpretation remains outside adapter-core.
-- Part 2 adds HTTP subspace tool forwarding and peer-message framing. Per-agent roster caches must never share subspace sections across sessions. Batch delivery groups room messages by recipient and room. I31 verifies both adapter paths using isolated hosts.
-- Approval outcomes reuse system dispatches with an `apr_` reference and no room-content attachment. They have a private status frame, not owner/peer instructions, and never carry secret values. I35 verifies delivery on both harnesses; ordinary live result retrieval consumes the notice to avoid unnecessary follow-up delivery.
+- Per-Agent roster caches never share SubSpace sections across sessions. Batch delivery groups room messages by recipient and room.
+- Approval outcomes reuse `system` dispatches with an `apr_` reference and no room content. They get a private status frame, not owner or peer instructions, and never carry secret values.
+- Codex reuses these mechanics with one `FileStore` per concrete thread and local serialization in its own adapter. All native protocol interpretation stays outside adapter-core.
 - Depends on `@masp/shared` and Node primitives. Never imports a platform SDK, MainSpace internals or another adapter.
-- Talks to MainSpace through authenticated registration/activity, discovery/roster, dispatch, SubSpace, session-token and approval HTTP routes. Native decisions use the private adapter channel; credentials are never model tool arguments.
+- Talks to MainSpace only through authenticated HTTP routes. Native decisions use the private adapter channel; credentials are never model tool arguments.
 - Never stores or logs the agent key.
-- Nothing platform-specific lives here. If only one adapter needs it, it belongs in that adapter.
+- Nothing platform-specific lives here. If only one adapter needs it, it belongs in that adapter; if every host needs it, it belongs here (platform-uniformity rule).
 
 ## Testing
-- Unit tests in `test/`, one per core function, with an in-memory `AdapterStore`, fake client, fake clock. No approval needed; list each in `TESTING.md`.
+Unit tests in `test/`, one per core function, with an in-memory `AdapterStore`, fake client and fake clock. List each in `TESTING.md`. Shared adapter behavior is proved by `test-integration/adapters/` on all three harnesses.
 
 ## Do not
 - Add a store implementation for a specific platform's storage API here (that is the adapter's).
