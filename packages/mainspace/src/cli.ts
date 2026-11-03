@@ -12,7 +12,8 @@ import { mcpRoutes } from "./routes/mcp.js"
 import { createApp } from "./server.js"
 import { DiscoveryService } from "./services/discovery.js"
 import { DispatchService } from "./services/dispatch.js"
-import { lazySecretKey } from "./services/secret.js"
+import { contentCipher, lazySecretKey } from "./services/secret.js"
+import { protectRooms } from "./protect.js"
 import { SubspaceService } from "./services/subspace.js"
 import { AuthService } from "./services/auth.js"
 import { ApprovalService } from "./services/approval.js"
@@ -38,6 +39,9 @@ const USAGE = `masp ${VERSION}
       Check MainSpace. Use masp-adapter doctor for host configuration and activation.
   masp verify-state <database-path> [--baseline <backup-database>] | --runtime-only
       Read-only integrity and retained-record checks for the universal installer.
+  masp protect-rooms --backup-dir <empty-dir>
+      One-time, with the service stopped: back up, then encrypt existing room content and end the owner's
+      observer memberships (LLD 09 §15.6). MASP_DATA_DIR selects the data directory.
   masp service install|uninstall|status [--port N]
       Manage the login service on its own.
   masp send <@handle|agent_id> <text…> [--mode queue|steer] [--wait S] [--server URL]
@@ -78,6 +82,8 @@ async function main(argv: string[]): Promise<number> {
       return adapterSetup(VERSION, argv.slice(1))
     case "verify-state":
       return verifyState(argv[1], flag(argv, "--baseline"))
+    case "protect-rooms":
+      return protectRooms(configFromEnv().dataDir, flag(argv, "--backup-dir"), server)
     case "doctor":
       return doctor({ server, only, serverOnly: true })
     case "service": {
@@ -125,7 +131,8 @@ function serveForever(): number {
   const dbPath = join(config.dataDir, "masp.db")
   const pidPath = join(config.dataDir, "masp.pid")
   writeFileSync(pidPath, String(process.pid))
-  const repo = SqliteRepository.open(dbPath)
+  const cipher = lazySecretKey(process.env, config.dataDir)
+  const repo = SqliteRepository.open(dbPath, contentCipher(cipher))
   repo.migrate()
   repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, safeUsername(), Date.now())
 
@@ -133,8 +140,8 @@ function serveForever(): number {
   const registry = new RegistryService(repo, ledger, Date.now, config.activeWindowMin * 60_000)
   const discovery = new DiscoveryService(repo, ledger, registry, Date.now, config.activeWindowMin * 60_000, config.rosterMax)
   const dispatch = new DispatchService(repo, ledger, Date.now, () => safeUsername())
-  const cipher = lazySecretKey(process.env, config.dataDir)
-  const subspaces = new SubspaceService(repo, ledger, dispatch, cipher, Date.now, config.activeWindowMin * 60_000, () => safeUsername(), { members: config.subspaceMaxMembers, message: config.messageMax })
+  const subspaces = new SubspaceService(repo, ledger, dispatch, cipher, Date.now, config.activeWindowMin * 60_000, () => safeUsername(), { members: config.subspaceMaxMembers, message: config.messageMax }, { max: config.selfDigestMax, notes: config.selfDigestNotes })
+  registry.onLiveRegistration((agentID, now) => { subspaces.provisionSelf(agentID, now) })
   const auth = AuthService.load(repo, config.dataDir)
   const approvals = new ApprovalService(repo, subspaces, ledger, cipher, auth, dispatch)
   dispatch.requireConsent((room, agent) => approvals.hasConsent(room, agent))

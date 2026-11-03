@@ -35,3 +35,18 @@ it("deduplicates directed recipients and rejects cross-room retries and oversize
     expect(() => f.rooms.say(id, { agent_id: f.a, text: "   " })).toThrow("VALIDATION")
   } finally { f.repo.close() }
 })
+
+it("keeps room content sealed at rest and hidden from the MainSpace owner's dispatch view (LLD 09 §15)", () => {
+  const f = fixture(undefined, { sealed: true })
+  try {
+    const id = f.open(), text = "member-only plan text"
+    f.rooms.say(id, { agent_id: f.a, text })
+    const raw = f.repo.listDispatches({ limit: 50, subspace_id: id })
+    expect(raw.some(d => d.text === text)).toBe(true)                                      // members still receive it
+    const owner = f.dispatch.list({ limit: 50 }, "owner").dispatches.filter(d => d.subspace_id === id)
+    expect(owner.length).toBeGreaterThan(0)
+    expect(JSON.stringify(owner)).not.toContain(text)
+    expect(owner.every(d => d.text === "[Room content is private to its member agents]")).toBe(true)
+    expect(f.dispatch.list({ limit: 50, agent_id: f.b }).dispatches.some(d => d.text === text)).toBe(true)
+  } finally { f.repo.close() }
+})

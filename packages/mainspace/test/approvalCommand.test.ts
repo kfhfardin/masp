@@ -54,3 +54,26 @@ it("retains legacy membership while withholding reads and delivery until consent
     expect(f.rooms.read(room, f.b).messages).not.toHaveLength(0)
   } finally { f.repo.close() }
 })
+
+it("resolves \"self\" to the caller's self-space: notes and vault puts without prompts, every reveal confirmed", () => {
+  const f = approvalsFixture({ selfSpaces: true })
+  try {
+    const before = f.repo.listApprovals("prn_local").length
+    expect(f.approvals.command(f.actor(f.a), "masp_subspace_say", { subspace_id: "self", text: "remember the port is 8790" })).toMatchObject({ text: "remember the port is 8790" })
+    expect(f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: "self", name: "token", value: "synthetic" })).toMatchObject({ state: "stored" })
+    expect(f.repo.listApprovals("prn_local")).toHaveLength(before)
+    const own = f.repo.findSelfSubspace(f.a)!.id
+    expect(() => f.approvals.command(f.actor(f.b), "masp_subspace_read", { subspace_id: own })).toThrow("NOT_FOUND")
+    expect(() => f.approvals.command(f.actor(f.a), "masp_subspace_invite", { subspace_id: "self", agent: f.b })).toThrow("SELF_SPACE_PRIVATE")
+    for (const round of [1, 2]) {
+      const reveal = f.approvals.command(f.actor(f.a), "masp_secret_take", { subspace_id: "self", name: "token" }) as ApprovalRequired
+      expect(reveal.status).toBe("approval_required")
+      const prompt = f.approvals.preview(f.actor(f.a), reveal.approval_id).prompt
+      expect(prompt).toContain("private vault")
+      expect(prompt).not.toContain("synthetic")
+      f.approve(f.a, reveal.approval_id)
+      expect(f.approvals.status(f.actor(f.a), reveal.approval_id).result).toEqual({ name: "token", value: "synthetic" })
+      expect(round).toBeGreaterThan(0)
+    }
+  } finally { f.repo.close() }
+})

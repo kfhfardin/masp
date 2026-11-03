@@ -140,11 +140,11 @@ UI refinement: dark SubSpaces sidebar, message bubbles, inline field/secret-stat
 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
-| packages/shared | 713 | 0 (schemas only, no core functions) | n/a |
-| packages/adapter-core | 728 | 6 | 121 (shared by every adapter: tested once) |
-| packages/adapters/opencode | 733 | 6 | 122 |
-| packages/adapters/claude-code | 547 | 3 | 182 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
-| packages/mainspace | 4719 | 21 | 225 |
+| packages/shared | 720 | 0 (schemas only, no core functions) | n/a |
+| packages/adapter-core | 708 | 6 | 118 (shared by every adapter: tested once) |
+| packages/adapters/opencode | 793 | 6 | 132 |
+| packages/adapters/claude-code | 544 | 3 | 181 (the scanner and the entry do real I/O and are exercised through the Claude Code harness) |
+| packages/mainspace | 5053 | 23 | 220 |
 
 Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 fails CI; below 1 per 400 warns.
 
@@ -156,36 +156,38 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/list.test.ts | RegistryService.list |
 | packages/mainspace/test/linkWaitingChildren.test.ts | SqliteRepository.linkWaitingChildren |
 | packages/mainspace/test/upsertOpenCodeConfig.test.ts | upsertOpenCodeConfig |
-| packages/mainspace/test/touch.test.ts | RegistryService.touch (derived presence, title mirroring) |
+| packages/mainspace/test/touch.test.ts | RegistryService.touch (derived presence, title mirroring; the user's words are never recorded, LLD 09 §16) |
 | packages/mainspace/test/upsertClaudeSettings.test.ts | upsertClaudeSettings |
 | packages/mainspace/test/describe.test.ts | DiscoveryService.describe |
 | packages/mainspace/test/active.test.ts | DiscoveryService.active (and directory, whoami) |
 | packages/mainspace/test/dispatchCreate.test.ts | DispatchService.create (and list, pending, waitForPending) |
 | packages/mainspace/test/markDelivered.test.ts | DispatchService.markDelivered (and acknowledge, inbox) |
 | packages/mainspace/test/subspaceOpen.test.ts | SubspaceService.open |
-| packages/mainspace/test/subspaceSay.test.ts | SubspaceService.say (and paginated read receipts) |
+| packages/mainspace/test/subspaceSay.test.ts | SubspaceService.say (and paginated read receipts; content sealed at rest and hidden in the owner's dispatch view) |
 | packages/mainspace/test/fieldSet.test.ts | SubspaceService.fieldSet |
 | packages/mainspace/test/fileReferences.test.ts | fileReferences (explicit labeled local paths) |
-| packages/mainspace/test/revealFileLocation.test.ts | revealFileLocation (file-manager arguments and path validation) |
 | packages/mainspace/test/approvalCommand.test.ts | ApprovalService.command (participation then free conversation, inactivity, rejoin and legacy review) |
 | packages/mainspace/test/approvalDecide.test.ts | ApprovalService.decide (denial, expiry, stale context, replay, redacted preview, once-only secret result and private outcome notification) |
 | packages/mainspace/test/identify.test.ts | AuthService.identify (platform/session binding and decision-channel separation) |
-| packages/mainspace/test/secretTake.test.ts | SubspaceService.secretTake (put, encryption and metadata isolation) |
+| packages/mainspace/test/secretTake.test.ts | SubspaceService.secretTake (put, encryption and metadata isolation; self-space vault reveal, supersede-retirement and keep) |
+| packages/mainspace/test/provisionSelf.test.ts | SubspaceService.provisionSelf (and resolveSelf: one self-space per live Agent, lazy for others, invisible to other Agents and the MainSpace owner, no governance) |
+| packages/mainspace/test/recordCompaction.test.ts | SubspaceService.recordCompaction (and contextFor's self section and once-only recovery digest; renderRecovery bounds) |
+| packages/mainspace/test/sealExistingRooms.test.ts | sealExistingRooms (LLD 09 §15.6: in-place sealing of legacy room content, observer end, ledger-hash verification, idempotent rerun) |
 | packages/mainspace/test/membershipEnd.test.ts | SubspaceService.leave (and owner removal, read cutoff, rejoin) |
 | packages/mainspace/test/subspaceJoin.test.ts | SubspaceService.invite (and access requests, answers, closure) |
 | packages/adapter-core/test/attempt.test.ts | RegistrationQueue.attempt (timer and next-drain retry modes) |
-| packages/adapter-core/test/report.test.ts | ActivityReporter.report (titles and work lines unthrottled) |
-| packages/adapter-core/test/renderContext.test.ts | renderContext (and excerpt) |
+| packages/adapter-core/test/report.test.ts | ActivityReporter.report (titles and compaction signals unthrottled; no prompt text) |
+| packages/adapter-core/test/renderContext.test.ts | renderContext (no user words, private-memory line and recovery digest) |
 | packages/adapter-core/test/frameDispatch.test.ts | frameDispatch (and frameDispatches) |
 | packages/adapter-core/test/frameMessage.test.ts | frameMessage (peer provenance and room reply path) |
 | packages/adapter-core/test/pollerOnce.test.ts | DispatchPoller.once (and the loop, claimAndDeliver) |
 | packages/adapters/opencode/test/acceptsLive.test.ts | SessionFilter.acceptsLive |
 | packages/adapters/opencode/test/build.test.ts | RegistrationBuilder.build |
 | packages/adapters/opencode/test/backfillRun.test.ts | Backfill.run (native list and HTTP fallback) |
-| packages/adapters/opencode/test/buildSystemPart.test.ts | buildSystemPart |
+| packages/adapters/opencode/test/buildSystemPart.test.ts | buildSystemPart (table on primary requests only; nothing reported from user messages) |
 | packages/adapters/opencode/test/decideDelivery.test.ts | decideDelivery (and SessionStatusMap, makeDeliverer, makeBatchDeliverer): immediate nonblocking invitation tasks, routing/claim deduplication, location and unload guards |
 | packages/adapters/opencode/test/confirmParticipation.test.ts | confirmParticipation (native per-thread prompt before decision; unsupported host and denial; concurrent automatic/explicit acceptance, child isolation, terminal state and unload) |
-| packages/adapters/claude-code/test/handle.test.ts | HookDispatcher.handle (incl. dispatch context and the Stop wake) |
+| packages/adapters/claude-code/test/handle.test.ts | HookDispatcher.handle (incl. dispatch context, the Stop wake, no prompt reporting and the compaction signal) |
 | packages/adapters/claude-code/test/stopDecision.test.ts | stopDecision |
 | packages/adapter/test/planHost.test.ts | planHost (compatibility, exclusions and drift) |
 | packages/adapter/test/patchHostConfig.test.ts | patchHostConfig (ownership, deduplication, preservation and idempotency) |
@@ -242,7 +244,7 @@ These additions have owner approval recorded below. New future integrations stil
 
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
-| I32 | test-integration/server/I32-shared-file-location.test.ts | POST /v1/subspaces/{id}/files/reveal: same-origin requirement, only paths referenced by visible room messages, unavailable file errors, OS reveal invocation; Shared panel exact label/path and secret-value exclusion | New local file-manager operation requested after I28–I31 approval | shared-file location UI | approved | owner / 2026-10-31 |
+| I32 | test-integration/server/I32-shared-file-location.test.ts | POST /v1/subspaces/{id}/files/reveal: same-origin requirement, only paths referenced by visible room messages, unavailable file errors, OS reveal invocation; Shared panel exact label/path and secret-value exclusion | New local file-manager operation requested after I28–I31 approval | shared-file location UI | retired | owner / 2026-10-31; retired 2026-11-02 with the operation (LLD 09 §15), file removed |
 | I33 | test-integration/server/I33-user-consent.test.ts | Session authentication, approval prepare/status/preview/trusted decision, no dashboard decision authority, no joins before consent, free messages and fields after consent, separately guarded secrets, initial invitations, wrong session, denial/expiry/stale/replay, legacy content suppression, auth-sensitive raw HTTP and MCP paths | Native consent must be enforced at every server entry point | A55 A56 A57 A58 A59 A61 | approved | owner / 2026-10-31 |
 | I34 | test-integration/adapters/I34-user-consent.test.ts | D10 on both harnesses: forced native ask despite broad grants, PreToolUse binding including children, denial without execution, free messages/fields after joining and separate redacted secret prompts. I33 owns disconnected/headless transport assertions | Same participation permission contract on both platforms; no MainSpace fallback | A55 A56 A57 A58 A60 | approved | owner / 2026-10-31 |
 | M5 | (manual; `test-integration/helpers/manual-consent.ts` prepares fixtures) | Human native refusal/approval outcomes, ordinary conversation afterward, simpler no-checkbox/no-ID confirmation and separate secret handoff; evidence above | Actual host-native human UI and ownership boundaries | A55 A56 A57 A60 | approved | owner / 2026-10-31 |
@@ -261,7 +263,17 @@ The local change starts native confirmation from claimed invitation delivery, in
 
 Owner approved these tests on 2026-11-02 ("test are approved"). I43 implementation/execution and the backup-backed local M9 update may proceed; native answers still come from the human.
 
-### Self-spaces (LLD 09) — proposed 2026-11-02, approval postponed by the owner
+### Self-spaces and room confidentiality (LLD 09) — implemented locally 2026-11-02; integration approval postponed by the owner
+
+Implementation checkpoint, 2026-11-02 (local checkout, not released or deployed): `npm test` passed **120 unit cases in 43 files** (revealFileLocation retired); `tsc -b` and `npm run build` passed. Two manual checks ran against isolated MainSpaces only (separate data directory, ports 8799/8798), never the live 8787 service: a 22-point HTTP smoke check of self-spaces, the vault, compaction recovery, member-only room content, owner redaction, sealed storage and the retired work line; and `masp protect-rooms` on rooms written by the installed 0.10.0 runtime (backup with keys, sealed content, ended observer, member reads intact, owner metadata only, idempotent rerun). These manual checks are evidence for review, not approved integration tests; I44/I45/M10 below remain unwritten.
+
+Existing approved integrations, 2026-11-02: on the owner's instruction ("remove the old behaviour completely") I8a, I21b, I22, I28, I29 and I33 were updated to the LLD 09 behavior, and I32 was retired with its route. Results on 2026-11-02, Windows, after rebuilding:
+
+- **Server:** 31 of 31 cases in 20 files passed. I38 needs Windows `tar.exe`; Git Bash's `tar` fails its loopback registry fixture.
+- **OpenCode and Claude Code adapters:** 33 of 36 cases passed. I22, I31, I34, I35, I39 and I43 passed, I39 after its raw-database check moved to the ledger hash because room text is now sealed. The remaining failure is I16b on both harnesses (`doctor` exits 3), which fails identically on the unmodified commit and is not caused by LLD 09.
+- **Codex harness:** not runnable. The locally installed engine is 0.166.0-alpha.5.1 while the adapter pins 0.165.0-alpha.1.2, so setup reports `incompatible` before any case runs. This is the drift recorded in the handoff; CI uses the pinned engine.
+
+Removing the work line also removed its side effect of reporting each prompt immediately. A new user turn now forces a text-free activity report.
 
 The design and the owner's decisions are in [LLD 09](docs/09-lld-self-space.md); the owner postponed test approval (D8) on 2026-11-02. No file below may be created until its status is `approved`. I44 also covers A70 (owner exclusion).
 
@@ -446,7 +458,7 @@ The owner requested merging the verified parity work into `main`. The native par
 | Box 6 Part 2: adapter duty D9 (converse) on both platforms | I31 | passing |
 | Box 6 Part 2: dashboard Subspaces view, observer post | I8, M4 | passing (page checks and real browser form) |
 | Box 6 Part 2: the real products | M4 (manual) | performed 2026-10-31 |
-| Shared local-file references and POST /v1/subspaces/{id}/files/reveal | I32 | passing; parser and OS arguments also unit-tested |
+| Shared local-file references and POST /v1/subspaces/{id}/files/reveal | I32 | retired 2026-11-02: the route is removed; members still see labeled references in room reads (parser unit-tested) |
 | `POST /v1/auth/human`: private observer sign-in, no agent-approval authority | I33 | passing |
 | `POST /v1/auth/session`: trusted adapter issues a session-bound credential | I33 | passing |
 | `GET /v1/approvals/{id}`: bound-agent status and once-only secret result; reserved `pending` selects the caller's latest unexpired proposal | I33 | passing |

@@ -56,6 +56,17 @@ export class AesGcmSecretKey implements SecretKey {
   }
 }
 
+// LLD 09 §15: room content at rest, through the same key. The AAD namespace ("c:" + row binding) never collides
+// with secret AAD, which always starts with a sub_ id.
+const SEALED_PREFIX = "enc1:"
+export function contentCipher(key: SecretKey): { seal(aad: string, text: string): string; open(aad: string, stored: string): string; isSealed(stored: string): boolean } {
+  return {
+    seal: (aad, text) => SEALED_PREFIX + key.encrypt("c:" + aad, "v", text).toString("base64url"),
+    open: (aad, stored) => stored.startsWith(SEALED_PREFIX) ? key.decrypt("c:" + aad, "v", Buffer.from(stored.slice(SEALED_PREFIX.length), "base64url")) : stored,
+    isSealed: (stored) => stored.startsWith(SEALED_PREFIX),
+  }
+}
+
 export function lazySecretKey(env: NodeJS.ProcessEnv, dataDir: string): SecretKey {
   let key: SecretKey | undefined
   const load = () => key ??= AesGcmSecretKey.load(env, dataDir)

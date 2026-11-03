@@ -39,7 +39,9 @@ export function verifyState(path: string | undefined, baseline?: string): number
             const row = raw as Record<string, unknown>
             const found = lookup.get(...keys.map(k => row[k])) as Record<string, unknown> | undefined
             if (!found) throw new Error(`Retained row missing in ${name}`)
-            if (["event", "subspace_message"].includes(name) && columns.some(c => JSON.stringify(row[c.name]) !== JSON.stringify(found[c.name]))) throw new Error(`Retained history changed in ${name}`)
+            // The one approved rewrite (LLD 09 §15.6): plaintext message text replaced by its sealed form.
+            const sealedNow = (c: string) => name === "subspace_message" && c === "text" && typeof found[c] === "string" && (found[c] as string).startsWith("enc1:") && !String(row[c]).startsWith("enc1:")
+            if (["event", "subspace_message"].includes(name) && columns.some(c => !sealedNow(c.name) && JSON.stringify(row[c.name]) !== JSON.stringify(found[c.name]))) throw new Error(`Retained history changed in ${name}`)
           }
         }
       } finally { previous.close() }

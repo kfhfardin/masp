@@ -33,6 +33,9 @@ export const DEFAULT_ACTIVE_WINDOW_MS = 10 * 60 * 1000
 
 // Presence is derived, never stored as truth: an Agent is online if it did anything within the active window.
 export class RegistryService {
+  // LLD 09 SS-01: work done in the registration transaction of every live Agent (its self-space).
+  private registered: (agentID: string, now: number) => void = () => {}
+  onLiveRegistration(fn: (agentID: string, now: number) => void): void { this.registered = fn }
   constructor(
     private readonly repo: Repository,
     private readonly ledger: Ledger,
@@ -86,8 +89,6 @@ export class RegistryService {
         first_online_at: live ? now : null,
         summary: null,
         described_at: null,
-        working_on: null,
-        working_on_at: null,
       }
 
       try {
@@ -128,6 +129,7 @@ export class RegistryService {
           now,
           payload: { at: now, via: "session.created" },
         })
+        this.registered(id, now)
       }
 
       for (const child of this.repo.linkWaitingChildren(req.platform, req.host_session_id, id)) {
@@ -165,15 +167,15 @@ export class RegistryService {
   }
 
   // Activity seen for an Agent (the adapter reports host session events). Moves last_seen forward and, when
-  // this takes the Agent from offline to online, writes agent.online with the Agent as actor. A title or a
-  // working_on line, when given, mirrors the host's current one: host metadata, not an Agent state change, so
-  // no ledger event.
-  touch(id: string, at: number = this.clock(), title?: string, workingOn?: string): AgentPublic | undefined {
+  // this takes the Agent from offline to online, writes agent.online with the Agent as actor. A title, when
+  // given, mirrors the host's current one: host metadata, not an Agent state change, so no ledger event. The
+  // user's own prompt text is never recorded or shared (LLD 09 §16).
+  touch(id: string, at: number = this.clock(), title?: string): AgentPublic | undefined {
     return this.repo.transaction(() => {
       const before = this.repo.getAgent(id)
       if (!before) return undefined
       const wasOnline = before.last_seen >= this.cutoff()
-      this.repo.touchAgent(id, at, title, workingOn)
+      this.repo.touchAgent(id, at, title)
       if (!wasOnline) {
         this.ledger.append({
           type: "agent.online",
@@ -267,8 +269,6 @@ export function toPublic(row: AgentRow, presenceCutoff: number): AgentPublic {
     first_online_at: row.first_online_at,
     summary: row.summary ?? null,
     described_at: row.described_at ?? null,
-    working_on: row.working_on ?? null,
-    working_on_at: row.working_on_at ?? null,
     space: spaceOf(row.directory),
   }
 }

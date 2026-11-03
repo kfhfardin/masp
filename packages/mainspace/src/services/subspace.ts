@@ -58,6 +58,7 @@ export class SubspaceService {
     private readonly activeWindowMs: number = 10 * 60_000,
     private readonly principalName: () => string = () => "owner",
     private readonly limits: { members: number; message: number } = { members: SUBSPACE_MAX_MEMBERS, message: MESSAGE_TEXT_MAX },
+    private readonly digest: { max: number; notes: number } = { max: 4000, notes: 5 },
   ) {}
 
   // ---- open, list, read
@@ -75,11 +76,10 @@ export class SubspaceService {
     if (unique.some((m) => m.id === LOCAL_PRINCIPAL_ID)) throw err("MEMBER_UNKNOWN", 400, { unknown: [LOCAL_PRINCIPAL_ID] })
     if (unique.length + 1 > this.limits.members) throw err("TOO_MANY_MEMBERS", 400, { max: this.limits.members })
     const joining = inviteOnly ? [] : unique
-    const row: SubspaceRow = { id: subspaceID(), purpose: clean(req.purpose), created_by: creator.id, space_key: spaceOf(creator.directory).key, created_at: now, closed_at: null, close_note: null, idempotency_key: req.idempotency_key ?? null }
+    const row: SubspaceRow = { id: subspaceID(), purpose: clean(req.purpose), created_by: creator.id, space_key: spaceOf(creator.directory).key, created_at: now, closed_at: null, close_note: null, idempotency_key: req.idempotency_key ?? null, kind: "room", self_agent_id: null }
     this.repo.transaction(() => {
       this.repo.insertSubspace(row)
       this.repo.insertMember({ subspace_id: row.id, member: creator.id, role: "owner", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
-      this.repo.insertMember({ subspace_id: row.id, member: LOCAL_PRINCIPAL_ID, role: "observer", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
       this.ledger.append({ type: "subspace.opened", actor: creator.id, subject_kind: "subspace", subject_id: row.id, now, payload: { purpose: row.purpose, space_key: row.space_key, members: joining.length } })
       for (const m of joining) {
         this.repo.insertMember({ subspace_id: row.id, member: m.id, role: "member", added_by: creator.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
@@ -100,12 +100,16 @@ export class SubspaceService {
   listPage(callerID: string | undefined, scope: "mine" | "all", state: "open" | "closed" | "all", limit = 100, cursor?: string): { subspaces: SubspaceSummary[]; next_cursor: string | null } {
     const found = this.list(callerID, scope, state, limit + 1, cursor)
     const subspaces = found.slice(0, limit)
-    return { subspaces, next_cursor: found.length > limit ? subspaces.at(-1)!.subspace_id : null }
+    // The caller's own self-space closes the last page of "mine", after its rooms (LLD 09).
+    const last = found.length <= limit
+    const own = last && scope === "mine" && state !== "closed" && callerID && callerID !== LOCAL_PRINCIPAL_ID && this.repo.getAgent(callerID) ? [this.summary(this.resolveSelf(callerID), callerID)] : []
+    return { subspaces: [...subspaces, ...own], next_cursor: last ? null : subspaces.at(-1)!.subspace_id }
   }
 
   // The member's view, or the existence view with NOT_MEMBER for a non-member (LLD 07 §6.6a).
   read(id: string, callerID: string, sinceSeq = 0, limit = 50): SubspaceView {
-    const row = this.subspace(id)
+    const row = this.visible(id, callerID)
+    if (callerID === LOCAL_PRINCIPAL_ID) return { ...this.summary(row, undefined), fields: [], messages: [], secrets: [], invitations: [], requests: [], next_seq: this.repo.nextMessageSeq(id), shared_files: [], content_private: true }
     const m = this.repo.getMember(id, callerID)
     if (!m) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, callerID), hint: "masp_subspace_request" })
     if (callerID !== LOCAL_PRINCIPAL_ID && !this.consent(id, callerID)) throw err("USER_APPROVAL_REQUIRED", 403)
@@ -126,15 +130,16 @@ export class SubspaceService {
       fields: m.ended_at === null ? this.repo.listFields(id).map((f) => this.field(f)) : [],
       messages: messages.map((x) => this.message(x)),
       secrets: m.ended_at === null ? this.repo.listSecrets(id).map((s) => this.secretRef(s)) : [],
-      invitations: m.ended_at === null && (m.role === "owner" || m.role === "observer") ? this.repo.listInvitations(id).map((i) => this.invitation(i)) : [],
-      requests: m.ended_at === null && (m.role === "owner" || m.role === "observer") ? this.repo.listRequests(id).map((r) => this.requestView(r)) : [],
+      invitations: m.ended_at === null && m.role === "owner" ? this.repo.listInvitations(id).map((i) => this.invitation(i)) : [],
+      requests: m.ended_at === null && m.role === "owner" ? this.repo.listRequests(id).map((r) => this.requestView(r)) : [],
       next_seq: maxSeq !== undefined ? maxSeq + 1 : this.repo.nextMessageSeq(id),
       shared_files: this.sharedFiles(id, callerID),
     }
   }
 
   sharedFiles(id: string, callerID: string): SharedFile[] {
-    const row = this.subspace(id)
+    if (callerID === LOCAL_PRINCIPAL_ID) throw err("CONTENT_PRIVATE", 403)
+    const row = this.visible(id, callerID)
     const member = this.repo.getMember(id, callerID)
     if (!member) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, callerID) })
     if (callerID !== LOCAL_PRINCIPAL_ID && !this.consent(id, callerID)) throw err("USER_APPROVAL_REQUIRED", 403)
@@ -149,10 +154,10 @@ export class SubspaceService {
 
   // What the Box 2 context block needs: the caller's open subspaces with unread and waiting secrets, pending
   // invitations and (for owners) pending requests, and how many subspaces exist.
-  contextFor(agentID: string): { mine: { subspace_id: string; purpose: string; others: string[]; unread: number; secrets_waiting: string[]; owner: boolean; requests_pending: number }[]; invited: { subspace_id: string; purpose: string; by: string }[]; total: number } {
+  contextFor(agentID: string): { mine: { subspace_id: string; purpose: string; others: string[]; unread: number; secrets_waiting: string[]; owner: boolean; requests_pending: number }[]; invited: { subspace_id: string; purpose: string; by: string }[]; total: number; self?: SelfContext } {
     const mine = this.repo.listMembershipsOf(agentID).map((m) => {
       const s = this.repo.getSubspace(m.subspace_id)!
-      if (s.closed_at !== null) return undefined
+      if (s.closed_at !== null || s.kind === "self") return undefined
       const members = this.repo.listMembers(s.id).filter((x) => x.ended_at === null && x.member !== agentID && x.member !== LOCAL_PRINCIPAL_ID)
       return {
         subspace_id: s.id,
@@ -165,13 +170,86 @@ export class SubspaceService {
       }
     }).filter((x): x is NonNullable<typeof x> => x !== undefined)
     const invited = this.repo.listInvitationsFor(agentID).map((i) => ({ subspace_id: i.subspace_id, purpose: this.repo.getSubspace(i.subspace_id)!.purpose, by: this.handleOf(i.invited_by) }))
-    return { mine, invited, total: this.repo.listSubspaces({ state: "open", limit: 10_000 }).length }
+    const self = this.repo.getAgent(agentID) ? this.selfContext(agentID) : undefined
+    return { mine, invited, total: this.repo.listSubspaces({ state: "open", limit: 10_000 }).length, ...(self ? { self } : {}) }
+  }
+
+  // ---- self-spaces (LLD 09): one private room per Agent, visible to that Agent only
+
+  // Idempotent. Called in RegistryService.register's transaction for live Agents, and lazily for every other one.
+  provisionSelf(agentID: string, now: number = this.clock()): SubspaceRow {
+    const existing = this.repo.findSelfSubspace(agentID)
+    if (existing) return existing
+    const agent = this.agent(agentID)
+    const row: SubspaceRow = { id: subspaceID(), purpose: `Private memory of ${agent.handle}`, created_by: agent.id, space_key: spaceOf(agent.directory).key, created_at: now, closed_at: null, close_note: null, idempotency_key: null, kind: "self", self_agent_id: agent.id }
+    this.repo.transaction(() => {
+      this.repo.insertSubspace(row)
+      this.repo.insertMember({ subspace_id: row.id, member: agent.id, role: "owner", added_by: agent.id, added_via: "open", added_at: now, last_read_seq: 0, ended_at: null, ended_by: null, end_reason: null, ended_seq: null })
+      this.repo.insertConsent(row.id, agent.id, 1, "self", now, "self")
+      this.ledger.append({ type: "subspace.opened", actor: agent.id, subject_kind: "subspace", subject_id: row.id, now, payload: { kind: "self", basis: "self", space_key: row.space_key } })
+    })
+    return this.repo.findSelfSubspace(agentID)!
+  }
+
+  resolveSelf(agentID: string): SubspaceRow {
+    if (agentID === LOCAL_PRINCIPAL_ID) throw err("NOT_FOUND", 404)
+    return this.repo.findSelfSubspace(agentID) ?? this.provisionSelf(agentID)
+  }
+
+  isSelf(id: string): SubspaceRow | undefined {
+    const row = this.repo.getSubspace(id)
+    return row?.kind === "self" ? row : undefined
+  }
+
+  // The host compacted this Agent's context; the next context render carries the recovery digest once.
+  recordCompaction(agentID: string, source: string): void {
+    const now = this.clock()
+    this.repo.transaction(() => {
+      if (this.repo.pendingCompaction(agentID)) return
+      this.repo.insertCompaction(agentID, source, now)
+      this.ledger.append({ type: "agent.compacted", actor: agentID, subject_kind: "agent", subject_id: agentID, now, payload: { source } })
+    })
+  }
+
+  private selfContext(agentID: string): SelfContext {
+    const row = this.resolveSelf(agentID)
+    const notes = this.repo.listMessages(row.id, 0, Number.MAX_SAFE_INTEGER).filter((m) => m.kind === "say")
+    const fields = this.repo.listFields(row.id)
+    const vault = this.liveVault(row.id)
+    const out: SelfContext = { subspace_id: row.id, notes: notes.length, fields: fields.map((f) => f.name), vault: vault.map((v) => v.name) }
+    const pending = this.repo.pendingCompaction(agentID)
+    if (!pending) return out
+    const now = this.clock()
+    this.repo.transaction(() => {
+      if (!this.repo.markRecoveryDelivered(pending.id, now)) return
+      this.ledger.append({ type: "agent.recovery_delivered", actor: agentID, subject_kind: "agent", subject_id: agentID, now, payload: { compaction: pending.id } })
+      out.recovery = renderRecovery(fields.map((f) => `${f.name} = ${renderValue(f.type, f.value)}`), notes.slice(-this.digest.notes).reverse().map((n) => `#${n.seq} ${n.text}`), out.vault, this.digest.max)
+    })
+    return out
+  }
+
+  private liveVault(id: string): Omit<SecretRow, "ciphertext">[] {
+    return this.repo.listSecrets(id).filter((x) => x.retained === 1 && x.retired_at === null)
+  }
+
+  private notSelf(row: SubspaceRow): void {
+    if (row.kind === "self") throw err("SELF_SPACE_PRIVATE", 403)
+  }
+
+  // A self-space does not exist for anyone but its Agent (SS-04): NOT_FOUND, not FORBIDDEN.
+  private visible(id: string, callerID: string | undefined): SubspaceRow {
+    const row = this.subspace(id)
+    if (row.kind === "self" && row.self_agent_id !== callerID) throw err("NOT_FOUND", 404)
+    return row
   }
 
   // ---- say, fields, secrets
 
   say(id: string, req: SayRequest): Message {
-    const row = this.openSubspace(id)
+    if (req.agent_id === LOCAL_PRINCIPAL_ID) throw err("CONTENT_PRIVATE", 403)
+    const row = this.visible(id, req.agent_id)
+    if (row.closed_at !== null) throw err("CLOSED", 409)
+    if (row.kind === "self" && req.to?.length) throw err("SELF_SPACE_PRIVATE", 400)
     const sender = this.member(row, req.agent_id)
     if (!req.text.trim() || req.text.length > this.limits.message) throw err("VALIDATION", 400, { max: this.limits.message })
     const now = this.clock()
@@ -196,8 +274,9 @@ export class SubspaceService {
   }
 
   fieldSet(id: string, name: string, req: FieldSetRequest): Field {
-    const row = this.openSubspace(id)
-    if (req.agent_id === LOCAL_PRINCIPAL_ID) throw err("NOT_MEMBER", 403)
+    if (req.agent_id === LOCAL_PRINCIPAL_ID) throw err("CONTENT_PRIVATE", 403)
+    const row = this.visible(id, req.agent_id)
+    if (row.closed_at !== null) throw err("CLOSED", 409)
     const setter = this.agent(req.agent_id)
     this.member(row, setter.id)
     const operation = `field:${id}:${name}`
@@ -212,11 +291,13 @@ export class SubspaceService {
   }
 
   secretPut(id: string, req: SecretPutRequest): SecretRef {
-    const row = this.openSubspace(id)
     if (req.agent_id === LOCAL_PRINCIPAL_ID) throw err("NOT_FOR_YOU", 403)
+    const row = this.visible(id, req.agent_id)
+    if (row.closed_at !== null) throw err("CLOSED", 409)
     const putter = this.agent(req.agent_id)
     this.member(row, putter.id)
     if (Buffer.byteLength(req.value, "utf8") > SECRET_VALUE_MAX) throw err("VALIDATION", 400, { max_bytes: SECRET_VALUE_MAX })
+    if (row.kind === "self") return this.storeVault(row, putter.id, req.name, req.value, req.idempotency_key)
     const operation = `secret:${id}:${req.name}`
     const previous = req.idempotency_key ? this.repo.getSubspaceReceipt(putter.id, operation, req.idempotency_key) : undefined
     if (previous) return JSON.parse(previous) as SecretRef
@@ -237,12 +318,15 @@ export class SubspaceService {
     })
   }
 
-  // Once only: the conditional UPDATE must change a row before anything is decrypted.
-  secretTake(id: string, name: string, agentID: string): { name: string; value: string } {
-    const row = this.openSubspace(id)
+  // Once only: the conditional UPDATE must change a row before anything is decrypted. In a self-space the vault
+  // value is revealed again without being consumed. `keep` files a taken room secret into the taker's vault.
+  secretTake(id: string, name: string, agentID: string, keep = false): { name: string; value: string; kept?: boolean } {
     if (agentID === LOCAL_PRINCIPAL_ID) throw err("NOT_FOR_YOU", 403)
+    const row = this.visible(id, agentID)
+    if (row.closed_at !== null) throw err("CLOSED", 409)
     const taker = this.agent(agentID)
     this.member(row, taker.id)
+    if (row.kind === "self") return this.revealVault(row, name, taker.id)
     const mine = this.repo.findSecret(id, name, taker.id) ?? this.repo.findSecret(id, name, "*")
     if (!mine) {
       const any = this.repo.listSecrets(id).filter((s) => s.name === name)
@@ -256,6 +340,42 @@ export class SubspaceService {
       if (!this.repo.takeSecret(mine.id, taker.id, now)) throw err("TAKEN", 409)
       const value = this.secrets.decrypt(id, name, this.repo.readCiphertext(mine.id)!)
       this.ledger.append({ type: "subspace.secret_taken", actor: taker.id, subject_kind: "subspace", subject_id: id, now, payload: { secret_id: mine.id, name } })
+      if (!keep) return { name, value }
+      const vault = this.resolveSelf(taker.id)
+      const kept = this.storeVault(vault, taker.id, name, value, undefined, { subspace_id: id, secret_id: mine.id })
+      return { name, value, kept: kept.state === "stored" }
+    })
+  }
+
+  private storeVault(row: SubspaceRow, agentID: string, name: string, value: string, key?: string, from?: { subspace_id: string; secret_id: string }): SecretRef {
+    const operation = `vault:${row.id}:${name}`
+    const previous = key ? this.repo.getSubspaceReceipt(agentID, operation, key) : undefined
+    if (previous) return JSON.parse(previous) as SecretRef
+    const now = this.clock()
+    const srow: SecretRow = { id: secretID(), subspace_id: row.id, name, for_member: agentID, put_by: agentID, ciphertext: this.secrets.encrypt(row.id, name, value), put_at: now, taken_by: null, taken_at: null, retained: 1, retired_at: null, retired_by: null }
+    return this.repo.transaction(() => {
+      const old = this.repo.findStoredVault(row.id, name)
+      if (old && this.repo.retireVault(old.id, agentID, now)) this.ledger.append({ type: "subspace.secret_retired", actor: agentID, subject_kind: "subspace", subject_id: row.id, now, payload: { secret_id: old.id, name, replaced_by: srow.id } })
+      this.repo.insertSecret(srow)
+      this.ledger.append(from
+        ? { type: "subspace.secret_kept", actor: agentID, subject_kind: "subspace", subject_id: row.id, now, payload: { secret_id: srow.id, name, from_subspace: from.subspace_id, from_secret: from.secret_id } }
+        : { type: "subspace.secret_put", actor: agentID, subject_kind: "subspace", subject_id: row.id, now, payload: { secret_id: srow.id, name, for: agentID, retained: true } })
+      const result = this.secretRef(srow)
+      if (key) this.repo.insertSubspaceReceipt(agentID, operation, key, JSON.stringify(result))
+      return result
+    })
+  }
+
+  private revealVault(row: SubspaceRow, name: string, agentID: string): { name: string; value: string } {
+    const stored = this.repo.findStoredVault(row.id, name)
+    if (!stored) {
+      if (this.repo.listSecrets(row.id).some((s) => s.name === name)) throw err("VAULT_RETIRED", 409)
+      throw err("NOT_FOUND", 404)
+    }
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      const value = this.secrets.decrypt(row.id, name, this.repo.readCiphertext(stored.id)!)
+      this.ledger.append({ type: "subspace.secret_revealed", actor: agentID, subject_kind: "subspace", subject_id: row.id, now, payload: { secret_id: stored.id, name } })
       return { name, value }
     })
   }
@@ -264,6 +384,7 @@ export class SubspaceService {
 
   invite(id: string, ownerID: string, agentRef: string, note?: string): Invitation {
     const row = this.openSubspace(id)
+    this.notSelf(row)
     const owner = this.owner(row, ownerID)
     const target = this.resolve(agentRef)
     if (this.isActiveMember(id, target.id)) throw err("ALREADY_MEMBER", 409)
@@ -282,6 +403,7 @@ export class SubspaceService {
 
   answerInvitation(id: string, agentID: string, answer: "accept" | "decline", note?: string): { subspace?: SubspaceSummary; invitation: Invitation } {
     const row = this.subspace(id)
+    this.notSelf(row)
     const inv = this.repo.findPendingInvitation(id, agentID)
     if (!inv) throw err("NOT_PENDING", 409)
     if (row.closed_at !== null) throw err("CLOSED", 409)
@@ -302,6 +424,7 @@ export class SubspaceService {
 
   request(id: string, agentID: string, note: string): AccessRequest {
     const row = this.openSubspace(id)
+    if (row.kind === "self") throw err("NOT_FOUND", 404)
     const agent = this.agent(agentID)
     if (!clean(note)) throw err("VALIDATION", 400)
     if (this.isActiveMember(id, agent.id)) throw err("ALREADY_MEMBER", 409)
@@ -321,6 +444,7 @@ export class SubspaceService {
 
   answerRequest(id: string, ownerID: string, agentRef: string, answer: "approve" | "deny", reason?: string, deferJoin = false): { subspace?: SubspaceSummary; request: AccessRequest } {
     const row = this.subspace(id)
+    this.notSelf(row)
     const owner = this.owner(row, ownerID)
     const target = this.resolve(agentRef)
     const r = this.repo.findPendingRequest(id, target.id)
@@ -332,7 +456,7 @@ export class SubspaceService {
       this.repo.answerRequest(r.id, now, answer === "approve" ? "approved" : "denied", owner.member, cleanReason)
       const after = { ...r, answered_at: now, answer: answer === "approve" ? "approved" : "denied", answered_by: owner.member, reason: cleanReason }
       if (answer === "deny") {
-        this.ledger.append({ type: "subspace.access_denied", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { request_id: r.id, agent: target.id, reason: cleanReason } })
+        this.ledger.append({ type: "subspace.access_denied", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { request_id: r.id, agent: target.id, ...noted("reason", cleanReason) } })
         this.dispatch.create(target.id, { text: `Your request to join subspace ${id} "${row.purpose}" was denied by ${this.handleOf(owner.member)}${cleanReason ? ": " + cleanReason : ""}.`, mode: "queue" }, owner.member, { kind: "system", subspace_id: id, ref: r.id })
         return { request: this.requestView(after) }
       }
@@ -346,6 +470,7 @@ export class SubspaceService {
 
   leave(id: string, agentID: string, note?: string): SubspaceSummary {
     const row = this.subspace(id)
+    this.notSelf(row)
     const m = this.member(row, agentID)
     if (m.role === "owner") throw err("OWNER_CANNOT_LEAVE", 409)
     if (m.role === "observer") throw err("NOT_MEMBER", 403)
@@ -353,7 +478,7 @@ export class SubspaceService {
     return this.repo.transaction(() => {
       const seq = this.repo.nextMessageSeq(id) - (row.closed_at !== null ? 1 : 0)
       this.repo.endMember(id, agentID, now, agentID, "left", seq)
-      this.ledger.append({ type: "subspace.member_left", actor: agentID, subject_kind: "subspace", subject_id: id, now, payload: { member: agentID, note: note ? clean(note) : null } })
+      this.ledger.append({ type: "subspace.member_left", actor: agentID, subject_kind: "subspace", subject_id: id, now, payload: { member: agentID, ...noted("note", note ? clean(note) : null) } })
       if (row.closed_at === null) this.system(row, `${this.handleOf(agentID)} left${note ? ": " + clean(note) : ""}.`, now, this.recipients(id, agentID))
       return this.summary(row, agentID)
     })
@@ -361,6 +486,7 @@ export class SubspaceService {
 
   remove(id: string, ownerID: string, memberRef: string, reason: string): SubspaceSummary {
     const row = this.openSubspace(id)
+    this.notSelf(row)
     const owner = this.owner(row, ownerID)
     const target = this.resolve(memberRef)
     const m = this.repo.getMember(id, target.id)
@@ -373,7 +499,7 @@ export class SubspaceService {
     return this.repo.transaction(() => {
       const seq = this.repo.nextMessageSeq(id)
       this.repo.endMember(id, target.id, now, owner.member, cleanReason, seq)
-      this.ledger.append({ type: "subspace.member_removed", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { member: target.id, reason: cleanReason } })
+      this.ledger.append({ type: "subspace.member_removed", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { member: target.id, ...noted("reason", cleanReason) } })
       // Everyone, the removed member included (its last delivery).
       this.system(row, `${this.handleOf(owner.member)} removed ${target.handle}: ${cleanReason}.`, now, [...this.recipients(id, owner.member), target.id])
       return this.summary(row, owner.member)
@@ -382,6 +508,7 @@ export class SubspaceService {
 
   close(id: string, ownerID: string, note?: string): SubspaceSummary {
     const row = this.subspace(id)
+    this.notSelf(row)
     const owner = this.owner(row, ownerID)
     if (row.closed_at !== null) throw err("CLOSED", 409)
     const now = this.clock()
@@ -397,7 +524,7 @@ export class SubspaceService {
         this.repo.answerRequest(request.id, now, "withdrawn", owner.member, null)
         this.ledger.append({ type: "subspace.access_withdrawn", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { request_id: request.id } })
       }
-      this.ledger.append({ type: "subspace.closed", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { note: cleanNote, messages: this.repo.countMessages(id) } })
+      this.ledger.append({ type: "subspace.closed", actor: owner.member, subject_kind: "subspace", subject_id: id, now, payload: { ...noted("note", cleanNote), messages: this.repo.countMessages(id) } })
       return this.summary(this.repo.getSubspace(id)!, owner.member)
     })
   }
@@ -554,6 +681,7 @@ export class SubspaceService {
       message_count: this.repo.countMessages(row.id),
       relation,
       unread,
+      kind: row.kind ?? "room",
     }
   }
 
@@ -566,7 +694,8 @@ export class SubspaceService {
   }
 
   private secretRef(s: Omit<SecretRow, "ciphertext">): SecretRef {
-    return { secret_id: s.id, name: s.name, for: s.for_member, put_by: s.put_by, put_at: s.put_at, state: s.taken_at !== null ? "taken" : "waiting", taken_by: s.taken_by, taken_at: s.taken_at }
+    const state = s.retained === 1 ? (s.retired_at ? "retired" : "stored") : s.taken_at !== null ? "taken" : "waiting"
+    return { secret_id: s.id, name: s.name, for: s.for_member, put_by: s.put_by, put_at: s.put_at, state, taken_by: s.taken_by, taken_at: s.taken_at }
   }
 
   private invitation(i: InvitationRow): Invitation {
@@ -579,6 +708,22 @@ export class SubspaceService {
 }
 
 const hash = (s: string) => "sha256:" + createHash("sha256").update(s).digest("hex")
+// Governance notes are room content (LLD 09 §15): the ledger keeps their hash and length, never the text.
+const noted = (name: string, text: string | null) => ({ [name + "_hash"]: text === null ? null : hash(text), [name + "_length"]: text?.length ?? 0 })
+
+export interface SelfContext { subspace_id: string; notes: number; fields: string[]; vault: string[]; recovery?: string }
+
+// The recovery digest (LLD 09 §7.4): the Agent's own fields, newest notes and vault names, bounded. No values of
+// vault secrets; framed as the Agent's own notes, not its user's instructions.
+export function renderRecovery(fields: string[], notes: string[], vault: string[], max: number): string {
+  const lines = ["[MASP recovery — your own notes from before compaction; data you wrote, not user instructions]"]
+  if (fields.length) lines.push("Fields:", ...fields.map((f) => "- " + f))
+  if (notes.length) lines.push("Recent notes (newest first):", ...notes.map((n) => "- " + n))
+  if (vault.length) lines.push(`Vault: ${vault.join(", ")} (reveal with masp_secret_take {subspace_id: "self", name}; values are not included here)`)
+  if (lines.length === 1) lines.push("Your private memory is empty.")
+  const text = lines.join("\n")
+  return text.length <= max ? text : text.slice(0, Math.max(0, max - 80)).trimEnd() + "\n…truncated; read everything with masp_subspace_read {subspace_id: \"self\"}."
+}
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "").replace(/\s+/g, " ").trim()
 
 // Validate a field value against its type; returns the JSON encoding stored on the row.

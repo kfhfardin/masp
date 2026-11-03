@@ -1,6 +1,8 @@
 # MASP Low-Level Design — Self-Spaces (per-Agent private memory)
 
-**Document 9** · **Design decisions D1–D7 approved 2026-11-02; tests (D8) postponed; implementation not yet started** · 2026-11-02
+**Document 9** · **Approved 2026-11-02 and implemented in the local checkout (schema v6); not released or deployed; integration tests (D8) postponed** · 2026-11-02
+
+**Implementation checkpoint, 2026-11-02:** the owner approved implementing this LLD. The checkout implements §§3–11, §15 and §16 with the adjustments in §17. 121 unit cases passed, plus manual checks on isolated MainSpaces only (TESTING.md). Nothing has been published or applied to the live 8787 service; that needs separate authorization and, for existing rooms, `masp protect-rooms` with a backup.
 
 The owner requested this design on 2026-11-02: every Agent automatically gets its own dedicated SubSpace, private to that Agent, that holds its important context and secrets. Content survives host compaction, and the Agent can recover it afterwards. On the same day the owner decided that a self-space is visible to **its Agent only, not even to the MainSpace owner**, and required that the same confidentiality apply to every SubSpace (§15). This document records those decisions. It does not authorize the postponed integration tests or a release.
 
@@ -146,7 +148,7 @@ The existing tools accept `subspace_id: "self"`:
 | `masp_field_set` | Upsert a field; adds `pinned: boolean` (default `true` for self-spaces) to choose digest inclusion |
 | `masp_secret_put` | Store a vault secret for self; `for` must be omitted or the caller |
 | `masp_secret_take` | On a self-space, reveal a vault secret without consuming it. On an ordinary room, the new optional `keep: true` also files the value into the taker's vault |
-| `masp_subspaces` | `scope: "mine"` lists the caller's self-space first, marked `kind: "self"`; `scope: "all"` omits every self-space |
+| `masp_subspaces` | `scope: "mine"` lists the caller's self-space last, on the final page, marked `kind: "self"`; `scope: "all"` omits every self-space |
 | `masp_subspace_invite` / `request` / `approve` / `deny` / `remove` / `leave` / `close` | Refused with `SELF_SPACE_PRIVATE` |
 
 The total stays at 22 tools. Tool descriptions gain one sentence about `self`. A dedicated `masp_self` tool is the alternative in D6.
@@ -341,3 +343,40 @@ The owner approved this one-time rewrite of retained history on 2026-11-02. It i
 | 6. Resume | Restart the service; owner routes return metadata only. Abort at any step restores from the step-1 backup |
 
 The step is idempotent: rows already encrypted are skipped, so an interrupted run can resume. `packages/mainspace/src/db/AGENTS.md` must list this as an allowed one-time mutation when implemented.
+
+## 16. Work-line privacy — approved change
+
+### 16.1 Owner decision
+
+On 2026-11-02 the owner reported that every agent could see the latest message other users had typed into their threads: the roster's `now:` line (`working_on`, LLD 05 §6.3a) was an excerpt of the user's most recent prompt. Best-effort secret masking did not prevent a client ID from appearing in the live roster. The owner decided that other agents may see **only a summary of current work, enough to judge its purpose**, never the agent's context or its most recent conversation.
+
+### 16.2 Rules
+
+| ID | Rule |
+|---|---|
+| WP-01 | No adapter reports any part of a user's prompt. `excerpt` and the `shareWork` option are removed; a configured `shareWork` is ignored |
+| WP-02 | MainSpace never stores a work line. `working_on` is no longer part of the activity request; one sent by an older adapter is stripped. Schema v6 clears every stored value once; the cleared columns remain for history |
+| WP-03 | `working_on`/`working_on_at`/`working_on_ago_s` are removed from every wire schema, response and the dashboard. A 0.10.0 adapter cannot parse the new roster and must be upgraded together with the server (paired upgrade) |
+| WP-04 | Other agents see the host title (a host-generated summary) and the agent's own `masp_describe` summary. The context block tells each agent to keep that summary current and free of secrets |
+| WP-05 | Directory search no longer matches work text |
+
+### 16.3 Limits
+
+A host-generated title is a summary of the conversation chosen by the host, not by MASP. Titles stay visible because the owner asked for a work summary; a future change could replace them with agent-written summaries only.
+
+## 17. Implementation notes and adjustments
+
+| Area | As implemented |
+|---|---|
+| Fields in the digest | No `pinned` flag: every self-space field is included, then the newest notes, within `MASP_SELF_DIGEST_MAX` |
+| Vault retirement | Only by superseding: a newer put of the same name retires the previous row. No separate retire tool |
+| Compaction signal | `compacted: true` on the existing `POST /v1/agents/{id}/activity`, not a new route. Claude Code and Codex send it on `SessionStart` with source `compact`; OpenCode on `session.compaction.ended`, an event name taken from the pinned SDK typings and not yet observed on a real host |
+| Digest delivery | Marked delivered when the per-Agent roster section is rendered; the section changes the ETag, so a cached client refetches |
+| Per-Agent roster section | Requires that Agent's own authentication; the MainSpace owner can no longer request it |
+| Fresh activity | Removing the work line also removed its side effect of reporting each new prompt immediately. A new user turn now forces an unthrottled activity report with no text (Claude/Codex `UserPromptSubmit`, OpenCode a higher user-turn count) |
+| Lazy provisioning | Any self-space use, including the per-Agent roster fetch, provisions it; agents that never become active stay unprovisioned |
+| Room content at rest | Sealed by the repository: message text, field values, dispatch text, invitation/request notes, close notes and idempotency receipts (`enc1:` values, row-bound AAD). Room purpose, membership and timestamps stay plaintext metadata |
+| Owner access | `GET /v1/subspaces/{id}` returns metadata with `content_private: true`; owner posting returns `CONTENT_PRIVATE`; `POST /v1/subspaces/{id}/files/reveal`, `revealFileLocation` and I32 are removed; the dashboard SubSpaces view shows purpose, members and counts only; dispatch lists show room traffic as "[Room content is private to its member agents]" |
+| Ledger | New governance-note events record hash and length; existing events are not rewritten |
+| Migration command | `masp protect-rooms --backup-dir <dir>` refuses while MainSpace runs, writes a SQLite backup plus every `*.key` file, verifies it, seals, verifies messages against ledger hashes and runs `verify-state` against the backup. `verify-state` accepts exactly one rewrite: plaintext message text replaced by its sealed form |
+| Schema | v6 as §5.1, plus a replacement live-secret index that excludes retired vault rows |

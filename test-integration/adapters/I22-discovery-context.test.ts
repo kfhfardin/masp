@@ -26,10 +26,10 @@ for (const h of harnesses) {
       await rig.close()
     })
 
-    const roster = async () => (await get(server.baseUrl, "/v1/roster")).json as { active: { host_session_id?: string; agent_id: string; handle: string; working_on: string | null; working_on_ago_s: number | null; summary: string | null }[]; total_agents: number }
+    const roster = async () => (await get(server.baseUrl, "/v1/roster")).json as { active: { host_session_id?: string; agent_id: string; handle: string; summary: string | null }[]; total_agents: number }
     const agentOf = async (hostID: string) => (await get(server.baseUrl, "/v1/agents?limit=100")).json.agents.find((a: { host_session_id: string }) => a.host_session_id === hostID)
 
-    it.skipIf(skip)("I22: B sees A in the active table with A's live work line and summary; A leaves the table when quiet", async () => {
+    it.skipIf(skip)("I22: B sees A in the active table with A's summary but never A's prompts; A leaves the table when quiet", async () => {
       const a = await rig.openSession("A works on auth")
       await waitFor(async () => Boolean(await agentOf(a.id)), 10_000, "A registered")
       const rowA = await agentOf(a.id)
@@ -48,17 +48,16 @@ for (const h of harnesses) {
       let table = await roster()
       expect(table.active.map((e) => e.agent_id)).toEqual(expect.arrayContaining([rowA.agent_id, rowB.agent_id]))
 
-      // A is given work: the line shows in the table B gets next, with an age. The window is 3 s here, and a repeated
-      // identical prompt is throttled as ordinary activity, so each time A must be fresh in the table it is given a
-      // new line of work (a new work line is never throttled) and the table is read right after.
+      // A is given work. LLD 09 §16: its prompt never reaches MASP, the table or B's context; A only stays active.
       await rig.prompt(a, "move the OAuth callback to /auth/cb and add a regression test")
-      await waitFor(async () => (await agentOf(a.id)).working_on === "move the OAuth callback to /auth/cb and add a regression test", 10_000, "A's work line")
+      await waitFor(async () => (await roster()).active.some((e) => e.agent_id === rowA.agent_id), 10_000, "A active")
       table = await roster()
-      const aEntry = table.active.find((e) => e.agent_id === rowA.agent_id)!
-      expect(aEntry.working_on).toBe("move the OAuth callback to /auth/cb and add a regression test")
-      expect(aEntry.working_on_ago_s).toBeLessThan(30)
+      expect(JSON.stringify([table, await agentOf(a.id)])).not.toContain("OAuth callback to /auth/cb")
       const blockAfterWork = await rig.prompt(b, "what is everyone doing?")
-      if (blockAfterWork !== undefined) expect(blockAfterWork).toContain("now: move the OAuth callback to /auth/cb and add a regression test")
+      if (blockAfterWork !== undefined) {
+        expect(blockAfterWork).toContain(rowA.handle)
+        expect(blockAfterWork).not.toContain("OAuth callback to /auth/cb")
+      }
 
       // A describes itself: visible to B next (describe itself is not activity, by design, so A is given work again).
       await rig.callTool(a, "masp_describe", { summary: "moving the OAuth callback; tests next" })

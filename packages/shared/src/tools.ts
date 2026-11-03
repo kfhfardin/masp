@@ -16,8 +16,6 @@ export const RosterEntry = z.object({
   directory: z.string(),
   title: z.string().nullable(),
   summary: z.string().nullable(),
-  working_on: z.string().nullable(),
-  working_on_ago_s: z.number().int().nullable(),
   model: z.string().nullable(),
   presence: Presence,
   last_seen: z.number().int(),
@@ -41,6 +39,11 @@ export const RosterView = z.object({
       owner: z.boolean(), requests_pending: z.number().int(),
     })),
     invited: z.array(z.object({ subspace_id: z.string(), purpose: z.string(), by: z.string() })),
+    // LLD 09: the caller's private self-space; `recovery` only on the first context after a compaction.
+    self: z.object({
+      subspace_id: z.string(), notes: z.number().int(), fields: z.array(z.string()), vault: z.array(z.string()),
+      recovery: z.string().optional(),
+    }).optional(),
   }).optional(),
 })
 export type RosterView = z.infer<typeof RosterView>

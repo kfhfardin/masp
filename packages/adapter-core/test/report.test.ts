@@ -26,7 +26,7 @@ describe("ActivityReporter.report", () => {
     let now = 1_000_000
     let ok = true
     const sent: (string | number | undefined)[][] = []
-    const client: ActivityClient = { activity: async (id, at, title, workingOn) => { sent.push(workingOn !== undefined ? [id, at, title, workingOn] : title === undefined ? [id, at] : [id, at, title]); return ok } }
+    const client: ActivityClient = { activity: async (id, at, title, compacted) => { sent.push(compacted ? [id, at, title, compacted] : title === undefined ? [id, at] : [id, at, title]); return ok } }
     const store = memoryStore()
     await store.setAgent("ses_a", { agentID: "agt_a", registeredAt: 1 })
     const reporter = new ActivityReporter({ client, store, log: silent, now: () => now, throttleMs: 30_000 })
@@ -53,10 +53,8 @@ describe("ActivityReporter.report", () => {
     expect(await reporter.report("ses_a")).toBe(false)                      // still inside the window...
     expect(await reporter.report("ses_a", undefined, { force: true })).toBe(true)   // ...unless forced (a session ending)
 
-    // A new work line is never throttled and is remembered; the same line again is ordinary (throttled) activity.
-    expect(await reporter.report("ses_a", undefined, { workingOn: "draft the test cases" })).toBe(true)
-    expect(sent.at(-1)).toEqual(["agt_a", now, undefined, "draft the test cases"])
-    expect((await store.getAgent("ses_a"))!.meta).toEqual({ workingOn: "draft the test cases" })
-    expect(await reporter.report("ses_a", undefined, { workingOn: "draft the test cases" })).toBe(false)
+    // A compaction is never throttled (its next context carries the recovery digest); prompts are never sent.
+    expect(await reporter.report("ses_a", undefined, { compacted: true })).toBe(true)
+    expect(sent.at(-1)).toEqual(["agt_a", now, undefined, true])
   })
 })

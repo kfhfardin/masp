@@ -62,10 +62,12 @@ it("I21b: describe sets handle and summary with the active-handle rule; the even
   await describe(a, { summary: "moving the OAuth callback; tests next" })                                   // no-op
   expect((await get(server.baseUrl, `/v1/events?type=agent.described`)).json.events).toHaveLength(1)
 
-  // The work line arrives through the activity report and shows in the roster with its own age.
+  // LLD 09 §16: a work line sent by an older adapter is discarded; others see only titles and summaries.
   await fetch(`${server.baseUrl}/v1/agents/${b}/activity`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ working_on: "draft the test cases from §4" }) })
-  const entry = (await (await fetch(`${server.baseUrl}/v1/roster`)).json()).active.find((e: { agent_id: string }) => e.agent_id === b)
-  expect(entry.working_on).toBe("draft the test cases from §4")
-  expect(entry.working_on_ago_s).toBeLessThan(5)
+  const roster = await (await fetch(`${server.baseUrl}/v1/roster`)).json()
+  const entry = roster.active.find((e: { agent_id: string }) => e.agent_id === b)
+  expect(entry).toBeDefined()
+  expect(entry).not.toHaveProperty("working_on")
+  expect(JSON.stringify([roster, (await get(server.baseUrl, "/v1/agents?limit=100")).json])).not.toContain("draft the test cases")
   expect(old).toBeTruthy()
 })

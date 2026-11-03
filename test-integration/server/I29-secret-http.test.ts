@@ -26,7 +26,7 @@ it("I29: encrypted persistence, single consumption under contention and no plain
     server = await startServer({ dataDir: dir }); base = server.baseUrl
     expect(readFileSync(join(dir, "secret.key"), "utf8")).toBe(key)
     for (const who of [a, c]) expect((await request(base, root + "/secrets/token/take", { agent_id: who })).status).toBe(403)
-    expect((await request(base, root + "/secrets/token/take", { agent_id: "prn_local" })).status).toBe(401)
+    expect((await request(base, root + "/secrets/token/take", { agent_id: "prn_local" })).status).toBe(403)   // owner: CONTENT_PRIVATE (LLD 09 §15)
     for (const path of [root + "?agent_id=" + a, "/v1/events?limit=500", "/v1/dispatches?agent_id=" + b, "/v1/roster?agent_id=" + b]) expect(JSON.stringify(await ok(base, path))).not.toContain(value)
     const race = await Promise.all([request(base, root + "/secrets/token/take", { agent_id: b }), request(base, root + "/secrets/token/take", { agent_id: b })])
     expect(race.map(r => r.status).sort()).toEqual([200, 409])

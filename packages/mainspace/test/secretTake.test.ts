@@ -41,3 +41,25 @@ it("rolls back a failed decryption and enforces the secret limit in UTF-8 bytes"
     expect(f.rooms.secretTake(id, "test", f.b).value).toBe("synthetic-test-value")
   } finally { f.repo.close() }
 })
+
+it("keeps a self-space vault secret revealable after a take, retires it only when a newer value replaces it, and files a room secret with keep", () => {
+  const f = fixture(undefined, { selfSpaces: true })
+  try {
+    const self = f.rooms.resolveSelf(f.b).id, value = "vault-value"
+    expect(f.rooms.secretPut(self, { agent_id: f.b, name: "api_key", value, for: "*" })).toMatchObject({ state: "stored", for: f.b })
+    expect(f.rooms.secretTake(self, "api_key", f.b)).toEqual({ name: "api_key", value })
+    expect(f.rooms.secretTake(self, "api_key", f.b)).toEqual({ name: "api_key", value })   // revealed again, never consumed
+    f.rooms.secretPut(self, { agent_id: f.b, name: "api_key", value: "rotated", for: "*" })
+    expect(f.rooms.secretTake(self, "api_key", f.b).value).toBe("rotated")
+    expect(f.repo.listSecrets(self).map(s => s.retired_at === null)).toEqual([false, true])
+    expect(() => f.rooms.secretTake(self, "missing", f.b)).toThrow("NOT_FOUND")
+    expect(() => f.rooms.secretTake(self, "api_key", f.a)).toThrow("NOT_FOUND")
+
+    const room = f.open()
+    f.rooms.secretPut(room, { agent_id: f.a, name: "handoff", value: "room-value", for: f.b })
+    expect(f.rooms.secretTake(room, "handoff", f.b, true)).toEqual({ name: "handoff", value: "room-value", kept: true })
+    expect(f.rooms.secretTake(self, "handoff", f.b).value).toBe("room-value")
+    expect(f.events().map(e => e.type)).toEqual(expect.arrayContaining(["subspace.secret_revealed", "subspace.secret_retired", "subspace.secret_kept"]))
+    expect(JSON.stringify(f.events())).not.toContain("room-value")
+  } finally { f.repo.close() }
+})

@@ -1,11 +1,14 @@
 import { Hono } from "hono"
 import { AckRequest, DeliveredRequest, DispatchState, Platform } from "@masp/shared"
 import { AlreadyAcknowledged, AlreadyDelivered, DispatchNotYours, type DispatchService } from "../services/dispatch.js"
+import type { AuthService } from "../services/auth.js"
 
 // /v1/dispatches (LLD 06 §5.2–5.4): the list humans and adapters read (with `wait=` as a long-poll for pending
 // ones), and the two once-only transitions an adapter or tool reports for its agent.
-export function dispatchesRoutes(dispatch: DispatchService, waitMaxS: number): Hono {
+export function dispatchesRoutes(dispatch: DispatchService, waitMaxS: number, auth: AuthService): Hono {
   const r = new Hono()
+  // The MainSpace owner sees room traffic without its content (LLD 09 §15).
+  const viewer = (req: Request) => auth.identify(req)?.kind === "human" ? "owner" as const : "agent" as const
 
   r.get("/", async (c) => {
     const q = c.req.query()
@@ -20,11 +23,11 @@ export function dispatchesRoutes(dispatch: DispatchService, waitMaxS: number): H
       const rows = await dispatch.waitForPending(filter, wait * 1000, c.req.raw.signal)
       return c.json({ dispatches: rows, next_cursor: null, seq: dispatch.list({ limit: 1 }).seq })
     }
-    return c.json(dispatch.list({ ...filter, state: state.success ? state.data : undefined, since: Number.isFinite(since) ? since : undefined, cursor: q.cursor, limit }))
+    return c.json(dispatch.list({ ...filter, state: state.success ? state.data : undefined, since: Number.isFinite(since) ? since : undefined, cursor: q.cursor, limit }, viewer(c.req.raw)))
   })
 
   r.get("/:id", (c) => {
-    const d = dispatch.get(c.req.param("id"))
+    const d = dispatch.get(c.req.param("id"), viewer(c.req.raw))
     return d ? c.json(d) : c.json({ error: "NOT_FOUND" }, 404)
   })
 

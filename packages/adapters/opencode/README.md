@@ -34,7 +34,7 @@ The historical standalone `@kfhfardin/opencode-masp` package remains in GitHub P
 |---|---|---|
 | `server` | `http://127.0.0.1:8787` | Target MainSpace origin; must match installed credential |
 | `requestTimeoutMs` | `5000` | Per-attempt HTTP timeout |
-| `roster.enabled`, `refreshMs`, `maxLines`, `shareWork` | `true`, `30000`, `25`, `true` | Per-session context refresh, size and live work-line sharing |
+| `roster.enabled`, `refreshMs`, `maxLines` | `true`, `30000`, `25` | Per-session context refresh and size. `shareWork` is retired and ignored: prompts are never shared (LLD 09 §16) |
 | `tools.enabled` | `true` | In-process MASP tools |
 | `dispatch.enabled`, `pollWaitS` | `true`, `25` | Dispatch delivery and long-poll duration |
 

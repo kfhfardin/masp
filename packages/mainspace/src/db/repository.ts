@@ -23,11 +23,9 @@ export interface AgentRow {
   host_updated_at: number
   last_seen: number
   first_online_at: number | null
-  // Box 2 (schema v2)
+  // Box 2 (schema v2). The schema-v2 working_on columns remain, cleared and never written (LLD 09 §16).
   summary: string | null
   described_at: number | null
-  working_on: string | null
-  working_on_at: number | null
 }
 
 export interface NewEvent {
@@ -96,6 +94,29 @@ export class InvalidCursor extends Error {
   override readonly name = "InvalidCursor"
 }
 
+// LLD 09 §15: room content is sealed at rest. The repository seals on write and opens on read; `aad` binds a
+// ciphertext to its row. A value without the sealed prefix is legacy plaintext and is returned unchanged.
+export interface ContentCipher {
+  seal(aad: string, text: string): string
+  open(aad: string, stored: string): string
+  isSealed(stored: string): boolean
+}
+
+export const PLAIN_CONTENT: ContentCipher = { seal: (_aad, text) => text, open: (_aad, stored) => stored, isSealed: () => false }
+
+export interface PlaintextBatch {
+  table: string
+  sealed: number
+}
+
+export interface CompactionRow {
+  id: number
+  agent_id: string
+  source: string
+  observed_at: number
+  recovery_delivered_at: number | null
+}
+
 export interface PrincipalRow {
   id: string
   display_name: string
@@ -111,7 +132,18 @@ export interface Repository {
   takeApprovalResult(id: string, at: number): boolean
   storeApprovalResult(id: string, result: Buffer): void
   hasConsent(subspaceID: string, agentID: string, generation: number): boolean
-  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number): void
+  // basis "self": the Agent's own self-space, recorded at provisioning without a native approval (LLD 09 D1).
+  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis?: "native" | "self"): void
+  // LLD 09: self-spaces, the vault and compaction markers.
+  findSelfSubspace(agentID: string): SubspaceRow | undefined
+  findStoredVault(subspaceID: string, name: string): Omit<SecretRow, "ciphertext"> | undefined
+  retireVault(id: string, by: string, at: number): boolean
+  insertCompaction(agentID: string, source: string, at: number): number
+  pendingCompaction(agentID: string): CompactionRow | undefined
+  markRecoveryDelivered(id: number, at: number): boolean
+  // LLD 09 §15.6: seal up to `limit` legacy plaintext values per table; returns what was sealed.
+  sealPlaintext(limit: number): PlaintextBatch[]
+  countPlaintext(): number
   transaction<T>(fn: () => T): T
   ensurePrincipal(id: string, displayName: string, now: number): void
   getPrincipal(id: string): PrincipalRow | undefined
@@ -120,8 +152,8 @@ export interface Repository {
   insertAgent(row: AgentRow): void
   linkWaitingChildren(platform: Platform, hostSessionID: string, parentAgentID: string): AgentRow[]
   // Records activity: last_seen and host_updated_at move forward (never back), first_online_at is set if null,
-  // title and working_on mirror the host's when given (working_on_at = at when it changes).
-  touchAgent(id: string, at: number, title?: string, workingOn?: string): void
+  // title mirrors the host's when given. working_on is retired and never written (LLD 09 §16).
+  touchAgent(id: string, at: number, title?: string): void
   // Box 2: the agent's own handle and summary (the third allowed UPDATE).
   describeAgent(id: string, patch: { handle?: string; summary?: string | null }, at: number): void
   findActiveByHandle(handle: string, presenceCutoff: number): AgentRow | undefined
@@ -144,6 +176,7 @@ export interface Repository {
   insertSubspaceReceipt(actor: string, operation: string, key: string, result: string): void
   getSubspace(id: string): SubspaceRow | undefined
   findSubspaceByIdempotency(creator: string, key: string): SubspaceRow | undefined
+  // Self-spaces are never listed here; findSelfSubspace is their only lookup besides getSubspace.
   listSubspaces(opts: { state?: "open" | "closed" | undefined; member?: string | undefined; limit: number; cursor?: string | undefined }): SubspaceRow[]
   closeSubspace(id: string, at: number, note: string | null): boolean
   insertMember(row: MemberRow): void
@@ -209,6 +242,8 @@ export interface SubspaceRow {
   closed_at: number | null
   close_note: string | null
   idempotency_key: string | null
+  kind?: "room" | "self"
+  self_agent_id?: string | null
 }
 
 export interface MemberRow {
@@ -276,6 +311,9 @@ export interface SecretRow {
   put_at: number
   taken_by: string | null
   taken_at: number | null
+  retained?: number
+  retired_at?: number | null
+  retired_by?: string | null
 }
 
 export interface InvitationRow {

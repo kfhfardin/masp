@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, claimAndDeliver, excerpt, renderContext, silentLogger } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, claimAndDeliver, renderContext, silentLogger } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
 import { clientFor, dataDir, nativeThreads, threadDir, withThread, writeJson, type Enrollment } from "./state.js"
@@ -68,7 +68,8 @@ export class CodexAdapter {
       if (!record) return {}
       const client = clientFor(this.store)
       const reporter = new ActivityReporter({ client, store: files, log: silentLogger })
-      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart", ...(input.prompt ? { workingOn: excerpt(input.prompt) } : {}) })
+      // The prompt is never reported (LLD 09 §16). A compaction marks the next context for the recovery digest.
+      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact" })
       if (input.hook_event_name === "SessionEnd" || input.hook_event_name === "Interrupt") return {}
       const stop = input.hook_event_name === "Stop" || input.hook_event_name === "SubagentStop"
       const wakes = Array.isArray(record.meta?.wakes) ? record.meta.wakes.filter((v): v is number => typeof v === "number" && Date.now() - v < 600_000) : []

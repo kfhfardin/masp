@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { expect, it } from "vitest"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -84,7 +85,9 @@ it("I39: stable stdio survives outages, binds callers and native prompts, cancel
     expect(host.log).not.toContain("I39-synthetic-secret")
     const db = new Database(join(home, ".masp/masp.db"), { readonly: true })
     try {
-      expect(db.prepare("SELECT count(*) n FROM subspace_message WHERE text = ?").get("commit before disconnect")).toEqual({ n: 1 })
+      // Room text is sealed at rest (LLD 09 §15); its ledger hash proves exactly one commit.
+      expect(db.prepare("SELECT count(*) n FROM event WHERE type = 'subspace.message' AND json_extract(payload, '$.text_hash') = ?").get("sha256:" + createHash("sha256").update("commit before disconnect").digest("hex"))).toEqual({ n: 1 })
+      expect(db.prepare("SELECT count(*) n FROM subspace_message WHERE text = ?").get("commit before disconnect")).toEqual({ n: 0 })
       expect(db.prepare("SELECT taken_at FROM subspace_secret WHERE name = 'once'").get()).toMatchObject({ taken_at: expect.any(Number) })
       expect(db.prepare("SELECT count(*) n FROM subspace WHERE purpose = 'I39 cancelled'").get()).toEqual({ n: 0 })
       expect(db.prepare("SELECT count(*) n FROM subspace WHERE purpose = 'I39 denied'").get()).toEqual({ n: 0 })

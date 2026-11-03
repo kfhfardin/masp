@@ -109,7 +109,7 @@ it("I33: v4 memberships survive restart but content and delivery await native co
     server = await startServer({ dataDir: dir })
     const base = server.baseUrl, headers = authHeaders(base, agent)
     const get = async (path: string) => (await fetch(base + path, { headers })).json() as Promise<Record<string, unknown>>
-    expect((await get(`/v1/subspaces?scope=mine&agent_id=${agent}`)).subspaces).toHaveLength(1)
+    expect(((await get(`/v1/subspaces?scope=mine&agent_id=${agent}`)).subspaces as { kind: string }[]).map(s => s.kind)).toEqual(["room", "self"])   // the caller's self-space last (LLD 09)
     expect((await get(`/v1/dispatches?state=pending&agent_id=${agent}`)).dispatches).toEqual([])
     expect((await get(`/v1/agents/${agent}/dispatches`)).dispatches).toEqual([])
     expect((await fetch(base + "/v1/dispatches/dsp_legacy", { headers })).status).toBe(404)

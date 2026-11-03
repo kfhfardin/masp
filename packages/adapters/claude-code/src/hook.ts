@@ -97,7 +97,6 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       readHead: (p) => (existsSync(p) ? readHead(p) : undefined),
       roster: rosterOn ? new RosterClient({ base: server, timeoutMs: 3_000, log, cacheMs: 0, authHeaders }) : undefined,
       rosterMaxLines: meta.roster?.maxLines,
-      shareWork: meta.roster?.shareWork,
       dispatch: meta.dispatch?.enabled === false ? undefined : client,
       wakeBudget: meta.dispatch?.wakeBudget,
     })

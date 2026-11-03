@@ -12,7 +12,7 @@ export interface RegisterClient {
 
 export interface ActivityClient {
   // Fire-and-forget: a missed activity report costs at most one active-window of staleness.
-  activity(agentID: string, at: number, title?: string, workingOn?: string): Promise<boolean>
+  activity(agentID: string, at: number, title?: string, compacted?: boolean): Promise<boolean>
 }
 
 export interface DescribeClient {
@@ -72,11 +72,11 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     return await response.json() as Record<string, unknown>
   }
 
-  async activity(agentID: string, at: number, title?: string, workingOn?: string): Promise<boolean> {
+  async activity(agentID: string, at: number, title?: string, compacted?: boolean): Promise<boolean> {
     try {
       const body: Record<string, unknown> = { at }
       if (title !== undefined) body.title = title
-      if (workingOn !== undefined) body.working_on = workingOn
+      if (compacted) body.compacted = true
       const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/activity`, {
         method: "POST",
         headers: { "content-type": "application/json", ...this.authHeaders(agentID) },

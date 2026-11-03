@@ -74,12 +74,13 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
         }
       }
     }
-    if (path === "/v1/roster" && c.req.query("agent_id") && who?.kind !== "human") auth.agent(c.req.raw, c.req.query("agent_id"))
+    // The per-Agent section (rooms, private memory) belongs to that Agent alone, not to the MainSpace owner.
+    if (path === "/v1/roster" && c.req.query("agent_id")) auth.agent(c.req.raw, c.req.query("agent_id"))
     await next()
   })
 
-  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch))
-  app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30))
+  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth))
+  app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
   app.route("/v1/roster", rosterRoutes(discovery, subspaces))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1", approvalsRoutes(approvals, auth))

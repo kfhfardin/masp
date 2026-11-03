@@ -55,6 +55,8 @@ export const SubspaceSummary = z.object({
   message_count: z.number().int(),
   relation: Relation,
   unread: z.number().int().nullable(),
+  // LLD 09: "self" is an Agent's private self-space, visible to that Agent only.
+  kind: z.enum(["room", "self"]).optional(),
 })
 export type SubspaceSummary = z.infer<typeof SubspaceSummary>
 
@@ -63,7 +65,6 @@ export const SharedFile = SharedFileReference.extend({
   message_id: z.string(), shared_by: z.string(), shared_at: z.number().int(),
 })
 export type SharedFile = z.infer<typeof SharedFile>
-export const RevealFileRequest = z.object({ message_id: z.string().min(1), path: z.string().min(1).max(4096) })
 
 export const Message = z.object({
   message_id: z.string(),
@@ -96,7 +97,8 @@ export const SecretRef = z.object({
   for: z.string(),
   put_by: z.string(),
   put_at: z.number().int(),
-  state: z.enum(["waiting", "taken"]),
+  // stored/retired: a self-space vault entry, revealable again until a newer value of the same name retires it.
+  state: z.enum(["waiting", "taken", "stored", "retired"]),
   taken_by: z.string().nullable(),
   taken_at: z.number().int().nullable(),
 })
@@ -138,6 +140,8 @@ export const SubspaceView = SubspaceSummary.extend({
   requests: z.array(AccessRequest),
   next_seq: z.number().int(),
   shared_files: z.array(SharedFile),
+  // LLD 09 §15: true for the MainSpace owner, who sees room metadata but never content.
+  content_private: z.boolean().optional(),
 })
 export type SubspaceView = z.infer<typeof SubspaceView>
 
@@ -172,7 +176,7 @@ export const SecretPutRequest = z.object({
   agent_id: z.string().min(1),
   name: z.string().regex(FIELD_NAME_PATTERN),
   value: z.string().min(1).max(SECRET_VALUE_MAX),
-  for: z.string().min(1),   // @handle, agt_…, or *
+  for: z.string().min(1).default("*"),   // @handle, agt_…, or *; ignored in a self-space
   idempotency_key: z.string().min(1).max(200).optional(),
 })
 export type SecretPutRequest = z.infer<typeof SecretPutRequest>

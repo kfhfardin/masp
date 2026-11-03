@@ -4,8 +4,12 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
 import {
+  PLAIN_CONTENT,
   UniqueViolation,
   decodeCursor,
+  type CompactionRow,
+  type ContentCipher,
+  type PlaintextBatch,
   type AgentCounts,
   type AgentRow,
   type ApprovalRow,
@@ -30,15 +34,41 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 type EventDbRow = Omit<EventRow, "payload"> & { payload: string }
 
-export class SqliteRepository implements Repository {
-  private constructor(private readonly db: Database.Database) {}
+// Columns holding room content (LLD 09 §15): sealed on write, opened on read. `aad` binds each value to its row.
+const SEALED: { table: string; column: string; key: string; aad: (r: Record<string, string>) => string }[] = [
+  { table: "subspace_message", column: "text", key: "id", aad: r => `msg|${r.id}` },
+  { table: "subspace_field", column: "value", key: "subspace_id, name", aad: r => `field|${r.subspace_id}|${r.name}` },
+  { table: "dispatch", column: "text", key: "id", aad: r => `dsp|${r.id}` },
+  { table: "subspace_invitation", column: "note", key: "id", aad: r => `inv-note|${r.id}` },
+  { table: "subspace_invitation", column: "answer_note", key: "id", aad: r => `inv-answer|${r.id}` },
+  { table: "subspace_request", column: "note", key: "id", aad: r => `req-note|${r.id}` },
+  { table: "subspace_request", column: "reason", key: "id", aad: r => `req-reason|${r.id}` },
+  { table: "subspace", column: "close_note", key: "id", aad: r => `close|${r.id}` },
+  { table: "subspace_receipt", column: "result", key: "actor, operation, key", aad: r => `receipt|${r.actor}|${r.operation}|${r.key}` },
+]
 
-  static open(path: string): SqliteRepository {
+export class SqliteRepository implements Repository {
+  private constructor(private readonly db: Database.Database, private readonly cipher: ContentCipher) {}
+
+  // `cipher` seals room content at rest. Without it values are stored as given (unit tests only).
+  static open(path: string, cipher: ContentCipher = PLAIN_CONTENT): SqliteRepository {
     const db = new Database(path, { timeout: 5_000 })
     db.pragma("journal_mode = WAL")
     db.pragma("foreign_keys = ON")
-    return new SqliteRepository(db)
+    return new SqliteRepository(db, cipher)
   }
+
+  private seal(aad: string, v: string): string
+  private seal(aad: string, v: string | null): string | null
+  private seal(aad: string, v: string | null): string | null { return v === null ? null : this.cipher.seal(aad, v) }
+  private unseal(aad: string, v: string): string
+  private unseal(aad: string, v: string | null): string | null
+  private unseal(aad: string, v: string | null): string | null { return v === null ? null : this.cipher.open(aad, v) }
+  private msg = (r: MessageRow | undefined): MessageRow | undefined => r && { ...r, text: this.unseal(`msg|${r.id}`, r.text) }
+  private dsp = (r: DispatchRow | undefined): DispatchRow | undefined => r && { ...r, text: this.unseal(`dsp|${r.id}`, r.text) }
+  private inv = (r: InvitationRow | undefined): InvitationRow | undefined => r && { ...r, note: this.unseal(`inv-note|${r.id}`, r.note), answer_note: this.unseal(`inv-answer|${r.id}`, r.answer_note) }
+  private req = (r: RequestRow | undefined): RequestRow | undefined => r && { ...r, note: this.unseal(`req-note|${r.id}`, r.note), reason: this.unseal(`req-reason|${r.id}`, r.reason) }
+  private room = (r: SubspaceRow | undefined): SubspaceRow | undefined => r && { ...r, close_note: this.unseal(`close|${r.id}`, r.close_note) }
 
   // schema.sql sits next to this file in src/ and in the tsc output, and next to the bundle in dist/.
   migrate(): void {
@@ -210,6 +240,85 @@ export class SqliteRepository implements Repository {
       );
       UPDATE schema_version SET version = 5 WHERE version < 5;
     `)
+    this.migrateV6()
+  }
+
+  // Schema v6 (LLD 09): self-spaces, the retained vault, compaction markers and the consent basis. The retired
+  // working_on line is cleared once (host metadata, not domain history; LLD 09 §16).
+  private migrateV6(): void {
+    const cols = (table: string) => new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name))
+    const room = cols("subspace")
+    if (!room.has("kind")) this.db.exec(`ALTER TABLE subspace ADD COLUMN kind TEXT NOT NULL DEFAULT 'room'`)
+    if (!room.has("self_agent_id")) this.db.exec(`ALTER TABLE subspace ADD COLUMN self_agent_id TEXT`)
+    const secret = cols("subspace_secret")
+    if (!secret.has("retained")) this.db.exec(`ALTER TABLE subspace_secret ADD COLUMN retained INTEGER NOT NULL DEFAULT 0`)
+    if (!secret.has("retired_at")) this.db.exec(`ALTER TABLE subspace_secret ADD COLUMN retired_at INTEGER`)
+    if (!secret.has("retired_by")) this.db.exec(`ALTER TABLE subspace_secret ADD COLUMN retired_by TEXT`)
+    if (!cols("membership_consent").has("basis")) this.db.exec(`ALTER TABLE membership_consent ADD COLUMN basis TEXT NOT NULL DEFAULT 'native'`)
+    const version = (this.db.prepare(`SELECT MAX(version) AS v FROM schema_version`).get() as { v: number }).v
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS subspace_self_idx ON subspace(self_agent_id) WHERE kind = 'self';
+      DROP INDEX IF EXISTS subspace_secret_waiting_idx;
+      CREATE UNIQUE INDEX IF NOT EXISTS subspace_secret_live_idx ON subspace_secret(subspace_id, name, for_member) WHERE taken_at IS NULL AND retired_at IS NULL;
+      CREATE TABLE IF NOT EXISTS agent_compaction (
+        id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_id              TEXT NOT NULL REFERENCES agent(id),
+        source                TEXT NOT NULL,
+        observed_at           INTEGER NOT NULL,
+        recovery_delivered_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS agent_compaction_idx ON agent_compaction(agent_id, recovery_delivered_at);
+    `)
+    if (version < 6) this.db.exec(`UPDATE agent SET working_on = NULL, working_on_at = NULL WHERE working_on IS NOT NULL OR working_on_at IS NOT NULL`)
+    this.db.exec(`UPDATE schema_version SET version = 6 WHERE version < 6`)
+  }
+
+  findSelfSubspace(agentID: string): SubspaceRow | undefined {
+    return this.room(this.db.prepare(`SELECT * FROM subspace WHERE kind = 'self' AND self_agent_id = ?`).get(agentID) as SubspaceRow | undefined)
+  }
+  findStoredVault(subspaceID: string, name: string): Omit<SecretRow, "ciphertext"> | undefined {
+    return this.db.prepare(`SELECT id, subspace_id, name, for_member, put_by, put_at, taken_by, taken_at, retained, retired_at, retired_by FROM subspace_secret WHERE subspace_id = ? AND name = ? AND retained = 1 AND retired_at IS NULL ORDER BY put_at DESC LIMIT 1`).get(subspaceID, name) as Omit<SecretRow, "ciphertext"> | undefined
+  }
+  retireVault(id: string, by: string, at: number): boolean {
+    return this.db.prepare(`UPDATE subspace_secret SET retired_at = ?, retired_by = ? WHERE id = ? AND retained = 1 AND retired_at IS NULL`).run(at, by, id).changes === 1
+  }
+  insertCompaction(agentID: string, source: string, at: number): number {
+    return Number(this.db.prepare(`INSERT INTO agent_compaction (agent_id, source, observed_at) VALUES (?, ?, ?)`).run(agentID, source, at).lastInsertRowid)
+  }
+  pendingCompaction(agentID: string): CompactionRow | undefined {
+    return this.db.prepare(`SELECT * FROM agent_compaction WHERE agent_id = ? AND recovery_delivered_at IS NULL ORDER BY id DESC LIMIT 1`).get(agentID) as CompactionRow | undefined
+  }
+  markRecoveryDelivered(id: number, at: number): boolean {
+    return this.db.prepare(`UPDATE agent_compaction SET recovery_delivered_at = ? WHERE id = ? AND recovery_delivered_at IS NULL`).run(at, id).changes === 1
+  }
+
+  countPlaintext(): number {
+    let n = 0
+    for (const s of SEALED) {
+      const rows = this.db.prepare(`SELECT ${s.column} AS v FROM ${s.table} WHERE ${s.column} IS NOT NULL`).all() as { v: string }[]
+      n += rows.filter((r) => !this.cipher.isSealed(r.v)).length
+    }
+    return n
+  }
+
+  // One-time sealing of legacy plaintext (LLD 09 §15.6). Each UPDATE is conditional on the value being unchanged,
+  // so a rerun skips what is already sealed. The caller owns the transaction and the ledger.
+  sealPlaintext(limit: number): PlaintextBatch[] {
+    const out: PlaintextBatch[] = []
+    for (const s of SEALED) {
+      const keys = s.key.split(", ")
+      const rows = this.db.prepare(`SELECT ${s.key}, ${s.column} AS v FROM ${s.table} WHERE ${s.column} IS NOT NULL`).all() as (Record<string, string> & { v: string })[]
+      let sealed = 0
+      for (const r of rows) {
+        if (sealed >= limit) break
+        if (this.cipher.isSealed(r.v)) continue
+        const where = keys.map((k) => `${k} = ?`).join(" AND ")
+        const changed = this.db.prepare(`UPDATE ${s.table} SET ${s.column} = ? WHERE ${where} AND ${s.column} = ?`).run(this.cipher.seal(s.aad(r), r.v), ...keys.map((k) => r[k]), r.v).changes
+        sealed += changed
+      }
+      if (sealed > 0) out.push({ table: `${s.table}.${s.column}`, sealed })
+    }
+    return out
   }
 
   insertApproval(row: ApprovalRow): void {
@@ -237,8 +346,8 @@ export class SqliteRepository implements Repository {
   hasConsent(subspaceID: string, agentID: string, generation: number): boolean {
     return Boolean(this.db.prepare(`SELECT 1 FROM membership_consent WHERE subspace_id = ? AND agent_id = ? AND generation = ?`).get(subspaceID, agentID, generation))
   }
-  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number): void {
-    this.db.prepare(`INSERT OR IGNORE INTO membership_consent VALUES (?, ?, ?, ?, ?)`).run(subspaceID, agentID, generation, approvalID, at)
+  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis: "native" | "self" = "native"): void {
+    this.db.prepare(`INSERT OR IGNORE INTO membership_consent (subspace_id, agent_id, generation, approval_id, created_at, basis) VALUES (?, ?, ?, ?, ?, ?)`).run(subspaceID, agentID, generation, approvalID, at, basis)
   }
 
   insertDispatch(row: DispatchRow): void {
@@ -247,7 +356,7 @@ export class SqliteRepository implements Repository {
         `INSERT INTO dispatch (id, agent_id, sender, text, mode, kind, subspace_id, ref, idempotency_key, created_seq, created_at, delivered_at, delivered_via, acknowledged_at, ack_note)
          VALUES (@id, @agent_id, @sender, @text, @mode, @kind, @subspace_id, @ref, @idempotency_key, @created_seq, @created_at, NULL, NULL, NULL, NULL)`,
       )
-      .run(row)
+      .run({ ...row, text: this.seal(`dsp|${row.id}`, row.text) })
   }
 
   nextDispatchSeq(): number {
@@ -256,11 +365,11 @@ export class SqliteRepository implements Repository {
   }
 
   getDispatch(id: string): DispatchRow | undefined {
-    return this.db.prepare(`SELECT * FROM dispatch WHERE id = ?`).get(id) as DispatchRow | undefined
+    return this.dsp(this.db.prepare(`SELECT * FROM dispatch WHERE id = ?`).get(id) as DispatchRow | undefined)
   }
 
   findDispatchByIdempotency(sender: string, key: string): DispatchRow | undefined {
-    return this.db.prepare(`SELECT * FROM dispatch WHERE sender = ? AND idempotency_key = ?`).get(sender, key) as DispatchRow | undefined
+    return this.dsp(this.db.prepare(`SELECT * FROM dispatch WHERE sender = ? AND idempotency_key = ?`).get(sender, key) as DispatchRow | undefined)
   }
 
   listDispatches(opts: ListDispatchesOptions): DispatchRow[] {
@@ -278,7 +387,7 @@ export class SqliteRepository implements Repository {
     const order = opts.order === "asc" ? "ASC" : "DESC"
     const sql = `SELECT d.* FROM dispatch d JOIN agent a ON a.id = d.agent_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY d.created_seq ${order} LIMIT ?`
     params.push(opts.limit)
-    return this.db.prepare(sql).all(...params) as DispatchRow[]
+    return (this.db.prepare(sql).all(...params) as DispatchRow[]).map((r) => this.dsp(r)!)
   }
 
   // Once only: the row changes only while delivered_at is NULL. Returns whether this call did it.
@@ -292,38 +401,39 @@ export class SqliteRepository implements Repository {
 
   // Box 6 Part 2: subspaces.
   getSubspaceReceipt(actor: string, operation: string, key: string): string | undefined {
-    return (this.db.prepare(`SELECT result FROM subspace_receipt WHERE actor = ? AND operation = ? AND key = ?`).get(actor, operation, key) as { result: string } | undefined)?.result
+    const r = (this.db.prepare(`SELECT result FROM subspace_receipt WHERE actor = ? AND operation = ? AND key = ?`).get(actor, operation, key) as { result: string } | undefined)?.result
+    return r === undefined ? undefined : this.unseal(`receipt|${actor}|${operation}|${key}`, r)
   }
 
   insertSubspaceReceipt(actor: string, operation: string, key: string, result: string): void {
-    this.db.prepare(`INSERT INTO subspace_receipt (actor, operation, key, result) VALUES (?, ?, ?, ?)`).run(actor, operation, key, result)
+    this.db.prepare(`INSERT INTO subspace_receipt (actor, operation, key, result) VALUES (?, ?, ?, ?)`).run(actor, operation, key, this.seal(`receipt|${actor}|${operation}|${key}`, result))
   }
 
   insertSubspace(row: SubspaceRow): void {
-    this.db.prepare(`INSERT INTO subspace (id, purpose, created_by, space_key, created_at, closed_at, close_note, idempotency_key) VALUES (@id, @purpose, @created_by, @space_key, @created_at, NULL, NULL, @idempotency_key)`).run(row)
+    this.db.prepare(`INSERT INTO subspace (id, purpose, created_by, space_key, created_at, closed_at, close_note, idempotency_key, kind, self_agent_id) VALUES (@id, @purpose, @created_by, @space_key, @created_at, NULL, NULL, @idempotency_key, @kind, @self_agent_id)`).run({ ...row, kind: row.kind ?? "room", self_agent_id: row.self_agent_id ?? null })
   }
 
   getSubspace(id: string): SubspaceRow | undefined {
-    return this.db.prepare(`SELECT * FROM subspace WHERE id = ?`).get(id) as SubspaceRow | undefined
+    return this.room(this.db.prepare(`SELECT * FROM subspace WHERE id = ?`).get(id) as SubspaceRow | undefined)
   }
 
   findSubspaceByIdempotency(creator: string, key: string): SubspaceRow | undefined {
-    return this.db.prepare(`SELECT * FROM subspace WHERE created_by = ? AND idempotency_key = ?`).get(creator, key) as SubspaceRow | undefined
+    return this.room(this.db.prepare(`SELECT * FROM subspace WHERE created_by = ? AND idempotency_key = ?`).get(creator, key) as SubspaceRow | undefined)
   }
 
   listSubspaces(opts: { state?: "open" | "closed" | undefined; member?: string | undefined; limit: number; cursor?: string | undefined }): SubspaceRow[] {
-    const where: string[] = []
+    const where: string[] = [`s.kind = 'room'`]
     const params: unknown[] = []
     if (opts.state === "open") where.push(`s.closed_at IS NULL`)
     else if (opts.state === "closed") where.push(`s.closed_at IS NOT NULL`)
     if (opts.member) { where.push(`EXISTS (SELECT 1 FROM subspace_member m WHERE m.subspace_id = s.id AND m.member = ? AND m.ended_at IS NULL)`); params.push(opts.member) }
     if (opts.cursor) { where.push(`s.id < ?`); params.push(opts.cursor) }
     params.push(opts.limit)
-    return this.db.prepare(`SELECT s.* FROM subspace s ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY s.id DESC LIMIT ?`).all(...params) as SubspaceRow[]
+    return (this.db.prepare(`SELECT s.* FROM subspace s WHERE ${where.join(" AND ")} ORDER BY s.id DESC LIMIT ?`).all(...params) as SubspaceRow[]).map((r) => this.room(r)!)
   }
 
   closeSubspace(id: string, at: number, note: string | null): boolean {
-    return this.db.prepare(`UPDATE subspace SET closed_at = ?, close_note = ? WHERE id = ? AND closed_at IS NULL`).run(at, note, id).changes === 1
+    return this.db.prepare(`UPDATE subspace SET closed_at = ?, close_note = ? WHERE id = ? AND closed_at IS NULL`).run(at, this.seal(`close|${id}`, note), id).changes === 1
   }
 
   insertMember(row: MemberRow): void {
@@ -351,7 +461,7 @@ export class SqliteRepository implements Repository {
   }
 
   insertMessage(row: MessageRow): void {
-    this.db.prepare(`INSERT INTO subspace_message (id, subspace_id, seq, sender, kind, text, to_members, idempotency_key, created_at) VALUES (@id, @subspace_id, @seq, @sender, @kind, @text, @to_members, @idempotency_key, @created_at)`).run(row)
+    this.db.prepare(`INSERT INTO subspace_message (id, subspace_id, seq, sender, kind, text, to_members, idempotency_key, created_at) VALUES (@id, @subspace_id, @seq, @sender, @kind, @text, @to_members, @idempotency_key, @created_at)`).run({ ...row, text: this.seal(`msg|${row.id}`, row.text) })
   }
 
   nextMessageSeq(subspaceID: string): number {
@@ -359,11 +469,11 @@ export class SqliteRepository implements Repository {
   }
 
   getMessage(id: string): MessageRow | undefined {
-    return this.db.prepare(`SELECT * FROM subspace_message WHERE id = ?`).get(id) as MessageRow | undefined
+    return this.msg(this.db.prepare(`SELECT * FROM subspace_message WHERE id = ?`).get(id) as MessageRow | undefined)
   }
 
   listMessages(subspaceID: string, sinceSeq: number, limit: number, maxSeq?: number): MessageRow[] {
-    return this.db.prepare(`SELECT * FROM subspace_message WHERE subspace_id = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?`).all(subspaceID, sinceSeq, maxSeq ?? Number.MAX_SAFE_INTEGER, limit) as MessageRow[]
+    return (this.db.prepare(`SELECT * FROM subspace_message WHERE subspace_id = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?`).all(subspaceID, sinceSeq, maxSeq ?? Number.MAX_SAFE_INTEGER, limit) as MessageRow[]).map((r) => this.msg(r)!)
   }
 
   countMessages(subspaceID: string): number {
@@ -371,7 +481,7 @@ export class SqliteRepository implements Repository {
   }
 
   findMessageByIdempotency(sender: string, key: string): MessageRow | undefined {
-    return this.db.prepare(`SELECT * FROM subspace_message WHERE sender = ? AND idempotency_key = ?`).get(sender, key) as MessageRow | undefined
+    return this.msg(this.db.prepare(`SELECT * FROM subspace_message WHERE sender = ? AND idempotency_key = ?`).get(sender, key) as MessageRow | undefined)
   }
 
   countRecentMessages(subspaceID: string, sender: string, since: number): number {
@@ -380,28 +490,28 @@ export class SqliteRepository implements Repository {
 
   upsertField(row: FieldRow): void {
     this.db.prepare(`INSERT INTO subspace_field (subspace_id, name, type, value, set_by, set_at) VALUES (@subspace_id, @name, @type, @value, @set_by, @set_at)
-      ON CONFLICT (subspace_id, name) DO UPDATE SET type = excluded.type, value = excluded.value, set_by = excluded.set_by, set_at = excluded.set_at`).run(row)
+      ON CONFLICT (subspace_id, name) DO UPDATE SET type = excluded.type, value = excluded.value, set_by = excluded.set_by, set_at = excluded.set_at`).run({ ...row, value: this.seal(`field|${row.subspace_id}|${row.name}`, row.value) })
   }
 
   listFields(subspaceID: string): FieldRow[] {
-    return this.db.prepare(`SELECT * FROM subspace_field WHERE subspace_id = ? ORDER BY name`).all(subspaceID) as FieldRow[]
+    return (this.db.prepare(`SELECT * FROM subspace_field WHERE subspace_id = ? ORDER BY name`).all(subspaceID) as FieldRow[]).map((f) => ({ ...f, value: this.unseal(`field|${f.subspace_id}|${f.name}`, f.value) }))
   }
 
   insertSecret(row: SecretRow): void {
-    this.db.prepare(`INSERT INTO subspace_secret (id, subspace_id, name, for_member, put_by, ciphertext, put_at, taken_by, taken_at) VALUES (@id, @subspace_id, @name, @for_member, @put_by, @ciphertext, @put_at, NULL, NULL)`).run(row)
+    this.db.prepare(`INSERT INTO subspace_secret (id, subspace_id, name, for_member, put_by, ciphertext, put_at, taken_by, taken_at, retained) VALUES (@id, @subspace_id, @name, @for_member, @put_by, @ciphertext, @put_at, NULL, NULL, @retained)`).run({ ...row, retained: row.retained ?? 0 })
   }
 
   // The untaken secret under this name for this addressee, if any.
   findSecret(subspaceID: string, name: string, forMember: string): Omit<SecretRow, "ciphertext"> | undefined {
-    return this.db.prepare(`SELECT id, subspace_id, name, for_member, put_by, put_at, taken_by, taken_at FROM subspace_secret WHERE subspace_id = ? AND name = ? AND for_member = ? AND taken_at IS NULL ORDER BY put_at DESC LIMIT 1`).get(subspaceID, name, forMember) as Omit<SecretRow, "ciphertext"> | undefined
+    return this.db.prepare(`SELECT id, subspace_id, name, for_member, put_by, put_at, taken_by, taken_at, retained, retired_at, retired_by FROM subspace_secret WHERE subspace_id = ? AND name = ? AND for_member = ? AND taken_at IS NULL AND retained = 0 ORDER BY put_at DESC LIMIT 1`).get(subspaceID, name, forMember) as Omit<SecretRow, "ciphertext"> | undefined
   }
 
   listSecrets(subspaceID: string): Omit<SecretRow, "ciphertext">[] {
-    return this.db.prepare(`SELECT id, subspace_id, name, for_member, put_by, put_at, taken_by, taken_at FROM subspace_secret WHERE subspace_id = ? ORDER BY put_at`).all(subspaceID) as Omit<SecretRow, "ciphertext">[]
+    return this.db.prepare(`SELECT id, subspace_id, name, for_member, put_by, put_at, taken_by, taken_at, retained, retired_at, retired_by FROM subspace_secret WHERE subspace_id = ? ORDER BY put_at`).all(subspaceID) as Omit<SecretRow, "ciphertext">[]
   }
 
   takeSecret(id: string, by: string, at: number): boolean {
-    return this.db.prepare(`UPDATE subspace_secret SET taken_by = ?, taken_at = ? WHERE id = ? AND taken_at IS NULL`).run(by, at, id).changes === 1
+    return this.db.prepare(`UPDATE subspace_secret SET taken_by = ?, taken_at = ? WHERE id = ? AND taken_at IS NULL AND retained = 0`).run(by, at, id).changes === 1
   }
 
   readCiphertext(id: string): Buffer | undefined {
@@ -409,47 +519,47 @@ export class SqliteRepository implements Repository {
   }
 
   insertInvitation(row: InvitationRow): void {
-    this.db.prepare(`INSERT INTO subspace_invitation (id, subspace_id, agent_id, invited_by, note, created_at, answered_at, answer, answer_note) VALUES (@id, @subspace_id, @agent_id, @invited_by, @note, @created_at, NULL, NULL, NULL)`).run(row)
+    this.db.prepare(`INSERT INTO subspace_invitation (id, subspace_id, agent_id, invited_by, note, created_at, answered_at, answer, answer_note) VALUES (@id, @subspace_id, @agent_id, @invited_by, @note, @created_at, NULL, NULL, NULL)`).run({ ...row, note: this.seal(`inv-note|${row.id}`, row.note) })
   }
 
   findPendingInvitation(subspaceID: string, agentID: string): InvitationRow | undefined {
-    return this.db.prepare(`SELECT * FROM subspace_invitation WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NULL`).get(subspaceID, agentID) as InvitationRow | undefined
+    return this.inv(this.db.prepare(`SELECT * FROM subspace_invitation WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NULL`).get(subspaceID, agentID) as InvitationRow | undefined)
   }
 
   listInvitations(subspaceID: string): InvitationRow[] {
-    return this.db.prepare(`SELECT * FROM subspace_invitation WHERE subspace_id = ? ORDER BY created_at`).all(subspaceID) as InvitationRow[]
+    return (this.db.prepare(`SELECT * FROM subspace_invitation WHERE subspace_id = ? ORDER BY created_at`).all(subspaceID) as InvitationRow[]).map((r) => this.inv(r)!)
   }
 
   listInvitationsFor(agentID: string): InvitationRow[] {
-    return this.db.prepare(`SELECT * FROM subspace_invitation WHERE agent_id = ? AND answered_at IS NULL ORDER BY created_at`).all(agentID) as InvitationRow[]
+    return (this.db.prepare(`SELECT * FROM subspace_invitation WHERE agent_id = ? AND answered_at IS NULL ORDER BY created_at`).all(agentID) as InvitationRow[]).map((r) => this.inv(r)!)
   }
 
   answerInvitation(id: string, at: number, answer: string, note: string | null): boolean {
-    return this.db.prepare(`UPDATE subspace_invitation SET answered_at = ?, answer = ?, answer_note = ? WHERE id = ? AND answered_at IS NULL`).run(at, answer, note, id).changes === 1
+    return this.db.prepare(`UPDATE subspace_invitation SET answered_at = ?, answer = ?, answer_note = ? WHERE id = ? AND answered_at IS NULL`).run(at, answer, this.seal(`inv-answer|${id}`, note), id).changes === 1
   }
 
   insertRequest(row: RequestRow): void {
-    this.db.prepare(`INSERT INTO subspace_request (id, subspace_id, agent_id, note, created_at, answered_at, answer, answered_by, reason) VALUES (@id, @subspace_id, @agent_id, @note, @created_at, NULL, NULL, NULL, NULL)`).run(row)
+    this.db.prepare(`INSERT INTO subspace_request (id, subspace_id, agent_id, note, created_at, answered_at, answer, answered_by, reason) VALUES (@id, @subspace_id, @agent_id, @note, @created_at, NULL, NULL, NULL, NULL)`).run({ ...row, note: this.seal(`req-note|${row.id}`, row.note) })
   }
 
   findPendingRequest(subspaceID: string, agentID: string): RequestRow | undefined {
-    return this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NULL`).get(subspaceID, agentID) as RequestRow | undefined
+    return this.req(this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NULL`).get(subspaceID, agentID) as RequestRow | undefined)
   }
 
   lastAnsweredRequest(subspaceID: string, agentID: string): RequestRow | undefined {
-    return this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NOT NULL ORDER BY answered_at DESC LIMIT 1`).get(subspaceID, agentID) as RequestRow | undefined
+    return this.req(this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? AND agent_id = ? AND answered_at IS NOT NULL ORDER BY answered_at DESC LIMIT 1`).get(subspaceID, agentID) as RequestRow | undefined)
   }
 
   listRequests(subspaceID: string): RequestRow[] {
-    return this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? ORDER BY created_at`).all(subspaceID) as RequestRow[]
+    return (this.db.prepare(`SELECT * FROM subspace_request WHERE subspace_id = ? ORDER BY created_at`).all(subspaceID) as RequestRow[]).map((r) => this.req(r)!)
   }
 
   listRequestsFor(agentID: string): RequestRow[] {
-    return this.db.prepare(`SELECT * FROM subspace_request WHERE agent_id = ? AND answered_at IS NULL ORDER BY created_at`).all(agentID) as RequestRow[]
+    return (this.db.prepare(`SELECT * FROM subspace_request WHERE agent_id = ? AND answered_at IS NULL ORDER BY created_at`).all(agentID) as RequestRow[]).map((r) => this.req(r)!)
   }
 
   answerRequest(id: string, at: number, answer: string, by: string, reason: string | null): boolean {
-    return this.db.prepare(`UPDATE subspace_request SET answered_at = ?, answer = ?, answered_by = ?, reason = ? WHERE id = ? AND answered_at IS NULL`).run(at, answer, by, reason, id).changes === 1
+    return this.db.prepare(`UPDATE subspace_request SET answered_at = ?, answer = ?, answered_by = ?, reason = ? WHERE id = ? AND answered_at IS NULL`).run(at, answer, by, this.seal(`req-reason|${id}`, reason), id).changes === 1
   }
 
   // On close: every pending invitation and request is withdrawn (answered once, like any answer).
@@ -491,18 +601,16 @@ export class SqliteRepository implements Repository {
     return { ...totals, by_platform }
   }
 
-  touchAgent(id: string, at: number, title?: string, workingOn?: string): void {
+  touchAgent(id: string, at: number, title?: string): void {
     this.db
       .prepare(
         `UPDATE agent
          SET last_seen = MAX(last_seen, ?), host_updated_at = MAX(host_updated_at, ?),
              first_online_at = COALESCE(first_online_at, ?), presence = 'online',
-             title = COALESCE(?, title),
-             working_on_at = CASE WHEN ? IS NOT NULL AND (working_on IS NULL OR working_on != ?) THEN ? ELSE working_on_at END,
-             working_on = COALESCE(?, working_on)
+             title = COALESCE(?, title)
          WHERE id = ?`,
       )
-      .run(at, at, at, title ?? null, workingOn ?? null, workingOn ?? null, at, workingOn ?? null, id)
+      .run(at, at, at, title ?? null, id)
   }
 
   describeAgent(id: string, patch: { handle?: string; summary?: string | null }, at: number): void {
@@ -614,6 +722,11 @@ export class SqliteRepository implements Repository {
       .prepare(`SELECT * FROM event WHERE ${where.join(" AND ")} ORDER BY seq ASC LIMIT ?`)
       .all(...params) as EventDbRow[]
     return rows.map((r) => ({ ...r, payload: JSON.parse(r.payload) as Record<string, unknown> }))
+  }
+
+  // A consistent online copy (SQLite backup API); used by `masp protect-rooms` before it changes anything.
+  async backupTo(path: string): Promise<void> {
+    await this.db.backup(path)
   }
 
   health(): boolean {

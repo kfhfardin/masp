@@ -55,8 +55,17 @@ export class ApprovalService {
   }
 
   command(actor: Agent, name: SubspaceToolName, input: Payload): unknown {
+    // LLD 09: "self" is the caller's own self-space. Another Agent's self-space does not exist for this caller.
+    if (input.subspace_id === "self") input = { ...input, subspace_id: this.rooms.resolveSelf(actor.agentID).id }
     const payload = this.normalize(name, input, actor)
     const room = payload.subspace_id as string | undefined
+    const self = room ? this.rooms.isSelf(room) : undefined
+    if (self) {
+      if (self.self_agent_id !== actor.agentID) throw new SubspaceError("NOT_FOUND", 404)
+      if (!["masp_subspace_read", "masp_subspace_say", "masp_field_set", "masp_secret_put", "masp_secret_take"].includes(name)) throw new SubspaceError("SELF_SPACE_PRIVATE", 403)
+      // Storing in one's own vault discloses nothing to anyone (D3); revealing it again is guarded below.
+      if (name === "masp_secret_put") return this.rooms.secretPut(room!, { ...payload, agent_id: actor.agentID } as SecretPutRequest)
+    }
     if (name === "masp_subspaces") return this.rooms.listPage(actor.agentID, payload.scope as "mine" | "all", payload.state as "open" | "closed" | "all", payload.limit as number, payload.cursor as string | undefined)
     if (name === "masp_subspace_read") {
       const member = room && this.repo.getMember(room, actor.agentID)
@@ -140,12 +149,16 @@ export class ApprovalService {
     const room = row.subspace_id ? this.repo.getSubspace(row.subspace_id) : undefined
     const handle = (ref: unknown) => typeof ref === "string" ? this.repo.getAgent(ref)?.handle ?? (ref === "*" ? "any member" : ref === "prn_local" ? "MainSpace owner" : ref) : ""
     const title = JSON.stringify(room?.purpose ?? payload.purpose)
-    const members = room ? this.repo.listMembers(room.id).filter(m => m.ended_at === null).map(m => handle(m.member)) : (payload.members as string[]).map(handle)
+    const members = room ? this.repo.listMembers(room.id).filter(m => m.ended_at === null && m.member !== "prn_local").map(m => handle(m.member)) : (payload.members as string[]).map(handle)
+    if (room?.kind === "self") {
+      const prompt = [`Allow ${handle(actor.agentID)} to reveal ${JSON.stringify(payload.name)} from its private vault?`, "The value is hidden from this prompt and is returned only to this thread.", "Accept to allow this action. Decline to refuse."].join("\n\n")
+      return { ...this.view(row), prompt, preview: { name: payload.name, vault: true } }
+    }
     const actions: Record<string, string> = {
       masp_subspace_open: `create ${title} and invite ${members.length ? members.join(", ") : "no other agents"}`,
       masp_subspace_accept: `join ${title}`,
       masp_secret_put: `share the secret ${JSON.stringify(payload.name)} with ${handle(payload.for)}`,
-      masp_secret_take: `receive the secret ${JSON.stringify(payload.name)}`,
+      masp_secret_take: `receive the secret ${JSON.stringify(payload.name)}${payload.keep ? " and keep it in its private vault" : ""}`,
       masp_subspace_invite: `invite ${handle(payload.agent)} to ${title}`,
       masp_subspace_request: `request access to ${title}`,
       masp_subspace_approve: `offer ${handle(payload.agent)} access to ${title}`,
@@ -159,7 +172,7 @@ export class ApprovalService {
     if (room && !["masp_subspace_accept", "masp_subspace_open"].includes(row.action)) lines.push(`Room: ${title}`)
     if (["masp_subspace_open", "masp_subspace_accept"].includes(row.action)) {
       if (members.length) lines.push(`With: ${members.join(", ")}.`)
-      lines.push("Joining allows ongoing messages, shared fields and file references. Members and the MainSpace owner can read retained room content. Secrets need separate permission.")
+      lines.push("Joining allows ongoing messages, shared fields and file references. Only member agents can read retained room content; the MainSpace owner sees the purpose and members only. Secrets need separate permission.")
     }
     if (payload.fields) lines.push(`Initial shared fields: ${JSON.stringify(payload.fields)}`)
     if (payload.note || payload.reason) lines.push(`Note: ${JSON.stringify(payload.note ?? payload.reason)}`)
@@ -256,7 +269,7 @@ export class ApprovalService {
         return this.rooms.list(a, "mine", "all").find(s => s.subspace_id === id)!
       }
       case "masp_secret_put": return this.rooms.secretPut(id, { ...p, agent_id: a } as SecretPutRequest)
-      case "masp_secret_take": return this.rooms.secretTake(id, p.name as string, a)
+      case "masp_secret_take": return this.rooms.secretTake(id, p.name as string, a, p.keep === true)
       case "masp_subspace_invite": return this.rooms.invite(id, a, p.agent as string, note)
       case "masp_subspace_request": return this.rooms.request(id, a, note!)
       case "masp_subspace_approve": {

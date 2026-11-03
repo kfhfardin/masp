@@ -18,6 +18,9 @@ export interface Config {
   dispatchWaitMaxS: number
   subspaceMaxMembers: number
   messageMax: number
+  // LLD 09: the recovery digest injected after compaction.
+  selfDigestMax: number
+  selfDigestNotes: number
 }
 
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"]
@@ -39,6 +42,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
   if (!Number.isInteger(subspaceMaxMembers) || subspaceMaxMembers < 1 || subspaceMaxMembers > 16) throw new Error("MASP_SUBSPACE_MAX_MEMBERS must be an integer in 1..16")
   const messageMax = Number(env.MASP_MESSAGE_MAX ?? 16000)
   if (!Number.isInteger(messageMax) || messageMax < 1 || messageMax > 16000) throw new Error("MASP_MESSAGE_MAX must be an integer in 1..16000")
+  const selfDigestMax = Number(env.MASP_SELF_DIGEST_MAX ?? 4000)
+  if (!Number.isInteger(selfDigestMax) || selfDigestMax < 1000 || selfDigestMax > 16000) throw new Error("MASP_SELF_DIGEST_MAX must be an integer in 1000..16000")
+  const selfDigestNotes = Number(env.MASP_SELF_DIGEST_NOTES ?? 5)
+  if (!Number.isInteger(selfDigestNotes) || selfDigestNotes < 0 || selfDigestNotes > 50) throw new Error("MASP_SELF_DIGEST_NOTES must be an integer in 0..50")
   return {
     host: env.MASP_HOST ?? "127.0.0.1",
     port,
@@ -51,6 +58,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     dispatchWaitMaxS: Math.min(120, Math.max(0, Number(env.MASP_DISPATCH_WAIT_MAX_S ?? 30) || 30)),
     subspaceMaxMembers,
     messageMax,
+    selfDigestMax,
+    selfDigestNotes,
   }
 }
 

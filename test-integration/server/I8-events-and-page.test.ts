@@ -17,12 +17,14 @@ const types = (r: { json: { events: { type: string }[] } }) => r.json.events.map
 
 it("I8a: the ledger lists events in order and supports since, type, and subject_id", async () => {
   const all = await get(server.baseUrl, "/v1/events")
-  expect(types(all)).toEqual(["agent.registered", "agent.online", "agent.registered", "agent.registered", "agent.online"])
-  expect(all.json.next_seq).toBe(5)
+  // A live registration also provisions the Agent's self-space in the same transaction (LLD 09); history does not.
+  expect(types(all)).toEqual(["agent.registered", "agent.online", "subspace.opened", "agent.registered", "agent.registered", "agent.online", "subspace.opened"])
+  expect(all.json.next_seq).toBe(7)
   expect(all.json.events[1].actor).toBe(live)
-  expect(all.json.events[3].payload.platform).toBe("claude-code")
+  expect(all.json.events[2]).toMatchObject({ actor: live, payload: { kind: "self" } })
+  expect(all.json.events[4].payload.platform).toBe("claude-code")
 
-  expect(types(await get(server.baseUrl, "/v1/events?since=2"))).toEqual(["agent.registered", "agent.registered", "agent.online"])
+  expect(types(await get(server.baseUrl, "/v1/events?since=3"))).toEqual(["agent.registered", "agent.registered", "agent.online", "subspace.opened"])
   expect(types(await get(server.baseUrl, "/v1/events?type=agent.online"))).toEqual(["agent.online", "agent.online"])
   expect(types(await get(server.baseUrl, `/v1/events?subject_id=${old}`))).toEqual(["agent.registered"])
 })
@@ -40,8 +42,11 @@ it("I8b: the status page renders with the platform facet and the browser script 
   expect(html).toContain('id="active"')
   expect(html).toContain('id="view-dispatches"')
   expect(html).toContain('id="view-subspaces"')
-  expect(html).toContain('id="subspace-post"')
-  expect(html).toContain('class="secret-notice"')
+  // LLD 09 §15: rooms are metadata only for the owner; no composer, thread or shared-file reveal.
+  expect(html).toContain('id="subspace-members"')
+  expect(html).toContain("Room content is private to its member agents")
+  expect(html).not.toContain('id="subspace-post"')
+  expect(html).not.toContain("/files/reveal")
   expect(html).toContain('<h2>SubSpaces</h2>')
   expect(html).toContain("/v1/dispatches?limit=200")
   expect(html).toContain('id="send-text"')

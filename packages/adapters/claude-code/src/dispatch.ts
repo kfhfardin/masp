@@ -1,8 +1,8 @@
-import { claimAndDeliver, excerpt, renderContext, type ActivityReporter, type AdapterStore, type DispatchClient, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
+import { claimAndDeliver, renderContext, type ActivityReporter, type AdapterStore, type DispatchClient, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
 import type { Dispatch } from "@masp/shared"
 import type { ClaudeRequestBuilder } from "./builder.js"
 import { firstTimestampFrom, titleFrom } from "./transcript.js"
-import type { HookInput, SessionStartInput, StopInput, SubagentInput, UserPromptInput } from "./types.js"
+import type { HookInput, SessionStartInput, StopInput, SubagentInput } from "./types.js"
 import { DEFAULT_WAKE_BUDGET, stopDecision } from "./wake.js"
 
 export interface DispatchDeps {
@@ -20,7 +20,6 @@ export interface DispatchDeps {
   // Box 2 (LLD 05 §8.1): the active table, injected on SessionStart and, when it changed, on UserPromptSubmit.
   roster?: RosterClient | undefined
   rosterMaxLines?: number | undefined
-  shareWork?: boolean | undefined
   // Box 6 Part 1 (LLD 06 §8): pending dispatches delivered as context on the sync hooks, or by blocking Stop.
   dispatch?: DispatchClient | undefined
   wakeBudget?: number | undefined
@@ -68,8 +67,8 @@ export class HookDispatcher {
       }
       case "UserPromptSubmit": {
         await this.ensureSession(input)
-        const workingOn = this.deps.shareWork === false ? undefined : excerpt((input as UserPromptInput).prompt)
-        await this.deps.reporter.report(input.session_id, undefined, { workingOn })
+        // A new user turn is fresh activity, reported at once; the prompt itself is never reported (LLD 09 §16).
+        await this.deps.reporter.report(input.session_id, undefined, { force: true })
         return this.context(input.session_id, { force: false })
       }
       case "Stop": {
@@ -142,7 +141,7 @@ export class HookDispatcher {
       await this.register(this.deps.builder.fromSession(input, { createdAt, updatedAt: this.now() }, title), input.session_id, title !== undefined)
       return
     }
-    if (source === "resume" || source === "compact") await this.deps.reporter.report(input.session_id, input.session_title, { force: true })
+    if (source === "resume" || source === "compact") await this.deps.reporter.report(input.session_id, input.session_title, { force: true, compacted: source === "compact" })
   }
 
   private async subagentStart(input: SubagentInput): Promise<void> {

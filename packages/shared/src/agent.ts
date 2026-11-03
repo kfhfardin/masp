@@ -23,11 +23,9 @@ export const AgentPublic = z.object({
   host_updated_at: z.number().int(),
   last_seen: z.number().int(),
   first_online_at: z.number().int().nullable(),
-  // Box 2: self-description, the live work line, and the derived space.
+  // Box 2: self-description and the derived space. No work line: the user's words are never shared (LLD 09 §16).
   summary: z.string().nullable(),
   described_at: z.number().int().nullable(),
-  working_on: z.string().nullable(),
-  working_on_at: z.number().int().nullable(),
   space: z.object({ key: z.string(), name: z.string() }),
 })
 export type AgentPublic = z.infer<typeof AgentPublic>

@@ -73,17 +73,14 @@ describe("RegistryService.touch", () => {
     expect(events()).toBe(n)
   })
 
-  it("mirrors the work line with its own timestamp, only when it changes, and writes no event for it", () => {
+  it("never records or returns the user's own words as a work line (LLD 09 §16)", () => {
     const { repo, registry, req } = setup()
     const id = registry.register(req("s")).body.agent_id
     const n = repo.listEvents({ since: 0, limit: 50 }).length
-    const a = registry.touch(id, now, undefined, "draft the adjudicator test cases")!
-    expect(a.working_on).toBe("draft the adjudicator test cases")
-    expect(a.working_on_at).toBe(now)
-    expect(registry.touch(id, now + MIN, undefined, "draft the adjudicator test cases")!.working_on_at).toBe(now)   // same work: age keeps counting
-    const b = registry.touch(id, now + 2 * MIN, undefined, "run the suite")!
-    expect(b.working_on_at).toBe(now + 2 * MIN)
-    expect(registry.touch(id, now + 3 * MIN)!.working_on).toBe("run the suite")                                  // absent: kept
+    const a = registry.touch(id, now, "Fix login")!
+    expect(a.title).toBe("Fix login")
+    expect(a).not.toHaveProperty("working_on")
+    expect((repo.getAgent(id) as unknown as Record<string, unknown>).working_on).toBeNull()
     expect(repo.listEvents({ since: 0, limit: 50 }).length).toBe(n)
   })
 })

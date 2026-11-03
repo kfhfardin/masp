@@ -29,6 +29,9 @@ export class AlreadyAcknowledged extends Error {
   }
 }
 
+export type Viewer = "agent" | "owner"
+export const ROOM_CONTENT_HIDDEN = "[Room content is private to its member agents]"
+
 export interface PendingFilter {
   agent_id?: string | undefined
   platform?: Platform | undefined
@@ -108,12 +111,13 @@ export class DispatchService {
     return { dispatch: this.toPublic(row.row), created: row.created }
   }
 
-  get(id: string): Dispatch | undefined {
+  get(id: string, viewer: Viewer = "agent"): Dispatch | undefined {
     const row = this.repo.getDispatch(id)
-    return row && this.readable(row) ? this.toPublic(row) : undefined
+    return row && this.readable(row) ? this.toPublic(row, viewer) : undefined
   }
 
-  list(f: ListFilter): { dispatches: Dispatch[]; next_cursor: string | null; seq: number } {
+  // `viewer: "owner"` is the MainSpace owner's view: room traffic is listed without its content (LLD 09 §15).
+  list(f: ListFilter, viewer: Viewer = "agent"): { dispatches: Dispatch[]; next_cursor: string | null; seq: number } {
     const before = f.cursor ? Number(Buffer.from(f.cursor, "base64url").toString("utf8")) : undefined
     const rows = this.repo.listDispatches({
       limit: f.limit + 1,
@@ -127,7 +131,7 @@ export class DispatchService {
     const page = rows.filter(r => this.readable(r)).slice(0, f.limit)
     const last = page[page.length - 1]
     const next = rows.length > f.limit && last ? Buffer.from(String(last.created_seq), "utf8").toString("base64url") : null
-    return { dispatches: page.map((r) => this.toPublic(r)), next_cursor: next, seq: this.repo.nextDispatchSeq() - 1 }
+    return { dispatches: page.map((r) => this.toPublic(r, viewer)), next_cursor: next, seq: this.repo.nextDispatchSeq() - 1 }
   }
 
   pending(f: PendingFilter & { limit?: number }): Dispatch[] {
@@ -225,11 +229,13 @@ export class DispatchService {
     return { dispatches: out.map((r) => this.toPublic(r)), pending }
   }
 
-  private toPublic(r: DispatchRow): Dispatch {
+  private toPublic(r: DispatchRow, viewer: Viewer = "agent"): Dispatch {
     const agent = this.repo.getAgent(r.agent_id)
     const room = r.subspace_id ? this.repo.getSubspace(r.subspace_id) : undefined
     const membership = room ? this.repo.getMember(room.id, r.agent_id) : undefined
-    const member = membership && membership.ended_at === null && this.consent(room!.id, r.agent_id)
+    const hidden = viewer === "owner" && room !== undefined
+    const member = !hidden && membership && membership.ended_at === null && this.consent(room!.id, r.agent_id)
+    if (hidden) r = { ...r, text: ROOM_CONTENT_HIDDEN }
     const sender = this.repo.getAgent(r.sender)
     const message = room && r.ref ? this.repo.getMessage(r.ref) : undefined
     return {

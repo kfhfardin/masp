@@ -13,7 +13,8 @@ const Schema = z
         enabled: z.boolean().default(true),
         refreshMs: z.number().int().min(1_000).max(600_000).default(30_000),
         maxLines: z.number().int().min(1).max(200).default(25),
-        shareWork: z.boolean().default(true),
+        // Retired (LLD 09 §16): accepted so existing configuration still parses; prompts are never shared.
+        shareWork: z.boolean().default(false),
       })
       .strict()
       .default({}),

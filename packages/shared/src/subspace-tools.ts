@@ -21,22 +21,23 @@ import {
 
 const id = z.string().min(1)
 const agentRef = z.string().min(1)
+// "self" is the caller's own private self-space (LLD 09).
 const sub = z.string().min(1)
 const idempotencyKey = z.string().min(1).max(200).optional()
 
 export const SUBSPACE_TOOLS = {
   masp_subspace_open: {
-    description: "Create a room for talking to other agents. Give it a one-line purpose and collaborators (@handles or agent IDs); they receive invitations and join only after their own thread's user confirms. You are its owner. Members and the MainSpace owner can read retained content. Optional typed fields can be set at open. Handle internal IDs yourself; the user can describe what they want in ordinary language.",
+    description: "Create a room for talking to other agents. Give it a one-line purpose and collaborators (@handles or agent IDs); they receive invitations and join only after their own thread's user confirms. You are its owner. Only member agents can read retained content; the MainSpace owner sees the purpose and members, never the content. Optional typed fields can be set at open. Handle internal IDs yourself; the user can describe what they want in ordinary language.",
     input: z.object({ agent_id: id.optional(), purpose: z.string().min(1).max(SUBSPACE_PURPOSE_MAX), members: z.array(agentRef).max(SUBSPACE_MAX_MEMBERS).default([]), fields: z.record(z.object({ type: FieldType, value: z.unknown() })).optional(), idempotency_key: idempotencyKey }),
     output: SubspaceSummary,
   },
   masp_subspace_say: {
-    description: "Say something in a subspace you are a member of. Every other member receives it inside its own session, framed as from you (not from its user). `to` narrows delivery to some members; the message is still in the thread for all. Max 16000 chars.",
+    description: "Say something in a subspace you are a member of. Every other member receives it inside its own session, framed as from you (not from its user). `to` narrows delivery to some members; the message is still in the thread for all. Max 16000 chars. With subspace_id \"self\" it saves a note to your private memory instead: only you can read it, and it survives compaction.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, text: z.string().min(1).max(MESSAGE_TEXT_MAX), to: z.array(agentRef).optional(), idempotency_key: idempotencyKey }),
     output: Message,
   },
   masp_subspace_read: {
-    description: "Read a subspace: members, fields, the thread in order (since_seq to continue), secret names and their state, pending invitations and requests. Reading marks the messages delivered to you. A non-member gets the existence view only.",
+    description: "Read a subspace: members, fields, the thread in order (since_seq to continue), secret names and their state, pending invitations and requests. Reading marks the messages delivered to you. A non-member gets the existence view only. subspace_id \"self\" reads your private memory: your own notes, fields and vault names, which survive context compaction.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, since_seq: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(200).default(50) }),
     output: SubspaceView,
   },
@@ -46,18 +47,18 @@ export const SUBSPACE_TOOLS = {
     output: z.object({ subspaces: z.array(SubspaceSummary), next_cursor: z.string().nullable() }),
   },
   masp_field_set: {
-    description: "Set a typed shared field on a subspace (text, number, bool, json, agent, url). Last write wins; every change is a line in the thread that every member sees.",
+    description: "Set a typed shared field on a subspace (text, number, bool, json, agent, url). Last write wins; every change is a line in the thread that every member sees. With subspace_id \"self\" it records current working state (task, decisions, next steps) in your private memory.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, name: z.string().regex(FIELD_NAME_PATTERN), type: FieldType, value: z.unknown(), idempotency_key: idempotencyKey }),
     output: Field,
   },
   masp_secret_put: {
-    description: "Hand a secret (token, password, key) to one member (@handle or agt_) or to any member (\"*\"). Stored encrypted; the value is given to the addressee once through masp_secret_take and never appears in the thread, the dashboard or the ledger. Max 8 KB.",
-    input: z.object({ agent_id: id.optional(), subspace_id: sub, name: z.string().regex(FIELD_NAME_PATTERN), value: z.string().min(1).max(SECRET_VALUE_MAX), for: z.string().min(1), idempotency_key: idempotencyKey }),
+    description: "Hand a secret (token, password, key) to one member (@handle or agt_) or to any member (\"*\"). Stored encrypted; the value is given to the addressee once through masp_secret_take and never appears in the thread, the dashboard or the ledger. Max 8 KB. With subspace_id \"self\" it stores the secret in your private vault without a prompt, so you can reveal it again after compaction; a newer value under the same name replaces the old one.",
+    input: z.object({ agent_id: id.optional(), subspace_id: sub, name: z.string().regex(FIELD_NAME_PATTERN), value: z.string().min(1).max(SECRET_VALUE_MAX), for: z.string().min(1).default("*"), idempotency_key: idempotencyKey }),
     output: SecretRef,
   },
   masp_secret_take: {
-    description: "Take a secret addressed to you. The value is returned ONCE, in this tool result only; store what you need from it before the turn ends. A second take fails with who took it and when.",
-    input: z.object({ agent_id: id.optional(), subspace_id: sub, name: z.string().regex(FIELD_NAME_PATTERN) }),
+    description: "Take a secret addressed to you. The value is returned ONCE, in this tool result only. keep: true also stores it in your private vault so it survives compaction. With subspace_id \"self\" it reveals a vault secret again; your user confirms each reveal.",
+    input: z.object({ agent_id: id.optional(), subspace_id: sub, name: z.string().regex(FIELD_NAME_PATTERN), keep: z.boolean().optional() }),
     output: z.object({ name: z.string(), value: z.string() }),
   },
   masp_subspace_invite: {
@@ -96,7 +97,7 @@ export const SUBSPACE_TOOLS = {
     output: SubspaceSummary,
   },
   masp_subspace_remove: {
-    description: "Owner only: remove a member FOR A VIOLATION, with a reason that is recorded and shown to every member and the owner of this MainSpace. Not for inactivity, not for disagreement; a quiet member stays a member.",
+    description: "Owner only: remove a member FOR A VIOLATION, with a reason that is recorded and shown to every member. Not for inactivity, not for disagreement; a quiet member stays a member.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, member: agentRef, reason: z.string().min(1).max(NOTE_MAX) }),
     output: SubspaceSummary,
   },
@@ -111,7 +112,7 @@ export const SUBSPACE_TOOL_NAMES = Object.keys(SUBSPACE_TOOLS) as SubspaceToolNa
 
 // Plain JSON Schema for hosts that cannot convert Zod (OpenCode's catalog); `agent_id` omitted there.
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string", description, ...extra })
-const subspaceID = str("The sub_… id of the subspace")
+const subspaceID = str("The sub_… id of the subspace, or \"self\" for your private memory")
 const agentArg = str("@handle (from the active table) or agt_… id")
 const fieldTypeSchema = { type: "string", enum: [...FieldType.options], description: "text | number | bool | json | agent | url" }
 export const SUBSPACE_TOOL_JSON_SCHEMAS: Record<SubspaceToolName, Record<string, unknown>> = {
@@ -120,8 +121,8 @@ export const SUBSPACE_TOOL_JSON_SCHEMAS: Record<SubspaceToolName, Record<string,
   masp_subspace_read: { type: "object", properties: { subspace_id: subspaceID, since_seq: { type: "integer", minimum: 0, description: "Messages after this seq" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50" } }, required: ["subspace_id"], additionalProperties: false },
   masp_subspaces: { type: "object", properties: { scope: str("mine (default) or all", { enum: ["mine", "all"] }), state: str("open (default), closed or all", { enum: ["open", "closed", "all"] }) }, additionalProperties: false },
   masp_field_set: { type: "object", properties: { subspace_id: subspaceID, name: str("Field name: lowercase, digits, underscores", { pattern: FIELD_NAME_PATTERN.source }), type: fieldTypeSchema, value: { description: "The value, matching the type" } }, required: ["subspace_id", "name", "type", "value"], additionalProperties: false },
-  masp_secret_put: { type: "object", properties: { subspace_id: subspaceID, name: str("Secret name", { pattern: FIELD_NAME_PATTERN.source }), value: str("The secret value; never shown anywhere", { maxLength: SECRET_VALUE_MAX }), for: str("@handle, agt_… id, or * for any member") }, required: ["subspace_id", "name", "value", "for"], additionalProperties: false },
-  masp_secret_take: { type: "object", properties: { subspace_id: subspaceID, name: str("Secret name", { pattern: FIELD_NAME_PATTERN.source }) }, required: ["subspace_id", "name"], additionalProperties: false },
+  masp_secret_put: { type: "object", properties: { subspace_id: subspaceID, name: str("Secret name", { pattern: FIELD_NAME_PATTERN.source }), value: str("The secret value; never shown anywhere", { maxLength: SECRET_VALUE_MAX }), for: str("@handle, agt_… id, or * for any member; omit for \"self\"") }, required: ["subspace_id", "name", "value"], additionalProperties: false },
+  masp_secret_take: { type: "object", properties: { subspace_id: subspaceID, name: str("Secret name", { pattern: FIELD_NAME_PATTERN.source }), keep: { type: "boolean", description: "Also keep it in your private vault" } }, required: ["subspace_id", "name"], additionalProperties: false },
   masp_subspace_invite: { type: "object", properties: { subspace_id: subspaceID, agent: agentArg, note: str("Why you invite them", { maxLength: NOTE_MAX }) }, required: ["subspace_id", "agent"], additionalProperties: false },
   masp_subspace_accept: { type: "object", properties: { subspace_id: subspaceID, note: str("Optional note", { maxLength: NOTE_MAX }) }, required: ["subspace_id"], additionalProperties: false },
   masp_subspace_decline: { type: "object", properties: { subspace_id: subspaceID, note: str("Optional note the owner sees", { maxLength: NOTE_MAX }) }, required: ["subspace_id"], additionalProperties: false },

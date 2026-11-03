@@ -1,32 +1,30 @@
 import type { RosterView } from "@masp/shared"
-import { DISPATCH_FRAME_PREFIX, excerpt, renderContext } from "@masp/adapter-core"
+import { DISPATCH_FRAME_PREFIX, renderContext } from "@masp/adapter-core"
 import type { MessageLike, SessionContextLike, SystemPartLike } from "./types.js"
 
 export interface ContextDecision {
   // The system part to append, or undefined when this request should get none (not a primary request, no table).
   part?: SystemPartLike | undefined
-  // The work line to report, or undefined when there is none or it is unchanged.
-  workingOn?: string | undefined
 }
 
-// Pure: given one request's context, the agent's id, the current table and the last reported work line, decide
-// what to inject and what to report (LLD 05 §7.1). Auxiliary requests (title, compaction) carry no tools; the
-// table is only for the agent loop.
+// Pure: given one request's context, the agent's id and the current table, decide what to inject (LLD 05 §7.1).
+// Auxiliary requests (title, compaction) carry no tools; the table is only for the agent loop. Nothing from the
+// user's messages is reported (LLD 09 §16).
 export function buildSystemPart(
   c: Pick<SessionContextLike, "messages" | "tools">,
   agentID: string,
   view: RosterView | undefined,
-  lastWorkingOn: string | undefined,
-  opts: { maxLines?: number | undefined; shareWork?: boolean | undefined } = {},
+  opts: { maxLines?: number | undefined } = {},
 ): ContextDecision {
   if (Object.keys(c.tools ?? {}).length === 0) return {}
   const out: ContextDecision = {}
-  if (opts.shareWork !== false) {
-    const w = excerpt(lastUserText(c.messages))
-    if (w !== undefined && w !== lastWorkingOn) out.workingOn = w
-  }
   if (view) out.part = { type: "text", text: renderContext(view, agentID, { maxLines: opts.maxLines }) }
   return out
+}
+
+// How many user turns the request carries: a new one is fresh activity, reported without its text (LLD 09 §16).
+export function userTurns(messages: readonly MessageLike[]): number {
+  return messages.filter((m) => m.role === "user").length
 }
 
 // OpenCode folds harness material (loaded AGENTS.md "Instructions from: …" blocks, system reminders) into the

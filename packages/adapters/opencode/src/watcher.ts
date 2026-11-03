@@ -21,6 +21,8 @@ export interface WatcherHandlers {
   onCreated(data: SessionCreatedEvent["data"]): void
   onRenamed(sessionID: string, title: string): void
   onActivity(sessionID: string, type: string): void
+  // LLD 09: the host compacted this session; its next context carries the recovery digest.
+  onCompacted?(sessionID: string): void
 }
 
 export class SessionWatcher {
@@ -36,11 +38,12 @@ export class SessionWatcher {
     const loop = async () => {
       while (!signal.aborted) {
         try {
-          for await (const event of this.host.event.subscribe({ types: ["session.created", "session.renamed", ...ACTIVITY_EVENTS], signal })) {
+          for await (const event of this.host.event.subscribe({ types: ["session.created", "session.renamed", "session.compaction.ended", ...ACTIVITY_EVENTS], signal })) {
             const sessionID = event.data?.sessionID
             if (!sessionID) continue
             if (event.type === "session.created") handlers.onCreated((event as SessionCreatedEvent).data)
             else if (event.type === "session.renamed") handlers.onRenamed(sessionID, (event as SessionRenamedEvent).data.title)
+            else if (event.type === "session.compaction.ended") handlers.onCompacted?.(sessionID)
             else handlers.onActivity(sessionID, event.type)
           }
         } catch (e) {

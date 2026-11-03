@@ -152,7 +152,7 @@ export function writeClaudeMeta(env: NodeJS.ProcessEnv, meta: { server: string; 
         server: meta.server,
         hostVersion: meta.hostVersion ?? "unknown",
         hookPath: join(dir, "hook.js"),
-        roster: previous?.roster ?? { enabled: true, maxLines: 25, shareWork: true },
+        roster: previous?.roster ?? { enabled: true, maxLines: 25 },
         dispatch: previous?.dispatch ?? { enabled: true, wakeBudget: 3 },
       },
       null,

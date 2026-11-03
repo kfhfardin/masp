@@ -3,8 +3,8 @@ import { AuthService, type Identity } from "../src/services/auth.js"
 import { ApprovalService } from "../src/services/approval.js"
 import { Ledger } from "../src/services/ledger.js"
 
-export function approvalsFixture() {
-  const f = fixture()
+export function approvalsFixture(opts: { selfSpaces?: boolean } = {}) {
+  const f = fixture(undefined, opts)
   let now = 1_900_000_000_000
   const auth = new AuthService(f.repo, "owner-secret", { opencode: "oc-secret", "claude-code": "cc-secret", codex: "cx-secret" }, () => now)
   const approvals = new ApprovalService(f.repo, f.rooms, new Ledger(f.repo), f.key, auth, f.dispatch, () => now)

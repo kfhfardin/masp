@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
-import { buildSystemPart } from "./context.js"
+import { buildSystemPart, userTurns } from "./context.js"
 import { confirmParticipation } from "./consent.js"
 import { SessionStatusMap, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
@@ -60,6 +60,10 @@ export default Plugin.define({
     const activity = new ActivityReporter({ client, store, log })
     const statuses = new SessionStatusMap()
     const watcher = new SessionWatcher(host, log)
+    // Sessions whose context was just compacted: their next primary request refetches the table, after the
+    // compaction report, so it carries the recovery digest (LLD 09).
+    const compacted = new Map<string, Promise<unknown>>()
+    const turns = new Map<string, number>()
     watcher.start({
       onCreated: (data) => void considerLive(data.sessionID).catch((e) => log.warn(`could not consider ${data.sessionID}`, e)),
       onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),
@@ -67,10 +71,13 @@ export default Plugin.define({
         statuses.note(sessionID, type)
         void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e))
       },
+      onCompacted: (sessionID) => {
+        compacted.set(sessionID, activity.report(sessionID, undefined, { compacted: true }).catch((e) => log.debug(`compaction for ${sessionID} failed`, e)))
+      },
     })
 
-    // 4. Box 2, D6: the identity line and the active table in every primary request's system prompt, and the
-    //    work line from the latest user message (LLD 05 §7.1). Older runtimes without session.hook get neither.
+    // 4. Box 2, D6: the identity line and the active table in every primary request's system prompt (LLD 05 §7.1).
+    //    The user's own words are never reported (LLD 09 §16). Older runtimes without session.hook get no table.
     const registrations: Registration[] = []
     if (typeof host.permission?.hook === "function") registrations.push(await host.permission.hook("evaluate", event => {
       if (event.action === "masp.consent" && typeof event.metadata?.maspApprovalID === "string" && event.effect !== "deny") event.effect = "ask"
@@ -81,9 +88,15 @@ export default Plugin.define({
         await host.session.hook("context", async (c) => {
           const rec = await store.getAgent(c.sessionID)
           if (!rec) return
-          const view = await roster.get({ agentID: rec.agentID })
-          const decision = buildSystemPart(c, rec.agentID, view, rec.meta?.workingOn as string | undefined, { maxLines: options.roster.maxLines, shareWork: options.roster.shareWork })
-          if (decision.workingOn !== undefined) void activity.report(c.sessionID, undefined, { workingOn: decision.workingOn }).catch(() => {})
+          const pending = Object.keys(c.tools ?? {}).length > 0 ? compacted.get(c.sessionID) : undefined
+          if (pending) { compacted.delete(c.sessionID); await pending }
+          const view = await roster.get({ agentID: rec.agentID, ...(pending ? { force: true } : {}) })
+          const decision = buildSystemPart(c, rec.agentID, view, { maxLines: options.roster.maxLines })
+          const n = userTurns(c.messages)
+          if (decision.part && n > (turns.get(c.sessionID) ?? 0)) {
+            turns.set(c.sessionID, n)
+            void activity.report(c.sessionID, undefined, { force: true }).catch(() => {})
+          }
           if (decision.part) c.system.push(decision.part)
         }),
       )

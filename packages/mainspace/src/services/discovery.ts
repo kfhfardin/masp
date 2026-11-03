@@ -77,7 +77,7 @@ export class DiscoveryService {
     const entries = rows
       .map((r) => this.entry(r, now, cutoff, handles))
       .filter((e) => (input.space ? e.space.key === input.space : true))
-      .filter((e) => (q ? [e.handle, e.title ?? "", e.summary ?? "", e.working_on ?? "", e.space.name].some((v) => v.toLowerCase().includes(q)) : true))
+      .filter((e) => (q ? [e.handle, e.title ?? "", e.summary ?? "", e.space.name].some((v) => v.toLowerCase().includes(q)) : true))
       .map((e) => (input.agent_id && e.agent_id === input.agent_id ? { ...e, self: true } : e))
     const counts = this.repo.countAgents("prn_local", cutoff)
     return { agents: entries, next_cursor: page.next_cursor, total: counts.total, total_active: counts.online ?? 0, window_min: this.windowMin() }
@@ -142,8 +142,6 @@ export class DiscoveryService {
       directory: r.directory,
       title: r.title,
       summary: r.summary ?? null,
-      working_on: r.working_on ?? null,
-      working_on_ago_s: r.working_on_at ? Math.max(0, Math.round((now - r.working_on_at) / 1000)) : null,
       model: r.model_provider && r.model_id ? `${r.model_provider}/${r.model_id}` : null,
       presence: r.last_seen >= cutoff ? "online" : "offline",
       last_seen: r.last_seen,
@@ -154,7 +152,7 @@ export class DiscoveryService {
 
 // What the etag covers: anything an agent can see change. Ages are excluded so a quiet minute is a 304.
 function fingerprint(e: RosterEntry): unknown {
-  return [e.agent_id, e.handle, e.parent_handle, e.space.key, e.title, e.summary, e.working_on, e.model]
+  return [e.agent_id, e.handle, e.parent_handle, e.space.key, e.title, e.summary, e.model]
 }
 
 // One line, no control characters, bounded.

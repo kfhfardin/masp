@@ -3,9 +3,11 @@ import { ActivityRequest, AgentKind, CreateDispatchRequest, DescribeRequest, Dis
 import { InvalidCursor } from "../db/repository.js"
 import { HandleTaken, type DiscoveryService } from "../services/discovery.js"
 import type { DispatchService } from "../services/dispatch.js"
+import type { SubspaceService } from "../services/subspace.js"
+import type { AuthService } from "../services/auth.js"
 import type { RegistryService } from "../services/registry.js"
 
-export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService, dispatch: DispatchService): Hono {
+export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService, dispatch: DispatchService, subspaces: SubspaceService, auth: AuthService): Hono {
   const r = new Hono()
 
   r.post("/", async (c) => {
@@ -45,12 +47,13 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 
-  // The adapter reports that the session behind this Agent just did something (and, if changed, its title and
-  // the work it was given).
+  // The adapter reports that the session behind this Agent just did something (and, if changed, its title), or
+  // that the host compacted its context (LLD 09: the next context carries its recovery digest).
   r.post("/:id/activity", async (c) => {
     const parsed = ActivityRequest.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
-    const agent = registry.touch(c.req.param("id"), parsed.data.at ?? Date.now(), parsed.data.title, parsed.data.working_on)
+    const agent = registry.touch(c.req.param("id"), parsed.data.at ?? Date.now(), parsed.data.title)
+    if (agent && parsed.data.compacted) subspaces.recordCompaction(agent.agent_id, agent.platform)
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 
@@ -72,7 +75,7 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
     if (!registry.get(c.req.param("id"))) return c.json({ error: "NOT_FOUND" }, 404)
     const state = DispatchState.safeParse(c.req.query("state"))
     const limit = Math.min(200, Math.max(1, Number(c.req.query("limit") ?? 50) || 50))
-    return c.json(dispatch.list({ agent_id: c.req.param("id"), state: state.success ? state.data : undefined, limit }))
+    return c.json(dispatch.list({ agent_id: c.req.param("id"), state: state.success ? state.data : undefined, limit }, auth.identify(c.req.raw)?.kind === "human" ? "owner" : "agent"))
   })
 
   // Box 2: the agent's own handle and summary.

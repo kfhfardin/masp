@@ -24,13 +24,13 @@ function setup() {
 }
 
 describe("DiscoveryService.active", () => {
-  it("lists only agents inside the window, newest first, with space, parent handle, work line and ages; the directory lists everyone", () => {
+  it("lists only agents inside the window, newest first, with space, parent handle and ages, never the user's words; the directory lists everyone", () => {
     const { registry, discovery, add } = setup()
     const old = add("old", { origin: "backfill", host_updated_at: now - 30 * MIN })
     const parent = add("pppp")
     now += 2 * MIN
     const child = add("cccc", { host_parent_session_id: "pppp", platform: "opencode" })
-    registry.touch(child, now, undefined, "find where timeouts are configured")
+    registry.touch(child, now)
     now += 1 * MIN
     registry.touch(parent, now)
 
@@ -41,12 +41,11 @@ describe("DiscoveryService.active", () => {
     expect(view.active[1]).toMatchObject({
       parent_handle: "@opencode-pppp",
       space: { key: "c:/src/app", name: "App" },
-      working_on: "find where timeouts are configured",
-      working_on_ago_s: 60,
       seen_ago_s: 60,
       presence: "online",
     })
     expect(view.active[0]!.seen_ago_s).toBe(0)
+    expect(view.active[1]).not.toHaveProperty("working_on")
 
     const all = discovery.directory({ active_only: false, limit: 50, agent_id: child })
     expect(all.agents.map((e) => e.agent_id)).toEqual([parent, child, old])
@@ -55,7 +54,7 @@ describe("DiscoveryService.active", () => {
     expect(all.total).toBe(3)
     expect(all.total_active).toBe(2)
     expect(discovery.directory({ active_only: true, limit: 50 }).agents.map((e) => e.agent_id)).toEqual([parent, child])
-    expect(discovery.directory({ active_only: false, limit: 50, query: "timeouts" }).agents.map((e) => e.agent_id)).toEqual([child])
+    expect(discovery.directory({ active_only: false, limit: 50, query: "cccc" }).agents.map((e) => e.agent_id)).toEqual([child])
     expect(discovery.directory({ active_only: false, limit: 50, space: "c:/elsewhere" }).agents).toEqual([])
   })
 

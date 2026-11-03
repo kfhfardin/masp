@@ -12,7 +12,7 @@ Reusable adapter mechanics: durable registration queue, activity reporter, authe
 - `src/client.ts` — `MainSpaceClient.register` / `.activity`: one `fetch` each. Not core.
 - `src/handle.ts` — `handleFor(platform, hostSessionID)`: `@<prefix>-` + four hex chars of a hash. Not core.
 - `src/log.ts` — `Logger` interface, `consoleLogger(prefix)`, `silentLogger`. Not core.
-- `src/roster.ts` — Box 2 (LLD 05): `renderContext(view, selfID)` renders the identity line, the active table (`now:` / `says:` / `seen`), the counts, the tools and the provenance rule, identically for every platform (**core**); `excerpt(text)` turns the work an agent was given into one bounded, secret-masked line (**core**, tested with `renderContext`); `RosterClient` fetches `GET /v1/roster` with an etag and a short cache and never throws. `MainSpaceClient` gains `describe`, `agents` (`GET /v1/directory`) and `whoami` for adapters that serve the tools in process.
+- `src/roster.ts` — Box 2 (LLD 05): `renderContext(view, selfID)` renders the identity line, the active table (`says:` / `seen`), the counts, the tools, the summary guidance, the caller's private-memory line and (once after compaction) its recovery digest, and the provenance rule, identically for every platform (**core**). LLD 09 §16 removed `excerpt` and the `now:` work line: no adapter reports the user's words; `RosterClient` fetches `GET /v1/roster` with an etag and a short cache and never throws. `MainSpaceClient` gains `describe`, `agents` (`GET /v1/directory`) and `whoami` for adapters that serve the tools in process.
 
 - `src/dispatch.ts` — Box 6 Part 1 (LLD 06): `frameDispatch` renders the text the model sees (sender, id, time, verbatim body, provenance and the `masp_ack` instruction), identically on every platform (**core**); `DispatchPoller` is the long-poll loop for adapters with a long-lived process (`once` per round, backoff on a failed poll, `stop` aborts the parked request) (**core**); `claimAndDeliver` does report-then-deliver around a host channel (a `409` means someone else delivered it: put nothing). `MainSpaceClient` implements `DispatchClient` (`pending` with `wait=`, `delivered`) plus `inbox` / `ack` for in-process tools.
 
@@ -21,8 +21,8 @@ Reusable adapter mechanics: durable registration queue, activity reporter, authe
 - `frameDispatch` (with `frameDispatches`) → `test/frameDispatch.test.ts`
 - `frameMessage` → `test/frameMessage.test.ts`: subspace messages carry peer provenance and a room reply path, never owner authority. `RosterClient` isolates per-agent subspace data and caches; `renderContext.test.ts` covers that isolation.
 - `DispatchPoller.once` (with the loop and `claimAndDeliver`) → `test/pollerOnce.test.ts`
-- `ActivityReporter.report` → `test/report.test.ts` (titles and new work lines bypass the throttle; the last work line is remembered in the record's `meta`)
-- `renderContext` (with `excerpt`) → `test/renderContext.test.ts`
+- `ActivityReporter.report` → `test/report.test.ts` (titles and `compacted` signals bypass the throttle; no prompt text is ever sent)
+- `renderContext` → `test/renderContext.test.ts`
 
 ## Boundaries
 
