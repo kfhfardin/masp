@@ -17,6 +17,8 @@ The Claude Code adapter (LLD 04 Part C, LLD 05 Part C). Claude Code has no in-pr
 - `src/builder.ts` — `ClaudeRequestBuilder`: hook input or transcript summary → `RegisterRequest`. Not core (field mapping, exercised by `handle.test.ts`).
 - `src/log.ts` — `fileLogger`: warnings and errors to `~/.masp/claude-code/hook.log`, capped. Not core.
 
+Invitations (I46, platform uniformity): delivered at the next hook with the shared frame; the agent's `masp_subspace_accept` opens the MCP elicitation form. A fully idle session receives it on its next turn (host limit).
+
 ## Core functions (the only unit-test targets)
 - `HookDispatcher.handle` → `test/handle.test.ts` (in-memory `AdapterStore`, fake client, injected transcript heads)
 - `transcript.summarize` → `test/summarize.test.ts` (plus `titleFrom`, `transcriptID`, pure)

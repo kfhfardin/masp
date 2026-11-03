@@ -47,6 +47,10 @@ export interface Rig {
   // Claude Code prints it (additionalContext); OpenCode appends it per request in process, which the API does
   // not expose, so the OpenCode harness returns undefined and I22 asserts the shared effects instead.
   prompt(s: HostSession, text: string): Promise<string | undefined>
+  // LLD 09: the host compacts the session's context through its real mechanism (OpenCode: the compact API, which
+  // runs a compaction against the loopback model; Claude Code and Codex: SessionStart with source "compact"). Returns
+  // the context the host injected at that moment when observable; OpenCode exposes it on the next model request.
+  compact(s: HostSession): Promise<string | undefined>
   // Box 2 D7: call a discovery tool the way this platform's model would (OpenCode: the in-process tool bound to
   // the session; Claude Code: MCP with the session's agent_id). Returns the tool's structured output.
   callTool(s: HostSession, name: "masp_whoami" | "masp_agents" | "masp_describe" | "masp_inbox" | "masp_ack" | "masp_approval_status" | SubspaceToolName, input: Record<string, unknown>): Promise<Record<string, unknown>>

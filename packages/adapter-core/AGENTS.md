@@ -19,7 +19,7 @@ Reusable adapter mechanics: durable registration queue, activity reporter, authe
 ## Core functions (the only unit-test targets)
 - `RegistrationQueue.attempt` → `test/attempt.test.ts` (both retry modes)
 - `frameDispatch` (with `frameDispatches`) → `test/frameDispatch.test.ts`
-- `frameMessage` → `test/frameMessage.test.ts`: subspace messages carry peer provenance and a room reply path, never owner authority. `RosterClient` isolates per-agent subspace data and caches; `renderContext.test.ts` covers that isolation.
+- `frameMessage` → `test/frameMessage.test.ts`: subspace messages carry peer provenance and a room reply path, never owner authority. Invitations get one frame on every host: open the user's native confirmation now with `masp_subspace_accept`, never decide for the user, never retry a refusal (I46). `RosterClient` isolates per-agent subspace data and caches; `renderContext.test.ts` covers that isolation.
 - `DispatchPoller.once` (with the loop and `claimAndDeliver`) → `test/pollerOnce.test.ts`
 - `ActivityReporter.report` → `test/report.test.ts` (titles and `compacted` signals bypass the throttle; no prompt text is ever sent)
 - `renderContext` → `test/renderContext.test.ts`

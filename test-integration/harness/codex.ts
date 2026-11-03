@@ -85,6 +85,7 @@ class CodexRig implements Rig {
     await this.host.call("thread/name/set", { threadId: this.native(s), name: title }); await this.act(s)
   }
   async prompt(s: HostSession, text: string): Promise<string | undefined> { await this.event(s, "UserPromptSubmit", { prompt: text }); return this.contexts.get(s.id) }
+  async compact(s: HostSession): Promise<string | undefined> { this.contexts.delete(s.id); await this.event(s, "SessionStart", { source: "compact" }); return this.contexts.get(s.id) }
   async callTool(s: HostSession, name: string, input: Json): Promise<Json> {
     await this.host.call("thread/resume", { threadId: this.native(s) })
     return this.host.tool(this.native(s), name, input)

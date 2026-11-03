@@ -120,23 +120,35 @@ export class RosterClient {
       return client.get({ ...(opts.force !== undefined ? { force: opts.force } : {}) })
     }
     const t = this.now()
-    if (!opts.force && this.view && t - this.fetchedAt < this.cacheMs) return this.view
+    if (!opts.force && this.view && t - this.fetchedAt < this.cacheMs) return this.take()
     try {
       const headers: Record<string, string> = this.deps.authHeaders?.(this.deps.agentID) ?? {}
       if (this.etag) headers["if-none-match"] = this.etag
       const suffix = this.deps.agentID ? `?agent_id=${encodeURIComponent(this.deps.agentID)}` : ""
       const res = await this.fetchImpl(`${this.deps.base}/v1/roster${suffix}`, { headers, signal: AbortSignal.timeout(this.timeoutMs) })
       this.fetchedAt = t
-      if (res.status === 304 && this.view) return this.view
-      if (!res.ok) return this.view
+      if (res.status === 304 && this.view) return this.take()
+      if (!res.ok) return this.take()
       const parsed = RosterView.safeParse(await res.json())
-      if (!parsed.success) return this.view
+      if (!parsed.success) return this.take()
       this.view = parsed.data
       this.etag = res.headers.get("etag") ?? parsed.data.etag
-      return this.view
+      return this.take()
     } catch (e) {
       this.deps.log?.debug("roster unavailable", e)
-      return this.view
+      return this.take()
     }
+  }
+
+  // The recovery digest (LLD 09) is delivered once: the view handed out carries it, the cached copy no longer does.
+  private take(): RosterView | undefined {
+    const out = this.view
+    const self = out?.subspaces?.self
+    if (out && self?.recovery !== undefined) {
+      const rest = { ...self }
+      delete rest.recovery
+      this.view = { ...out, subspaces: { ...out.subspaces!, self: rest } }
+    }
+    return out
   }
 }

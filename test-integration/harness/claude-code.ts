@@ -124,6 +124,13 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     return ctx
   }
 
+  // Claude Code rebuilds the context after compaction and runs SessionStart with source "compact".
+  async compact(s: HostSession): Promise<string | undefined> {
+    const ctx = ClaudeCodeRig.context(this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "SessionStart", source: "compact" }))
+    if (ctx) this.lastContext.set(s.id, ctx)
+    return ctx
+  }
+
   async lastModelInput(s: HostSession): Promise<string | undefined> {
     return this.lastContext.get(s.id)
   }

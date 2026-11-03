@@ -91,7 +91,10 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     for (const [text, hold] of holds) if (body.includes(text)) await hold.wait
     res.writeHead(200, { "content-type": "text/event-stream" })
     const chunk = (delta: object, finish_reason: string | null) => ({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test", choices: [{ index: 0, delta, finish_reason }] })
-    res.end(`data: ${JSON.stringify(chunk({ role: "assistant", content: "OK" }, null))}\n\ndata: ${JSON.stringify(chunk({}, "stop"))}\n\ndata: [DONE]\n\n`)
+    // A compaction request asks for OpenCode's summary template; answer with one of its headings so the real
+    // compaction completes (I45). Every other request gets the plain deterministic reply.
+    const content = body.includes("<template>") && body.includes("## Objective") ? ["## Objective", "Continue the fixture task.", "## Work State", "Compacted by the test."].join("\n") : "OK"
+    res.end(`data: ${JSON.stringify(chunk({ role: "assistant", content }, null))}\n\ndata: ${JSON.stringify(chunk({}, "stop"))}\n\ndata: [DONE]\n\n`)
   })
   await new Promise<void>(resolve => model.listen(0, "127.0.0.1", resolve))
   const address = model.address()

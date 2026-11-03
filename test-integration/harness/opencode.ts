@@ -98,6 +98,20 @@ class OpenCodeRig implements Rig {
     return undefined
   }
 
+  async compact(s: HostSession): Promise<string | undefined> {
+    const oc = await this.running()
+    const url = (p: string) => `${oc.baseUrl}/api/session/${encodeURIComponent(s.id)}${p}?location[directory]=${encodeURIComponent(s.directory)}`
+    const res = await fetch(url("/compact"), { method: "POST", headers: oc.headers, body: JSON.stringify({}) })
+    if (!res.ok) throw new Error(`compact: ${res.status} ${await res.text()}`)
+    await waitFor(async () => {
+      const r = await fetch(url("/message") + "&limit=50", { headers: oc.headers })
+      const body = (await r.json().catch(() => ({}))) as { data?: { type: string; status?: string }[] }
+      return (body.data ?? []).some((m) => m.type === "compaction" && m.status === "completed")
+    }, 30_000, "OpenCode compaction to complete")
+    await new Promise((r) => setTimeout(r, 1_000))   // the plugin reports session.compaction.ended
+    return undefined
+  }
+
   // I43 holds a real model request open so receipt is exercised while the recipient is busy.
   async holdTurn(s: HostSession): Promise<() => void> {
     const oc = await this.running(), text = "I43 held model request " + s.id
