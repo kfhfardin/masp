@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { safeBrowserUrl } from "./safe.js"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Platform } from "@masp/shared"
@@ -168,6 +169,7 @@ async function waitHealthy(base: string, timeoutMs: number): Promise<boolean> {
 }
 
 function openBrowser(url: string): void {
+  if (process.platform === "win32" && !safeBrowserUrl(url)) return
   const [cmd, args] =
     process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
     : process.platform === "darwin" ? ["open", [url]]

@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process"
+import { assertSafeWindowsCommand } from "./safe.js"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { applyEdits, modify, parse, type ModificationOptions, type ParseError } from "jsonc-parser"
@@ -33,6 +34,7 @@ export function findClaude(env: NodeJS.ProcessEnv = process.env): string | undef
 
 export function claudeVersion(bin: string): string | undefined {
   try {
+    assertSafeWindowsCommand(bin, ["--version"])
     const shim = /\.(cmd|bat)$/i.test(bin)
     const out = execFileSync(shim ? `"${bin}"` : bin, ["--version"], { encoding: "utf8", timeout: 20_000, windowsHide: true, shell: shim, stdio: ["ignore", "pipe", "ignore"] })
     return /(\d+\.\d+\.\d+)/.exec(out)?.[1]
@@ -164,6 +166,7 @@ export function writeClaudeMeta(env: NodeJS.ProcessEnv, meta: { server: string; 
 function claudeExec(bin: string, args: string[], env: NodeJS.ProcessEnv): { ok: boolean; out: string } {
   const shim = /\.(cmd|bat)$/i.test(bin)
   try {
+    assertSafeWindowsCommand(bin, args)
     const out = execFileSync(shim ? `"${bin}"` : bin, args, { encoding: "utf8", timeout: 30_000, windowsHide: true, shell: shim, env, stdio: ["ignore", "pipe", "pipe"] })
     return { ok: true, out }
   } catch (e) {

@@ -22,6 +22,8 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 - `RegistryService.touch` (and the derived presence it relies on) → `test/touch.test.ts`
 - `upsertOpenCodeConfig` → `test/upsertOpenCodeConfig.test.ts`
 - `upsertClaudeSettings` → `test/upsertClaudeSettings.test.ts`
+- `unsafeWindowsArg` (with `safeBrowserUrl`, `src/setup/safe.ts`) → `test/unsafeWindowsArg.test.ts`: the characters that must never reach a Windows shell, batch file or script, and the only URLs handed to `start`
+- `isServeCommandLine` (`src/setup/safe.ts`) → `test/isServeCommandLine.test.ts`: the check before `uninstallService` kills a process on Windows
 - `DiscoveryService.describe` → `test/describe.test.ts`; `DiscoveryService.active` → `test/active.test.ts`
 - `DispatchService.create` → `test/dispatchCreate.test.ts`; `DispatchService.markDelivered` → `test/markDelivered.test.ts`
 - SubSpace, self-space, confidentiality, file-reference, authentication and approval core functions: the complete list and file mapping are in `src/services/AGENTS.md`.

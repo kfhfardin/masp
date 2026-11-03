@@ -60,6 +60,8 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/upsertOpenCodeConfig.test.ts | upsertOpenCodeConfig |
 | packages/mainspace/test/touch.test.ts | RegistryService.touch (derived presence, title mirroring; the user's words are never recorded, LLD 09 §16) |
 | packages/mainspace/test/upsertClaudeSettings.test.ts | upsertClaudeSettings |
+| packages/mainspace/test/unsafeWindowsArg.test.ts | unsafeWindowsArg (with safeBrowserUrl): characters that must never reach a Windows shell, batch file or script |
+| packages/mainspace/test/isServeCommandLine.test.ts | isServeCommandLine: the check before the Windows service uninstall kills a process |
 | packages/mainspace/test/describe.test.ts | DiscoveryService.describe |
 | packages/mainspace/test/active.test.ts | DiscoveryService.active (and directory, whoami) |
 | packages/mainspace/test/dispatchCreate.test.ts | DispatchService.create (and list, pending, waitForPending) |
@@ -220,6 +222,8 @@ Security audit Issues #4 and #10 (2026-11-03): the `masp_owner` cookie is `Path=
 Security audit Issue #5 (2026-11-03): peer text cannot forge MASP framing. `frameMessage` and `renderContext` (shared by every host) clean single-line fields and defang `[MASP` / `[End of` openers in peer messages, fields, invitation prose, purposes, titles, summaries and space names (`adapter-core/src/safe.ts`); the server keeps an Agent title to one line on register and touch. Owner dispatches stay verbatim. `frameMessage.test.ts`, `renderContext.test.ts` and `touch.test.ts` cover it (125 unit cases). Verified: the server suite (34 cases) and every host suite on OpenCode, Claude Code and pinned Codex except I36 (59/59; I36 is installer-only and was not re-run).
 
 Security audit Issue #6 (2026-11-03): an approval is bound to the current @handle of every agent it names (the actor, the room's members and any agent in `members`, `to`, `agent`, `member`, `for`) and to a vault secret's `retired_at`, so a rename or a replaced secret while the user decides makes `decide` return `stale`. `ApprovalService` resolves @handles with the configured active window (`MASP_ACTIVE_WINDOW_MIN`) instead of a fixed ten minutes. `approvalDecide.test.ts` gains a case that fails without the change (126 unit cases). Verified: the server suite (34 cases) and every host suite except I36 (59/59).
+
+Security audit Issue #7 (2026-11-03): `masp --port` and `--server` are validated (exit 2); on Windows the generated startup script and the `.cmd`/`.bat` and browser launches refuse quotes, `%`, `&`, `|`, `<`, `>`, `^` and line breaks; `uninstallService` kills a process from `masp.pid` only after its command line is verified as a MainSpace `dist/cli.js serve` (otherwise it removes the stale pid file and leaves the process alone). Two new unit files cover the pure checks; the Windows-only paths are exercised by I17 on a Windows host.
 
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|

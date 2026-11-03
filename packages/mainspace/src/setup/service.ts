@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { cliPath, dataDir, home } from "./paths.js"
+import { isServeCommandLine, unsafeWindowsArg } from "./safe.js"
 
 export type ServiceStatus = "running" | "installed" | "not installed"
 
@@ -31,6 +32,8 @@ export function installService(opts: ServiceOptions): { ok: boolean; detail: str
       // The per-user Startup folder: runs at logon, no elevation (a Scheduled Task logon trigger needs admin).
       // serve.cmd carries the environment; start.vbs launches it with no window.
       const launcher = join(data, "serve.cmd")
+      if (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535) throw new Error("Invalid port")
+      if ([node, cli, data, log, launcher].some(unsafeWindowsArg)) throw new Error("A path contains characters that are unsafe in a Windows startup script (quote, %, &, |, <, >, ^ or a line break)")
       writeFileSync(launcher, `@echo off\r\nset MASP_PORT=${opts.port}\r\nset MASP_DATA_DIR=${data}\r\n"${node}" "${cli}" serve >> "${log}" 2>&1\r\n`)
       const vbs = join(data, "start.vbs")
       writeFileSync(vbs, `CreateObject("WScript.Shell").Run """${launcher}""", 0, False\r\n`)
@@ -88,8 +91,13 @@ export function uninstallService(env: NodeJS.ProcessEnv = process.env): { ok: bo
       const startup = windowsStartupFile(env)
       if (existsSync(startup)) unlinkSync(startup)
       const pid = readPid(dataDir(env))
-      if (pid && pidAlive(dataDir(env))) run("taskkill", ["/PID", String(pid), "/T", "/F"])
-      return { ok: true, detail: `Startup entry removed${pid ? `; stopped MainSpace (pid ${pid})` : ""}` }
+      let stopped = false
+      // A stale masp.pid may name an unrelated process now: only a verified MainSpace server is stopped.
+      if (pid && pidAlive(dataDir(env))) {
+        if (isServeCommandLine(windowsCommandLine(pid) ?? "")) { run("taskkill", ["/PID", String(pid), "/T", "/F"]); stopped = true }
+        else try { unlinkSync(join(dataDir(env), "masp.pid")) } catch { /* already gone */ }
+      }
+      return { ok: true, detail: `Startup entry removed${stopped ? `; stopped MainSpace (pid ${pid})` : pid ? `; pid ${pid} is not a MainSpace server, left running` : ""}` }
     }
     if (process.platform === "darwin") {
       const plist = join(home(env), "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`)
@@ -130,6 +138,11 @@ export function startDetached(port: number, env: NodeJS.ProcessEnv = process.env
     windowsHide: true,
   })
   child.unref()
+}
+
+// The command line of a running process, or undefined when it cannot be read.
+function windowsCommandLine(pid: number): string | undefined {
+  try { return run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`]).trim() || undefined } catch { return undefined }
 }
 
 function windowsStartupFile(env: NodeJS.ProcessEnv): string {

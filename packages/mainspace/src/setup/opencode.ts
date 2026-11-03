@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { assertSafeWindowsCommand } from "./safe.js"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 
@@ -20,6 +21,7 @@ export function findOpenCode(env: NodeJS.ProcessEnv = process.env): string | und
 
 // .cmd/.bat shims (npm-installed CLIs on Windows) only run through a shell.
 function exec(bin: string, args: string[], timeout: number): string {
+  assertSafeWindowsCommand(bin, args)
   const shim = /\.(cmd|bat)$/i.test(bin)
   return execFileSync(shim ? `"${bin}"` : bin, args, {
     encoding: "utf8",

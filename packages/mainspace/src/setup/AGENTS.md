@@ -5,7 +5,8 @@ The server-side `masp setup`, `masp doctor` and `masp service` commands.
 
 - `compat.ts`: `masp setup` delegates to the installed universal adapter of the same version (through its durable launcher) or prints `npx --yes @kfhfardin/masp-adapter@<version> setup`. Host installation lives in `packages/adapter`; never import it here.
 - `doctor.ts`: `masp doctor` is server-only (health, data directory, secret key source/length/Unix mode bits, lazy key creation); host checks are `masp-adapter doctor`. Windows relies on inherited directory ACLs.
-- `service.ts`: install / uninstall / status of the login service per OS (Startup folder, launchd, systemd user). Not core; integration-tested (I17).
+- `service.ts`: install / uninstall / status of the login service per OS (Startup folder, launchd, systemd user). Not core; integration-tested (I17). On Windows it refuses an invalid port or a path with quote, `%`, `&`, `|`, `<`, `>`, `^` or a line break before writing the startup script, and `uninstallService` kills the process named in `masp.pid` only after its command line is verified as `dist/cli.js serve`.
+- `safe.ts`: `unsafeWindowsArg`, `safeBrowserUrl`, `isServeCommandLine`, `assertSafeWindowsCommand`, the gates `service.ts`, `opencode.ts`, `claude.ts` and `setup.ts` use before text reaches a Windows shell or script. **Core:** `unsafeWindowsArg` (with `safeBrowserUrl`) and `isServeCommandLine`.
 - `paths.ts`: home, data dir (`~/.masp`), host config paths. Not core.
 - Legacy host helpers kept as unit targets and for the manual-acceptance fixtures in `test-integration/helpers/`: `setup.ts` (`detectPlatforms` and the former per-host setup sequence), `config.ts`/`plugin.ts`/`opencode.ts` (OpenCode) and `claude.ts` (Claude Code: `upsertClaudeSettings`, `findClaude`, `claudeVersion`, hook install, `meta.json`, backfill). Production installation does not use them.
 

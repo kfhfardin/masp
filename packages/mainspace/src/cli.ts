@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server"
+import { unsafeWindowsArg } from "./setup/safe.js"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
@@ -56,10 +57,23 @@ function flag(argv: string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined
 }
 
+// An http(s) origin only: no credentials, path, query or characters that are unsafe in a Windows shell.
+function validServerOrigin(server: string): boolean {
+  try { const u = new URL(server); return /^https?:$/.test(u.protocol) && !u.username && !u.password && u.pathname === "/" && !u.search && !u.hash && !unsafeWindowsArg(server) } catch { return false }
+}
+
 async function main(argv: string[]): Promise<number> {
   const command = argv[0] ?? "help"
   const port = Number(flag(argv, "--port") ?? process.env.MASP_PORT ?? 8787)
   const server = (flag(argv, "--server") ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "")
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error("--port must be an integer from 1 to 65535")
+    return 2
+  }
+  if (!validServerOrigin(server)) {
+    console.error("--server must be an http(s) origin without credentials, path or shell metacharacters")
+    return 2
+  }
   const platformFlag = flag(argv, "--platform")
   const platforms = Platform.safeParse(platformFlag)
   if (platformFlag !== undefined && !platforms.success) {
