@@ -44,6 +44,9 @@ it("I33: authenticated native decisions, independent membership consent, free co
     const login = await fetch(base + "/v1/auth/human", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ key: ownerKey }) })
     expect(login.status).toBe(200)
     const cookie = login.headers.get("set-cookie")!.split(";")[0]!
+    // The owner cookie travels to the API path only and is not marked Secure over plain loopback HTTP.
+    expect(login.headers.get("set-cookie")).toMatch(/Path=\/v1(;|$)/i)
+    expect(login.headers.get("set-cookie")).not.toMatch(/Secure/i)
     expect((await call(`/v1/approvals/${id}/decision`, { cookie, origin: base, "content-type": "application/json" }, { decision: "approve_once" })).status).toBe(403)
     const session = await act(a, "/v1/auth/session", {})
     const tokenHeaders = { "content-type": "application/json", authorization: "Bearer " + session.body.agent_token }
@@ -86,6 +89,25 @@ it("I33: authenticated native decisions, independent membership consent, free co
     await finish(a, close.body)
     expect((await decide(c, stale.body.approval_id)).body.status).toBe("stale")
   } finally { await server.stop() }
+})
+
+it("I33: owner sign-in behind a declared TLS proxy sets a Secure cookie; a forwarded scheme is ignored otherwise", async () => {
+  const signIn = async (server: RunningServer, origin: string) => fetch(server.baseUrl + "/v1/auth/human", {
+    method: "POST", headers: { "content-type": "application/json", origin, "x-forwarded-proto": "https" },
+    body: JSON.stringify({ key: readFileSync(join(server.dataDir, "owner.key"), "utf8").trim() }),
+  })
+  const plain = await startServer()
+  const proxied = await startServer({ env: { MASP_ALLOW_REMOTE: "1" } })
+  try {
+    const host = (s: RunningServer) => new URL(s.baseUrl).host
+    expect((await signIn(plain, "https://" + host(plain))).status).toBe(403)
+    const behind = await signIn(proxied, "https://" + host(proxied))
+    expect(behind.status).toBe(200)
+    expect(behind.headers.get("set-cookie")).toMatch(/Secure/i)
+    expect(behind.headers.get("set-cookie")).toMatch(/Path=\/v1(;|$)/i)
+    expect((await signIn(proxied, "http://" + host(proxied))).status).toBe(403)
+    expect((await signIn(proxied, "https://evil.example")).status).toBe(403)
+  } finally { await plain.stop(); await proxied.stop() }
 })
 
 it("I33: v4 memberships survive restart but content and delivery await native consent", async () => {

@@ -50,12 +50,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     if (!allowRemote && !LOOPBACK_HOSTS.has(hostnameOf(host))) return c.json({ error: "FORBIDDEN" }, 403)
     const site = c.req.header("sec-fetch-site")
     if (site === "cross-site" || site === "same-site") return c.json({ error: "SAME_ORIGIN_REQUIRED" }, 403)
-    const origin = c.req.header("origin")
-    if (origin) {
-      let foreign = true
-      try { foreign = new URL(origin).host.toLowerCase() !== (host ?? "").toLowerCase() } catch { /* an unparsable Origin is foreign */ }
-      if (foreign) return c.json({ error: "SAME_ORIGIN_REQUIRED" }, 403)
-    }
+    if (c.req.header("origin") && !auth.sameOrigin(c.req.raw)) return c.json({ error: "SAME_ORIGIN_REQUIRED" }, 403)
     await next()
   })
 

@@ -12,10 +12,11 @@ export function approvalsRoutes(approvals: ApprovalService, auth: AuthService): 
     throw e
   })
   r.post("/auth/human", async c => {
-    if (c.req.header("origin") !== new URL(c.req.url).origin) throw new AuthError("SAME_ORIGIN_REQUIRED", 403)
+    if (!auth.sameOrigin(c.req.raw)) throw new AuthError("SAME_ORIGIN_REQUIRED", 403)
     const body = await c.req.json() as { key?: unknown }
     if (typeof body.key !== "string") throw new AuthError()
-    setCookie(c, "masp_owner", auth.login(body.key), { httpOnly: true, sameSite: "Strict", path: "/", maxAge: 28800 })
+    // Browsers share cookies across localhost ports, so the cookie travels only to the API path and, over HTTPS, only securely.
+    setCookie(c, "masp_owner", auth.login(body.key), { httpOnly: true, sameSite: "Strict", path: "/v1", maxAge: 28800, secure: auth.expectedOrigin(c.req.raw).startsWith("https:") })
     return c.json({ signed_in: true })
   })
   r.post("/auth/session", async c => {

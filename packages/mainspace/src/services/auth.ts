@@ -13,9 +13,9 @@ export const AGENT_TOKEN_MS = 2 * 60_000
 const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
 export class AuthService {
-  constructor(private readonly repo: Repository, private readonly ownerKey: string, private readonly adapterKeys: Record<Platform, string>, private readonly now = Date.now) {}
+  constructor(private readonly repo: Repository, private readonly ownerKey: string, private readonly adapterKeys: Record<Platform, string>, private readonly now = Date.now, private readonly trustProxy = false) {}
 
-  static load(repo: Repository, dataDir: string): AuthService {
+  static load(repo: Repository, dataDir: string, trustProxy = false): AuthService {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 })
     const key = (name: string) => {
       const path = join(dataDir, name)
@@ -24,7 +24,7 @@ export class AuthService {
       try { writeFileSync(path, value, { mode: 0o600, flag: "wx" }); return value }
       catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; return readFileSync(path, "utf8").trim() }
     }
-    return new AuthService(repo, key("owner.key"), Object.fromEntries(PLATFORMS.map(p => [p, key(`adapter-${p}.key`)])) as Record<Platform, string>)
+    return new AuthService(repo, key("owner.key"), Object.fromEntries(PLATFORMS.map(p => [p, key(`adapter-${p}.key`)])) as Record<Platform, string>, Date.now, trustProxy)
   }
   // A signed token is valid in one channel only: the owner's browser cookie or an Agent's bearer call credential.
   // The channel is part of what is signed, so neither can stand in for the other.
@@ -65,10 +65,21 @@ export class AuthService {
     const cookie = req.headers.get("cookie")?.split(";").map(v => v.trim()).find(v => v.startsWith("masp_owner="))?.slice(11)
     return cookie ? this.decode(cookie, "cookie") : undefined
   }
+  // The origin the browser addressed: the Host it sent and, behind a TLS proxy the operator declared (MASP_ALLOW_REMOTE), the forwarded scheme.
+  expectedOrigin(req: Request): string {
+    const url = new URL(req.url)
+    const forwarded = this.trustProxy ? req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase() : undefined
+    return `${forwarded === "https" || url.protocol === "https:" ? "https" : "http"}://${(req.headers.get("host") ?? url.host).toLowerCase()}`
+  }
+  sameOrigin(req: Request): boolean {
+    const origin = req.headers.get("origin")
+    if (!origin) return false
+    try { const parsed = new URL(origin); return /^https?:$/.test(parsed.protocol) && parsed.origin === this.expectedOrigin(req) } catch { return false }
+  }
   human(req: Request): Extract<Identity, { kind: "human" }> {
     const identity = this.identify(req)
     if (identity?.kind !== "human") throw new AuthError("FORBIDDEN", 403)
-    if (req.method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) throw new AuthError("SAME_ORIGIN_REQUIRED", 403)
+    if (req.method !== "GET" && !this.sameOrigin(req)) throw new AuthError("SAME_ORIGIN_REQUIRED", 403)
     return identity
   }
   agent(req: Request, id?: string): Extract<Identity, { kind: "agent" }> {

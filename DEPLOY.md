@@ -136,7 +136,7 @@ Adapter configuration must target that same origin and data directory. Running s
 |---|---|---|
 | `MASP_PORT` | `8787` | TCP port, 1–65535 |
 | `MASP_HOST` | `127.0.0.1` | Listen address |
-| `MASP_ALLOW_REMOTE` | off | `1` permits a non-loopback bind; it does not add a team identity model |
+| `MASP_ALLOW_REMOTE` | off | `1` permits a non-loopback bind and a non-loopback `Host`; it does not add a team identity model. It also makes MainSpace trust `X-Forwarded-Proto` from your TLS proxy (Caddy sends it), so an owner sign-in over HTTPS matches its `Origin` and gets a `Secure` cookie. Leave it off for loopback-only use |
 | `MASP_DATA_DIR` | `~/.masp` | Database, keys and installed adapter state |
 | `MASP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `MASP_ACTIVE_WINDOW_MIN` | `10` | Positive number of minutes used to derive online presence |

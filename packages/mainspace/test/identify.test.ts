@@ -1,5 +1,6 @@
 import { expect, it } from "vitest"
 import { approvalsFixture } from "./approval-fixture.js"
+import { AuthService } from "../src/services/auth.js"
 
 it("binds transport credentials to the correct platform and session, never to human approval authority", () => {
   const f = approvalsFixture()
@@ -25,6 +26,16 @@ it("binds transport credentials to the correct platform and session, never to hu
     expect(f.auth.identify(new Request("http://localhost", { headers: { cookie: "masp_owner=" + token } }))).toBeUndefined()
     expect(f.auth.identify(model)).toMatchObject({ kind: "agent", agentID: f.a })
     expect(() => f.auth.mcp({ agent_token: cookieToken })).toThrow()
+    // Owner actions need the Origin the browser addressed, scheme included; a forwarded scheme counts only behind a declared proxy.
+    const owner = (origin: string, extra: Record<string, string> = {}) => new Request("http://localhost/v1/agents/x/dispatches", { method: "POST", headers: { host: "localhost", cookie: "masp_owner=" + cookieToken, origin, ...extra } })
+    const proxied = new AuthService(f.repo, "owner-secret", { opencode: "oc-secret", "claude-code": "cc-secret", codex: "cx-secret" }, Date.now, true)
+    expect(f.auth.human(owner("http://localhost")).kind).toBe("human")
+    expect(() => f.auth.human(owner("https://localhost"))).toThrow("SAME_ORIGIN_REQUIRED")
+    expect(() => f.auth.human(owner("https://localhost", { "x-forwarded-proto": "https" }))).toThrow("SAME_ORIGIN_REQUIRED")
+    expect(proxied.human(owner("https://localhost", { "x-forwarded-proto": "https" })).kind).toBe("human")
+    expect(() => proxied.human(owner("http://localhost", { "x-forwarded-proto": "https" }))).toThrow("SAME_ORIGIN_REQUIRED")
+    expect(() => proxied.human(owner("https://evil.example", { "x-forwarded-proto": "https" }))).toThrow("SAME_ORIGIN_REQUIRED")
+    expect(() => f.auth.human(owner("not a url"))).toThrow("SAME_ORIGIN_REQUIRED")
     // Only a transport that presents a platform adapter credential can carry native decisions, and only for that platform's Agents.
     const relay = (key?: string) => new Request("http://localhost/mcp", key ? { headers: { authorization: "Bearer " + key } } : undefined)
     expect(f.auth.mcpTransport(relay("cc-secret"))).toBe("claude-code")
