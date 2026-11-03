@@ -506,3 +506,5 @@ LLD 09 release acceptance: passed. Evidence:
 - **Live:** the local service has run this code since 2026-11-03 with verified backups.
 
 The release gate (`scripts/verify-release.mjs`) now also requires I44, I45, I46 and M10 to be approved and this line to be recorded. Publication evidence is added after the tag workflow completes.
+
+**0.11.0 publication — 2026-11-03.** Tag `v0.11.0` at `d797a19`. CI 41592036637 passed all five jobs on that commit. Release workflow 41592676850 passed `verify` (including the paired-version and acceptance gate and the full integration suite), `publish to GitHub Packages`, `docker` (amd64 and arm64) and `github-release`. Published: `@kfhfardin/masp@0.11.0` and `@kfhfardin/masp-adapter@0.11.0` on GitHub Packages (private); `ghcr.io/kfhfardin/masp:0.11.0`, `:0.11` and `:latest`; and the [v0.11.0 Release](https://github.com/kfhfardin/masp/releases/tag/v0.11.0) with both tarballs. These are the only two published npm packages. The local 8787 service already runs this code from `main`; switching its runtime to the published artifact is a separate, backup-backed upgrade.
