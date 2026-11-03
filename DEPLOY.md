@@ -1,6 +1,6 @@
 # Deploying MASP
 
-Validated against the current checkout on **2026-11-03**. See [README](README.md#implementation-and-release-status) and [TESTING.md](TESTING.md) for the exact implementation and verification status.
+Validated against the current checkout on **2026-11-03**. See [TESTING.md](TESTING.md) for the exact implementation and verification status.
 
 **0.11.0** adds LLD 09: a private self-space for every Agent with recovery after compaction, member-only room content sealed at rest, no prompt text in rosters, and uniform invitation handling on all three hosts. Upgrading an existing installation needs the one-time `masp protect-rooms` step below for rooms created before 0.11.0. The standalone adapter packages are retired.
 
