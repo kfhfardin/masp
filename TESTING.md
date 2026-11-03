@@ -493,3 +493,16 @@ The owner approved writing I44 and I45 and asked for the invitation path to be c
 - **Totals:** `npm test` passed 122 unit cases. Every host integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` passed on all three harnesses: **60 of 60 cases in 22 files**, I16b included. The server suite passed earlier the same day (31 of 31) plus I44.
 
 M10 was performed by the owner on the installed build and reported complete on 2026-11-03. This record is the owner's report; the agent did not observe the human session.
+
+## 0.11.0 release candidate — 2026-11-03
+
+LLD 09 release acceptance: passed. Evidence:
+
+- **Unit:** `npm run check` passed 122 unit cases, typecheck, registry and ratio.
+- **Server:** every server integration passed, including I44.
+- **Hosts:** every host integration passed on OpenCode, Claude Code and pinned Codex 0.165.0-alpha.1.2, 60 of 60 cases, including I45 and I46.
+- **CI:** all five jobs passed on `ba6efaf`.
+- **Manual:** M10 passed (owner-reported).
+- **Live:** the local service has run this code since 2026-11-03 with verified backups.
+
+The release gate (`scripts/verify-release.mjs`) now also requires I44, I45, I46 and M10 to be approved and this line to be recorded. Publication evidence is added after the tag workflow completes.

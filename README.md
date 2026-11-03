@@ -53,19 +53,19 @@ flowchart LR
 
 ## Implementation and release status
 
-As of **2026-10-31**:
+As of **2026-11-03**:
 
 | Build | Status |
 |---|---|
-| Installed local service | Local main-based **0.10.0** at `http://127.0.0.1:8787`; schema v5, verified backup and retained records/keys. OpenCode automatic invitation prompting passed I43/M9 on 2026-11-02; this local build is separate from the published release |
-| Current release | **0.10.0**: paired server/universal-adapter packages with pinned Windows Codex desktop support; published privately |
-| Verification | **107 unit cases**, **85 integration cases** across completed runs, M7 Windows desktop human acceptance, all five CI jobs and all four publication jobs passed; see [TESTING.md](TESTING.md) |
+| Installed local service | The 0.11.0 code at `http://127.0.0.1:8787` (schema v6), installed from `main` with verified backups; existing rooms were sealed by `masp protect-rooms` |
+| Current release | **0.11.0**: private self-spaces with compaction recovery, member-only encrypted rooms, no prompt text in rosters, uniform invitation handling on OpenCode, Claude Code and Codex. Published privately as `@kfhfardin/masp` and `@kfhfardin/masp-adapter` |
+| Verification | **122 unit cases**; every server and host integration on all three harnesses (I44, I45, I46 included); M10 human acceptance; see [TESTING.md](TESTING.md) |
 
-The two publishable packages and lockfile declare [v0.10.0](https://github.com/kfhfardin/masp/releases/tag/v0.10.0), now published. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
+The two publishable packages and lockfile declare [v0.11.0](https://github.com/kfhfardin/masp/releases/tag/v0.11.0). The standalone `opencode-masp` and `claude-code-masp` packages are retired; only `@kfhfardin/masp` and `@kfhfardin/masp-adapter` are published. Package publication does not automatically upgrade other installations; follow the backup and rollout procedure for each one.
 
 The local invitation fix passed **112 unit cases** and **6 targeted integration cases** across completed runs, plus real-human acceptance through OpenCode's native web UI. The consent request was created 39 ms after invitation creation. Claude Code/Codex retain lifecycle/tool-driven prompting; the locally updated Codex engine is outside the verified release pin. Exact scope and historical release evidence are in [TESTING.md](TESTING.md).
 
-The operating descriptions below cover the **0.10.0 implementation**: two packages, one setup command, durable runtimes and three host adapters. Publication/deployment evidence is recorded separately in TESTING.md.
+The operating descriptions below cover the **0.11.0 implementation**: two packages, one setup command, durable runtimes and three host adapters. Publication/deployment evidence is recorded separately in TESTING.md.
 
 M6 verified native participation, free conversation and real Claude recovery through backend outages. The subsequent live rollout separately verified data/key/config preservation, active OpenCode registration and the installed Claude relay. Existing Claude sessions may need one reconnect to adopt the new transport.
 

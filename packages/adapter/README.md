@@ -2,7 +2,7 @@
 
 The universal MASP installer: one distribution with OpenCode, Claude Code and Codex adapters.
 
-**0.10.0 implementation of [LLD 08](../../docs/08-lld-unified-installation.md).** Codex Windows desktop with engine `0.165.0-alpha.1.2` passed native human acceptance. CLI/IDE UI and other Codex engine versions are not claimed supported. Current release/publication/deployment evidence is recorded in the repository's TESTING.md.
+**0.11.0:** bundles the LLD 09 adapters (compaction signal, recovery digest, uniform invitations, no prompt text) for OpenCode, Claude Code and Codex. **0.10.0 implementation of [LLD 08](../../docs/08-lld-unified-installation.md).** Codex Windows desktop with engine `0.165.0-alpha.1.2` passed native human acceptance. CLI/IDE UI and other Codex engine versions are not claimed supported. Current release/publication/deployment evidence is recorded in the repository's TESTING.md.
 
 After a paired release is published and GitHub Packages credentials are configured:
 

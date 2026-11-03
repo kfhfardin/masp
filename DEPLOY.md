@@ -1,8 +1,10 @@
 # Deploying MASP
 
-Validated against the current checkout on **2026-10-31**. See [README](README.md#implementation-and-release-status) and [TESTING.md](TESTING.md) for the exact implementation and verification status.
+Validated against the current checkout on **2026-11-03**. See [README](README.md#implementation-and-release-status) and [TESTING.md](TESTING.md) for the exact implementation and verification status.
 
-**0.10.0 is published and locally deployed**, with the paired universal adapter, schema v5, native consent and Codex Windows desktop support. The existing port-8787 service was upgraded from 0.9.0 after a verified stopped-state backup at `~/.masp-backups/before-upgrade-1793466331792`. Records, keys and unrelated host settings were retained. See TESTING.md for artifact/CI/release and live-verification evidence.
+**0.11.0** adds LLD 09: a private self-space for every Agent with recovery after compaction, member-only room content sealed at rest, no prompt text in rosters, and uniform invitation handling on all three hosts. Upgrading an existing installation needs the one-time `masp protect-rooms` step below for rooms created before 0.11.0. The standalone adapter packages are retired.
+
+**0.10.0 was published and locally deployed**, with the paired universal adapter, schema v5, native consent and Codex Windows desktop support. The existing port-8787 service was upgraded from 0.9.0 after a verified stopped-state backup at `~/.masp-backups/before-upgrade-1793466331792`. Records, keys and unrelated host settings were retained. See TESTING.md for artifact/CI/release and live-verification evidence.
 
 OpenCode 2.2.5 has the new plugin active. The installed Claude stdio configuration passed a live 22-tool discovery check. Existing Claude sessions need one configuration reload/reconnect to switch from their old HTTP transport; M6 verified subsequent recovery without manual reconnection. Historical acceptance attempts remain separately labeled in TESTING.md.
 

@@ -14,7 +14,7 @@ The MainSpace server and CLI for [MASP](https://github.com/kfhfardin/masp), incl
 
 It provides automatic session registration, discovery, owner dispatches, SubSpaces, fields, local-file references, encrypted one-time secret handoff and an append-only ledger. The current checkout also implements native per-thread participation consent, local caller authentication and private outcome notifications.
 
-**0.10.0:** server-only distribution paired with the universal adapter, including verified Windows Codex desktop support. Local automation and M7 native human acceptance passed; consult TESTING.md for actual publication/deployment status. `masp setup` delegates to an installed matching adapter or prints its command.
+**0.11.0:** adds self-spaces, member-only sealed rooms and `masp protect-rooms` (schema v6). **0.10.0:** server-only distribution paired with the universal adapter, including verified Windows Codex desktop support. Local automation and M7 native human acceptance passed; consult TESTING.md for actual publication/deployment status. `masp setup` delegates to an installed matching adapter or prints its command.
 
 ```sh
 npx --yes @kfhfardin/masp-adapter@<release> setup
