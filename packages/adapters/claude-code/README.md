@@ -1,6 +1,6 @@
 # @kfhfardin/claude-code-masp
 
-The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). This workspace is a private build input to released `@kfhfardin/masp-adapter@0.9.0`, which bundles the hook and default recovery relay.
+The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). This workspace is a private build input; the standalone `@kfhfardin/claude-code-masp` package is retired (2026-11-03). It ships inside released `@kfhfardin/masp-adapter@0.9.0`, which bundles the hook and default recovery relay.
 
 ```sh
 npx --yes @kfhfardin/masp-adapter@0.9.0 setup --platform claude-code

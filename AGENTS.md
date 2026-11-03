@@ -10,15 +10,15 @@ One repository, one server, one adapter per platform, one contract:
 |---|---|---|---|
 | `packages/mainspace` | `@kfhfardin/masp` (bin `masp`) | Its own process: `masp serve` | MainSpace registry, ledger, HTTP API, dashboard and server CLI |
 | `packages/adapter` | `@kfhfardin/masp-adapter` (bin `masp-adapter`) | Installer, reconciliation worker and Claude relay | Paired durable installation and all bundled host adapters |
-| `packages/adapters/opencode` | Private build input; historical package retained | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent |
-| `packages/adapters/claude-code` | Private build input; historical package retained | Claude hooks, one process per event | Registration, context/dispatch delivery and PreToolUse identity binding |
+| `packages/adapters/opencode` | Private build input (standalone package retired) | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent |
+| `packages/adapters/claude-code` | Private build input (standalone package retired) | Claude hooks, one process per event | Registration, context/dispatch delivery and PreToolUse identity binding |
 | `packages/adapters/codex` | Private build input | Codex hooks and metadata-bound local relay | Store-scoped concrete-thread identity, metadata backfill, active context and native consent |
 | `packages/adapter-core` | `@masp/adapter-core` (internal, bundled) | Inside every adapter | Durable queue, activity, authenticated client, roster caching, dispatch framing and polling |
 | `packages/shared` | `@masp/shared` (internal, bundled) | Imported by all | The wire contract (Zod schemas), `Platform` enum, id helpers |
 
 Adapters and the server share **only** `@masp/shared` and talk **only** over HTTP. Never import one into the other. Domain behavior stays platform-neutral; host APIs belong in adapters. Local authentication maps trusted platform credentials and native decision channels explicitly. A new platform needs its enum/handle, adapter duties, authenticated session binding and approved host tests.
 
-**LLD 08 / released 0.10.0:** two user-facing packages, paired server/universal-adapter versions, two tarballs and the server GHCR image. Host workspaces are private build inputs; historical standalone adapter releases remain available. The universal package bundles private libraries and MCP SDK; its external runtime dependency is the published `@opencode/plugin`.
+**LLD 08 / released 0.10.0:** two user-facing packages, paired server/universal-adapter versions, two tarballs and the server GHCR image. Host workspaces are private build inputs and are never published on their own. The only published packages are `@kfhfardin/masp` and `@kfhfardin/masp-adapter` (standalone adapters retired 2026-11-03: the standalone `@kfhfardin/opencode-masp` and `@kfhfardin/claude-code-masp` packages are withdrawn from GitHub Packages; every version is kept in `~/.masp-backups/retired-packages-1793683967`, and the historical tarballs stay attached to their GitHub Releases). The universal package bundles private libraries and MCP SDK; its external runtime dependency is the published `@opencode/plugin`.
 
 LLD 08 implementation is authorized. I36 includes the former I37 scope; I37 is retained without a file. I36/I38/I39, M6 and legacy integration-fixture migration are approved. The relay passed automated and real-human acceptance and is the default for new installs; existing managed installs retain their selected transport. The LLD 08 rules here supersede historical packaging counts below. Existing 0.8.0 artifacts remain immutable.
 
