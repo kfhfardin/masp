@@ -18,6 +18,13 @@ it("binds transport credentials to the correct platform and session, never to hu
     expect(() => f.auth.agent(new Request("http://localhost", { headers: { authorization: "Bearer cc-secret", "x-masp-agent": f.a } }))).toThrow("FORBIDDEN")
     const human = new Request("http://localhost", { headers: { cookie: "masp_owner=" + f.auth.login("owner-secret") } })
     expect(() => f.auth.adapterDecision(human)).toThrow("FORBIDDEN")
+    // A token is valid in its own channel only: the owner cookie is not a bearer credential and an Agent token is not a cookie.
+    const cookieToken = f.auth.login("owner-secret")
+    expect(f.auth.identify(human)).toMatchObject({ kind: "human" })
+    expect(f.auth.identify(new Request("http://localhost", { headers: { authorization: "Bearer " + cookieToken, origin: "http://localhost" } }))).toBeUndefined()
+    expect(f.auth.identify(new Request("http://localhost", { headers: { cookie: "masp_owner=" + token } }))).toBeUndefined()
+    expect(f.auth.identify(model)).toMatchObject({ kind: "agent", agentID: f.a })
+    expect(() => f.auth.mcp({ agent_token: cookieToken })).toThrow()
     // Only a transport that presents a platform adapter credential can carry native decisions, and only for that platform's Agents.
     const relay = (key?: string) => new Request("http://localhost/mcp", key ? { headers: { authorization: "Bearer " + key } } : undefined)
     expect(f.auth.mcpTransport(relay("cc-secret"))).toBe("claude-code")

@@ -85,7 +85,7 @@ export function backupState(data: string, hostFiles: string[], cli: string, prev
   }
   const db = join(backup, "data", "masp.db")
   const verification = existsSync(db) ? JSON.parse(run(process.execPath, [cli, "verify-state", db], process.env, 120_000)) as unknown : null
-  if (process.env.MASP_SECRET_KEY) atomicWrite(join(backup, "external-secret.key"), process.env.MASP_SECRET_KEY)
+  // An operator-supplied MASP_SECRET_KEY stays with the operator: the backup records only that one is in use.
   if (previousCli) {
     const npm = findExecutable("npm")
     if (!npm) throw new Error("npm is required to preserve the previous server artifact")

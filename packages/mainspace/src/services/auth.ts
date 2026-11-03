@@ -8,6 +8,7 @@ export type Identity = { kind: "human"; principalID: string } | { kind: "agent";
 export class AuthError extends Error {
   constructor(readonly code = "AUTHENTICATION_REQUIRED", readonly status = 401) { super(code) }
 }
+type Channel = "cookie" | "bearer"
 export const AGENT_TOKEN_MS = 2 * 60_000
 const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
@@ -25,18 +26,23 @@ export class AuthService {
     }
     return new AuthService(repo, key("owner.key"), Object.fromEntries(PLATFORMS.map(p => [p, key(`adapter-${p}.key`)])) as Record<Platform, string>)
   }
-  private token(data: object): string {
-    const payload = Buffer.from(JSON.stringify(data)).toString("base64url")
-    return payload + "." + createHmac("sha256", this.ownerKey).update(payload).digest("base64url")
+  // A signed token is valid in one channel only: the owner's browser cookie or an Agent's bearer call credential.
+  // The channel is part of what is signed, so neither can stand in for the other.
+  private sign(channel: Channel, payload: string): string {
+    return createHmac("sha256", this.ownerKey).update(channel + "." + payload).digest("base64url")
   }
-  private decode(token: string): Identity | undefined {
+  private token(channel: Channel, data: object): string {
+    const payload = Buffer.from(JSON.stringify(data)).toString("base64url")
+    return payload + "." + this.sign(channel, payload)
+  }
+  private decode(token: string, channel: Channel): Identity | undefined {
     const [payload, sig] = token.split(".")
-    if (!payload || !sig || !equal(sig, createHmac("sha256", this.ownerKey).update(payload).digest("base64url"))) return
+    if (!payload || !sig || !equal(sig, this.sign(channel, payload))) return
     try {
       const data = JSON.parse(Buffer.from(payload, "base64url").toString()) as Identity & { exp: number }
       if (data.exp <= this.now()) return
-      if (data.kind === "human" && data.principalID === LOCAL_PRINCIPAL_ID) return data
-      if (data.kind === "agent") {
+      if (channel === "cookie" && data.kind === "human" && data.principalID === LOCAL_PRINCIPAL_ID) return data
+      if (channel === "bearer" && data.kind === "agent") {
         const row = this.repo.getAgent(data.agentID)
         if (row?.host_session_id === data.sessionID && row.principal_id === data.principalID) return data
       }
@@ -53,11 +59,11 @@ export class AuthService {
         if (row?.platform !== platform) throw new AuthError("FORBIDDEN", 403)
         return { kind: "agent", principalID: row.principal_id, agentID: row.id, sessionID: row.host_session_id }
       }
-      const decoded = this.decode(bearer)
+      const decoded = this.decode(bearer, "bearer")
       if (decoded) return decoded
     }
     const cookie = req.headers.get("cookie")?.split(";").map(v => v.trim()).find(v => v.startsWith("masp_owner="))?.slice(11)
-    return cookie ? this.decode(cookie) : undefined
+    return cookie ? this.decode(cookie, "cookie") : undefined
   }
   human(req: Request): Extract<Identity, { kind: "human" }> {
     const identity = this.identify(req)
@@ -79,7 +85,7 @@ export class AuthService {
   mcp(input: { agent_id?: string | undefined; agent_token?: string | undefined }): Extract<Identity, { kind: "agent" }> {
     // MCP session IDs route elicitation responses; they do not authenticate an Agent. Bind every
     // call with the short-lived credential injected by the trusted PreToolUse hook.
-    const identity = input.agent_token ? this.decode(input.agent_token) : undefined
+    const identity = input.agent_token ? this.decode(input.agent_token, "bearer") : undefined
     if (identity?.kind !== "agent") throw new AuthError()
     if (input.agent_id && input.agent_id !== identity.agentID) throw new AuthError("FORBIDDEN", 403)
     return identity
@@ -102,11 +108,11 @@ export class AuthService {
     if (!PLATFORMS.some(platform => equal(bearer, this.adapterKeys[platform]))) throw new AuthError("FORBIDDEN", 403)
     const identity = this.agent(req, agentID)
     // A call credential only has to outlive the hook-to-tool hop; a copy left in a transcript expires with it.
-    return this.token({ ...identity, exp: this.now() + AGENT_TOKEN_MS })
+    return this.token("bearer", { ...identity, exp: this.now() + AGENT_TOKEN_MS })
   }
   login(key: string): string {
     if (!equal(key, this.ownerKey)) throw new AuthError()
-    return this.token({ kind: "human", principalID: LOCAL_PRINCIPAL_ID, exp: this.now() + 8 * 60 * 60_000 })
+    return this.token("cookie", { kind: "human", principalID: LOCAL_PRINCIPAL_ID, exp: this.now() + 8 * 60 * 60_000 })
   }
   digest(value: string): string { return createHmac("sha256", this.ownerKey).update(value).digest("hex") }
 }
