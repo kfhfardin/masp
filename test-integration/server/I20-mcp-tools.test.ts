@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
-import { authHeaders, sessionToken } from "../helpers/server.js"
+import { authHeaders, fixtureFetch, sessionToken } from "../helpers/server.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
@@ -23,6 +23,9 @@ afterAll(async () => {
   await server.stop()
 })
 
+// The active window is three seconds, so a slow runner can outlast it between the setup and a test: say each agent is active now.
+const touchActive = (...ids: string[]) => Promise.all(ids.map((id) => fixtureFetch(`${server.baseUrl}/v1/agents/${id}/activity`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent_id: id }) })))
+
 const call = async (name: string, args: Record<string, unknown>) => {
   const r = await client.callTool({ name, arguments: { ...args, ...(typeof args.agent_id === "string" ? { agent_token: await sessionToken(server.baseUrl, args.agent_id) } : {}) } })
   if (!r.structuredContent && Array.isArray(r.content)) r.structuredContent = JSON.parse((r.content[0] as { text: string }).text)
@@ -30,6 +33,7 @@ const call = async (name: string, args: Record<string, unknown>) => {
 }
 
 it("I20a: the MCP server lists the three discovery tools and answers whoami and agents (all, and active only)", async () => {
+  await touchActive(a, b)
   const tools = await client.listTools()
   expect(tools.tools).toHaveLength(22)
   expect(tools.tools.map((t) => t.name)).toEqual(expect.arrayContaining(["masp_ack", "masp_agents", "masp_describe", "masp_inbox", "masp_whoami"]))
@@ -74,6 +78,7 @@ it("I20c: untrusted clients cannot exhaust /mcp sessions against a host relay", 
 })
 
 it("I20b: masp_describe sets handle and summary, refuses a handle held by another active agent, and is in the ledger", async () => {
+  await touchActive(a, b)
   const ok = await call("masp_describe", { agent_id: b, handle: "@reviewer", summary: "reviewing the adjudicator spec" })
   expect(ok.isError).toBeFalsy()
   expect(ok.structuredContent).toMatchObject({ agent_id: b, handle: "@reviewer", summary: "reviewing the adjudicator spec" })
