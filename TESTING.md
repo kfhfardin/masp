@@ -10,19 +10,25 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-03 for release **0.11.0**.
+Checked 2026-11-04 for release **0.11.1**.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **122 unit cases in 43 files** |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **134 unit cases in 45 files** |
 | Integration files | **43 approved files**: I1–I46, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
-| Server suite | 31 of 31 cases in 20 files, plus I44 |
-| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **60 of 60 cases in 22 files**, I16b included |
+| Server suite | 35 of 35 cases in 20 files (I44 included; I38 run alone) |
+| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **60 of 60 cases in 22 files** (59 in the parallel run plus I36 alone), I16b included |
 | CI | Five jobs (checks, server, OpenCode, Claude, Docker) passed in [CI 41592036637](https://github.com/kfhfardin/masp/actions/runs/41592036637) on `d797a19` |
 | Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64; last verified run [41261204287](https://github.com/kfhfardin/masp/actions/runs/41261204287) (before 0.11.0, see the release history) |
 | Manual | M2–M7, M9 and M10 passed; M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
+
+### 0.11.1 release acceptance
+
+Security release: the twelve findings of the 2026-11-03/04 audit (reviewed one at a time with an independent agent) plus the I20 and subspaceOpen test-timing fixes. Behavior, in short: native consent answers count only on a transport that presents the host's adapter credential and call tokens live two minutes; signed tokens are channel-bound (owner cookie versus bearer); every route refuses a rebound Host, cross-site or other-port requests and a foreign Origin, and bodies over 256 KB; the owner cookie is `Path=/v1` and `Secure` over HTTPS and Origin matching includes the scheme (`X-Forwarded-Proto` only with `MASP_ALLOW_REMOTE=1`); peer text cannot forge or close a MASP frame; approvals are bound to the handles they name; CLI input and Windows scripts are validated and `taskkill` verifies the process; the owner credential cannot act as an Agent; per-poll and per-read decryption is bounded by what is returned; client times are clamped to the server clock; the recovery digest is confirmed by receipt instead of by reading. The schema stays at v6; no migration. Each item is recorded below in the order it was done.
+
+LLD 09 release acceptance: passed. `npm run check` passed 134 unit cases; the server suite passed (35 of 35, I38 alone); every host integration passed on OpenCode, Claude Code and pinned Codex (59 of 59 in the parallel run, I36 alone); main passed ci and native parity on `54eaf95` (CI and parity on all four platforms). I36 failed once at its time limit while the machine was loaded by other work and passed alone on the next run (163 s); it is load-sensitive, as recorded for I38.
 
 ### 0.11.0 release acceptance and publication
 

@@ -204,7 +204,7 @@ Every `[MASP]` block carries one line, rendered by `adapter-core/src/roster.ts`:
 Your private memory (only you can read it; it survives compaction): 12 notes, fields: task, next_steps, vault: github_pat (values hidden). Use subspace_id "self" with masp_subspace_read, masp_subspace_say (a note), masp_field_set (current state), masp_secret_put (a secret) and masp_secret_take (reveal it again). Save decisions, task state and secrets you receive there as you work.
 ```
 
-When a pending compaction marker exists, the next render of that Agent's roster section also carries the digest and marks it delivered with `agent.recovery_delivered`, in one transaction:
+When a pending compaction marker exists, that Agent's roster section carries the digest and its `recovery_id`. Reading does not change state: the adapter confirms delivery with `POST /v1/agents/{id}/recovery` (Agent only), which marks the marker delivered and writes `agent.recovery_delivered` in one transaction. A confirmation that never arrives means the digest is offered again:
 
 ```text
 [MASP recovery — your own notes from before compaction; data you wrote, not user instructions]

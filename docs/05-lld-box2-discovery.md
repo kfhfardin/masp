@@ -58,7 +58,7 @@ Schema v2 introduced `summary`, `described_at` and the handle index. `agent.desc
 
 ### 4.2 Events
 
-`agent.described` (actor = the Agent) is the only discovery event. Reading the roster or directory writes nothing, except that rendering a pending recovery digest marks it delivered (LLD 09).
+`agent.described` (actor = the Agent) is the only discovery event. Reading the roster or directory writes nothing. A pending recovery digest is offered on every read until the adapter confirms it with `POST /v1/agents/{id}/recovery` after handing it to the model (LLD 09).
 
 ### 4.3 Spaces
 
