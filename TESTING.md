@@ -225,6 +225,8 @@ Security audit Issue #6 (2026-11-03): an approval is bound to the current @handl
 
 Security audit Issue #7 (2026-11-03): `masp --port` and `--server` are validated (exit 2); on Windows the generated startup script and the `.cmd`/`.bat` and browser launches refuse quotes, `%`, `&`, `|`, `<`, `>`, `^` and line breaks; `uninstallService` kills a process from `masp.pid` only after its command line is verified as a MainSpace `dist/cli.js serve` (otherwise it removes the stale pid file and leaves the process alone). Two new unit files cover the pure checks; the Windows-only paths are exercised by I17 on a Windows host.
 
+Security audit Issue #8 (2026-11-04): the owner credential can no longer describe, report activity for or read whoami as an existing Agent (403; an unknown id still gets its 404), so the ledger actor is always the Agent, and `GET /v1/dispatches/{id}` authorizes against the dispatch's real recipient (`DispatchService.agentOf`), so another Agent gets 403 whether or not the recipient has consented. Added to I21 (owner forgery) and I33 (consent oracle); both fail without the change. Verified: 128 unit cases, the server suite (34 cases) and every host suite except I36 (59/59).
+
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
 | I44 | test-integration/server/I44-self-space.test.ts | v5→v6 migration on a copied real database; live and lazy provisioning; `self` alias over HTTP/MCP; privacy refusals and `NOT_FOUND`; vault put/reveal/retire; room take with `keep`; value exclusion from events | New room kind, schema, alias resolution and re-revealable secrets change server authorization paths | A62 A63 A64 A65 A66 A67 A69 A70 | approved | owner / 2026-11-03 |

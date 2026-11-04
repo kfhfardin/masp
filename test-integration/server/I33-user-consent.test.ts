@@ -134,6 +134,10 @@ it("I33: v4 memberships survive restart but content and delivery await native co
     expect((await get(`/v1/dispatches?state=pending&agent_id=${agent}`)).dispatches).toEqual([])
     expect((await get(`/v1/agents/${agent}/dispatches`)).dispatches).toEqual([])
     expect((await fetch(base + "/v1/dispatches/dsp_legacy", { headers })).status).toBe(404)
+    // Another Agent cannot tell whether the recipient has consented: an existing dispatch is 403, an unknown one 404.
+    const stranger = (await (await fetch(base + "/v1/agents", { method: "POST", headers: registrationHeaders(base), body: JSON.stringify(registerBody({ host_session_id: "stranger", handle: "@stranger" })) })).json() as { agent_id: string }).agent_id
+    expect((await fetch(base + "/v1/dispatches/dsp_legacy", { headers: authHeaders(base, stranger) })).status).toBe(403)
+    expect((await fetch(base + "/v1/dispatches/dsp_nothing", { headers: authHeaders(base, stranger) })).status).toBe(404)
     const pending = await get(`/v1/subspaces/sub_legacy?agent_id=${agent}`)
     expect(pending.status).toBe("approval_required")
     expect(JSON.stringify(pending)).not.toContain("legacy-private-content")

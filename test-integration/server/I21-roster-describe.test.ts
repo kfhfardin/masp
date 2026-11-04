@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
 import { fixtureFetch as fetch } from "../helpers/server.js"
-import { get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
+import { authHeaders, get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
 
 let server: RunningServer
 let a: string, b: string, old: string
@@ -54,6 +54,12 @@ it("I21b: describe sets handle and summary with the active-handle rule; the even
   expect(await taken.json()).toEqual({ error: "HANDLE_TAKEN", by: a })
   expect((await describe(a, { handle: "not a handle" })).status).toBe(400)
   expect((await describe("agt_missing", { summary: "x" })).status).toBe(404)
+  // The owner credential is not an Agent: it cannot describe, report activity for or read whoami as an existing Agent.
+  const asOwner = (path: string, body?: unknown) => globalThis.fetch(server.baseUrl + path, { method: body === undefined ? "GET" : "POST", headers: authHeaders(server.baseUrl), ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+  expect((await asOwner(`/v1/agents/${b}/describe`, { agent_id: b, summary: "forged by the owner" })).status).toBe(403)
+  expect((await asOwner(`/v1/agents/${b}/activity`, { agent_id: b, compacted: true })).status).toBe(403)
+  expect((await asOwner(`/v1/agents/${b}/whoami`)).status).toBe(403)
+  expect((await get(server.baseUrl, `/v1/agents/${b}`)).json.summary).not.toBe("forged by the owner")
 
   const events = (await get(server.baseUrl, `/v1/events?type=agent.described`)).json.events
   expect(events).toHaveLength(1)

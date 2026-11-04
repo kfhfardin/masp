@@ -111,6 +111,9 @@ export class DispatchService {
     return { dispatch: this.toPublic(row.row), created: row.created }
   }
 
+  // The recipient of a dispatch regardless of consent: for authorization only, never for content.
+  agentOf(id: string): string | undefined { return this.repo.getDispatch(id)?.agent_id }
+
   get(id: string, viewer: Viewer = "agent"): Dispatch | undefined {
     const row = this.repo.getDispatch(id)
     return row && this.readable(row) ? this.toPublic(row, viewer) : undefined

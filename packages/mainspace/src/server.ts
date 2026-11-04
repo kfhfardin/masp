@@ -77,9 +77,16 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     }
     const ownPath = path.match(/^\/v1\/agents\/([^/]+)\/(activity|describe|whoami|dispatches)$/)
     if (ownPath) {
-      if (ownPath[2] === "dispatches" && method === "POST") auth.human(c.req.raw)
-      else if (who?.kind !== "human") auth.agent(c.req.raw, ownPath[1])
-      if (method !== "GET" && who?.kind === "human") auth.human(c.req.raw)
+      if (ownPath[2] === "dispatches") {
+        // The owner sends and reads an Agent's dispatches; any other caller must be that Agent.
+        if (method === "POST") auth.human(c.req.raw)
+        else if (who?.kind !== "human") auth.agent(c.req.raw, ownPath[1])
+      } else {
+        // activity, describe and whoami are the Agent's own: the owner credential never acts as the Agent, so the
+        // ledger's actor is always the Agent. An unknown id still reaches the handler for its 404.
+        if (who?.kind === "human") { if (registry.get(ownPath[1]!)) throw new AuthError("FORBIDDEN", 403) }
+        else auth.agent(c.req.raw, ownPath[1])
+      }
     }
     if (path.startsWith("/v1/dispatches")) {
       if (!who || who.kind === "human") auth.human(c.req.raw)
@@ -87,8 +94,9 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
         if (who.kind === "agent" && c.req.query("agent_id") !== who.agentID) throw new AuthError("FORBIDDEN", 403)
         if (who.kind === "adapter" && c.req.query("platform") !== who.platform) throw new AuthError("FORBIDDEN", 403)
       } else {
-        const d = dispatch.get(path.split("/")[3]!)
-        const actor = auth.agent(c.req.raw, d?.agent_id)
+        // The raw owner of the dispatch, not the consent-filtered view: another Agent gets 403 whether or not the
+        // recipient has joined the room yet, so the answer cannot reveal consent.
+        const actor = auth.agent(c.req.raw, dispatch.agentOf(path.split("/")[3]!))
         if (method !== "GET") {
           const input = await c.req.raw.clone().json() as { agent_id?: string }
           if (input.agent_id !== actor.agentID) throw new AuthError("FORBIDDEN", 403)
