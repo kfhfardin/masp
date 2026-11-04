@@ -8,7 +8,8 @@ it("opens idempotently, separates public existence from content, and rolls back 
   const f = fixture(); opened.push(f)
   const req = { agent_id: f.a, purpose: "Review", members: [f.b, f.b], idempotency_key: "open-1" }
   const first = f.rooms.open(req)
-  expect(first.subspace.members.map(m => m.id)).toEqual([f.a, f.b])   // no implicit owner observer (LLD 09 §15)
+  // The owner and the first invitee are added in the same millisecond, so their order is by random id: compare as a set.
+  expect(first.subspace.members.map(m => m.id).sort()).toEqual([f.a, f.b].sort())   // no implicit owner observer (LLD 09 §15)
   expect(f.rooms.open(req)).toMatchObject({ created: false, subspace: { subspace_id: first.subspace.subspace_id } })
   expect(f.dispatch.pending({ agent_id: f.b })).toHaveLength(1)
   const existence = f.rooms.list(f.c, "all", "open")[0]!

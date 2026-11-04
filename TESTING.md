@@ -235,6 +235,8 @@ Security audit Issue #12 remainder and the #9 follow-up (2026-11-04): `SubspaceS
 
 I20 fixture race, 2026-11-04: native parity failed on macOS Intel in I20b ("expected false to be true" on the HANDLE_TAKEN check). The server runs with a three-second active window and nothing refreshed the agents between setup and the test, so a slow runner let the holder of the handle go quiet and the handle was correctly free. I20a and I20b now report both agents active first; product code and assertions are unchanged.
 
+subspaceOpen unit flake, 2026-11-04: native parity failed on macOS arm64 because the owner and the first invitee are added in the same millisecond and `listMembers` breaks that tie by random UUIDv7 id, so the test's expected `[owner, member]` order held only half the time. The test now compares the members as a set; product code is unchanged.
+
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
 | I44 | test-integration/server/I44-self-space.test.ts | v5→v6 migration on a copied real database; live and lazy provisioning; `self` alias over HTTP/MCP; privacy refusals and `NOT_FOUND`; vault put/reveal/retire; room take with `keep`; value exclusion from events | New room kind, schema, alias resolution and re-revealable secrets change server authorization paths | A62 A63 A64 A65 A66 A67 A69 A70 | approved | owner / 2026-11-03 |
