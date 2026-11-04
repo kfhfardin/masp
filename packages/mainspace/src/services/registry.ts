@@ -55,11 +55,14 @@ export class RegistryService {
     if (existing) return { created: false, body: toExisting(existing) }
 
     const now = this.clock()
+    // Host timestamps are claims by the client: none may be later than this server's clock, or last_seen's forward-only
+    // rule would pin the Agent online (and its @handle held) forever.
+    const hostCreated = Math.min(req.host_created_at, now), hostUpdated = Math.min(req.host_updated_at, now)
     const key = mintKey()
     const id = agentID()
     const kind = req.host_parent_session_id ? "subagent" : "thread"
     const live = req.origin === "live"
-    const lastSeen = live ? now : req.host_updated_at
+    const lastSeen = live ? now : hostUpdated
 
     return this.repo.transaction((): RegisterResult => {
       const parentID =
@@ -86,8 +89,8 @@ export class RegistryService {
         origin: req.origin,
         presence: live ? "online" : "offline",
         created_at: now,
-        host_created_at: req.host_created_at,
-        host_updated_at: req.host_updated_at,
+        host_created_at: hostCreated,
+        host_updated_at: hostUpdated,
         last_seen: lastSeen,
         first_online_at: live ? now : null,
         summary: null,
@@ -118,7 +121,7 @@ export class RegistryService {
           handle: req.handle,
           directory: req.directory,
           host_version: req.host_version,
-          alive_from: req.host_created_at,
+          alive_from: hostCreated,
           last_seen: lastSeen,
         },
       })
@@ -178,6 +181,8 @@ export class RegistryService {
       const before = this.repo.getAgent(id)
       if (!before) return undefined
       const wasOnline = before.last_seen >= this.cutoff()
+      // A reported time is a claim: it may be in the past, never ahead of this clock (see register).
+      at = Math.min(at, this.clock())
       this.repo.touchAgent(id, at, cleanTitle(title))
       if (!wasOnline) {
         this.ledger.append({

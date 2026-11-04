@@ -53,11 +53,25 @@ describe("RegistryService.touch", () => {
     expect(events()[0]!.actor).toBe(id)
     expect(events()[0]!.payload).toEqual({ at: now, via: "activity" })
 
-    registry.touch(id, now + MIN)       // still online: no second event
+    now += MIN
+    registry.touch(id, now)             // still online: no second event
     expect(events()).toHaveLength(1)
     registry.touch(id, now - 5 * MIN)   // an older timestamp never moves last_seen back
-    expect(registry.get(id)!.last_seen).toBe(now + MIN)
+    expect(registry.get(id)!.last_seen).toBe(now)
     expect(registry.touch("agt_missing", now)).toBeUndefined()
+  })
+
+  it("clamps a client-supplied time to the server clock, so a far-future claim cannot pin an Agent online", () => {
+    const { registry, req } = setup()
+    const future = 8_000_000_000_000_000
+    const backfilled = registry.register(req("f1", { origin: "backfill", host_created_at: future, host_updated_at: future })).body.agent_id
+    expect(registry.get(backfilled)!.last_seen).toBe(now)                       // not the claimed far future
+    const live = registry.register(req("f2")).body.agent_id
+    expect(registry.touch(live, future)!.last_seen).toBe(now)
+    now += 11 * MIN                                                             // the active window passes
+    expect(registry.get(backfilled)!.presence).toBe("offline")
+    expect(registry.get(live)!.presence).toBe("offline")
+    expect(registry.touch(live, now - 2 * MIN)!.last_seen).toBe(now - 2 * MIN)   // honest past times are kept
   })
 
   it("mirrors the host's title when one is reported, keeps it otherwise, and writes no event for it", () => {
