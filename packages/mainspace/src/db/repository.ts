@@ -191,7 +191,7 @@ export interface Repository {
   listMessages(subspaceID: string, sinceSeq: number, limit: number, maxSeq?: number): MessageRow[]
   countMessages(subspaceID: string, kind?: string): number
   // The newest `n` messages of one kind, oldest first; decrypts only those.
-  latestMessages(subspaceID: string, kind: string, n: number): MessageRow[]
+  latestMessages(subspaceID: string, kind: string, n: number, maxSeq?: number): MessageRow[]
   findMessageByIdempotency(sender: string, key: string): MessageRow | undefined
   countRecentMessages(subspaceID: string, sender: string, since: number): number
   upsertField(row: FieldRow): void

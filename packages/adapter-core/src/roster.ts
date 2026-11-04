@@ -94,6 +94,7 @@ export class RosterClient {
   private readonly perAgent = new Map<string, RosterClient>()
   private etag: string | undefined
   private view: RosterView | undefined
+  private owed: number | undefined
   private fetchedAt = 0
   private readonly now: () => number
   private readonly cacheMs: number
@@ -112,6 +113,27 @@ export class RosterClient {
   }
 
   async get(opts: { force?: boolean; agentID?: string } = {}): Promise<RosterView | undefined> {
+    const view = await this.load(opts)
+    const owed = this.owed
+    this.owed = undefined
+    // The digest has now been handed to the adapter, which puts it in the model's context in this same call. Tell MainSpace so
+    // it is not offered again; if the receipt fails the next fetch is a full one and the digest is offered again.
+    if (owed !== undefined && this.deps.agentID && !(await this.acknowledge(owed))) this.etag = undefined
+    return view
+  }
+
+  private async acknowledge(compaction: number): Promise<boolean> {
+    try {
+      const headers = { "content-type": "application/json", ...(this.deps.authHeaders?.(this.deps.agentID) ?? {}) }
+      const res = await this.fetchImpl(`${this.deps.base}/v1/agents/${encodeURIComponent(this.deps.agentID!)}/recovery`, { method: "POST", headers, body: JSON.stringify({ compaction }), signal: AbortSignal.timeout(this.timeoutMs) })
+      return res.ok
+    } catch (e) {
+      this.deps.log?.debug("recovery receipt failed", e)
+      return false
+    }
+  }
+
+  private async load(opts: { force?: boolean; agentID?: string }): Promise<RosterView | undefined> {
     if (opts.agentID) {
       let client = this.perAgent.get(opts.agentID)
       if (!client) {
@@ -146,8 +168,10 @@ export class RosterClient {
     const out = this.view
     const self = out?.subspaces?.self
     if (out && self?.recovery !== undefined) {
+      if (self.recovery_id !== undefined) this.owed = self.recovery_id
       const rest = { ...self }
       delete rest.recovery
+      delete rest.recovery_id
       this.view = { ...out, subspaces: { ...out.subspaces!, self: rest } }
     }
     return out

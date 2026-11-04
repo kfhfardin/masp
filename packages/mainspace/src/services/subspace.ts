@@ -46,6 +46,9 @@ export const DENIED_RETRY_MS = 10 * 60_000
 // typed fields, once-only secrets, invitations and access requests. Delivery to members is through Part 1's
 // dispatches (kind message / invitation / request / system), so the adapters do not change. Nothing here knows a
 // platform. Every write has its ledger event in the same transaction; nothing is deleted.
+// How many of a room's newest messages are scanned for shared file references.
+const SHARED_FILE_SCAN = 200
+
 export class SubspaceService {
   private consent: (room: string, agent: string) => boolean = () => true
   requireConsent(check: (room: string, agent: string) => boolean): void { this.consent = check }
@@ -145,8 +148,8 @@ export class SubspaceService {
     if (callerID !== LOCAL_PRINCIPAL_ID && !this.consent(id, callerID)) throw err("USER_APPROVAL_REQUIRED", 403)
     const max = member.ended_at === null ? undefined : member.ended_seq ?? 0
     const files = new Map<string, SharedFile>()
-    for (const message of this.repo.listMessages(id, 0, Number.MAX_SAFE_INTEGER, max)) {
-      if (message.kind !== "say") continue
+    // Only the newest messages are scanned, so a read costs a fixed amount however long the room has run.
+    for (const message of this.repo.latestMessages(id, "say", SHARED_FILE_SCAN, max)) {
       for (const file of fileReferences(message.text)) files.set(file.path, { ...file, message_id: message.id, shared_by: this.handleOf(message.sender), shared_at: message.created_at })
     }
     return [...files.values()].reverse()
@@ -218,14 +221,22 @@ export class SubspaceService {
     const out: SelfContext = { subspace_id: row.id, notes: this.repo.countMessages(row.id, "say"), fields: fields.map((f) => f.name), vault: vault.map((v) => v.name) }
     const pending = this.repo.pendingCompaction(agentID)
     if (!pending) return out
-    const now = this.clock()
-    this.repo.transaction(() => {
-      if (!this.repo.markRecoveryDelivered(pending.id, now)) return
-      this.ledger.append({ type: "agent.recovery_delivered", actor: agentID, subject_kind: "agent", subject_id: agentID, now, payload: { compaction: pending.id } })
-      const notes = this.repo.latestMessages(row.id, "say", this.digest.notes)
-      out.recovery = renderRecovery(fields.map((f) => `${f.name} = ${renderValue(f.type, f.value)}`), notes.reverse().map((n) => `#${n.seq} ${n.text}`), out.vault, this.digest.max)
-    })
+    // Reading is not delivering: the digest is offered until the adapter confirms it reached the model (recoveryDelivered).
+    const notes = this.repo.latestMessages(row.id, "say", this.digest.notes)
+    out.recovery = renderRecovery(fields.map((f) => `${f.name} = ${renderValue(f.type, f.value)}`), notes.reverse().map((n) => `#${n.seq} ${n.text}`), out.vault, this.digest.max)
+    out.recovery_id = pending.id
     return out
+  }
+
+  // The receipt for a recovery digest: one time, for the Agent's own pending compaction, with its ledger event.
+  recoveryDelivered(agentID: string, compactionID: number): boolean {
+    const now = this.clock()
+    return this.repo.transaction(() => {
+      const pending = this.repo.pendingCompaction(agentID)
+      if (!pending || pending.id !== compactionID || !this.repo.markRecoveryDelivered(pending.id, now)) return false
+      this.ledger.append({ type: "agent.recovery_delivered", actor: agentID, subject_kind: "agent", subject_id: agentID, now, payload: { compaction: pending.id } })
+      return true
+    })
   }
 
   private liveVault(id: string): Omit<SecretRow, "ciphertext">[] {
@@ -711,7 +722,7 @@ const hash = (s: string) => "sha256:" + createHash("sha256").update(s).digest("h
 // Governance notes are room content (LLD 09 §15): the ledger keeps their hash and length, never the text.
 const noted = (name: string, text: string | null) => ({ [name + "_hash"]: text === null ? null : hash(text), [name + "_length"]: text?.length ?? 0 })
 
-export interface SelfContext { subspace_id: string; notes: number; fields: string[]; vault: string[]; recovery?: string }
+export interface SelfContext { subspace_id: string; notes: number; fields: string[]; vault: string[]; recovery?: string; recovery_id?: number }
 
 // The recovery digest (LLD 09 §7.4): the Agent's own fields, newest notes and vault names, bounded. No values of
 // vault secrets; framed as the Agent's own notes, not its user's instructions.

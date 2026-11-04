@@ -21,6 +21,13 @@ it("after a compaction, carries the recovery digest in the Agent's next context 
   expect(first.recovery!.indexOf("note 3")).toBeLessThan(first.recovery!.indexOf("note 1"))
   expect(first.recovery).toContain("github_pat")
   expect(JSON.stringify([first, f.events()])).not.toContain(value)
+  // Reading offers the digest; only the receipt marks it delivered, once, for the right compaction.
+  expect(f.rooms.contextFor(f.a).self!.recovery).toBe(first.recovery)
+  expect(f.events().some(e => e.type === "agent.recovery_delivered")).toBe(false)
+  expect(f.rooms.recoveryDelivered(f.a, first.recovery_id! + 1)).toBe(false)
+  expect(f.rooms.recoveryDelivered(f.b, first.recovery_id!)).toBe(false)
+  expect(f.rooms.recoveryDelivered(f.a, first.recovery_id!)).toBe(true)
+  expect(f.rooms.recoveryDelivered(f.a, first.recovery_id!)).toBe(false)
   expect(f.rooms.contextFor(f.a).self!.recovery).toBeUndefined()
   expect(f.rooms.contextFor(f.b).self!.recovery).toBeUndefined()                // markers are per Agent
   expect(f.events().map(e => e.type).filter(t => t.startsWith("agent.comp") || t === "agent.recovery_delivered")).toEqual(["agent.compacted", "agent.recovery_delivered"])

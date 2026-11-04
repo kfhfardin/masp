@@ -486,8 +486,8 @@ export class SqliteRepository implements Repository {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ?${kind ? " AND kind = ?" : ""}`).get(...(kind ? [subspaceID, kind] : [subspaceID])) as { n: number }).n
   }
 
-  latestMessages(subspaceID: string, kind: string, n: number): MessageRow[] {
-    return (this.db.prepare(`SELECT * FROM (SELECT * FROM subspace_message WHERE subspace_id = ? AND kind = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`).all(subspaceID, kind, n) as MessageRow[]).map((r) => this.msg(r)!)
+  latestMessages(subspaceID: string, kind: string, n: number, maxSeq?: number): MessageRow[] {
+    return (this.db.prepare(`SELECT * FROM (SELECT * FROM subspace_message WHERE subspace_id = ? AND kind = ? AND seq <= ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`).all(subspaceID, kind, maxSeq ?? Number.MAX_SAFE_INTEGER, n) as MessageRow[]).map((r) => this.msg(r)!)
   }
 
   findMessageByIdempotency(sender: string, key: string): MessageRow | undefined {

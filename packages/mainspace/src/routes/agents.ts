@@ -57,6 +57,15 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 
+  // The receipt that a recovery digest reached the Agent's model. Reading the roster offers the digest; only this marks it
+  // delivered, so a response that never arrived is offered again.
+  r.post("/:id/recovery", async (c) => {
+    const body = await c.req.json().catch(() => ({})) as { compaction?: unknown }
+    if (typeof body.compaction !== "number" || !Number.isInteger(body.compaction)) return c.json({ error: "VALIDATION" }, 400)
+    if (!registry.get(c.req.param("id"))) return c.json({ error: "NOT_FOUND" }, 404)
+    return c.json({ delivered: subspaces.recoveryDelivered(c.req.param("id"), body.compaction) })
+  })
+
   // Box 2: masp_whoami over plain HTTP, for adapters that serve the tools in process.
   r.get("/:id/whoami", (c) => {
     const me = discovery.whoami(c.req.param("id"))

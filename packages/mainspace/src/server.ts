@@ -81,7 +81,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
       const input = await c.req.raw.clone().json() as { platform?: string }
       if (input.platform !== who.platform) throw new AuthError("FORBIDDEN", 403)
     }
-    const ownPath = path.match(/^\/v1\/agents\/([^/]+)\/(activity|describe|whoami|dispatches)$/)
+    const ownPath = path.match(/^\/v1\/agents\/([^/]+)\/(activity|describe|whoami|dispatches|recovery)$/)
     if (ownPath) {
       if (ownPath[2] === "dispatches") {
         // The owner sends and reads an Agent's dispatches; any other caller must be that Agent.

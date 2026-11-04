@@ -231,6 +231,8 @@ Security audit Issue #9 (2026-11-04): work is bounded by what is returned. Reque
 
 Security audit Issue #11 (2026-11-04): a client-supplied time is clamped to the server clock. `RegistryService.register` caps `host_created_at` and `host_updated_at` and `touch` caps `at`, so a far-future claim can no longer pin an Agent online (last_seen only moves forward) or hold its @handle forever; past times are kept. `touch.test.ts` gains the far-future case and its forward-only case now advances the clock. Verified: 131 unit cases, the server suite (35 cases) and every host suite except I36 (59/59).
 
+Security audit Issue #12 remainder and the #9 follow-up (2026-11-04): `SubspaceService.read` scans only a room's newest 200 messages for shared files (`latestMessages`), and `fileReferences` no longer indexes prose: a label with a slash, a path with `; < > " | ? *` or `://`, or a spaced path without a file extension is not a share. Reading the roster only offers the recovery digest; `POST /v1/agents/{id}/recovery` (the receipt, sent by `RosterClient` on every host after it hands the digest out) marks it delivered with its ledger event, so a response that never arrived is offered again instead of lost. `GET /v1/roster` no longer changes state. New and changed cases: `fileReferences.test.ts`, `subspaceSay.test.ts`, `recordCompaction.test.ts`, `renderContext.test.ts` (receipt sent, failed receipt retried); I45 proves the receipt end to end on OpenCode, Claude Code and pinned Codex. Verified: 134 unit cases, the server suite (35 cases) and every host suite except I36 (59/59).
+
 | id | file | exercises | why it must exist | proves | status | approved by / date |
 |---|---|---|---|---|---|---|
 | I44 | test-integration/server/I44-self-space.test.ts | v5→v6 migration on a copied real database; live and lazy provisioning; `self` alias over HTTP/MCP; privacy refusals and `NOT_FOUND`; vault put/reveal/retire; room take with `keep`; value exclusion from events | New room kind, schema, alias resolution and re-revealable secrets change server authorization paths | A62 A63 A64 A65 A66 A67 A69 A70 | approved | owner / 2026-11-03 |
@@ -272,6 +274,7 @@ The original registration duties share one scenario across harnesses; later duty
 | cli: `masp setup` / adapter installation and host configuration; `masp doctor` exit codes | I16, I36 | passing |
 | cli: `masp service install / status / uninstall` | I17 | passing |
 | `POST /v1/agents/{agent_id}/activity` (`at`, `title`, `compacted`) and derived presence | I18, I45 | passing |
+| `POST /v1/agents/{agent_id}/recovery`: the receipt that a recovery digest reached the model (Agent only; the owner credential gets 403) | I45 (every host) | passing |
 | adapter duties D1–D5 (live, subagent, backfill, activity/title, retry) on every harness | I9, I10, I11, I12, I13, I18 | passing |
 | plugin: live event for another location ignored; unload stops the watcher | I14 | passing |
 | claude-code only: transcript rules, incremental backfill | I19 | passing |

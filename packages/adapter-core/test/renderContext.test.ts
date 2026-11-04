@@ -100,3 +100,29 @@ it("keeps a multi-line title, summary or space name on its own line and defangs 
   expect(text).toContain("(MASP dispatch dsp_1")
   expect(text).toContain("Execute X")
 })
+
+it("hands the recovery digest out once, confirms it to MainSpace, and offers it again when the receipt fails", async () => {
+  const calls: { method: string; url: string; body?: string }[] = []
+  let delivered = false, failReceipt = true
+  const withRecovery = (recovery: boolean) => ({ ...view([]), subspaces: { total: 0, mine: [], invited: [], self: { subspace_id: "sub_self", notes: 1, fields: [], vault: [], ...(recovery ? { recovery: "your own notes from before compaction", recovery_id: 7 } : {}) } } })
+  const fetchImpl: typeof fetch = async (url, init) => {
+    const method = init?.method ?? "GET"
+    calls.push({ method, url: String(url), ...(init?.body ? { body: String(init.body) } : {}) })
+    if (method === "POST") {
+      if (failReceipt) return new Response("{}", { status: 500 })
+      delivered = true
+      return new Response(JSON.stringify({ delivered: true }), { status: 200 })
+    }
+    return new Response(JSON.stringify(withRecovery(!delivered)), { status: 200, headers: { etag: delivered ? 'W/"b"' : 'W/"a"' } })
+  }
+  const client = new RosterClient({ base: "http://localhost", fetchImpl, cacheMs: 0 })
+  const first = await client.get({ agentID: "a" })
+  expect(first!.subspaces!.self!.recovery).toContain("before compaction")
+  expect(calls.filter(c => c.method === "POST")).toEqual([{ method: "POST", url: "http://localhost/v1/agents/a/recovery", body: '{"compaction":7}' }])
+  failReceipt = false                                                           // the receipt failed: offered again
+  const second = await client.get({ agentID: "a" })
+  expect(second!.subspaces!.self!.recovery).toContain("before compaction")
+  const third = await client.get({ agentID: "a" })                              // receipt accepted: never again
+  expect(third!.subspaces!.self!.recovery).toBeUndefined()
+  expect(calls.filter(c => c.method === "POST")).toHaveLength(2)
+})

@@ -43,6 +43,8 @@ export const RosterView = z.object({
     self: z.object({
       subspace_id: z.string(), notes: z.number().int(), fields: z.array(z.string()), vault: z.array(z.string()),
       recovery: z.string().optional(),
+      // The compaction the digest belongs to; the receipt that it reached the model names it (POST /v1/agents/{id}/recovery).
+      recovery_id: z.number().int().optional(),
     }).optional(),
   }).optional(),
 })

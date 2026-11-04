@@ -1,5 +1,6 @@
 import { expect, it } from "vitest"
 import { fixture } from "./subspace-fixture.js"
+import { RATE_WINDOW_MS } from "../src/services/subspace.js"
 
 it("fans out to offline members and advances read receipts only for the page actually read", () => {
   const f = fixture()
@@ -49,4 +50,15 @@ it("keeps room content sealed at rest and hidden from the MainSpace owner's disp
     expect(owner.every(d => d.text === "[Room content is private to its member agents]")).toBe(true)
     expect(f.dispatch.list({ limit: 50, agent_id: f.b }).dispatches.some(d => d.text === text)).toBe(true)
   } finally { f.repo.close() }
+})
+
+it("scans only a room's newest messages for shared files, so a read costs the same however long the room has run", () => {
+  const f = fixture(); const room = f.open()
+  f.rooms.say(room, { agent_id: f.a, text: "Old plan: /home/u/old-plan.md" })
+  for (let i = 0; i < 205; i++) { f.rooms.say(room, { agent_id: f.a, text: "chatter " + i }); if (i % 25 === 24) f.tick(RATE_WINDOW_MS + 1) }
+  f.tick(RATE_WINDOW_MS + 1)
+  f.rooms.say(room, { agent_id: f.a, text: "Current plan: /home/u/new-plan.md" })
+  const files = f.rooms.read(room, f.a).shared_files
+  expect(files.map((x) => x.path)).toEqual(["/home/u/new-plan.md"])
+  f.repo.close()
 })
