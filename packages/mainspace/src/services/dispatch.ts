@@ -138,7 +138,8 @@ export class DispatchService {
   }
 
   pending(f: PendingFilter & { limit?: number }): Dispatch[] {
-    return this.repo.listDispatches({ limit: 10000, agent_id: f.agent_id, platform: f.platform, state: "pending", order: "asc" }).filter(r => this.readable(r)).slice(0, f.limit ?? 50).map((r) => this.toPublic(r))
+    // Readability is decided from metadata and only the returned rows are decrypted, so a poll costs what it returns.
+    return this.repo.listDispatches({ limit: 10000, agent_id: f.agent_id, platform: f.platform, state: "pending", order: "asc", accept: (r) => this.readable(r as DispatchRow), take: f.limit ?? 50 }).map((r) => this.toPublic(r))
   }
 
   // Long-poll: whatever is pending now, or the first matching dispatch created within `waitMs`, or [].

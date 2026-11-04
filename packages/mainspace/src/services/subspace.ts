@@ -213,17 +213,17 @@ export class SubspaceService {
 
   private selfContext(agentID: string): SelfContext {
     const row = this.resolveSelf(agentID)
-    const notes = this.repo.listMessages(row.id, 0, Number.MAX_SAFE_INTEGER).filter((m) => m.kind === "say")
     const fields = this.repo.listFields(row.id)
     const vault = this.liveVault(row.id)
-    const out: SelfContext = { subspace_id: row.id, notes: notes.length, fields: fields.map((f) => f.name), vault: vault.map((v) => v.name) }
+    const out: SelfContext = { subspace_id: row.id, notes: this.repo.countMessages(row.id, "say"), fields: fields.map((f) => f.name), vault: vault.map((v) => v.name) }
     const pending = this.repo.pendingCompaction(agentID)
     if (!pending) return out
     const now = this.clock()
     this.repo.transaction(() => {
       if (!this.repo.markRecoveryDelivered(pending.id, now)) return
       this.ledger.append({ type: "agent.recovery_delivered", actor: agentID, subject_kind: "agent", subject_id: agentID, now, payload: { compaction: pending.id } })
-      out.recovery = renderRecovery(fields.map((f) => `${f.name} = ${renderValue(f.type, f.value)}`), notes.slice(-this.digest.notes).reverse().map((n) => `#${n.seq} ${n.text}`), out.vault, this.digest.max)
+      const notes = this.repo.latestMessages(row.id, "say", this.digest.notes)
+      out.recovery = renderRecovery(fields.map((f) => `${f.name} = ${renderValue(f.type, f.value)}`), notes.reverse().map((n) => `#${n.seq} ${n.text}`), out.vault, this.digest.max)
     })
     return out
   }

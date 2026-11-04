@@ -189,7 +189,9 @@ export interface Repository {
   getMessage(id: string): MessageRow | undefined
   nextMessageSeq(subspaceID: string): number
   listMessages(subspaceID: string, sinceSeq: number, limit: number, maxSeq?: number): MessageRow[]
-  countMessages(subspaceID: string): number
+  countMessages(subspaceID: string, kind?: string): number
+  // The newest `n` messages of one kind, oldest first; decrypts only those.
+  latestMessages(subspaceID: string, kind: string, n: number): MessageRow[]
   findMessageByIdempotency(sender: string, key: string): MessageRow | undefined
   countRecentMessages(subspaceID: string, sender: string, since: number): number
   upsertField(row: FieldRow): void
@@ -347,6 +349,10 @@ export interface ListDispatchesOptions {
   state?: DispatchState | undefined
   kind?: DispatchKind | undefined
   subspace_id?: string | undefined
+  // Metadata filter applied before any row is decrypted, and the most rows to return: the work done is bounded by what is
+  // returned, not by what is stored. Only the id, agent, room, kind and ref columns are read when `accept` is given.
+  accept?: ((row: Pick<DispatchRow, "id" | "agent_id" | "subspace_id" | "kind" | "ref">) => boolean) | undefined
+  take?: number | undefined
   since?: number | undefined        // created_seq > since
   before_seq?: number | undefined   // created_seq < before (keyset, newest first)
   order?: "asc" | "desc" | undefined

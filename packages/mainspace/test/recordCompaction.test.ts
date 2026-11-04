@@ -32,3 +32,17 @@ it("bounds the digest and points to the full read", () => {
   expect(long).toContain('masp_subspace_read {subspace_id: "self"}')
   expect(renderRecovery([], [], [], 1000)).toContain("Your private memory is empty.")
 })
+
+it("counts every note but carries only the newest few, newest first, ignoring field and system messages", () => {
+  const f = fixture(undefined, { selfSpaces: true }); opened.push(f)
+  const self = f.rooms.resolveSelf(f.a).id
+  for (let n = 1; n <= 12; n++) f.rooms.say(self, { agent_id: f.a, text: `note ${n}` })
+  f.rooms.fieldSet(self, "state", { agent_id: f.a, type: "text", value: "mid-task" })
+  expect(f.rooms.contextFor(f.a).self!.notes).toBe(12)
+  f.rooms.recordCompaction(f.a, "codex")
+  const recovery = f.rooms.contextFor(f.a).self!.recovery!
+  expect(recovery).toContain("note 12")
+  expect(recovery).toContain("note 8")
+  expect(recovery).not.toContain("note 7")
+  expect(recovery.indexOf("note 12")).toBeLessThan(recovery.indexOf("note 8"))
+})

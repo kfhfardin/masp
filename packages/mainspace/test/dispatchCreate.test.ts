@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { LOCAL_PRINCIPAL_ID, type RegisterRequest } from "@masp/shared"
 import { SqliteRepository } from "../src/db/sqlite.js"
+import type { ContentCipher } from "../src/db/repository.js"
 import { DispatchService } from "../src/services/dispatch.js"
 import { Ledger } from "../src/services/ledger.js"
 import { RegistryService } from "../src/services/registry.js"
 
 let now = 1_700_000_000_000
 
-function setup() {
-  const repo = SqliteRepository.open(":memory:")
+function setup(cipher?: ContentCipher) {
+  const repo = SqliteRepository.open(":memory:", cipher)
   repo.migrate()
   repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, "ana", 0)
   const ledger = new Ledger(repo)
@@ -69,5 +70,18 @@ describe("DispatchService.create", () => {
     setTimeout(() => dispatch.create(b, { text: "three", mode: "queue" }), 15)
     const got = await waiting
     expect(got.map((d) => d.text)).toEqual(["three"])
+  })
+})
+
+describe("DispatchService.pending", () => {
+  it("decrypts only the rows it returns, not every pending row", () => {
+    let opened = 0
+    const { dispatch, add } = setup({ seal: (_aad, text) => "enc1:" + text, open: (_aad, stored) => { opened++; return stored.replace(/^enc1:/, "") }, isSealed: (stored) => stored.startsWith("enc1:") })
+    const a = add("aaaa")
+    for (let i = 0; i < 60; i++) dispatch.create(a, { text: "task " + i, mode: "queue", idempotency_key: "k" + i })
+    opened = 0
+    const page = dispatch.pending({ agent_id: a, limit: 5 })
+    expect(page.map((d) => d.text)).toEqual(["task 0", "task 1", "task 2", "task 3", "task 4"])
+    expect(opened).toBe(5)
   })
 })

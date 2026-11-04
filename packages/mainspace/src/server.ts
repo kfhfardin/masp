@@ -1,4 +1,5 @@
 import { Hono } from "hono"
+import { bodyLimit } from "hono/body-limit"
 import { agentsRoutes } from "./routes/agents.js"
 import { eventsRoutes } from "./routes/events.js"
 import { healthRoutes } from "./routes/health.js"
@@ -32,6 +33,7 @@ export interface AppDeps {
   mcp?: Hono | undefined
 }
 
+export const MAX_BODY_BYTES = 256 * 1024
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
 // The hostname a request was addressed to, without port or IPv6 brackets.
 const hostnameOf = (host: string | undefined): string => {
@@ -41,6 +43,10 @@ const hostnameOf = (host: string | undefined): string => {
 
 export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version, log, mcp, dispatchWaitMaxS, allowRemote }: AppDeps): Hono {
   const app = new Hono()
+
+  // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
+  // is refused before it is buffered and parsed.
+  app.use("*", bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413) }))
 
   // Browser guard for every route. A page the user opens cannot reach MainSpace by rebinding a name to loopback
   // (the Host is not a loopback name), by a cross-site or other-port request (Sec-Fetch-Site, Origin), or by

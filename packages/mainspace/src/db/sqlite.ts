@@ -385,9 +385,15 @@ export class SqliteRepository implements Repository {
     if (opts.since !== undefined) { where.push(`d.created_seq > ?`); params.push(opts.since) }
     if (opts.before_seq !== undefined) { where.push(`d.created_seq < ?`); params.push(opts.before_seq) }
     const order = opts.order === "asc" ? "ASC" : "DESC"
-    const sql = `SELECT d.* FROM dispatch d JOIN agent a ON a.id = d.agent_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY d.created_seq ${order} LIMIT ?`
+    const from = `FROM dispatch d JOIN agent a ON a.id = d.agent_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY d.created_seq ${order} LIMIT ?`
     params.push(opts.limit)
-    return (this.db.prepare(sql).all(...params) as DispatchRow[]).map((r) => this.dsp(r)!)
+    const { accept } = opts
+    if (!accept) return (this.db.prepare(`SELECT d.* ${from}`).all(...params) as DispatchRow[]).map((r) => this.dsp(r)!)
+    // Decide from metadata first, then decrypt only the rows that are returned.
+    const meta = this.db.prepare(`SELECT d.id, d.agent_id, d.subspace_id, d.kind, d.ref ${from}`).all(...params) as Parameters<typeof accept>[0][]
+    const ids = meta.filter((r) => accept(r)).slice(0, opts.take ?? meta.length).map((r) => r.id)
+    if (ids.length === 0) return []
+    return (this.db.prepare(`SELECT * FROM dispatch WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY created_seq ${order}`).all(...ids) as DispatchRow[]).map((r) => this.dsp(r)!)
   }
 
   // Once only: the row changes only while delivered_at is NULL. Returns whether this call did it.
@@ -476,8 +482,12 @@ export class SqliteRepository implements Repository {
     return (this.db.prepare(`SELECT * FROM subspace_message WHERE subspace_id = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?`).all(subspaceID, sinceSeq, maxSeq ?? Number.MAX_SAFE_INTEGER, limit) as MessageRow[]).map((r) => this.msg(r)!)
   }
 
-  countMessages(subspaceID: string): number {
-    return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ?`).get(subspaceID) as { n: number }).n
+  countMessages(subspaceID: string, kind?: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ?${kind ? " AND kind = ?" : ""}`).get(...(kind ? [subspaceID, kind] : [subspaceID])) as { n: number }).n
+  }
+
+  latestMessages(subspaceID: string, kind: string, n: number): MessageRow[] {
+    return (this.db.prepare(`SELECT * FROM (SELECT * FROM subspace_message WHERE subspace_id = ? AND kind = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`).all(subspaceID, kind, n) as MessageRow[]).map((r) => this.msg(r)!)
   }
 
   findMessageByIdempotency(sender: string, key: string): MessageRow | undefined {

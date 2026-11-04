@@ -19,6 +19,14 @@ const raw = (path: string, headers: Record<string, string> = {}, method = "GET")
   req.end()
 })
 
+it("I1: a request body beyond any valid size is refused before it is read", async () => {
+  const big = await fetch(server.baseUrl + "/v1/agents", { method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(300_000) })
+  expect(big.status).toBe(413)
+  expect(await big.json()).toEqual({ error: "PAYLOAD_TOO_LARGE" })
+  const small = await fetch(server.baseUrl + "/v1/agents", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+  expect(small.status).toBe(401)
+})
+
 it("I1: a page in the user's browser cannot reach MainSpace through a rebound name, another site or another port", async () => {
   const port = new URL(server.baseUrl).port
   expect(await raw("/v1/agents")).toBe(200)
