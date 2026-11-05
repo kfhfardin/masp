@@ -176,7 +176,7 @@ Exit codes: `0` = configuration completed and at least one host is configured; `
 |---|---|
 | `disabled` | Explicitly excluded with `disable` |
 | `not_installed` | No executable or configuration evidence |
-| `config_conflict` | An owned file changed since the installer last wrote it; reconciliation reports it instead of overwriting |
+| `config_conflict` | A MASP-owned entry in a host file differs from what the installer would write, or the file can no longer be patched; reconciliation reports it instead of overwriting. A host's own rewrite of the rest of the file is not a conflict |
 | `version_unknown` | Evidence exists but no parseable version (for example, a config directory only) |
 | `incompatible` | Below the catalog minimum, above the maximum major, or — for Codex — not the exact tested engine |
 | `ready_to_configure` | Transient plan state for an active, compatible host |
@@ -265,7 +265,7 @@ After an upgrade from a release before 0.11.0, the owner runs `masp protect-room
 
 `masp-adapter watch` runs as a per-user login service: a hidden Startup-folder entry on Windows, the `dev.masp.adapters` launchd agent on macOS and the `masp-adapters.service` systemd user unit on Linux. (MainSpace has its own login service, installed through `masp service install`.) It reconciles immediately and then every 60 seconds, using the same lock as setup and upgrade. It only installs supported, compatible hosts from the already installed paired release; it never downloads MASP or a host application. If MainSpace is unavailable, the round returns `mainspace_unavailable` and retries on the next round. When `state.json` names a newer release (after an `upgrade`), the worker exits and relaunches through the launcher on that release.
 
-Explicit `disable` entries persist. A user-removed or user-changed owned entry is reported as `config_conflict` rather than reinserted; `enable` or an explicit `setup` adopts it again. Each host's own trust and reload prompts remain the host's responsibility. The worker never opens rooms or wakes idle agents.
+Explicit `disable` entries persist. A user-removed or user-changed owned entry is reported as `config_conflict` rather than reinserted; `enable` or an explicit `setup` adopts it again. Drift is judged on the owned entries only (would the installer's patch change the file?), never on a whole-file digest: hosts rewrite their own files (Claude Code rewrites `~/.claude.json` on nearly every turn) and that is not a conflict. The digests in `state.json` remain evidence of what was last written. Each host's own trust and reload prompts remain the host's responsibility. The worker never opens rooms or wakes idle agents.
 
 ## 8. Host application and capability checks
 

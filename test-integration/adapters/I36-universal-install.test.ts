@@ -70,13 +70,26 @@ it.skipIf(!findOpenCode())("I36: one durable installation detects, activates and
     await oc.close()
 
     // The native harness added its local model configuration. An explicit setup adopts
-    // that preimage; subsequent timer reconciliation must preserve an external edit.
+    // that preimage; subsequent timer reconciliation must preserve an external edit. A foreign
+    // edit (hosts rewrite their own files) is not a conflict; a changed MASP entry is, and is
+    // reported rather than repaired.
     expect((await call(installedCli(home), ["setup", "--no-watch", "--no-service"])).code).toBe(0)
     writeFileSync(oc.configFile, readFileSync(oc.configFile, "utf8") + "\n// user edited after setup\n")
     const changed = readFileSync(oc.configFile, "utf8")
-    expect((await call(installedCli(home), ["reconcile", "--no-watch", "--no-service"])).code).toBe(3)
+    const foreign = await call(installedCli(home), ["reconcile", "--no-watch", "--no-service"])
+    expect(foreign.code).toBe(0)
+    expect(foreign.out).not.toContain("config_conflict")
     expect(readFileSync(oc.configFile, "utf8")).toBe(changed)
+    const edited = changed.replace(origin, "http://127.0.0.1:1")
+    expect(edited).not.toBe(changed)
+    writeFileSync(oc.configFile, edited)
+    const conflict = await call(installedCli(home), ["reconcile", "--no-watch", "--no-service"])
+    expect(conflict.code).toBe(3)
+    expect(conflict.out).toContain("config_conflict")
+    expect(readFileSync(oc.configFile, "utf8")).toBe(edited)
     expect((await call(installedCli(home), ["setup", "--no-watch", "--no-service"])).code).toBe(0)
+    expect(readFileSync(oc.configFile, "utf8")).toContain(origin)
+    expect(readFileSync(oc.configFile, "utf8")).not.toContain("http://127.0.0.1:1\"")
     expect((await call(installedCli(home), ["disable", "opencode"])).code).toBe(0)
     const disabled = readFileSync(oc.configFile, "utf8")
     expect((await call(installedCli(home), ["reconcile", "--no-watch", "--no-service"])).code).toBe(0)

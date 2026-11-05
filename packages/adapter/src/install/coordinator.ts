@@ -22,6 +22,18 @@ interface Journal { version: string; server: string; phase: string; startedAt: n
 function localOrigin(server: string): boolean { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(server).hostname) }
 const filesFor = (platform: string) => platform === "opencode" ? [openCodeConfig()] : platform === "codex" ? [codexConfig(), codexHooks()] : [claudeSettings(), claudeMcp()]
 const hostFiles = () => [openCodeConfig(), claudeSettings(), claudeMcp(), codexConfig(), codexHooks()]
+const kindFor = (platform: string, file: string) => platform === "codex" && file === codexHooks() ? "hooks" : platform === "claude-code" && file === claudeMcp() ? "mcp" : "settings"
+
+// Drift is a MASP-owned entry that differs from what the installer would write, or a file it can no longer patch.
+// Hosts rewrite their own files (Claude Code rewrites `.claude.json` on nearly every turn), so the whole-file
+// digest in the state record is evidence only, never the conflict signal.
+function ownedDrift(platform: Platform, files: string[], config: HostConfigOptions): boolean {
+  if (platform === "codex") try { config.codex ??= prepareCodex(config.data, config.server) } catch { return false }
+  return files.some(file => {
+    const text = readText(file)
+    try { return patchHostConfig(platform, text, config, kindFor(platform, file)) !== text } catch { return true }
+  })
+}
 
 async function plans(options: Options, state: InstallState | undefined, runtime: string, remove = false): Promise<{ hosts: Record<string, HostRecord>; changes: Change[] }> {
   const detected = { opencode: await detectOpenCode(), "claude-code": await detectClaude(), codex: await detectCodex() }
@@ -36,13 +48,14 @@ async function plans(options: Options, state: InstallState | undefined, runtime:
   for (const platform of targets) {
     const files = filesFor(platform)
     const previous = state?.hosts[platform]
-    const drift = options.command === "reconcile" && Boolean(previous && Object.entries(previous.files).some(([file, digest]) => fileHash(file) !== digest))
-    const entry = options.catalog.hosts[platform]
-    const status = planHost(detected[platform], platform, state?.excluded.includes(platform) ?? false, drift)
+    const excluded = state?.excluded.includes(platform) ?? false
+    const configured = Boolean(previous && Object.keys(previous.files).length)
+    const drift = options.command === "reconcile" && configured && detected[platform].detected && !excluded && ownedDrift(platform, files, config)
+    const status = planHost(detected[platform], platform, excluded, drift)
     hosts[platform] = { status, files: previous?.files ?? {}, ...(detected[platform].version ? { version: detected[platform].version } : {}) }
     if (!remove && status !== "ready_to_configure" && status !== "configured_pending_activation") continue
     if (platform === "codex") {
-      config.codex = prepareCodex(options.data, options.server)
+      config.codex ??= prepareCodex(options.data, options.server)
       const file = join(options.data, "codex/stores", config.codex.id + ".json")
       const before = readText(file), after = JSON.stringify(config.codex, null, 2) + "\n"
       if (!remove && before !== after) changes.push({ file, before, after })
@@ -50,7 +63,7 @@ async function plans(options: Options, state: InstallState | undefined, runtime:
     for (const file of files) {
       const before = readText(file)
       if (remove && before === undefined) continue
-      const after = patchHostConfig(platform, before, config, platform === "codex" && file === codexHooks() ? "hooks" : platform === "claude-code" && file === claudeMcp() ? "mcp" : "settings")
+      const after = patchHostConfig(platform, before, config, kindFor(platform, file))
       if (before !== after) changes.push({ file, before, after })
     }
   }
