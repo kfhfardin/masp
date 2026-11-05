@@ -193,7 +193,6 @@ export class SqliteRepository implements Repository {
         taken_at    INTEGER
       );
       CREATE INDEX IF NOT EXISTS subspace_secret_idx ON subspace_secret(subspace_id, name, for_member, taken_at);
-      CREATE UNIQUE INDEX IF NOT EXISTS subspace_secret_waiting_idx ON subspace_secret(subspace_id, name, for_member) WHERE taken_at IS NULL;
       CREATE TABLE IF NOT EXISTS subspace_invitation (
         id          TEXT PRIMARY KEY,
         subspace_id TEXT NOT NULL REFERENCES subspace(id),
@@ -224,6 +223,11 @@ export class SqliteRepository implements Repository {
       CREATE UNIQUE INDEX IF NOT EXISTS subspace_request_pending_idx ON subspace_request(subspace_id, agent_id) WHERE answered_at IS NULL;
       UPDATE schema_version SET version = 4 WHERE version < 4;
     `)
+    // Only before schema v6, which replaces this index with subspace_secret_live_idx. Every start runs every step, and a
+    // retained vault row that a newer put retired (taken_at still NULL) would violate it: the server could not restart.
+    if (!(this.db.prepare(`PRAGMA table_info(subspace_secret)`).all() as { name: string }[]).some((c) => c.name === "retired_at")) {
+      this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS subspace_secret_waiting_idx ON subspace_secret(subspace_id, name, for_member) WHERE taken_at IS NULL`)
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS action_approval (
         id TEXT PRIMARY KEY, principal_id TEXT NOT NULL, agent_id TEXT NOT NULL,
