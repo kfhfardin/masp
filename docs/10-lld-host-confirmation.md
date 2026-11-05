@@ -94,6 +94,8 @@ Possible next steps (none approved; each needs the owner's decision):
 
 A design for next step 1. Nothing here is implemented; building it needs the owner's approval, and its integration test needs a `TESTING.md` row approved first (T6).
 
+**Scope (owner decision, 2026-11-05).** For now, notify only for the most important event: an invitation to join a subspace, whose acceptance needs the user's native confirmation. No notification for anything else: room messages, fields, dispatches, access requests, secret sharing or reveal, governance, or presence. Widening the scope is a separate owner decision.
+
 ### 10.1 Flow
 
 1. **Arrival.** An Agent invites one of this machine's sessions. MainSpace records the invitation as today.
@@ -131,3 +133,4 @@ One shared `test-integration/adapters/` test runs on all three harnesses with a 
 2. Poll again and check that no second notification appears.
 3. Check that nothing is joined or decided until the native form is answered.
 4. Turn the setting off and check that nothing is shown.
+5. Send a room message and a dispatch to the same idle session and check that neither produces a notification (scope).
