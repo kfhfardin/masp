@@ -10,21 +10,26 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-05 for release **0.11.2**.
+Checked 2026-11-05 for release **0.11.3**.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **135 unit cases in 46 files** |
-| Integration files | **43 approved files**: I1–I46, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **136 unit cases in 47 files** |
+| Integration files | **44 approved files**: I1–I47, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
 | Server suite | 35 of 35 cases in 20 files (I44 included; I38 run alone) |
-| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **60 of 60 cases in 22 files** (59 in the parallel run plus I36 alone), I16b included |
+| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **63 of 63 cases in 23 files** (59 in the parallel run, I47 and I36 alone), I16b included |
 | CI | Five jobs (checks, server, OpenCode, Claude, Docker) passed in [CI 41592036637](https://github.com/kfhfardin/masp/actions/runs/41592036637) on `d797a19` |
 | Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64; last verified run [41261204287](https://github.com/kfhfardin/masp/actions/runs/41261204287) (before 0.11.0, see the release history) |
 | Manual | M2–M7, M9 and M10 passed; M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
 
-### Relay self-upgrade (unreleased, 2026-11-05)
+### 0.11.3 release acceptance
+
+The relay follows an installed upgrade over the host's open connection (see Relay self-upgrade below), so open Claude Code and Codex sessions need no reconnect after an upgrade from this release on; relays started before it need one reconnect, once. 
+LLD 09 release acceptance: passed. `npm run check` passed 136 unit cases; the server suite passed (35 of 35, I38 alone); every host integration passed on OpenCode, Claude Code and pinned Codex (59 of 59 in the parallel run) plus I47 (3 of 3) and I36 alone; `main` at `addb49b` passed ci and native parity on all four platforms, including both macOS runners that had failed on the first push of the relay shell.
+
+### Relay self-upgrade (2026-11-05)
 
 The stdio relay is now a small shell that owns the host connection plus an engine that belongs to one release. After an upgrade the shell loads the engine of the installed release and carries on over the same connection, so open Claude Code and Codex sessions no longer need an MCP reconnect or a restart. Relays built before this change cannot do it and still need one reconnect once. Evidence: `planUpgrade.test.ts`; I47 (approved 2026-11-05) on both relay paths: a relay of a mismatched release answers `INCOMPATIBLE_RELEASE`, follows the installation to the matching release on the same open connection, does not switch under a call that is waiting for the human, never replays it, and moves once idle; the Codex relay moves to the new engine and binding the same way. I39, I41, I34 and I46 pass unchanged on the refactor. Verified: 136 unit cases, the server suite (35 of 35), every host suite (59 of 59), I47 (2 of 2), I38, and I36 alone (its loopback package registry fixture once answered HTTP 500 for a dependency tarball in a full parallel run; it passes alone, as before).
 

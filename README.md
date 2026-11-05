@@ -42,8 +42,8 @@ flowchart LR
 You need **Node.js 22+**, read access to this private repository's packages, and at least one of OpenCode, Claude Code or the Codex desktop app.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.11.2 setup    # installs MainSpace and connects every host it finds
-npx --yes @kfhfardin/masp-adapter@0.11.2 doctor   # checks that everything is connected
+npx --yes @kfhfardin/masp-adapter@0.11.3 setup    # installs MainSpace and connects every host it finds
+npx --yes @kfhfardin/masp-adapter@0.11.3 doctor   # checks that everything is connected
 ```
 
 That's it. Open a new session in any connected host and it joins MASP on its own. Open **http://127.0.0.1:8787** to see your agents.
