@@ -1,10 +1,10 @@
 import { z } from "zod"
-import { CODEX_LATEST_TESTED, RegisterRequest, codexSupport } from "@masp/shared"
+import { CODEX_LATEST_TESTED, RegisterRequest, codexAccepted } from "@masp/shared"
 import { handleFor } from "@masp/adapter-core"
 
-// The newest verified engine, for fixtures and messages. What is accepted is codexSupport (from CODEX_MINIMUM on).
+// The newest verified engine, for fixtures and messages. What is accepted is any engine from the floor in HOST_SUPPORT on.
 export const VERSION = CODEX_LATEST_TESTED
-export const SupportedVersion = z.string().refine((version) => codexSupport(version) !== "unsupported", "CODEX_VERSION_UNSUPPORTED")
+export const SupportedVersion = z.string().refine((version) => codexAccepted(version), "CODEX_VERSION_UNSUPPORTED")
 export const NativeID = z.string().uuid()
 export const Hook = z.object({
   hook_event_name: z.string(), session_id: NativeID, cwd: z.string().min(1),

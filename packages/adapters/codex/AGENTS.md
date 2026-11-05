@@ -1,7 +1,7 @@
 # adapters/codex (Codex hooks and relay binding)
 
 ## Purpose
-The Codex adapter: lifecycle normalization, metadata-only backfill, per-store/per-thread state and reserved-MCP-metadata caller binding. Private build input (workspace `@masp/codex-adapter`, never published); its bundle ships inside `@kfhfardin/masp-adapter`. Supported runtime: Codex desktop on Windows with engine 0.165.0 or newer (`codexSupport` in `@masp/shared`; verified engines are `CODEX_TESTED`, and `identity.ts` `VERSION` is the newest of them). Older or unparsable engines fail the installer's compatibility gate; each call is still checked for the exact reserved metadata shape.
+The Codex adapter: lifecycle normalization, metadata-only backfill, per-store/per-thread state and reserved-MCP-metadata caller binding. Private build input (workspace `@masp/codex-adapter`, never published); its bundle ships inside `@kfhfardin/masp-adapter`. Supported runtime: Codex desktop on Windows with engine 0.165.0 or newer (`HOST_SUPPORT` and `codexAccepted` in `@masp/shared`; `identity.ts` `VERSION` is the newest verified engine). Older or unparsable engines fail the installer's compatibility gate; each call is still checked for the exact reserved metadata shape.
 
 Shared behavior (platform uniformity): the adapter never reports prompt text; a new user turn forces a text-free activity report; `SessionStart` with source `compact` reports `compacted: true` so the next context carries the recovery digest once (I45). Invitations arrive at the next hook with the shared frame, and the agent's `masp_subspace_accept` opens the native form (I46). A fully idle thread receives them on its next turn (host limit).
 

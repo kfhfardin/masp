@@ -14,7 +14,7 @@ Checked 2026-11-05 for release **0.11.3**.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **136 unit cases in 47 files** |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **139 unit cases in 48 files** |
 | Integration files | **44 approved files**: I1–I47, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
 | Server suite | 35 of 35 cases in 20 files (I44 included; I38 run alone) |
 | Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **63 of 63 cases in 23 files** (59 in the parallel run, I47 and I36 alone), I16b included |
@@ -26,12 +26,14 @@ Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopba
 
 ### 0.11.3 release acceptance
 
-The relay follows an installed upgrade over the host's open connection (see Relay self-upgrade below), so open Claude Code and Codex sessions need no reconnect after an upgrade from this release on; relays started before it need one reconnect, once. 
+The relay follows an installed upgrade over the host's open connection (see Relay self-upgrade below), and every host is accepted from a floor with no ceiling (see Host version policy below; Codex 0.165.0 or newer, so the owner's 0.166 desktop app works), so open Claude Code and Codex sessions need no reconnect after an upgrade from this release on; relays started before it need one reconnect, once. 
 LLD 09 release acceptance: passed. `npm run check` passed 136 unit cases; the server suite passed (35 of 35, I38 alone); every host integration passed on OpenCode, Claude Code and pinned Codex (59 of 59 in the parallel run) plus I47 (3 of 3) and I36 alone; `main` at `addb49b` passed ci and native parity on all four platforms, including both macOS runners that had failed on the first push of the relay shell.
 
-### Codex version policy (2026-11-05)
+### Host version policy (2026-11-05)
 
-Codex tool calls from the owner's desktop app (engine `0.166.0-alpha.5.1`) were refused with `CODEX_IDENTITY_UNSUPPORTED` because four checks required the exact engine `0.165.0-alpha.1.2`. On the owner's direction the adapter is now permissive and multi-version: any engine from `0.165.0` on is accepted through one shared policy (`codexSupport` in `@masp/shared`; the per-call binding, engine discovery, the stored enrollment and the installer all use it), `CODEX_TESTED` lists the verified engines, and CI parity runs the newest one. The binding stays strict about what actually identifies a call: the reserved metadata shape is checked on every call and fails closed. The 0.165 to 0.166 move was reviewed in the open Codex source (identical `turn_metadata.rs`; `mcp_tool_call.rs` changed only in trace recording). Verified: every Codex integration (17 files, 23 cases, none skipped) on the real `0.166.0-alpha.5.1` engine and again on `0.165.0-alpha.1.2`; `codexSupport.test.ts` and the extended `callerThread.test.ts`; 139 unit cases.
+Codex tool calls from the owner's desktop app (engine `0.166.0-alpha.5.1`) were refused with `CODEX_IDENTITY_UNSUPPORTED` because four checks required the exact engine `0.165.0-alpha.1.2`. On the owner's direction the adapter is now permissive and multi-version: any engine from `0.165.0` on is accepted through one shared policy (`codexSupport` in `@masp/shared`; the per-call binding, engine discovery, the stored enrollment and the installer all use it), the verified engines are listed, and CI parity runs the newest one. The same policy now covers OpenCode and Claude Code (`hostSupport` and `HOST_SUPPORT` in `@masp/shared`, used by the installer's `planHost` and by the release catalog): a floor per host and no ceiling, so a newer major (OpenCode 3.x, Claude Code 3.x) or a prerelease is configured as untested instead of being refused as `incompatible` or `version_unknown`; only an older or unreadable version is refused. Neither adapter has a version check of its own at runtime. The binding stays strict about what actually identifies a call: the reserved metadata shape is checked on every call and fails closed. The 0.165 to 0.166 move was reviewed in the open Codex source (identical `turn_metadata.rs`; `mcp_tool_call.rs` changed only in trace recording). Verified: every Codex integration (17 files, 23 cases, none skipped) on the real `0.166.0-alpha.5.1` engine and again on `0.165.0-alpha.1.2`; `hostSupport.test.ts`, the rewritten `planHost.test.ts` and the extended `callerThread.test.ts`.
+
+Supported builds, verified 2026-11-05: OpenCode 2.2.0 or newer (verified 2.2.0 and 2.2.5, the latest `@opencode/cli`); Claude Code 2.1.316 or newer (verified 2.1.316 through the hook harness and 2.1.318, the latest, in the owner's daily use with this release's hooks and relay); Codex desktop engine 0.165.0 or newer (verified 0.165.0-alpha.1.2, 0.166.0-alpha.5.1 and 0.166.0, the latest stable build). The stable 0.166.0 was checked in the Codex source first (`turn_metadata.rs` and `mcp_tool_call.rs` identical to `0.166.0-alpha.5.1`) and then run: every Codex integration (17 files, 23 cases) passed on it; one parallel run failed I22 [codex] on its quiet-agent timing and I22 then passed 3 of 3 alone and the full Codex set passed again. CI parity now runs `@openai/codex@0.166.0`. The README and DEPLOY.md list these builds from `HOST_SUPPORT`. I36 failed once at its time limit after the host suites and passed alone (114 s).
 
 ### Relay self-upgrade (2026-11-05)
 
@@ -125,7 +127,7 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/adapter/test/planHost.test.ts | planHost (compatibility, exclusions and drift) |
 | packages/adapter/test/patchHostConfig.test.ts | patchHostConfig (ownership, deduplication, preservation and idempotency) |
 | packages/adapter/test/classifyFailure.test.ts | classifyFailure (session loss, transient/terminal failures and bounded retry delay) |
-| packages/shared/test/codexSupport.test.ts | codexSupport: which Codex engines are accepted (tested, untested from the floor on) and refused |
+| packages/shared/test/hostSupport.test.ts | hostSupport: which OpenCode, Claude Code and Codex versions are accepted (tested, or untested from the floor on, no ceiling) and refused |
 | packages/adapter/test/planUpgrade.test.ts | planUpgrade: when a running relay moves to a newer installed release |
 | packages/adapters/codex/test/callerThread.test.ts | callerThread (reserved metadata, pinned runtime and conflicting/missing identifiers) |
 | packages/adapters/codex/test/normalizeThread.test.ts | normalizeThread (store-scoped identity, forks, immediate parents and timestamp units) |

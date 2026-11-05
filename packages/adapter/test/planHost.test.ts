@@ -2,17 +2,24 @@ import { describe, expect, it } from "vitest"
 import { isDowngrade, planHost } from "../src/install/policy.js"
 
 describe("planHost", () => {
-  it("does not equate config discovery or a future major version with compatibility", () => {
-    expect(planHost({ detected: true, active: false }, "2.2.0", 2, false, false)).toBe("version_unknown")
-    expect(planHost({ detected: true, version: "2.0.28", active: true }, "2.2.0", 2, false, false)).toBe("incompatible")
-    expect(planHost({ detected: true, version: "3.0.0", active: true }, "2.2.0", 2, false, false)).toBe("incompatible")
+  it("configures every host from its floor on, including a newer major or a prerelease, and never an older or unreadable one", () => {
+    expect(planHost({ detected: true, active: false }, "opencode", false, false)).toBe("version_unknown")
+    expect(planHost({ detected: true, version: "2.0.28", active: true }, "opencode", false, false)).toBe("incompatible")
+    expect(planHost({ detected: true, version: "3.0.0", active: true }, "opencode", false, false)).toBe("ready_to_configure")
+    expect(planHost({ detected: true, version: "2.2.6-beta.1", active: true }, "opencode", false, false)).toBe("ready_to_configure")
+    expect(planHost({ detected: true, version: "2.1.318", active: false }, "claude-code", false, false)).toBe("configured_pending_activation")
+    expect(planHost({ detected: true, version: "3.0.0", active: false }, "claude-code", false, false)).toBe("configured_pending_activation")
+    expect(planHost({ detected: true, version: "2.1.300", active: false }, "claude-code", false, false)).toBe("incompatible")
+    expect(planHost({ detected: true, version: "0.166.0-alpha.5.1", active: false }, "codex", false, false)).toBe("configured_pending_activation")
+    expect(planHost({ detected: true, version: "0.164.0", active: false }, "codex", false, false)).toBe("incompatible")
+    expect(planHost({ detected: true, version: "not-a-version", active: false }, "codex", false, false)).toBe("version_unknown")
   })
   it("respects an exclusion and user drift rather than repairing them on a timer", () => {
     const host = { detected: true, version: "2.2.5", active: true }
-    expect(planHost(host, "2.2.0", 2, true, true)).toBe("disabled")
-    expect(planHost(host, "2.2.0", 2, false, true)).toBe("config_conflict")
-    expect(planHost(host, "2.2.0", 2, false, false)).toBe("ready_to_configure")
-    expect(planHost({ ...host, active: false }, "2.2.0", 2, false, false)).toBe("configured_pending_activation")
+    expect(planHost(host, "opencode", true, true)).toBe("disabled")
+    expect(planHost(host, "opencode", false, true)).toBe("config_conflict")
+    expect(planHost(host, "opencode", false, false)).toBe("ready_to_configure")
+    expect(planHost({ ...host, active: false }, "opencode", false, false)).toBe("configured_pending_activation")
   })
   it("rejects older release tuples and a prerelease replacing its stable release", () => {
     expect(isDowngrade("0.10.0", "0.9.0")).toBe(true)

@@ -8,11 +8,14 @@ const server = JSON.parse(readFileSync("../mainspace/package.json", "utf8"))
 if (pkg.version !== server.version) throw new Error("Server and universal adapter must have matching versions")
 await build({ entryPoints: ["src/cli.ts", "src/relay.ts", "src/relay-engine.ts"], outdir: "dist", bundle: true, platform: "node", format: "esm", target: "node22", mainFields: ["module", "main"], banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
 const hosts = {}
-for (const [platform, files, minimum, tested] of [
-  ["opencode", ["index.js"], "2.2.0", ["2.2.0", "2.2.5"]],
-  ["claude-code", ["hook.js"], "2.1.316", ["2.1.316"]],
-  ["codex", ["hook.js", "binding.js"], "0.165.0", ["0.165.0-alpha.1.2", "0.166.0-alpha.5.1"]],
+// The supported floor and the verified versions come from the one shared policy (packages/shared/src/hosts.ts).
+const { HOST_SUPPORT } = await import("../shared/dist/index.js")
+for (const [platform, files] of [
+  ["opencode", ["index.js"]],
+  ["claude-code", ["hook.js"]],
+  ["codex", ["hook.js", "binding.js"]],
 ]) {
+  const { minimum, tested } = HOST_SUPPORT[platform]
   const hashes = {}
   const dest = join("dist/adapters", platform)
   mkdirSync(dest, { recursive: true })
@@ -26,7 +29,7 @@ for (const [platform, files, minimum, tested] of [
     writeFileSync(join(dest, "package.json"), text)
     hashes["package.json"] = createHash("sha256").update(text).digest("hex")
   }
-  hosts[platform] = { minimum, maximumMajor: 2, tested, files: hashes }
+  hosts[platform] = { minimum, tested: [...tested], files: hashes }
 }
 const files = Object.fromEntries(["cli.js", "relay.js", "relay-engine.js"].map(file => [file, createHash("sha256").update(readFileSync(join("dist", file))).digest("hex")]))
 const serverFiles = Object.fromEntries(["cli.js", "schema.sql"].map(file => [file, createHash("sha256").update(readFileSync(join("../mainspace/dist", file))).digest("hex")]))
