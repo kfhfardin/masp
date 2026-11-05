@@ -190,7 +190,7 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     expect(automatic).toMatchObject({ status: "approval_required", confirmation: "not_answered" })
     expect((await (await fetch(`${server.baseUrl}/v1/approvals/${proposal.approval_id}`, { headers: authHeaders(server.baseUrl, agent, "claude-code") })).json()).status).toBe("pending")
     const cancelled = await call(await connect("cancel"), "masp_approval_status", {})
-    expect(cancelled.status).toBe("approval_required")
+    expect(cancelled).toMatchObject({ status: "approval_required", confirmation: "not_answered" })
     const disconnected = new Client({ name: "disconnect-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
     const transport = mcpTransport(server.baseUrl, "claude-code")
     let cancel: (() => void) | undefined
@@ -208,5 +208,44 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     const complete = await call(await connect("accept"), "masp_approval_status", {})
     expect(complete).toMatchObject({ purpose: "Headless pending", relation: "owner" })
     expect(await call(headless, "masp_subspace_say", { subspace_id: complete.subspace_id, text: "No elicitation after joining" })).toMatchObject({ text: "No elicitation after joining" })
+
+    // R2-4: the user answers Allow, but an invitee renames itself while the form is open, so the proposal is stale when
+    // MASP decides. That is MASP's outcome, not a missing answer: the Agent sees "stale" and is never told to ask again.
+    const invitee = (await (await fetch(server.baseUrl + "/v1/agents", { method: "POST", headers: registrationHeaders(server.baseUrl), body: JSON.stringify(registerBody({ host_session_id: "consent-invitee", handle: "@consent-invitee" })) })).json() as { agent_id: string }).agent_id
+    const staleOpen = await call(headless, "masp_subspace_open", { purpose: "Stale after Allow", members: [invitee] })
+    expect(staleOpen.status).toBe("approval_required")
+    const renaming = new Client({ name: "stale-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
+    renaming.setRequestHandler(ElicitRequestSchema, async request => {
+      expect(request.params.message).toContain("@consent-invitee")
+      const renamed = await fetch(`${server.baseUrl}/v1/agents/${invitee}/describe`, { method: "POST", headers: authHeaders(server.baseUrl, invitee), body: JSON.stringify({ handle: "@someone-else" }) })
+      expect(renamed.status).toBe(200)
+      return { action: "accept" as const, content: { decision: "Allow" } }
+    })
+    clients.push(renaming)
+    await renaming.connect(mcpTransport(server.baseUrl, "claude-code"))
+    const staleAnswer = await call(renaming, "masp_approval_status", { approval_id: staleOpen.approval_id })
+    expect(staleAnswer).toMatchObject({ approval_id: staleOpen.approval_id, status: "stale" })
+    expect(staleAnswer).not.toHaveProperty("confirmation")
+    expect(staleAnswer).not.toHaveProperty("next")
+    expect((await (await fetch(server.baseUrl + "/v1/subspaces?scope=all")).json() as { subspaces: { purpose: string }[] }).subspaces.map(s => s.purpose)).not.toContain("Stale after Allow")
+
+    // R2-4: the user answers Allow and MASP itself then fails to decide (here the stored proposal can no longer be read).
+    // The failure reaches the Agent as an error, never as "your user's confirmation did not come back, ask again".
+    const broken = await call(headless, "masp_subspace_open", { purpose: "Fails after Allow" })
+    expect(broken.status).toBe("approval_required")
+    const failing = new Client({ name: "failing-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
+    failing.setRequestHandler(ElicitRequestSchema, () => {
+      const db = new Database(join(server.dataDir, "masp.db"))
+      try { db.prepare("UPDATE action_approval SET payload = ? WHERE id = ?").run(Buffer.from("unreadable"), broken.approval_id) } finally { db.close() }
+      return { action: "accept" as const, content: { decision: "Allow" } }
+    })
+    clients.push(failing)
+    await failing.connect(mcpTransport(server.baseUrl, "claude-code"))
+    const failed = await failing.callTool({ name: "masp_approval_status", arguments: { approval_id: broken.approval_id, agent_id: agent, agent_token } })
+    expect(failed.isError).toBe(true)
+    const failure = JSON.parse((failed.content as { text: string }[])[0]!.text) as Record<string, unknown>
+    expect(failure).toHaveProperty("error")
+    expect(failure).not.toHaveProperty("confirmation")
+    expect(failure).not.toHaveProperty("next")
   } finally { await Promise.all(clients.map(c => c.close())); await server.stop() }
 })

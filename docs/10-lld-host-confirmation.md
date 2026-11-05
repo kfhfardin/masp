@@ -49,8 +49,10 @@ The invitation frame (`frameMessage`, LLD 07 §7) keeps its current wording.
 | `decline` (the user, or a host policy such as Codex's) | deny | deny; the rules section tells the Agent to explain that a host policy may have answered |
 | `accept` that does not fit the form (e.g. Codex auto-approve `{}`), rejected by the SDK | pending | pending, with `confirmation: "not_answered"` |
 | `cancel`, timeout, disconnect | pending | pending, with `confirmation: "not_answered"` |
+| a valid answer, then the proposal is stale or expired when MASP decides | (`not_answered` on a throw) | the proposal as it now stands (`stale`, `expired`), no `confirmation` |
+| a valid answer, then MASP fails to decide or execute | `not_answered` | the error with its code (`isError`), no `confirmation` |
 
-The pending result keeps `status: "approval_required"` and adds `confirmation: "not_answered"` and a one-line `next` step, so the Agent can follow the rules section. The ledger records no decision for it.
+The pending result keeps `status: "approval_required"` and adds `confirmation: "not_answered"` and a one-line `next` step, so the Agent can follow the rules section. The ledger records no decision for it. `not_answered` means only that no valid answer reached MASP: once the user has answered, whatever happens next (a stale or expired proposal, a refused or failed command) is reported as itself, so the Agent never asks the user again for something they already decided (security round 2, R2-4).
 
 ## 6. Claude Code hook decision (D3)
 
@@ -61,7 +63,7 @@ The pending result keeps `status: "approval_required"` and adds `confirmation: "
 | Test | Covers |
 |---|---|
 | `renderContext.test.ts` | The rules section is present once, identical text, on every rendered context. |
-| `I33` (approved) | Over the trusted relay transport, an `accept` without a choice leaves the approval pending with `confirmation: "not_answered"`; "Allow" and a cancel behave as before. |
+| `I33` (approved) | Over the trusted relay transport, an `accept` without a choice and a cancel leave the approval pending with `confirmation: "not_answered"`; "Allow" behaves as before; "Allow" followed by a stale proposal returns `stale`, and followed by a failure inside MASP returns the error, neither with `not_answered`. |
 | `preToolUseDecision.test.ts` | The matrix {bound, unbound} × {form-backed, free-write tool} × {every permission mode}: allow / absent / deny and the bound input; the allowlist matches the catalog. |
 | I39 (approved) | The built Claude Code hook answers a form-backed MASP `PreToolUse` with `permissionDecision: "allow"` and the bound input, and a free-write one with the bound input and no decision in auto and default mode. |
 | I34, I46 | Unchanged: native confirmation on all three harnesses still asks and joins. |

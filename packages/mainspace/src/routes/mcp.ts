@@ -78,21 +78,25 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     let source: ReturnType<AuthService["mcpDecisionSource"]>
     try { source = auth.mcpDecisionSource(actor, trusted) } catch { return out }
     const preview = approvals.preview(actor, id)
+    let answer: Awaited<ReturnType<typeof server.server.elicitInput>>
     try {
-      const answer = await server.server.elicitInput({
+      answer = await server.server.elicitInput({
         mode: "form", message: preview.prompt,
         requestedSchema: { type: "object", properties: { decision: { type: "string", title: "Permission", enum: ["Allow", "Do not allow"], default: "Allow" } }, required: ["decision"] },
       }, { ...request, timeout: Math.max(1, preview.expires_at - Date.now()) })
-      if (answer.action === "cancel") return { ...out, ...NOT_ANSWERED }
-      // The SDK validates an accept against the form, so it always carries the user's choice. Only "Allow" approves.
-      const decision = answer.action === "accept" && answer.content?.decision === "Allow" ? "approve_once" : "deny"
-      const completed = approvals.decide(actor, id, decision, source)
-      const collected = approvals.status(actor, id)
-      return completed.status === "executed" ? collected.result : collected
     } catch {
       // No valid answer reached MASP (an answer that does not fit the form, a timeout, a disconnect): never a decision.
       return { ...out, ...NOT_ANSWERED }
     }
+    if (answer.action === "cancel") return { ...out, ...NOT_ANSWERED }
+    // The user answered. From here on a failure is MASP's, not a missing answer: a proposal that went stale or expired is
+    // returned as it now stands, and an error reaches the Agent with its own code through `guarded`. Neither tells the
+    // Agent to ask the user again.
+    // The SDK validates an accept against the form, so it always carries the user's choice. Only "Allow" approves.
+    const decision = answer.action === "accept" && answer.content?.decision === "Allow" ? "approve_once" : "deny"
+    const completed = approvals.decide(actor, id, decision, source)
+    const collected = approvals.status(actor, id)
+    return completed.status === "executed" ? collected.result : collected
   }
   // The anonymous listing stays open to local clients; once an identity is claimed it must be the authenticated caller.
   server.registerTool("masp_agents", { description: DISCOVERY_TOOLS.masp_agents.description, inputSchema: { ...DISCOVERY_TOOLS.masp_agents.input.shape, agent_token: token } }, input => guarded(() => {
