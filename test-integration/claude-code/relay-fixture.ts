@@ -13,10 +13,10 @@ export class RelayClaude {
   readonly prompts: { message: string; answer: (result: ElicitResult) => void; cancelled: boolean }[] = []
   readonly transport: StdioClientTransport
   log = ""
-  constructor(readonly home: string, readonly env: NodeJS.ProcessEnv, server: string) {
+  constructor(readonly home: string, readonly env: NodeJS.ProcessEnv, server: string, relay = join(process.cwd(), "packages/adapter/dist/relay.js")) {
     mkdirSync(join(home, "project"), { recursive: true })
     env.MASP_SERVER = server
-    this.transport = new StdioClientTransport({ command: process.execPath, args: [join(process.cwd(), "packages/adapter/dist/relay.js")], cwd: home, env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stderr: "pipe" })
+    this.transport = new StdioClientTransport({ command: process.execPath, args: [relay], cwd: home, env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stderr: "pipe" })
     this.client.setRequestHandler(ElicitRequestSchema, (request, extra) => new Promise<ElicitResult>(resolve => {
       const prompt = { message: request.params.message, answer: resolve, cancelled: false }
       this.prompts.push(prompt)

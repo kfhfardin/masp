@@ -7,7 +7,7 @@
   "publishConfig": { "registry": "https://npm.pkg.github.com" },
   "repository": { "type": "git", "url": "git+https://github.com/kfhfardin/masp.git", "directory": "packages/adapter" },
   "bin": { "masp-adapter": "dist/cli.js" },
-  "files": ["dist/cli.js", "dist/relay.js", "dist/catalog.json", "dist/adapters", "README.md"],
+  "files": ["dist/cli.js", "dist/relay.js", "dist/relay-engine.js", "dist/catalog.json", "dist/adapters", "README.md"],
   "engines": { "node": ">=22" },
   "scripts": { "build": "tsc -b && node build.mjs", "prepublishOnly": "npm run build" },
   "dependencies": { "@opencode/plugin": "^2.2.0" },

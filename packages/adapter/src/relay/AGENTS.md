@@ -1,10 +1,16 @@
 # MCP relay
 
 ## Purpose
-Keeps the downstream stdio server alive across MainSpace outages, advertises the shipped tool catalog and forwards each tool call once. Used by Claude Code and, through the Codex binding, by Codex. Reverse elicitation (native confirmation) stays tied to its originating call and cancellation.
+Keeps the downstream stdio server alive across MainSpace outages and across release upgrades, advertises the shipped tool catalog and forwards each tool call once. Used by Claude Code and, through the Codex binding, by Codex. Reverse elicitation (native confirmation) stays tied to its originating call and cancellation.
+
+## Layout
+- `shell.ts`: the stdio MCP server the host talks to. It holds no release logic. It loads the engine of its own release and, when `install/state.json` names a different installed release that ships `relay-engine.js`, moves to that engine over the same host connection (checked before each call and every five seconds, only while idle; a call in flight is never interrupted or replayed). It sends `tools/list_changed` if the catalog differs. Not core.
+- `engine.ts` (bundled as `relay-engine.js`): everything that belongs to one release: the tool catalog, the upstream connection and recovery, the adapter credential and the Codex binding. It speaks only plain data to the shell (`RELAY_ENGINE_API` 1). Not core.
+- `upgrade.ts`: `planUpgrade`. **Core.**
 
 ## Core functions
 - `classifyFailure` → `test/classifyFailure.test.ts`
+- `planUpgrade` → `test/planUpgrade.test.ts`
 
 ## Boundaries
 - The relay presents its platform's installed adapter credential on every `/mcp` request (read per request from `auth.json`, bound to the configured origin, never in tool inputs or results). MainSpace honors native elicitation answers only from such a transport.

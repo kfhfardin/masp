@@ -6,7 +6,7 @@ import { join } from "node:path"
 const pkg = JSON.parse(readFileSync("package.json", "utf8"))
 const server = JSON.parse(readFileSync("../mainspace/package.json", "utf8"))
 if (pkg.version !== server.version) throw new Error("Server and universal adapter must have matching versions")
-await build({ entryPoints: ["src/cli.ts", "src/relay.ts"], outdir: "dist", bundle: true, platform: "node", format: "esm", target: "node22", mainFields: ["module", "main"], banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
+await build({ entryPoints: ["src/cli.ts", "src/relay.ts", "src/relay-engine.ts"], outdir: "dist", bundle: true, platform: "node", format: "esm", target: "node22", mainFields: ["module", "main"], banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
 const hosts = {}
 for (const [platform, files, minimum, tested] of [
   ["opencode", ["index.js"], "2.2.0", ["2.2.0", "2.2.5"]],
@@ -28,6 +28,6 @@ for (const [platform, files, minimum, tested] of [
   }
   hosts[platform] = { minimum, maximumMajor: 2, tested, files: hashes }
 }
-const files = Object.fromEntries(["cli.js", "relay.js"].map(file => [file, createHash("sha256").update(readFileSync(join("dist", file))).digest("hex")]))
+const files = Object.fromEntries(["cli.js", "relay.js", "relay-engine.js"].map(file => [file, createHash("sha256").update(readFileSync(join("dist", file))).digest("hex")]))
 const serverFiles = Object.fromEntries(["cli.js", "schema.sql"].map(file => [file, createHash("sha256").update(readFileSync(join("../mainspace/dist", file))).digest("hex")]))
 writeFileSync("dist/catalog.json", JSON.stringify({ version: pkg.version, serverVersion: server.version, wire: "masp-schema-5", files, serverFiles, hosts }, null, 2) + "\n")

@@ -1,0 +1,79 @@
+import { Server } from "@modelcontextprotocol/sdk/server/index.js"
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
+import { CallToolRequestSchema, ElicitResultSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { dist } from "../catalog.js"
+import { dataDir, statePath } from "../install/state.js"
+import { RELAY_ENGINE_API, type RelayEngine } from "./engine.js"
+import { planUpgrade } from "./upgrade.js"
+
+async function loadEngine(root: string, origin: string): Promise<RelayEngine> {
+  const mod = await import(pathToFileURL(join(root, "relay-engine.js")).href) as { RELAY_ENGINE_API?: number; createEngine?: (opts: { origin: string }) => Promise<RelayEngine> }
+  if (mod.RELAY_ENGINE_API !== RELAY_ENGINE_API || !mod.createEngine) throw new Error("Unsupported relay engine")
+  return mod.createEngine({ origin })
+}
+
+function installState(): { runtime?: unknown; server?: unknown } | undefined {
+  try { return JSON.parse(readFileSync(statePath(dataDir()), "utf8")) as { runtime?: unknown; server?: unknown } } catch { return undefined }
+}
+
+// The stdio MCP server the host talks to. It owns that connection for the life of the process and holds no release logic:
+// every tool call goes to the engine of the installed release. When an upgrade installs a newer release, the shell loads
+// that release's engine and carries on over the same connection, so an open host session never has to reconnect. A call
+// that is in flight is never interrupted or replayed; the switch waits until the relay is idle.
+export async function runShell(origin: string): Promise<void> {
+  let engine = await loadEngine(dist, origin)
+  const downstream = new Server({ name: "masp", version: engine.version }, { capabilities: { tools: { listChanged: true } } })
+  let canElicit = false
+  let initialized = false
+  let swap: Promise<void> | undefined
+
+  const switchEngine = async (): Promise<void> => {
+    if (!initialized || engine.busy()) return
+    const plan = planUpgrade({ currentDist: engine.root, state: installState(), exists: existsSync })
+    if (!plan) return
+    let next: RelayEngine
+    try { next = await loadEngine(plan.dist, plan.origin ?? origin) }
+    catch (error) { console.error(`[masp] relay could not load the installed release: ${error instanceof Error ? error.message : String(error)}`); return }
+    if (engine.busy()) return
+    const previous = engine
+    const before = JSON.stringify(previous.tools())
+    engine = next
+    if (plan.origin) origin = plan.origin
+    await previous.stop()
+    engine.start(canElicit)
+    console.error(`[masp] relay moved from ${previous.version} to ${engine.version}`)
+    if (JSON.stringify(engine.tools()) !== before) void downstream.sendToolListChanged().catch(() => {})
+  }
+  const maybeSwitch = (): Promise<void> => {
+    swap ??= switchEngine().catch(() => {}).finally(() => { swap = undefined })
+    return swap
+  }
+
+  downstream.setRequestHandler(ListToolsRequestSchema, () => ({ tools: engine.tools() }))
+  downstream.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    await maybeSwitch()
+    const progressToken = extra._meta?.progressToken
+    return await engine.call({ name: request.params.name, arguments: request.params.arguments, _meta: request.params._meta }, {
+      signal: extra.signal,
+      elicit: (elicitation, signal) => extra.sendRequest(elicitation as Parameters<typeof extra.sendRequest>[0], ElicitResultSchema, { signal, timeout: 600_000 }),
+      progress: progress => {
+        if (progressToken !== undefined) void extra.sendNotification({ method: "notifications/progress", params: { ...progress, progressToken } } as Parameters<typeof extra.sendNotification>[0]).catch(() => {})
+      },
+    })
+  })
+  downstream.oninitialized = () => {
+    const caps = downstream.getClientCapabilities()
+    canElicit = caps?.elicitation !== undefined && (caps.elicitation.form !== undefined || Object.keys(caps.elicitation).length === 0)
+    initialized = true
+    engine.start(canElicit)
+  }
+  downstream.onclose = () => { void engine.stop() }
+  // An idle session makes no calls, so the installation is also checked on a timer.
+  const watch = setInterval(() => { void maybeSwitch() }, 5_000)
+  watch.unref()
+  await downstream.connect(new StdioServerTransport())
+  process.stdin.once("end", () => { void downstream.close() })
+}

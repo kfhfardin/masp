@@ -7,6 +7,7 @@ LLD 08 installation for every supported host (OpenCode, Claude Code, pinned Code
 - `planHost` (install policy, `src/install/policy.ts`) → `test/planHost.test.ts`
 - `patchHostConfig` (host-owned config edits, `src/hosts/config.ts`) → `test/patchHostConfig.test.ts`
 - `classifyFailure` (relay recovery, `src/relay/policy.ts`) → `test/classifyFailure.test.ts`
+- `planUpgrade` (relay self-upgrade decision, `src/relay/upgrade.ts`) → `test/planUpgrade.test.ts`
 
 ## Boundaries
 - Never import MainSpace or host-adapter source. Server operations go through the `masp` CLI and HTTP API; host bundles are loaded by dynamic import of catalog-verified built artifacts only.
