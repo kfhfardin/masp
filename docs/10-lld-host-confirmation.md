@@ -26,7 +26,7 @@ OpenCode does not have this problem: the plugin runs in process and raises OpenC
 | D1 | Every Agent's `[MASP]` context carries a short **rules section**, identical on all hosts, that says what to do with an invitation and what to tell the user when a confirmation does not reach them. |
 | D2 | Only an answer that carries the user's choice decides: "Allow" approves, "Do not allow" or a `decline` refuses (a host's `decline` cannot be told apart from the user's, so it is not upgraded to "pending"). Everything else (`cancel`, an answer that does not fit the form, a timeout, a disconnect) leaves the proposal pending, and the result now tells the Agent so (`confirmation: "not_answered"` with a one-line `next` step) instead of a bare pending status. |
 | D3 | The Claude Code `PreToolUse` hook returns `permissionDecision: "allow"` together with the identity it adds to a MASP tool call. Claude Code documents that a hook which returns `updatedInput` without a permission decision can be refused by auto mode, and that `updatedInput` combined with `"allow"` is the supported pairing. The hook allows only MASP's own tools; MASP's form still asks the user before anything is shared or joined. No user settings file is edited. |
-| D4 | (Next phase, not in this change.) The relay raises the confirmation itself when an invitation arrives, as OpenCode does, where the host shows a server-initiated form. Requires a host capability test first; Codex appears to accept forms only during an active turn. |
+| D4 | Investigated and **not built** (§9): the relay cannot raise the confirmation in an idle Claude Code or Codex session on arrival. Codex can only show and answer a form through an active turn, and Claude Code documents forms only during a tool call. Behavior stays as is: the earliest moment each host allows (the next hook). |
 
 ## 4. Rules section (D1)
 
@@ -68,4 +68,24 @@ The pending result keeps `status: "approval_required"` and adds `confirmation: "
 ## 8. Limits
 
 - The rules section changes what an Agent says and does; it cannot make a host show a form its settings answer automatically. Codex users who set MCP prompts to auto-approve must change that setting to be asked.
-- An idle Claude Code or Codex session still learns of an invitation at its next turn (LLD 06). D4 addresses the active case first.
+- An idle Claude Code or Codex session still learns of an invitation at its next turn (LLD 06); see §9.
+
+## 9. On-arrival confirmation in idle sessions (D4, host limit)
+
+OpenCode raises its permission request as soon as an invitation arrives, even in an idle session. Claude Code and Codex cannot be brought to the same point today. Findings (2026-11-05):
+
+- **Codex** (`core/src/session/mcp.rs`, `codex-mcp/src/elicitation.rs`, `rust-v0.166.0`). `request_mcp_server_elicitation` takes the active turn's context, emits the form as an event of that turn and records the pending answer in that turn's state. The guardian review returns no answer when no turn is active. With no turn running, a server-initiated form has nowhere to be shown or answered. No configuration changes this.
+- **Claude Code** (documentation, `mcp.md`, `hooks.md`, `channels.md`, `channels-reference.md`). Forms are documented only "mid-task" and "during a tool call". Behavior in an idle session is undocumented. The documented way to push into a running session is a channel. That needs a launch flag (`--channels`, or `--dangerously-load-development-channels` for a custom server during the research preview), and custom channels are not on the preview allowlist.
+- **Relay boundary.** The relay learns which Agent it serves only from a bound call (`relay/AGENTS.md`: no identity cache). To raise a form on its own it would have to hold an identity outside a call.
+
+What happens instead:
+
+- **Active session.** The invitation reaches the Agent at its next hook (the `Stop` continuation during a turn, `UserPromptSubmit` otherwise). The rules section (D1) makes the Agent call `masp_subspace_accept` at once, which shows the form.
+- **Idle session.** The invitation is shown at the user's next message. This host limit is already recorded in the Claude Code and Codex adapter `AGENTS.md`.
+
+Possible next steps (none approved; each needs the owner's decision):
+
+1. **Desktop notification on arrival, all three hosts.** The adapter tells the user "@x invited you; open the session to confirm". It is not consent and decides nothing; it only brings the user back to where the native form appears. It needs an integration test proposal (T6).
+2. **Claude Code capability probe.** A throwaway stdio MCP server sends a form shortly after an idle session starts. A human reports whether a dialog appears. If it does, design an identity-safe on-arrival path for Claude Code; Codex would remain limited.
+3. **Channels, if they leave research preview.** Revisit once Claude Code channels work without a launch flag for third-party servers. MASP must not require a launch flag or a development override.
+4. **Re-check Codex on each new tested build** (`HOST_SUPPORT`), in case forms become available outside an active turn.
