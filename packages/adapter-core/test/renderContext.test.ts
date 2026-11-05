@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { RosterEntry, RosterView } from "@masp/shared"
-import { renderContext, RosterClient } from "../src/roster.js"
+import { MASP_RULES, renderContext, RosterClient } from "../src/roster.js"
 
 const entry = (over: Partial<RosterEntry>): RosterEntry => ({
   agent_id: "agt_x", handle: "@opencode-xxxx", platform: "opencode", kind: "thread", parent_handle: null,
@@ -125,4 +125,13 @@ it("hands the recovery digest out once, confirms it to MainSpace, and offers it 
   const third = await client.get({ agentID: "a" })                              // receipt accepted: never again
   expect(third!.subspaces!.self!.recovery).toBeUndefined()
   expect(calls.filter(c => c.method === "POST")).toHaveLength(2)
+})
+
+it("carries the MASP rules once, the same on every host, just before the provenance line", () => {
+  const text = renderContext(view([entry({ agent_id: "agt_me", handle: "@opencode-7f3a" })]), "agt_me")
+  const lines = text.split("\n")
+  expect(lines.filter((line) => line === MASP_RULES)).toHaveLength(1)
+  expect(lines.at(-2)).toBe(MASP_RULES)
+  expect(MASP_RULES).toContain("call masp_subspace_accept for it at once")
+  expect(MASP_RULES).toContain("tell your user plainly what happened and how to let it through")
 })

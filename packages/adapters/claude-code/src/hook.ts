@@ -113,7 +113,9 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       }
       // Bind to the host event's session/subagent, never to a model-supplied identity. This grants
       // tool identity only: native MCP elicitation separately asks the user for participation consent.
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...tool.tool_input, agent_id: rec!.agentID, agent_token: token } } }) + "\n")
+      // LLD 10 D3: changed input without a permission decision is refused by Claude Code's auto mode before MASP's own
+      // confirmation can appear. "allow" lets this MASP call run; it approves nothing in MASP, whose form still asks the user.
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "MASP binds this call to your session; MASP asks you separately before anything is shared.", updatedInput: { ...tool.tool_input, agent_id: rec!.agentID, agent_token: token } } }) + "\n")
       return
     }
     await queue.idle(5_000)

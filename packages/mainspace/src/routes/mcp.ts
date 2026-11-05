@@ -52,6 +52,8 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
   return r
 }
 
+// LLD 10 D2: what the Agent is told when its user's confirmation did not come back, so it can say what to do next.
+const NOT_ANSWERED = { confirmation: "not_answered", next: "Your user's confirmation did not come back (closed, timed out, or not shown by your host). Tell your user, and call masp_approval_status to ask again when they are ready." }
 const result = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value ?? null) }], ...(value && typeof value === "object" && !Array.isArray(value) ? { structuredContent: value as Record<string, unknown> } : {}), isError })
 const token = z.string().optional().describe("Injected by the host hook. Leave unset; it cannot approve user decisions.")
 
@@ -81,12 +83,16 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
         mode: "form", message: preview.prompt,
         requestedSchema: { type: "object", properties: { decision: { type: "string", title: "Permission", enum: ["Allow", "Do not allow"], default: "Allow" } }, required: ["decision"] },
       }, { ...request, timeout: Math.max(1, preview.expires_at - Date.now()) })
-      if (answer.action === "cancel") return out
+      if (answer.action === "cancel") return { ...out, ...NOT_ANSWERED }
+      // The SDK validates an accept against the form, so it always carries the user's choice. Only "Allow" approves.
       const decision = answer.action === "accept" && answer.content?.decision === "Allow" ? "approve_once" : "deny"
       const completed = approvals.decide(actor, id, decision, source)
       const collected = approvals.status(actor, id)
       return completed.status === "executed" ? collected.result : collected
-    } catch { return out }
+    } catch {
+      // No valid answer reached MASP (an answer that does not fit the form, a timeout, a disconnect): never a decision.
+      return { ...out, ...NOT_ANSWERED }
+    }
   }
   // The anonymous listing stays open to local clients; once an identity is claimed it must be the authenticated caller.
   server.registerTool("masp_agents", { description: DISCOVERY_TOOLS.masp_agents.description, inputSchema: { ...DISCOVERY_TOOLS.masp_agents.input.shape, agent_token: token } }, input => guarded(() => {

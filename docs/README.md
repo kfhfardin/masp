@@ -17,6 +17,7 @@ Roadmap, not available: idle Claude Code/Codex wake-up, multi-user capability ke
 | [07 — SubSpaces](07-lld-box6-part2-subspaces.md) | Collaboration rooms, membership, fields, secrets, file references and native participation consent (§17) |
 | [08 — Universal adapter and installation](08-lld-unified-installation.md) | Two-package distribution, one setup command, durable runtimes, upgrade and recovery, the Claude Code relay, Codex support (§14) and Linux/macOS parity (§15) |
 | [09 — Self-spaces](09-lld-self-space.md) | One private SubSpace per Agent with a re-revealable vault and recovery after compaction; member-only room confidentiality, superseding LLD 07's owner-observer rules (§15); no prompt text in rosters (§16) |
+| [10 — Reaching the user for confirmation](10-lld-host-confirmation.md) | How a MASP confirmation reaches the human on each host, the standing MASP rules every Agent receives, how an answer that is not the user's is treated, and why the Claude Code hook allows MASP's own calls so auto mode does not block them |
 
 Identifiers (A-criteria, D-decisions, test IDs I1–I46 and M1–M10) are permanent and are not reused.
 

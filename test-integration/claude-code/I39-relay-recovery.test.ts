@@ -21,6 +21,10 @@ it("I39: stable stdio survives outages, binds callers and native prompts, cancel
     await host.start()
     await waitFor(async () => relayState(home) === "ready", 15_000, "relay ready")
     const a = await host.session(), b = await host.session(), child = await host.session(a)
+    // LLD 10 D3: the hook lets MASP's own call through Claude Code's permission layer (auto mode included) with the bound input.
+    const decision = (await host.hook({ hook_event_name: "PreToolUse", session_id: a, tool_name: "mcp__masp__masp_whoami", tool_input: {} })).hookSpecificOutput as { permissionDecision?: string; updatedInput?: Record<string, unknown> }
+    expect(decision.permissionDecision).toBe("allow")
+    expect(decision.updatedInput).toHaveProperty("agent_token")
     const whoA = await host.call(a, "masp_whoami"), whoB = await host.call(b, "masp_whoami")
     const whoChild = await host.call(child, "masp_whoami", { agent_id: whoA.agent_id }, { parent: a })
     expect(whoChild.agent_id).not.toBe(whoA.agent_id)

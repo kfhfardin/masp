@@ -161,13 +161,13 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     const agent = (await registration.json() as { agent_id: string }).agent_id
     const session = await fetch(server.baseUrl + "/v1/auth/session", { method: "POST", headers: authHeaders(server.baseUrl, agent, "claude-code"), body: JSON.stringify({ agent_id: agent }) })
     const { agent_token } = await session.json() as { agent_token: string }
-    const connect = async (action?: "cancel" | "accept", trusted = true) => {
+    const connect = async (action?: "cancel" | "accept" | "empty", trusted = true) => {
       const client = new Client({ name: "consent-test", version: "1" }, { capabilities: action ? { elicitation: { form: {} } } : {} })
       if (action) client.setRequestHandler(ElicitRequestSchema, request => {
         expect(request.params.message).toContain("@claude-consent")
         expect(request.params.message).not.toContain("apr_")
         expect(request.params.mode === "form" && request.params.requestedSchema.properties).toEqual({ decision: { type: "string", title: "Permission", enum: ["Allow", "Do not allow"], default: "Allow" } })
-        return action === "cancel" ? { action } : { action, content: { decision: "Allow" } }
+        return action === "cancel" ? { action } : action === "empty" ? { action: "accept" as const, content: {} } : { action, content: { decision: "Allow" } }
       })
       clients.push(client)
       await client.connect(mcpTransport(server.baseUrl, trusted ? "claude-code" : undefined))
@@ -185,6 +185,10 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     expect(forged.status).toBe("approval_required")
     expect((await (await fetch(`${server.baseUrl}/v1/approvals/${proposal.approval_id}`, { headers: authHeaders(server.baseUrl, agent, "claude-code") })).json()).status).toBe("pending")
     expect((await (await fetch(server.baseUrl + "/v1/subspaces?scope=all")).json()).subspaces).toEqual([])
+    // An answer that carries no choice is not the user's answer: the proposal stays pending and the Agent is told why (LLD 10 D2).
+    const automatic = await call(await connect("empty"), "masp_approval_status", {})
+    expect(automatic).toMatchObject({ status: "approval_required", confirmation: "not_answered" })
+    expect((await (await fetch(`${server.baseUrl}/v1/approvals/${proposal.approval_id}`, { headers: authHeaders(server.baseUrl, agent, "claude-code") })).json()).status).toBe("pending")
     const cancelled = await call(await connect("cancel"), "masp_approval_status", {})
     expect(cancelled.status).toBe("approval_required")
     const disconnected = new Client({ name: "disconnect-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })

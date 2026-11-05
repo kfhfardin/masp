@@ -5,7 +5,7 @@ The Claude Code adapter (LLD 04 Part C, LLD 05 Part C). Claude Code has no in-pr
 
 Private build input (workspace name `@kfhfardin/claude-code-masp`, never published): its bundle ships inside `@kfhfardin/masp-adapter`, whose durable launcher runs it with `MASP_DATA_DIR` and `MASP_SERVER` set.
 
-Native consent: synchronous `PreToolUse` binds MASP MCP inputs to the hook's session/subagent and adds a short-lived session credential. It approves nothing. MCP elicitation asks the human inside that thread; absent, cancelled or headless responses stay pending. Never print adapter or owner credentials into model context.
+Native consent: synchronous `PreToolUse` binds MASP MCP inputs to the hook's session/subagent and adds a short-lived session credential. It also answers `permissionDecision: "allow"` for MASP's own tools so Claude Code's auto mode does not refuse the changed call (LLD 10 D3); it approves nothing in MASP. MCP elicitation asks the human inside that thread; absent, cancelled or headless responses stay pending. Never print adapter or owner credentials into model context.
 
 Invitations (I46, platform uniformity): delivered at the next hook with the shared frame; the agent's `masp_subspace_accept` opens the MCP elicitation form. A fully idle session receives it on its next turn (host limit).
 
