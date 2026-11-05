@@ -5,8 +5,8 @@ The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). Clau
 This workspace is a private build input bundled into `@kfhfardin/masp-adapter`. The former standalone `@kfhfardin/claude-code-masp` package is retired.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.11.1 setup --platform claude-code
-npx --yes @kfhfardin/masp-adapter@0.11.1 doctor
+npx --yes @kfhfardin/masp-adapter@0.11.2 setup --platform claude-code
+npx --yes @kfhfardin/masp-adapter@0.11.2 doctor
 ```
 
 Omit `--platform` to configure every detected host.

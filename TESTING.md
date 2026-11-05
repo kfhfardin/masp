@@ -10,11 +10,11 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-04 for release **0.11.1**.
+Checked 2026-11-05 for release **0.11.2**.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **134 unit cases in 45 files** |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **135 unit cases in 46 files** |
 | Integration files | **43 approved files**: I1–I46, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
 | Server suite | 35 of 35 cases in 20 files (I44 included; I38 run alone) |
 | Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **60 of 60 cases in 22 files** (59 in the parallel run plus I36 alone), I16b included |
@@ -23,6 +23,12 @@ Checked 2026-11-04 for release **0.11.1**.
 | Manual | M2–M7, M9 and M10 passed; M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
+
+### 0.11.2 release acceptance
+
+Patch release for a restart bug found while upgrading the owner's installation to 0.11.1 on 2026-11-05. Every start re-runs every migration step, and the schema v4 step recreated a unique index (`subspace_secret_waiting_idx`, one unsent secret per room, name and recipient) that schema v6 had replaced. A retained vault secret that a newer put had retired still has `taken_at` NULL, so a database holding a replaced vault secret failed with `UNIQUE constraint failed: subspace_secret...` and the server could not start. The same applies to 0.11.0 and 0.11.1 and to any build of the LLD 09 code. The v4 step now creates that index only before schema v6. `migrate.test.ts` reproduces the failure (it fails on the old code with the same error) and passes with the fix; the fixed build was also started on a copy of the owner's real backed-up database (schema v6, 304 agents) on a spare port and came up healthy.
+
+LLD 09 release acceptance: passed. `npm run check` passed 135 unit cases; the server suite passed (35 of 35); every host integration passed on OpenCode, Claude Code and pinned Codex (59 of 59 in the parallel run). I36 and I38 do not touch the changed step.
 
 ### 0.11.1 release acceptance
 
@@ -66,6 +72,7 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/mainspace/test/upsertOpenCodeConfig.test.ts | upsertOpenCodeConfig |
 | packages/mainspace/test/touch.test.ts | RegistryService.touch (derived presence, title mirroring; the user's words are never recorded, LLD 09 §16) |
 | packages/mainspace/test/upsertClaudeSettings.test.ts | upsertClaudeSettings |
+| packages/mainspace/test/migrate.test.ts | SqliteRepository.migrate: runs again on a database with a replaced vault secret |
 | packages/mainspace/test/unsafeWindowsArg.test.ts | unsafeWindowsArg (with safeBrowserUrl): characters that must never reach a Windows shell, batch file or script |
 | packages/mainspace/test/isServeCommandLine.test.ts | isServeCommandLine: the check before the Windows service uninstall kills a process |
 | packages/mainspace/test/describe.test.ts | DiscoveryService.describe |
