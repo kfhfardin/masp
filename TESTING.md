@@ -10,11 +10,11 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-05 for release **0.11.3**.
+Checked 2026-11-05 for release **0.11.4**.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **139 unit cases in 48 files** |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **140 unit cases in 48 files** |
 | Integration files | **44 approved files**: I1–I47, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
 | Server suite | 35 of 35 cases in 20 files (I44 included; I38 run alone) |
 | Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **63 of 63 cases in 23 files** (59 in the parallel run, I47 and I36 alone), I16b included |
@@ -23,6 +23,10 @@ Checked 2026-11-05 for release **0.11.3**.
 | Manual | M2–M7, M9 and M10 passed; M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
+
+### 0.11.4 release acceptance
+
+LLD 10: every Agent's context carries the same MASP rules, a confirmation that did not come back is reported to the Agent with a next step, and the Claude Code hook allows MASP's own calls with the bound input so auto mode does not block MASP's confirmation (MASP's own form still asks the user). LLD 09 release acceptance: passed. `npm run check` passed 140 unit cases; the server suite passed (35 of 35); every host integration passed on OpenCode, Claude Code and Codex 0.166.0 (62 of 62); `main` at `4ccd256` passed ci and native parity (macOS Intel on a re-run). Since parity moved to Codex 0.166.0, the macOS Intel lane has failed timing-sensitive Codex cases on first runs three times (I9 2324 ms against its 2 s limit on `3273f98`; I31 waiting for a consented room read and I22 on the active table on `4ccd256`) and passed each time on a re-run, while the other three lanes passed. Recorded as a follow-up: give those Codex cases more time on the slowest lane, or find what in Codex 0.166.0 is slower there.
 
 ### 0.11.3 release acceptance
 

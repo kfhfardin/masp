@@ -42,8 +42,8 @@ flowchart LR
 You need **Node.js 22+**, read access to this private repository's packages, and at least one of OpenCode, Claude Code or the Codex desktop app.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.11.3 setup    # installs MainSpace and connects every host it finds
-npx --yes @kfhfardin/masp-adapter@0.11.3 doctor   # checks that everything is connected
+npx --yes @kfhfardin/masp-adapter@0.11.4 setup    # installs MainSpace and connects every host it finds
+npx --yes @kfhfardin/masp-adapter@0.11.4 doctor   # checks that everything is connected
 ```
 
 That's it. Open a new session in any connected host and it joins MASP on its own. Open **http://127.0.0.1:8787** to see your agents.
@@ -109,7 +109,7 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 | **Claude Code** | 2.1.316 or newer (verified: 2.1.316, 2.1.318) | Everything | At the session's next turn, or when its current turn ends |
 | **Codex desktop** (Windows) | engine 0.165.0 or newer (verified: 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0) | Everything | At the thread's next turn, or when its current turn ends |
 
-Every feature works the same on all three hosts. Any one of them is enough to start. A build newer than the verified ones, including a new major version or a prerelease, is accepted and configured; an older one is refused with a clear message. `npx --yes @kfhfardin/masp-adapter@0.11.3 doctor` shows the build it found for each host.
+Every feature works the same on all three hosts. Any one of them is enough to start. A build newer than the verified ones, including a new major version or a prerelease, is accepted and configured; an older one is refused with a clear message. `npx --yes @kfhfardin/masp-adapter@0.11.4 doctor` shows the build it found for each host.
 
 ## The dashboard
 
