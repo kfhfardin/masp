@@ -8,6 +8,7 @@ import { ActivityReporter, FileStore, MainSpaceClient, RegistrationQueue, Roster
 import { ClaudeRequestBuilder } from "./builder.js"
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
+import { MASP_TOOL_PREFIX, preToolUseDecision, type PreToolUseCall } from "./pretooluse.js"
 import { readHead, scanTranscripts } from "./scanner.js"
 import type { HookInput } from "./types.js"
 
@@ -102,20 +103,14 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     })
     const out = await dispatcher.handle(input)
     if (input.hook_event_name === "PreToolUse") {
-      const tool = input as unknown as { tool_name?: string; tool_input?: Record<string, unknown>; agent_id?: string }
-      if (!tool.tool_name?.startsWith("mcp__masp__")) return
-      const nativeID = tool.agent_id ?? input.session_id
-      const rec = await store.getAgent(nativeID)
+      const tool = input as unknown as PreToolUseCall & { agent_id?: string }
+      if (!tool.tool_name?.startsWith(MASP_TOOL_PREFIX)) return
+      // Bind to the host event's session/subagent, never to a model-supplied identity. This grants tool identity only;
+      // `preToolUseDecision` says when Claude Code's own permission layer stays in force (LLD 10 §6).
+      const rec = await store.getAgent(tool.agent_id ?? input.session_id)
       const token = rec ? await client.sessionToken(rec.agentID) : undefined
-      if (!token) {
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "MASP cannot bind this thread. Registration/authentication must complete first." } }) + "\n")
-        return
-      }
-      // Bind to the host event's session/subagent, never to a model-supplied identity. This grants
-      // tool identity only: native MCP elicitation separately asks the user for participation consent.
-      // LLD 10 D3: changed input without a permission decision is refused by Claude Code's auto mode before MASP's own
-      // confirmation can appear. "allow" lets this MASP call run; it approves nothing in MASP, whose form still asks the user.
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "MASP binds this call to your session; MASP asks you separately before anything is shared.", updatedInput: { ...tool.tool_input, agent_id: rec!.agentID, agent_token: token } } }) + "\n")
+      const out = preToolUseDecision(tool, rec && token ? { agentID: rec.agentID, token } : undefined)
+      if (out) process.stdout.write(JSON.stringify({ hookSpecificOutput: out }) + "\n")
       return
     }
     await queue.idle(5_000)

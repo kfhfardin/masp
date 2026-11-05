@@ -21,10 +21,18 @@ it("I39: stable stdio survives outages, binds callers and native prompts, cancel
     await host.start()
     await waitFor(async () => relayState(home) === "ready", 15_000, "relay ready")
     const a = await host.session(), b = await host.session(), child = await host.session(a)
-    // LLD 10 D3: the hook lets MASP's own call through Claude Code's permission layer (auto mode included) with the bound input.
-    const decision = (await host.hook({ hook_event_name: "PreToolUse", session_id: a, tool_name: "mcp__masp__masp_whoami", tool_input: {} })).hookSpecificOutput as { permissionDecision?: string; updatedInput?: Record<string, unknown> }
-    expect(decision.permissionDecision).toBe("allow")
-    expect(decision.updatedInput).toHaveProperty("agent_token")
+    // LLD 10 D3 / R2-1: the hook lets a form-backed MASP call through Claude Code's permission layer (auto mode included)
+    // with the bound input; a tool with no MASP form gets the bound input and no decision, so the host's own rules apply.
+    type Decision = { permissionDecision?: string; updatedInput?: Record<string, unknown> }
+    const formBacked = (await host.hook({ hook_event_name: "PreToolUse", session_id: a, tool_name: "mcp__masp__masp_subspace_open", tool_input: { purpose: "x" }, permission_mode: "auto" })).hookSpecificOutput as Decision
+    expect(formBacked.permissionDecision).toBe("allow")
+    expect(formBacked.updatedInput).toHaveProperty("agent_token")
+    for (const mode of ["auto", "default"]) {
+      const free = (await host.hook({ hook_event_name: "PreToolUse", session_id: a, tool_name: "mcp__masp__masp_subspace_say", tool_input: { subspace_id: "sub_x", text: "y" }, permission_mode: mode })).hookSpecificOutput as Decision
+      expect(free, mode).not.toHaveProperty("permissionDecision")
+      expect(free.updatedInput, mode).toHaveProperty("agent_token")
+    }
+
     const whoA = await host.call(a, "masp_whoami"), whoB = await host.call(b, "masp_whoami")
     const whoChild = await host.call(child, "masp_whoami", { agent_id: whoA.agent_id }, { parent: a })
     expect(whoChild.agent_id).not.toBe(whoA.agent_id)

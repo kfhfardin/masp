@@ -110,6 +110,17 @@ export const SUBSPACE_TOOLS = {
 export type SubspaceToolName = keyof typeof SUBSPACE_TOOLS
 export const SUBSPACE_TOOL_NAMES = Object.keys(SUBSPACE_TOOLS) as SubspaceToolName[]
 
+// The tools whose MainSpace command always ends in the user's native confirmation form inside the calling thread
+// (ApprovalService.prepare), or resumes one. A host may let these through its own permission layer: MASP's form asks
+// the user before anything is joined, granted or shared. Every other tool (say, field_set, describe, ack, the reads)
+// runs with no MASP form, so the host's own allow/ask/deny rules must stay in force for it.
+export const CONFIRMED_TOOL_NAMES = [
+  "masp_subspace_open", "masp_subspace_accept", "masp_subspace_decline", "masp_subspace_invite", "masp_subspace_request",
+  "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_leave", "masp_subspace_remove", "masp_subspace_close",
+  "masp_secret_put", "masp_secret_take", "masp_approval_status",
+] as const
+export type ConfirmedToolName = typeof CONFIRMED_TOOL_NAMES[number]
+
 // Plain JSON Schema for hosts that cannot convert Zod (OpenCode's catalog); `agent_id` omitted there.
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string", description, ...extra })
 const subspaceID = str("The sub_… id of the subspace, or \"self\" for your private memory")
