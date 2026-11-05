@@ -10,19 +10,23 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-05 for release **0.11.4**.
+Checked 2026-11-05 for release **0.11.5**.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **140 unit cases in 48 files** |
-| Integration files | **44 approved files**: I1–I47, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **143 unit cases in 49 files** |
+| Integration files | **45 approved files**: I1–I48, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
 | Server suite | 35 of 35 cases in 20 files (I44 included; I38 run alone) |
 | Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **63 of 63 cases in 23 files** (59 in the parallel run, I47 and I36 alone), I16b included |
 | CI | Five jobs (checks, server, OpenCode, Claude, Docker) passed in [CI 41592036637](https://github.com/kfhfardin/masp/actions/runs/41592036637) on `d797a19` |
 | Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64; last verified run [41261204287](https://github.com/kfhfardin/masp/actions/runs/41261204287) (before 0.11.0, see the release history) |
-| Manual | M2–M7, M9 and M10 passed; M1 is a historical partial result; M8 is deferred |
+| Manual | M2–M7, M9 and M10 passed; M11 passed on Windows (macOS and Linux display not yet human-verified); M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
+
+### 0.11.5 release acceptance
+
+LLD 10 §10: a new subspace invitation to one of the machine's sessions opens a small local MASP window (only OK) and a system notification, on every host, deciding nothing (see Invitation notices below). LLD 09 release acceptance: passed. `npm run check` passed 143 unit cases; the full parallel integration run passed 97 of 97 cases in 42 files (I36, I38 and I47 excluded as solo runs; none touches the changed code), including I48 on OpenCode, Claude Code and Codex, and I48 passed again (3 of 3) on the final display code; M11 passed on Windows (owner-reported); `main` at `c255b9f` passed ci (run 42066923209) and native parity on all four platforms (run 42066923444), first time.
 
 ### 0.11.4 release acceptance
 

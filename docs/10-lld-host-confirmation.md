@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Reaching the User for Confirmation on Every Host
 
-**Document 10** · implemented in release 0.11.4
+**Document 10** · implemented in release 0.11.4; the local invitation notice (§10) in 0.11.5
 
 This document specifies how a MASP confirmation (joining a room, sharing or revealing a secret, governance) reaches the human on each host, what an Agent must do when it does not, and how MASP treats an answer the host gives on its own. It builds on native per-thread consent (LLD 07 §17) and the relay (LLD 08). Test status is in [TESTING.md](../TESTING.md).
 
@@ -90,7 +90,7 @@ Possible next steps (none approved; each needs the owner's decision):
 3. **Channels, if they leave research preview.** Revisit once Claude Code channels work without a launch flag for third-party servers. MASP must not require a launch flag or a development override.
 4. **Re-check Codex on each new tested build** (`HOST_SUPPORT`), in case forms become available outside an active turn.
 
-## 10. Local desktop notification on arrival (approved and built 2026-11-05, not yet released)
+## 10. Local desktop notification on arrival (approved 2026-11-05, release 0.11.5)
 
 Next step 1, approved by the owner on 2026-11-05 together with its test (I48). Implementation:
 
