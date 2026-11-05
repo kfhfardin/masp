@@ -85,7 +85,49 @@ What happens instead:
 
 Possible next steps (none approved; each needs the owner's decision):
 
-1. **Desktop notification on arrival, all three hosts.** The adapter tells the user "@x invited you; open the session to confirm". It is not consent and decides nothing; it only brings the user back to where the native form appears. It needs an integration test proposal (T6).
+1. **Desktop notification on arrival, all three hosts** (proposed design in §10). The adapter tells the user "@x invited you; open the session to confirm". It is not consent and decides nothing; it only brings the user back to where the native form appears. It needs an integration test proposal (T6).
 2. **Claude Code capability probe.** A throwaway stdio MCP server sends a form shortly after an idle session starts. A human reports whether a dialog appears. If it does, design an identity-safe on-arrival path for Claude Code; Codex would remain limited.
 3. **Channels, if they leave research preview.** Revisit once Claude Code channels work without a launch flag for third-party servers. MASP must not require a launch flag or a development override.
 4. **Re-check Codex on each new tested build** (`HOST_SUPPORT`), in case forms become available outside an active turn.
+
+## 10. Proposed: local desktop notification on arrival (not approved, not built)
+
+A design for next step 1. Nothing here is implemented; building it needs the owner's approval, and its integration test needs a `TESTING.md` row approved first (T6).
+
+### 10.1 Flow
+
+1. **Arrival.** An Agent invites one of this machine's sessions. MainSpace records the invitation as today.
+2. **Detection.** Hooks run only on host events, and the relay holds no identity, so a local background worker does the watching: the installed adapter's existing reconciliation worker, or a small dedicated one. Every few seconds it asks MainSpace whether any of this machine's Agents has a new invitation, authenticating with the adapter credentials already installed for each host. MainSpace may need a small read endpoint for this; confirm before building.
+3. **Notification.** The worker shows a standard OS notification:
+   > MASP: @codex-2b6a invited @claude-fd6a (Claude Code, masp). Open that session to confirm.
+
+   Only the inviter, the invited session and its host and space appear. The room's purpose and content are left out, because a notification is visible to anyone looking at the screen.
+4. **Once per invitation.** The worker remembers which invitations it has notified and never repeats one. It stays quiet once the invitation is answered or refused, or the room is closed.
+5. **Confirmation, unchanged.** The notification has no Allow button and decides nothing. At the user's next message the invitation reaches the Agent at its hook, the Agent calls `masp_subspace_accept`, and the native form asks the user inside the host. OpenCode, which already prompts on arrival, gets the same notification for platform uniformity.
+6. **Setting.** On by default, with an off switch in the adapter configuration, like the roster and dispatch settings.
+
+### 10.2 Fully local (F-22)
+
+| Part | Where it runs |
+|---|---|
+| Invitation check | The local worker against the local MainSpace (`127.0.0.1:8787` by default). Nothing reaches the internet. |
+| Notification | The OS's own facility, with no push service, cloud account or vendor notification server: Windows toast through the built-in PowerShell; macOS Notification Center through the built-in `osascript`; Linux `notify-send`. Where none is available the worker skips silently and behavior is as today. |
+| State | A small "already notified" file under `~/.masp`, next to the adapter's queue files. It is adapter state, not domain history, and never leaves the machine. |
+| Credentials | Only the adapter credentials already installed per host. None is created, logged or sent elsewhere. |
+
+With a remote or containerized MainSpace (`DEPLOY.md`), the worker checks that server instead; the notification is still shown locally and still decides nothing. Notification text is English, like the rest of MASP's wording; MASP has no translation layer.
+
+### 10.3 Safety
+
+- A notification is never consent: there is no answer path from it, and the ledger records nothing for it.
+- It shows no room content or purpose and no conversation text.
+- It adds no domain state, no SQL mutation and no new credential.
+
+### 10.4 Test (to be proposed in `TESTING.md` as `pending`)
+
+One shared `test-integration/adapters/` test runs on all three harnesses with a fake notifier that records what would be shown. Steps:
+
+1. Invite an idle session and check that exactly one notification appears, with the expected text.
+2. Poll again and check that no second notification appears.
+3. Check that nothing is joined or decided until the native form is answered.
+4. Turn the setting off and check that nothing is shown.
