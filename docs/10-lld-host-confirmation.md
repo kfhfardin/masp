@@ -26,7 +26,7 @@ OpenCode does not have this problem: the plugin runs in process and raises OpenC
 | D1 | Every Agent's `[MASP]` context carries a short **rules section**, identical on all hosts, that says what to do with an invitation and what to tell the user when a confirmation does not reach them. |
 | D2 | Only an answer that carries the user's choice decides: "Allow" approves, "Do not allow" or a `decline` refuses (a host's `decline` cannot be told apart from the user's, so it is not upgraded to "pending"). Everything else (`cancel`, an answer that does not fit the form, a timeout, a disconnect) leaves the proposal pending, and the result now tells the Agent so (`confirmation: "not_answered"` with a one-line `next` step) instead of a bare pending status. |
 | D3 | The Claude Code `PreToolUse` hook returns `permissionDecision: "allow"` together with the identity it adds to a MASP tool call. Claude Code documents that a hook which returns `updatedInput` without a permission decision can be refused by auto mode, and that `updatedInput` combined with `"allow"` is the supported pairing. The hook allows only MASP's own tools; MASP's form still asks the user before anything is shared or joined. No user settings file is edited. |
-| D4 | Investigated and **not built** (§9): the relay cannot raise the confirmation in an idle Claude Code or Codex session on arrival. Codex can only show and answer a form through an active turn, and Claude Code documents forms only during a tool call. Behavior stays as is: the earliest moment each host allows (the next hook). |
+| D4 | Investigated and **not built** (§9): the relay cannot raise the confirmation in an idle Claude Code or Codex session on arrival. Codex can only show and answer a form through an active turn, and Claude Code documents forms only during a tool call. The confirmation still appears at the earliest moment each host allows (the next hook); a local desktop notice now tells the user an invitation is waiting (§10). |
 
 ## 4. Rules section (D1)
 
@@ -85,35 +85,46 @@ What happens instead:
 
 Possible next steps (none approved; each needs the owner's decision):
 
-1. **Desktop notification on arrival, all three hosts** (proposed design in §10). The adapter tells the user "@x invited you; open the session to confirm". It is not consent and decides nothing; it only brings the user back to where the native form appears. It needs an integration test proposal (T6).
+1. **Desktop notification on arrival, all three hosts** (approved and built, §10). The adapter tells the user "@x invited you; open the session to confirm". It is not consent and decides nothing; it only brings the user back to where the native form appears. It needs an integration test proposal (T6).
 2. **Claude Code capability probe.** A throwaway stdio MCP server sends a form shortly after an idle session starts. A human reports whether a dialog appears. If it does, design an identity-safe on-arrival path for Claude Code; Codex would remain limited.
 3. **Channels, if they leave research preview.** Revisit once Claude Code channels work without a launch flag for third-party servers. MASP must not require a launch flag or a development override.
 4. **Re-check Codex on each new tested build** (`HOST_SUPPORT`), in case forms become available outside an active turn.
 
-## 10. Proposed: local desktop notification on arrival (not approved, not built)
+## 10. Local desktop notification on arrival (approved and built 2026-11-05, not yet released)
 
-A design for next step 1. Nothing here is implemented; building it needs the owner's approval, and its integration test needs a `TESTING.md` row approved first (T6).
+Next step 1, approved by the owner on 2026-11-05 together with its test (I48). Implementation:
+
+| Part | Where |
+|---|---|
+| Route | `GET /v1/invitations?platform=` (`routes/subspaces.ts` `invitationsRoutes`, guarded in `server.ts`): only that platform's adapter credential; the owner, an Agent and another platform are refused. Returns `PendingInvitationList` (`@masp/shared`): invitation and room IDs, the invited Agent's ID and handle, its space name, the inviter's handle and the time. Read-only; `SubspaceService.pendingInvitationsOn` skips closed rooms. |
+| Plan and text | `planInviteNotices` and `inviteNotice` in `@masp/adapter-core`, identical for every host. |
+| Worker | `packages/adapter/src/notify/`: the watcher checks every five seconds; `masp-adapter notify` checks once; `masp-adapter notify on\|off` is the switch (`<data>/notify/config.json`). |
+| Display | `showNotice`, the same on every system: a small window in front of other windows with the notice and only an OK button, plus an ordinary notification kept in the notification list. Windows: PowerShell WinForms window and toast. macOS: `osascript` dialog and notification. Linux: `zenity` or `kdialog` dialog, and a critical `notify-send` notification. `MASP_NOTIFY_COMMAND` (a JSON argv array) replaces both. |
+
+Why a window: in the owner's acceptance on Windows (M11, 2026-11-05) every toast reached Notification Center but none popped up, with Do Not Disturb off, under the PowerShell sender, File Explorer's sender and a registered MASP sender alike. A notification list alone does not get the user's attention, so the window carries the notice and the notification keeps a record.
+
+Invitations already waiting when the worker first runs become its baseline without a notice, so only invitations that arrive while it runs are announced.
 
 **Scope (owner decision, 2026-11-05).** For now, notify only for the most important event: an invitation to join a subspace, whose acceptance needs the user's native confirmation. No notification for anything else: room messages, fields, dispatches, access requests, secret sharing or reveal, governance, or presence. Widening the scope is a separate owner decision.
 
 ### 10.1 Flow
 
 1. **Arrival.** An Agent invites one of this machine's sessions. MainSpace records the invitation as today.
-2. **Detection.** Hooks run only on host events, and the relay holds no identity, so a local background worker does the watching: the installed adapter's existing reconciliation worker, or a small dedicated one. Every few seconds it asks MainSpace whether any of this machine's Agents has a new invitation, authenticating with the adapter credentials already installed for each host. MainSpace may need a small read endpoint for this; confirm before building.
+2. **Detection.** Hooks run only on host events, and the relay holds no identity, so the installed adapter's watcher (`masp-adapter watch`, the long-running reconciliation worker) does the watching. Every five seconds it asks MainSpace's `GET /v1/invitations` whether any of this machine's Agents has a new invitation, authenticating with the adapter credentials already installed for each host.
 3. **Notification.** The worker shows a standard OS notification:
    > MASP: @codex-2b6a invited @claude-fd6a (Claude Code, masp). Open that session to confirm.
 
    Only the inviter, the invited session and its host and space appear. The room's purpose and content are left out, because a notification is visible to anyone looking at the screen.
 4. **Once per invitation.** The worker remembers which invitations it has notified and never repeats one. It stays quiet once the invitation is answered or refused, or the room is closed.
 5. **Confirmation, unchanged.** The notification has no Allow button and decides nothing. At the user's next message the invitation reaches the Agent at its hook, the Agent calls `masp_subspace_accept`, and the native form asks the user inside the host. OpenCode, which already prompts on arrival, gets the same notification for platform uniformity.
-6. **Setting.** On by default, with an off switch in the adapter configuration, like the roster and dispatch settings.
+6. **Setting.** On by default; `masp-adapter notify off` turns it off for every host on the machine, `notify on` back on.
 
 ### 10.2 Fully local (F-22)
 
 | Part | Where it runs |
 |---|---|
 | Invitation check | The local worker against the local MainSpace (`127.0.0.1:8787` by default). Nothing reaches the internet. |
-| Notification | The OS's own facility, with no push service, cloud account or vendor notification server: Windows toast through the built-in PowerShell; macOS Notification Center through the built-in `osascript`; Linux `notify-send`. Where none is available the worker skips silently and behavior is as today. |
+| Notification | What the OS already has, with no push service, cloud account or vendor notification server: built-in PowerShell on Windows, built-in `osascript` on macOS, `zenity`/`kdialog`/`notify-send` on Linux. Where none is available the worker skips silently and behavior is as today. A Linux worker without access to the graphical session (no display variables) cannot show a window. |
 | State | A small "already notified" file under `~/.masp`, next to the adapter's queue files. It is adapter state, not domain history, and never leaves the machine. |
 | Credentials | Only the adapter credentials already installed per host. None is created, logged or sent elsewhere. |
 
@@ -123,11 +134,11 @@ With a remote or containerized MainSpace (`DEPLOY.md`), the worker checks that s
 
 - A notification is never consent: there is no answer path from it, and the ledger records nothing for it.
 - It shows no room content or purpose and no conversation text.
-- It adds no domain state, no SQL mutation and no new credential.
+- It adds no domain state, no SQL mutation and no new credential. The new route is read-only.
 
-### 10.4 Test (to be proposed in `TESTING.md` as `pending`)
+### 10.4 Test (I48, approved)
 
-One shared `test-integration/adapters/` test runs on all three harnesses with a fake notifier that records what would be shown. Steps:
+`I48-invitation-notice.test.ts` runs on all three harnesses with a recording command in place of the OS facility, plus the route's credential checks. `planInviteNotices.test.ts` covers the plan. Steps:
 
 1. Invite an idle session and check that exactly one notification appears, with the expected text.
 2. Poll again and check that no second notification appears.

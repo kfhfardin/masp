@@ -17,6 +17,8 @@ import {
   type MemberRef,
   type Message,
   type OpenSubspaceRequest,
+  type PendingInvitation,
+  type Platform,
   type Relation,
   type SayRequest,
   type SecretPutRequest,
@@ -175,6 +177,16 @@ export class SubspaceService {
     const invited = this.repo.listInvitationsFor(agentID).map((i) => ({ subspace_id: i.subspace_id, purpose: this.repo.getSubspace(i.subspace_id)!.purpose, by: this.handleOf(i.invited_by) }))
     const self = this.repo.getAgent(agentID) ? this.selfContext(agentID) : undefined
     return { mine, invited, total: this.repo.listSubspaces({ state: "open", limit: 10_000 }).length, ...(self ? { self } : {}) }
+  }
+
+  // LLD 10 §10: pending invitations of one platform's Agents, for that platform's adapter to notify the user locally.
+  // Metadata only: no purpose, note or content, since a desktop notification is visible to anyone at the screen.
+  pendingInvitationsOn(platform: Platform): PendingInvitation[] {
+    return this.repo.listPendingInvitationsOnPlatform(platform).flatMap((i) => {
+      const agent = this.repo.getAgent(i.agent_id)
+      if (!agent || this.repo.getSubspace(i.subspace_id)?.closed_at !== null) return []
+      return [{ invitation_id: i.id, subspace_id: i.subspace_id, agent_id: agent.id, agent_handle: agent.handle, space: spaceOf(agent.directory).name, by: this.handleOf(i.invited_by), created_at: i.created_at }]
+    })
   }
 
   // ---- self-spaces (LLD 09): one private room per Agent, visible to that Agent only

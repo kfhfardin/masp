@@ -16,6 +16,8 @@ Reusable adapter mechanics shared by every host: durable registration queue, act
 - `src/roster.ts`: `renderContext(view, selfID)` renders the identity line, the active table (`says:` from the agent's own `masp_describe` summary, `seen`), counts, tools, summary guidance, the caller's private-memory (self-space) line, the one-time recovery digest after compaction and the provenance rule, identically for every platform (**core**). There is no prompt excerpt or `now:` line. `RosterClient` fetches `GET /v1/roster` with an etag and a short per-Agent cache and never throws. When it hands out a recovery digest it confirms it with `POST /v1/agents/{id}/recovery`; if that fails it drops its etag so the next fetch offers the digest again.
 - `src/dispatch.ts`: `frameDispatch`/`frameDispatches` render owner dispatches (sender, id, time, verbatim body, provenance and the `masp_ack` instruction); `frameMessage` renders room messages, invitations and approval outcomes (**core**). `DispatchPoller` is the long-poll loop for long-lived adapters (`once` per round, backoff on a failed poll, `stop` aborts the parked request) (**core**). `claimAndDeliver` claims before delivering through a host channel; a `409` means someone else delivered it.
 
+- `src/notify.ts`: `planInviteNotices` (**core**) and `inviteNotice`, LLD 10 §10: which pending invitations to announce locally (waiting ones become the baseline on the first check; each new one once; memory pruned to what is still pending) and the one-line metadata notice, identical for every host. The universal adapter's worker shows it.
+
 ## Core functions (the only unit-test targets)
 - `RegistrationQueue.attempt` → `test/attempt.test.ts` (both retry modes)
 - `frameDispatch` (with `frameDispatches`) → `test/frameDispatch.test.ts`
@@ -23,6 +25,7 @@ Reusable adapter mechanics shared by every host: durable registration queue, act
 - `DispatchPoller.once` (with the loop and `claimAndDeliver`) → `test/pollerOnce.test.ts`
 - `ActivityReporter.report` → `test/report.test.ts` (throttle bypasses; no prompt text is ever sent)
 - `renderContext` → `test/renderContext.test.ts` (also per-Agent `RosterClient` isolation of SubSpace sections)
+- `planInviteNotices` (with `inviteNotice`) → `test/planInviteNotices.test.ts`
 
 ## Boundaries
 - Per-Agent roster caches never share SubSpace sections across sessions. Batch delivery groups room messages by recipient and room.

@@ -5,12 +5,16 @@ import { loadCatalog, Platform } from "./catalog.js"
 import { doctor, install, setEnabled, type Options } from "./install/coordinator.js"
 import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
+import { checkInvitations, notifyEnabled, setNotify } from "./notify/worker.js"
+import { showNotice } from "./notify/desktop.js"
 
-const usage = `masp-adapter [setup|upgrade|reconcile|doctor|watch|enable <platform>|disable <platform>]
+const usage = `masp-adapter [setup|upgrade|reconcile|doctor|watch|enable <platform>|disable <platform>|notify [on|off]]
   --server <origin> --platform opencode|claude-code|codex --plan --no-service --no-watch|--watch
   --claude-transport http|relay --resume --json
 Installation and credentials use MASP_DATA_DIR (default ~/.masp).
-Claude uses the local recovery relay by default; --claude-transport http retains direct HTTP.`
+Claude uses the local recovery relay by default; --claude-transport http retains direct HTTP.
+notify checks once for new subspace invitations and shows a local desktop notice; the watcher does this every few
+seconds. notify on|off turns the notices on or off. A notice never answers an invitation.`
 
 class UsageError extends Error {}
 
@@ -50,7 +54,7 @@ async function main(args: string[]): Promise<number> {
     else positional.push(arg)
   }
   const command = positional[0] ?? "setup"
-  if (positional.length > (command === "enable" || command === "disable" ? 2 : 1)) throw new UsageError("Unexpected positional argument")
+  if (positional.length > (command === "enable" || command === "disable" || command === "notify" ? 2 : 1)) throw new UsageError("Unexpected positional argument")
   const data = dataDir()
   const state = readState(data)
   let origin: URL
@@ -61,6 +65,14 @@ async function main(args: string[]): Promise<number> {
   const transport = values.get("--claude-transport") ?? state?.transport ?? "relay"
   if (transport !== "http" && transport !== "relay") throw new UsageError("Unknown Claude transport")
   const options: Options = { data, server: origin.origin, catalog, command: "setup", plan: switches.has("--plan"), service: !switches.has("--no-service"), watch: !switches.has("--no-watch") && (switches.has("--watch") || (state?.watch ?? true)), transport, resume: switches.has("--resume"), ...(platform ? { platform } : {}) }
+  if (command === "notify") {
+    const toggle = positional[1]
+    if (toggle === "on" || toggle === "off") { setNotify(data, toggle === "on"); console.log(`MASP invitation notices ${toggle}`); return 0 }
+    if (toggle !== undefined) throw new UsageError("notify takes on or off")
+    // A one-shot check keeps running until its notice windows are closed, or they would close with it (see notify/desktop.ts).
+    console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkInvitations(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
+    return 0
+  }
   if (command === "doctor") { const report = await doctor(data, catalog); console.log(JSON.stringify(report, null, 2)); return report.ok ? 0 : 3 }
   if (command === "enable" || command === "disable") {
     const target = parsePlatform(positional[1])
@@ -83,6 +95,14 @@ async function main(args: string[]): Promise<number> {
     const stop = new AbortController()
     process.once("SIGINT", () => stop.abort())
     process.once("SIGTERM", () => stop.abort())
+    // LLD 10 §10: invitation notices run beside reconciliation, every few seconds, one check at a time.
+    let checking = false
+    const notices = setInterval(() => {
+      const current = readState(data)
+      if (checking || !current) return
+      checking = true
+      void checkInvitations(data, current.server).catch(() => 0).finally(() => { checking = false })
+    }, 5_000)
     try {
       while (!stop.signal.aborted) {
         const current = readState(data)
@@ -97,6 +117,7 @@ async function main(args: string[]): Promise<number> {
         })
       }
     } finally {
+      clearInterval(notices)
       rmSync(path, { force: true })
       const next = readState(data)
       if (!stop.signal.aborted && next?.watch && next.managedAll && next.version !== catalog.version) launch(next.node, [join(data, "runtime", "adapter-launcher.cjs"), "watch"])

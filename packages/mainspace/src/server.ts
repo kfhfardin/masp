@@ -6,7 +6,7 @@ import { healthRoutes } from "./routes/health.js"
 import { principalRoutes } from "./routes/principal.js"
 import { dispatchesRoutes } from "./routes/dispatches.js"
 import { directoryRoutes, rosterRoutes } from "./routes/roster.js"
-import { subspacesRoutes } from "./routes/subspaces.js"
+import { invitationsRoutes, subspacesRoutes } from "./routes/subspaces.js"
 import { uiRoutes } from "./routes/ui.js"
 import { approvalsRoutes } from "./routes/approvals.js"
 import { AuthError, type AuthService } from "./services/auth.js"
@@ -111,6 +111,11 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     }
     // The per-Agent section (rooms, private memory) belongs to that Agent alone, not to the MainSpace owner.
     if (path === "/v1/roster" && c.req.query("agent_id")) auth.agent(c.req.raw, c.req.query("agent_id"))
+    // LLD 10 §10: only a platform's own adapter credential lists its Agents' pending invitations; not the owner, not an Agent.
+    if (path === "/v1/invitations") {
+      if (!who) throw new AuthError()
+      if (who.kind !== "adapter" || c.req.query("platform") !== who.platform) throw new AuthError("FORBIDDEN", 403)
+    }
     await next()
   })
 
@@ -118,6 +123,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
   app.route("/v1/roster", rosterRoutes(discovery, subspaces))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
+  app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))
   app.route("/v1/directory", directoryRoutes(discovery))
   app.route("/v1/events", eventsRoutes(registry))

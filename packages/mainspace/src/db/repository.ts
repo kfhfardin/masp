@@ -205,6 +205,7 @@ export interface Repository {
   findPendingInvitation(subspaceID: string, agentID: string): InvitationRow | undefined
   listInvitations(subspaceID: string): InvitationRow[]
   listInvitationsFor(agentID: string): InvitationRow[]
+  listPendingInvitationsOnPlatform(platform: Platform): InvitationRow[]
   answerInvitation(id: string, at: number, answer: string, note: string | null): boolean
   insertRequest(row: RequestRow): void
   findPendingRequest(subspaceID: string, agentID: string): RequestRow | undefined

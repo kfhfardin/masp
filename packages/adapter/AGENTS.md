@@ -3,6 +3,8 @@
 ## Purpose
 LLD 08 installation for every supported host (OpenCode, Claude Code, Codex desktop (engine 0.165.0 or newer)), all-host reconciliation and the stdio MCP relay used by Claude Code and Codex. Published as `@kfhfardin/masp-adapter`, always at the server's version. The host implementations under `packages/adapters` are private build inputs whose built bundles ship inside this package.
 
+The watcher also shows a local desktop notice when a subspace invitation reaches one of this machine's sessions (LLD 10 §10, `src/notify/`); the notice decides nothing.
+
 ## Core functions (the only unit-test targets)
 - `planHost` (install policy, `src/install/policy.ts`) → `test/planHost.test.ts`
 - `patchHostConfig` (host-owned config edits, `src/hosts/config.ts`) → `test/patchHostConfig.test.ts`

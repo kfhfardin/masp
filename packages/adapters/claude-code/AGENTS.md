@@ -7,7 +7,7 @@ Private build input (workspace name `@kfhfardin/claude-code-masp`, never publish
 
 Native consent: synchronous `PreToolUse` binds MASP MCP inputs to the hook's session/subagent and adds a short-lived session credential. It also answers `permissionDecision: "allow"` for MASP's own tools so Claude Code's auto mode does not refuse the changed call (LLD 10 D3); it approves nothing in MASP. MCP elicitation asks the human inside that thread; absent, cancelled or headless responses stay pending. Never print adapter or owner credentials into model context.
 
-Invitations (I46, platform uniformity): delivered at the next hook with the shared frame; the agent's `masp_subspace_accept` opens the MCP elicitation form. A fully idle session receives it on its next turn (host limit).
+Invitations (I46, platform uniformity): delivered at the next hook with the shared frame; the agent's `masp_subspace_accept` opens the MCP elicitation form. A fully idle session receives it on its next turn (host limit, LLD 10 §9); meanwhile the universal adapter's watcher shows a local desktop notice (LLD 10 §10, I48) that decides nothing.
 
 ## Layout
 - `src/hook.ts` — read configuration/credentials, drain pending and dispatch stdin or run `--backfill`; exit 0. Outputs context on `SessionStart`/`UserPromptSubmit`, a bounded continuation on `Stop`, or `PreToolUse` identity replacement/denial when binding fails. Four events are synchronous. Not core.

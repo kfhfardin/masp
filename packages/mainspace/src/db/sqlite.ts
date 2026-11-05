@@ -548,6 +548,10 @@ export class SqliteRepository implements Repository {
     return (this.db.prepare(`SELECT * FROM subspace_invitation WHERE agent_id = ? AND answered_at IS NULL ORDER BY created_at`).all(agentID) as InvitationRow[]).map((r) => this.inv(r)!)
   }
 
+  listPendingInvitationsOnPlatform(platform: Platform): InvitationRow[] {
+    return (this.db.prepare(`SELECT i.* FROM subspace_invitation i JOIN agent a ON a.id = i.agent_id WHERE i.answered_at IS NULL AND a.platform = ? ORDER BY i.created_at`).all(platform) as InvitationRow[]).map((r) => this.inv(r)!)
+  }
+
   answerInvitation(id: string, at: number, answer: string, note: string | null): boolean {
     return this.db.prepare(`UPDATE subspace_invitation SET answered_at = ?, answer = ?, answer_note = ? WHERE id = ? AND answered_at IS NULL`).run(at, answer, this.seal(`inv-answer|${id}`, note), id).changes === 1
   }

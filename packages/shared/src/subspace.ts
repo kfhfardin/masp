@@ -118,6 +118,21 @@ export const Invitation = z.object({
 })
 export type Invitation = z.infer<typeof Invitation>
 
+// GET /v1/invitations (LLD 10 §10): the pending invitations of one platform's Agents, for the adapter's local
+// notification. Metadata only: never the room's purpose, the invitation note or any room content.
+export const PendingInvitation = z.object({
+  invitation_id: z.string(),
+  subspace_id: z.string(),
+  agent_id: z.string(),
+  agent_handle: z.string(),
+  space: z.string(),
+  by: z.string(),
+  created_at: z.number().int(),
+})
+export type PendingInvitation = z.infer<typeof PendingInvitation>
+export const PendingInvitationList = z.object({ invitations: z.array(PendingInvitation) })
+export type PendingInvitationList = z.infer<typeof PendingInvitationList>
+
 export const AccessRequest = z.object({
   request_id: z.string(),
   subspace_id: z.string(),

@@ -1,6 +1,6 @@
 import { Hono } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
-import { LOCAL_PRINCIPAL_ID, SubspaceListQuery, SubspaceReadQuery, type SubspaceToolName } from "@masp/shared"
+import { LOCAL_PRINCIPAL_ID, Platform, SubspaceListQuery, SubspaceReadQuery, type SubspaceToolName } from "@masp/shared"
 import { SubspaceError, type SubspaceService } from "../services/subspace.js"
 import { AuthError, type AuthService } from "../services/auth.js"
 import type { ApprovalService } from "../services/approval.js"
@@ -53,6 +53,18 @@ export function subspacesRoutes(rooms: SubspaceService, approvals: ApprovalServi
     const input = await c.req.json() as Record<string, unknown>
     const out = approvals.command(auth.agent(c.req.raw, String(input.agent_id)), "masp_field_set", { ...input, subspace_id: c.req.param("id"), name: c.req.param("name") })
     return c.json(out as object, out && typeof out === "object" && "approval_id" in out ? 202 : 200)
+  })
+  return r
+}
+
+// GET /v1/invitations?platform=: LLD 10 §10, the pending invitations of one platform's Agents for its adapter's local
+// notification. server.ts admits only that platform's adapter credential.
+export function invitationsRoutes(rooms: SubspaceService): Hono {
+  const r = new Hono()
+  r.get("/", c => {
+    const platform = Platform.safeParse(c.req.query("platform"))
+    if (!platform.success) return c.json({ error: "VALIDATION" }, 400)
+    return c.json({ invitations: rooms.pendingInvitationsOn(platform.data) })
   })
   return r
 }
