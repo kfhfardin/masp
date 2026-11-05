@@ -14,6 +14,11 @@ it("moves a running relay only to a different installed release that ships a rel
   expect(planUpgrade({ ...input, state: undefined })).toBeUndefined()
   expect(planUpgrade({ ...input, state: { server: "http://127.0.0.1:8787" } })).toBeUndefined()
   expect(planUpgrade({ ...input, exists: has(old) })).toBeUndefined()
+  // a symlinked or aliased route to the running release is the same release, not an upgrade
+  const alias = join("alias", "0.11.2")
+  const canonical = (path: string) => path.replace(dist(alias), dist(old))
+  expect(planUpgrade({ ...input, state: { runtime: alias, server: "http://127.0.0.1:8787" }, exists: has(alias, old, next), canonical })).toBeUndefined()
+  expect(planUpgrade({ ...input, state: { runtime: alias, server: "http://127.0.0.1:8787" }, exists: has(alias, old, next) })?.dist).toBe(dist(alias))
   // an unusable server in the state keeps the relay's own origin; credentials in it are never adopted
   expect(planUpgrade({ ...input, state: { runtime: next, server: "not a url" } })?.origin).toBeUndefined()
   expect(planUpgrade({ ...input, state: { runtime: next, server: "http://u:p@127.0.0.1:8787" } })?.origin).toBeUndefined()

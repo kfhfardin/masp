@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -56,6 +56,25 @@ it("I47 [claude-code]: a relay follows an upgrade over the host's open connectio
     expect((await (await fetch(server.baseUrl + "/v1/subspaces?scope=all")).json()).subspaces).toEqual([])
   } finally { await host?.close().catch(() => {}); await server.stop(); await cleanupHome(home, env) }
 }, 180_000)
+
+it("I47 [claude-code]: an installation that names the running release through an alias is not an upgrade", async () => {
+  const { home, env } = fixtureHome()
+  const server = await startServer({ dataDir: join(home, ".masp") })
+  let host: RelayClaude | undefined
+  try {
+    installCredentials(server.baseUrl, home, "claude-code")
+    const releasesOf = releases(home, server.baseUrl)
+    symlinkSync(join(home, "releases", "next"), join(home, "releases", "alias"), "junction")   // macOS reaches its temp directory this way
+    releasesOf.install("alias")
+    host = new RelayClaude(home, env, server.baseUrl, releasesOf.relay("next"))
+    await host.start()
+    await waitFor(async () => relayState(home) === "ready", 15_000, "relay ready")
+    const session = await host.session()
+    await sleep(8_000)                                                            // longer than the relay's check interval
+    expect(moves(host.log)).toBe(0)
+    expect(await host.call(session, "masp_whoami")).not.toHaveProperty("error")
+  } finally { await host?.close().catch(() => {}); await server.stop(); await cleanupHome(home, env) }
+}, 120_000)
 
 it("I47 [codex]: the Codex relay moves to the installed release's engine and binding the same way", async () => {
   const { home, env } = fixtureHome()

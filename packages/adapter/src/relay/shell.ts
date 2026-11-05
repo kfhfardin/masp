@@ -1,8 +1,8 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ElicitResultSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { dist } from "../catalog.js"
 import { dataDir, statePath } from "../install/state.js"
@@ -14,6 +14,9 @@ async function loadEngine(root: string, origin: string): Promise<RelayEngine> {
   if (mod.RELAY_ENGINE_API !== RELAY_ENGINE_API || !mod.createEngine) throw new Error("Unsupported relay engine")
   return mod.createEngine({ origin })
 }
+
+// A temp or home directory can be reached through a symlink (macOS /var is /private/var): compare real paths.
+const canonical = (path: string): string => { try { return realpathSync.native(path) } catch { return resolve(path) } }
 
 function installState(): { runtime?: unknown; server?: unknown } | undefined {
   try { return JSON.parse(readFileSync(statePath(dataDir()), "utf8")) as { runtime?: unknown; server?: unknown } } catch { return undefined }
@@ -29,15 +32,19 @@ export async function runShell(origin: string): Promise<void> {
   let canElicit = false
   let initialized = false
   let swap: Promise<void> | undefined
+  // A release is loaded at most once per process: whatever its path looks like, it never causes a swap loop.
+  const loaded = new Set<string>([canonical(engine.root)])
+  const failed = new Map<string, number>()   // a release that would not load is retried after a minute, not every check
 
   const switchEngine = async (): Promise<void> => {
     if (!initialized || engine.busy()) return
-    const plan = planUpgrade({ currentDist: engine.root, state: installState(), exists: existsSync })
-    if (!plan) return
+    const plan = planUpgrade({ currentDist: engine.root, state: installState(), exists: existsSync, canonical })
+    if (!plan || loaded.has(canonical(plan.dist)) || Date.now() - (failed.get(plan.dist) ?? 0) < 60_000) return
     let next: RelayEngine
     try { next = await loadEngine(plan.dist, plan.origin ?? origin) }
-    catch (error) { console.error(`[masp] relay could not load the installed release: ${error instanceof Error ? error.message : String(error)}`); return }
+    catch (error) { failed.set(plan.dist, Date.now()); console.error(`[masp] relay could not load the installed release: ${error instanceof Error ? error.message : String(error)}`); return }
     if (engine.busy()) return
+    loaded.add(canonical(plan.dist))
     const previous = engine
     const before = JSON.stringify(previous.tools())
     engine = next
