@@ -25,6 +25,7 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 - `SqliteRepository.migrate` → `test/migrate.test.ts`: every start re-runs every migration step, so a database holding a replaced vault secret must migrate again without error (a unique index from schema v4 once made such a server unable to restart)
 - `unsafeWindowsArg` (with `safeBrowserUrl`, `src/setup/safe.ts`) → `test/unsafeWindowsArg.test.ts`: the characters that must never reach a Windows shell, batch file or script, and the only URLs handed to `start`
 - `isServeCommandLine` (`src/setup/safe.ts`) → `test/isServeCommandLine.test.ts`: the check before `uninstallService` kills a process on Windows
+- `windowsPowerShell` (`src/setup/safe.ts`) → `test/windowsPowerShell.test.ts`: the system's own `powershell.exe` by absolute path, or nothing; never a bare name through PATH
 - `DiscoveryService.describe` → `test/describe.test.ts`; `DiscoveryService.active` → `test/active.test.ts`
 - `DispatchService.create` → `test/dispatchCreate.test.ts`; `DispatchService.markDelivered` → `test/markDelivered.test.ts`
 - SubSpace, self-space, confidentiality, file-reference, authentication and approval core functions: the complete list and file mapping are in `src/services/AGENTS.md`.

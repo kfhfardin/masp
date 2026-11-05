@@ -10,6 +10,8 @@ The watcher also shows a local desktop notice when a subspace invitation reaches
 - `patchHostConfig` (host-owned config edits, `src/hosts/config.ts`) → `test/patchHostConfig.test.ts`
 - `classifyFailure` (relay recovery, `src/relay/policy.ts`) → `test/classifyFailure.test.ts`
 - `planUpgrade` (relay self-upgrade decision, `src/relay/upgrade.ts`) → `test/planUpgrade.test.ts`
+- `verifyAdapterRelease` (release check before any of its code runs, `src/install/runtime.ts`) → `test/verifyAdapterRelease.test.ts`
+- `windowsPowerShell` (the system's own `powershell.exe` by absolute path, `src/install/process.ts`) → `test/windowsPowerShell.test.ts`
 
 ## Boundaries
 - Never import MainSpace or host-adapter source. Server operations go through the `masp` CLI and HTTP API; host bundles are loaded by dynamic import of catalog-verified built artifacts only.

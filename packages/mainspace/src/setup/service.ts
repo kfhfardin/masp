@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { cliPath, dataDir, home } from "./paths.js"
-import { isServeCommandLine, unsafeWindowsArg } from "./safe.js"
+import { isServeCommandLine, unsafeWindowsArg, windowsPowerShell } from "./safe.js"
 
 export type ServiceStatus = "running" | "installed" | "not installed"
 
@@ -140,9 +140,12 @@ export function startDetached(port: number, env: NodeJS.ProcessEnv = process.env
   child.unref()
 }
 
-// The command line of a running process, or undefined when it cannot be read.
+// The command line of a running process, or undefined when it cannot be read. Only the system's own PowerShell may
+// answer: an unreadable command line means no kill, never a PATH lookup.
 function windowsCommandLine(pid: number): string | undefined {
-  try { return run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`]).trim() || undefined } catch { return undefined }
+  const powershell = windowsPowerShell()
+  if (!powershell) return undefined
+  try { return run(powershell, ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`]).trim() || undefined } catch { return undefined }
 }
 
 function windowsStartupFile(env: NodeJS.ProcessEnv): string {

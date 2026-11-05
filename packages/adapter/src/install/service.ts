@@ -1,7 +1,10 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { atomicWrite } from "./state.js"
-import { findExecutable, run, launch } from "./process.js"
+import { findExecutable, run, launch, windowsPowerShell } from "./process.js"
+
+// Process identification is trusted before a kill: only the system's own PowerShell may answer, or nothing does.
+const powershell = (): string => { const file = windowsPowerShell(); if (!file) throw new Error("Windows PowerShell not found under the system root"); return file }
 
 export interface Health { version: string; db: string }
 export async function health(origin: string): Promise<Health | undefined> {
@@ -22,7 +25,7 @@ export async function waitHealthy(origin: string, version: string): Promise<void
 }
 export function runningCommand(pid: number): string {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid service PID")
-  if (process.platform === "win32") return run("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`])
+  if (process.platform === "win32") return run(powershell(), ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`])
   return run("ps", ["-ww", "-p", String(pid), "-o", "args="])
 }
 export function identifyServer(data: string, origin: string): { pid: number; cli: string } {
@@ -50,7 +53,7 @@ export function identifyServer(data: string, origin: string): { pid: number; cli
   if (process.platform === "win32") {
     // The endpoint health check establishes a serving socket; bind its port to the PID
     // without relying on a provider-specific State enum (some CIM providers omit it).
-    const output = run("powershell.exe", ["-NoProfile", "-Command", `(Get-NetTCPConnection -LocalPort ${port} -ErrorAction Stop).OwningProcess`])
+    const output = run(powershell(), ["-NoProfile", "-Command", `(Get-NetTCPConnection -LocalPort ${port} -ErrorAction Stop).OwningProcess`])
     owners = output.split(/\s+/).map(Number)
   } else if (process.platform === "darwin") {
     owners = run("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]).split(/\s+/).map(Number)

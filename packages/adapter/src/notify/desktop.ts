@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import type { InviteNotice } from "@masp/adapter-core"
+import { windowsPowerShell } from "../install/process.js"
 
 // Shows one notice with what the operating system already has: nothing leaves the machine and no service is involved
 // (LLD 10 §10.2). Every system gets the same two things: a small window in front of other windows that the user closes
@@ -69,7 +70,10 @@ function launches(notice: InviteNotice, env: NodeJS.ProcessEnv): Launch[][] {
   // Title and body never enter a command line as code: Windows reads them from the environment, macOS and Linux as arguments.
   // Each inner list is tried in order until one starts; every outer entry is shown.
   if (process.platform === "win32") {
-    const ps = (script: string): Launch => ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded(script)]]
+    // Only the system's own PowerShell, by absolute path; with none found the notice is skipped rather than resolved through PATH.
+    const file = windowsPowerShell(env)
+    if (!file) return []
+    const ps = (script: string): Launch => [file, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded(script)]]
     return [[ps(WINDOWS_WINDOW)], [ps(WINDOWS_TOAST)]]
   }
   if (process.platform === "darwin") return [[["osascript", ["-e", MAC_SCRIPT, notice.title, notice.body]]]]

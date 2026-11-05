@@ -2,6 +2,16 @@ import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { delimiter, join } from "node:path"
 
+// Windows PowerShell by its absolute path under the system root, never by a bare name that PATH or the current directory
+// would resolve: whatever is found there runs with the user's session. Undefined when the system root is unset or the
+// file is absent; callers decide between failing and skipping, never falling back to PATH.
+export function windowsPowerShell(env: NodeJS.ProcessEnv = process.env, exists: (path: string) => boolean = existsSync): string | undefined {
+  const root = env.SystemRoot ?? env.windir
+  if (!root) return undefined
+  const file = join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+  return exists(file) ? file : undefined
+}
+
 export function findExecutable(name: string, explicit?: string): string | undefined {
   if (explicit && existsSync(explicit)) return explicit
   const suffixes = process.platform === "win32" ? [".exe", ".cmd", ""] : [""]
