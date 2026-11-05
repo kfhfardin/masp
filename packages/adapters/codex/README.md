@@ -2,7 +2,7 @@
 
 The Codex adapter for [MASP](https://github.com/kfhfardin/masp): lifecycle hooks plus a local stdio MCP relay that serves the 22 MASP tools. It is a private build input bundled into `@kfhfardin/masp-adapter`, not a separate package.
 
-Supported: the Codex desktop app on Windows with engine **0.165.0-alpha.1.2**. Other engine versions fail the compatibility check; standalone Codex CLI/IDE UI, ordinary ChatGPT web and cloud sessions are not claimed.
+Supported: the Codex desktop app on Windows with engine **0.165.0 or newer** (verified on 0.165.0-alpha.1.2 and 0.166.0-alpha.5.1). Older engines fail the compatibility check; a newer engine is accepted, and each call is still checked for the exact reserved metadata; standalone Codex CLI/IDE UI, ordinary ChatGPT web and cloud sessions are not claimed.
 
 ```sh
 npx --yes @kfhfardin/masp-adapter@0.11.3 setup --platform codex
@@ -21,7 +21,7 @@ Hooks report activity without prompt text and deliver roster context, dispatches
 
 ```powershell
 npm run build
-$env:CODEX_BIN = '<path to the pinned 0.165.0-alpha.1.2 codex executable>'
+$env:CODEX_BIN = '<path to a supported codex executable, e.g. 0.166.0-alpha.5.1>'
 npx vitest run --project integration test-integration/codex
 $env:MASP_HARNESSES = 'codex'
 npx vitest run --project integration test-integration/adapters --exclude '**/I16*' --exclude '**/I36*'

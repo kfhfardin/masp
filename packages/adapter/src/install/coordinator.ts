@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { codexSupport } from "@masp/shared"
 import { join } from "node:path"
 import type { Catalog, Platform } from "../catalog.js"
 import { detectOpenCode, openCodeConfig } from "../hosts/opencode.js"
@@ -39,7 +40,7 @@ async function plans(options: Options, state: InstallState | undefined, runtime:
     const drift = options.command === "reconcile" && Boolean(previous && Object.entries(previous.files).some(([file, digest]) => fileHash(file) !== digest))
     const entry = options.catalog.hosts[platform]
     let status = planHost(detected[platform], entry.minimum, entry.maximumMajor, state?.excluded.includes(platform) ?? false, drift)
-    if (platform === "codex" && detected.codex.version && !drift && !state?.excluded.includes(platform)) status = entry.tested.includes(detected.codex.version) ? "configured_pending_activation" : "incompatible"
+    if (platform === "codex" && detected.codex.version && !drift && !state?.excluded.includes(platform)) status = codexSupport(detected.codex.version) === "unsupported" ? "incompatible" : "configured_pending_activation"
     hosts[platform] = { status, files: previous?.files ?? {}, ...(detected[platform].version ? { version: detected[platform].version } : {}) }
     if (!remove && status !== "ready_to_configure" && status !== "configured_pending_activation") continue
     if (platform === "codex") {

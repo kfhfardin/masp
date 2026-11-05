@@ -348,7 +348,7 @@ flowchart TD
     Keys --> CXAuth[Codex origin-bound auth]
     Setup --> OC[Add plugin entry, preserve opencode.jsonc]
     Setup --> CC[Add hooks and stdio relay, preserve settings]
-    Setup --> CX[Add hooks and relay for the pinned engine]
+    Setup --> CX[Add hooks and relay for a supported engine]
     CC --> CHooks[Seven hook events, including PreToolUse]
     CX --> Trust[Native hook-trust review by the human]
 ```

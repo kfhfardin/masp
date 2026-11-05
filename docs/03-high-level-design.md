@@ -12,7 +12,7 @@ Specify what MASP implements, the ownership/delivery/confidentiality invariants,
 
 ### 1.2 Scope
 
-One MainSpace process with SQLite (schema v6), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with the pinned engine `0.165.0-alpha.1.2`), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
+One MainSpace process with SQLite (schema v6), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with engine 0.165.0 or newer (verified on `0.165.0-alpha.1.2` and `0.166.0-alpha.5.1`)), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
 
 Codex CLI/IDE UI surfaces are not claimed, and other Codex engine versions fail the compatibility gate. Shared model access or a ChatGPT account does not establish shared Agent identity.
 
@@ -168,7 +168,7 @@ Notification transport is the dispatch queue plus host-specific delivery. OpenCo
 
 ### 6.14 Installer and adapters
 
-`masp-adapter setup` installs a paired durable server/adapter runtime and configures compatible detected hosts: OpenCode, Claude Code and pinned Codex. `masp setup` delegates to a matching installed universal adapter or prints its command. OpenCode runs an in-process plugin; Claude Code runs hooks and, by default, a local stdio relay whose upstream uses HTTP MCP; Codex runs hooks and a metadata-bound MCP relay, after the human's native hook-trust review. The reconciliation worker maintains owned host integration without scheduling agents. Host workspaces are private build inputs bundled into the universal package; the former standalone host packages are retired. Adapter duties are described by the LLDs.
+`masp-adapter setup` installs a paired durable server/adapter runtime and configures compatible detected hosts: OpenCode, Claude Code and Codex. `masp setup` delegates to a matching installed universal adapter or prints its command. OpenCode runs an in-process plugin; Claude Code runs hooks and, by default, a local stdio relay whose upstream uses HTTP MCP; Codex runs hooks and a metadata-bound MCP relay, after the human's native hook-trust review. The reconciliation worker maintains owned host integration without scheduling agents. Host workspaces are private build inputs bundled into the universal package; the former standalone host packages are retired. Adapter duties are described by the LLDs.
 
 ### 6.15 Console
 
@@ -329,7 +329,7 @@ TESTING.md owns file-to-target mappings, approved integration scopes, evidence a
 
 ### 17.3 Harness and human checks
 
-Every adapter-facing feature is proved by a shared `test-integration/adapters/` test that runs on all three harnesses (OpenCode, Claude Code and pinned Codex); a single-host test may only add host-specific detail. A change is complete only when all three pass, or when a harness that cannot run is recorded in TESTING.md with its reason. The OpenCode harness runs a real isolated host against a loopback model stub; the Claude Code harness runs the built hooks and MCP client/relay, not the interactive UI; the Codex harness runs the pinned engine. Manual checks (M-series) cover human native decisions, recovery and compaction separately. Source/docs review is not runtime acceptance. Future A2A/load/chaos/conformance suites need their own approval.
+Every adapter-facing feature is proved by a shared `test-integration/adapters/` test that runs on all three harnesses (OpenCode, Claude Code and Codex); a single-host test may only add host-specific detail. A change is complete only when all three pass, or when a harness that cannot run is recorded in TESTING.md with its reason. The OpenCode harness runs a real isolated host against a loopback model stub; the Claude Code harness runs the built hooks and MCP client/relay, not the interactive UI; the Codex harness runs the pinned engine. Manual checks (M-series) cover human native decisions, recovery and compaction separately. Source/docs review is not runtime acceptance. Future A2A/load/chaos/conformance suites need their own approval.
 
 ## 18. Technology choices
 

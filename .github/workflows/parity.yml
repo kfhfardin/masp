@@ -54,11 +54,11 @@ jobs:
         id: build
       - name: Install pinned native Codex
         run: |
-          npm install --prefix "$RUNNER_TEMP/masp-codex" --no-audit --no-fund @openai/codex@0.165.0-alpha.1.2
+          npm install --prefix "$RUNNER_TEMP/masp-codex" --no-audit --no-fund @openai/codex@0.166.0-alpha.5.1
           CODEX_BIN=$(find "$RUNNER_TEMP/masp-codex/node_modules" -type f -path '*/vendor/*/bin/codex' | head -1)
           test -n "$CODEX_BIN"
           "$CODEX_BIN" --version | tee parity-results/codex-version.txt
-          grep -Fx 'codex-cli 0.165.0-alpha.1.2' parity-results/codex-version.txt
+          grep -Fx 'codex-cli 0.166.0-alpha.5.1' parity-results/codex-version.txt
           echo "CODEX_BIN=$CODEX_BIN" >> "$GITHUB_ENV"
       - name: Server contract
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

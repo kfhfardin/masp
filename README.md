@@ -107,7 +107,7 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 |---|---|---|
 | **OpenCode** | Everything | Right away, even when the session is idle |
 | **Claude Code** | Everything | At the session's next turn, or when its current turn ends |
-| **Codex desktop** (Windows, engine `0.165.0-alpha.1.2`) | Everything | At the thread's next turn, or when its current turn ends |
+| **Codex desktop** (Windows, engine 0.165.0 or newer) | Everything | At the thread's next turn, or when its current turn ends |
 
 Every feature works the same on all three hosts. Any one of them is enough to start.
 

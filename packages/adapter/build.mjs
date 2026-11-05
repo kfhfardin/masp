@@ -11,7 +11,7 @@ const hosts = {}
 for (const [platform, files, minimum, tested] of [
   ["opencode", ["index.js"], "2.2.0", ["2.2.0", "2.2.5"]],
   ["claude-code", ["hook.js"], "2.1.316", ["2.1.316"]],
-  ["codex", ["hook.js", "binding.js"], "0.165.0", ["0.165.0-alpha.1.2"]],
+  ["codex", ["hook.js", "binding.js"], "0.165.0", ["0.165.0-alpha.1.2", "0.166.0-alpha.5.1"]],
 ]) {
   const hashes = {}
   const dest = join("dist/adapters", platform)

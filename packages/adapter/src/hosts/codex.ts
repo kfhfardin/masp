@@ -6,8 +6,8 @@ import { home } from "../install/state.js"
 import { findExecutable, run } from "../install/process.js"
 import { edit, parseConfig, type HostConfigOptions } from "./config.js"
 import type { HostEvidence } from "../install/policy.js"
+import { CODEX_LATEST_TESTED } from "@masp/shared"
 
-export const CODEX_VERSION = "0.165.0-alpha.1.2"
 export const codexHome = () => process.env.CODEX_HOME ?? join(home(), ".codex")
 export const codexConfig = () => join(codexHome(), "config.toml")
 export const codexHooks = () => join(codexHome(), "hooks.json")
@@ -50,7 +50,10 @@ export function prepareCodex(data: string, server: string): CodexEnrollment {
   if (table(table(table(settings.mcp_servers).masp).env).MASP_CODEX_STORE) throw new Error("CODEX_STORE_ENROLLMENT_REQUIRED: recover or explicitly adopt the existing store mapping")
   const binary = codexBinary()
   if (!binary) throw new Error("Codex executable unavailable")
-  return { id: randomUUID(), home: directory, sqlite, server, binary, hostVersion: CODEX_VERSION }
+  // Record the engine that is installed, whatever supported version it is; the per-call metadata check is the gate.
+  let hostVersion = CODEX_LATEST_TESTED
+  try { hostVersion = /codex-cli\s+(\S+)/.exec(run(binary, ["--version"]))?.[1] ?? hostVersion } catch { /* keep the newest verified engine */ }
+  return { id: randomUUID(), home: directory, sqlite, server, binary, hostVersion }
 }
 
 const begin = "# BEGIN MASP MANAGED MCP\n", end = "# END MASP MANAGED MCP\n"

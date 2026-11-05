@@ -28,7 +28,7 @@ User runs one adapter command
   -> start or verify one MainSpace
   -> configure OpenCode when present
   -> configure Claude Code when present
-  -> configure Codex when present on the pinned engine (§14)
+  -> configure Codex when present on a supported engine, 0.165.0 or newer (§14)
   -> verify and report any remaining activation step
 ```
 
@@ -50,7 +50,7 @@ The former standalone adapter packages `@kfhfardin/opencode-masp` and `@kfhfardi
 |---|---|---|
 | OpenCode | In-process V2 plugin and native permission API | Supported; catalog minimum 2.2.0, tested 2.2.0 and 2.2.5 |
 | Claude Code | Seven hooks, `PreToolUse` caller binding, stdio recovery relay (default) or direct HTTP MCP | Supported; catalog tested 2.1.316 |
-| Codex desktop on Windows | Trusted Codex hooks and metadata-bound MCP relay | Supported on the exact pinned engine `0.165.0-alpha.1.2` |
+| Codex desktop on Windows | Trusted Codex hooks and metadata-bound MCP relay | Supported on engine 0.165.0 or newer (verified on `0.165.0-alpha.1.2` and `0.166.0-alpha.5.1`) |
 | Codex CLI and IDE UI | Same local configuration | Not claimed; no surface-specific acceptance |
 | Remote/cloud Codex or ordinary ChatGPT web conversations | Would need separate remote identity, callback and lifecycle design | Outside this design |
 
@@ -599,7 +599,7 @@ The design was reviewed against MASP's one-context/one-Agent architecture before
 
 ### 14.12 Pinned runtime findings
 
-The supported engine is **`codex-cli 0.165.0-alpha.1.2`** (Windows desktop). Its generated app-server schema and real loopback-only model/MCP calls established the following. This is an exact pin, not a promise for other 0.165 builds or surfaces.
+**Version policy (2026-11-05).** Codex updates often and every MASP user runs their own build, so support is a floor, not one exact pin: any engine from `0.165.0` on is accepted (`codexSupport` in `@masp/shared`), and engines verified end to end are listed in `CODEX_TESTED` (`0.165.0-alpha.1.2`, `0.166.0-alpha.5.1`). Safety rests on the reserved per-call metadata, whose shape (`threadId`, `callId`, `x-codex-turn-metadata` with `thread_id`, `turn_id` and `codex_version`) is checked on every call and fails closed. Moving to 0.166 was checked against the Codex source: `core/src/turn_metadata.rs` is identical between `rust-v0.165.0-alpha.1.2` and `rust-v0.166.0-alpha.5.1`, and the only change in `core/src/mcp_tool_call.rs` is trace recording, not the call metadata. The first verified engine was **`codex-cli 0.165.0-alpha.1.2`** (Windows desktop). Its generated app-server schema and real loopback-only model/MCP calls established the following. This is an exact pin, not a promise for other 0.165 builds or surfaces.
 
 - `packages/adapters/codex` is a private build input. Its bundled `hook.js` and `binding.js` ship inside the universal adapter, launched as `codex-hook <store-id>` and `codex-relay <store-id>` from the committed runtime.
 - Real calls carry `_meta.threadId`, `_meta.callId` and the object `_meta["x-codex-turn-metadata"]` with `thread_id`, `turn_id`, `codex_version` and `auto_review_enabled`. The binding requires the pinned version and agreeing concrete IDs, discards incoming `agent_id`/`agent_token` and injects credentials only upstream.
@@ -638,7 +638,7 @@ An audit of the Windows-first implementation found these gaps; the current code 
 | Linux desktop acceptance | Disposable Ubuntu 24.04 desktop VM or systemd-enabled WSL2 distribution with a dedicated test user | Login/reboot lifecycle and native host UIs; WSL start/stop is not identical to desktop login |
 | macOS desktop acceptance | Interactive macOS on Apple silicon (physical or Virtualization-framework guest) | Native GUI consent and login lifecycle |
 
-`.github/workflows/parity.yml` runs on the four hosted runner tuples for pushes to `main`, `parity/**` branches and relevant pull requests. Each lane verifies its architecture, builds natively, runs the unit suite and every integration case with zero skips, and runs I17/I36/I38 against the real user service manager. Lanes use pinned host engines: OpenCode `@opencode/cli` 2.2.0, native Codex `0.165.0-alpha.1.2` app-server engines (with reserved metadata captured as artifacts), and the Claude hook/MCP contract fixture rather than interactive Claude UI. Docker multi-architecture builds are packaging evidence only, not adapter support evidence.
+`.github/workflows/parity.yml` runs on the four hosted runner tuples for pushes to `main`, `parity/**` branches and relevant pull requests. Each lane verifies its architecture, builds natively, runs the unit suite and every integration case with zero skips, and runs I17/I36/I38 against the real user service manager. Lanes use pinned host engines: OpenCode `@opencode/cli` 2.2.0, native Codex `0.166.0-alpha.5.1` app-server engines (the newest verified engine) (with reserved metadata captured as artifacts), and the Claude hook/MCP contract fixture rather than interactive Claude UI. Docker multi-architecture builds are packaging evidence only, not adapter support evidence.
 
 Test isolation uses guest-owned accounts and data, config and cache directories. Changing `HOME` alone does not isolate a user's systemd bus or launchd domain. Tests never bind-mount the user's real home, reuse live credentials or stop existing WSL distributions.
 

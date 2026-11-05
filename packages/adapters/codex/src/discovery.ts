@@ -1,12 +1,13 @@
 import { execFileSync, spawn } from "node:child_process"
 import { createInterface } from "node:readline"
-import { Thread, VERSION } from "./identity.js"
+import { codexSupport } from "@masp/shared"
+import { Thread } from "./identity.js"
 import type { Enrollment } from "./state.js"
 
 // A separate metadata-only client addresses the enrolled store, never an existing host's control channel.
 export async function metadata<T>(store: Enrollment, run: (call: (method: string, params: Record<string, unknown>) => Promise<unknown>) => Promise<T>, timeoutMs = 8000): Promise<T> {
   const version = execFileSync(store.binary, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim()
-  if (version !== `codex-cli ${VERSION}`) throw new Error("CODEX_VERSION_UNSUPPORTED")
+  if (codexSupport(/^codex-cli\s+(\S+)$/.exec(version)?.[1]) === "unsupported") throw new Error("CODEX_VERSION_UNSUPPORTED")
   const child = spawn(store.binary, ["app-server", "--stdio"], {
     env: { ...process.env, CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }, cwd: store.home,
     windowsHide: true, stdio: ["pipe", "pipe", "ignore"],

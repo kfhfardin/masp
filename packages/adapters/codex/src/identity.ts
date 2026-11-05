@@ -1,8 +1,10 @@
 import { z } from "zod"
-import { RegisterRequest } from "@masp/shared"
+import { CODEX_LATEST_TESTED, RegisterRequest, codexSupport } from "@masp/shared"
 import { handleFor } from "@masp/adapter-core"
 
-export const VERSION = "0.165.0-alpha.1.2"
+// The newest verified engine, for fixtures and messages. What is accepted is codexSupport (from CODEX_MINIMUM on).
+export const VERSION = CODEX_LATEST_TESTED
+export const SupportedVersion = z.string().refine((version) => codexSupport(version) !== "unsupported", "CODEX_VERSION_UNSUPPORTED")
 export const NativeID = z.string().uuid()
 export const Hook = z.object({
   hook_event_name: z.string(), session_id: NativeID, cwd: z.string().min(1),
@@ -41,7 +43,7 @@ export function normalizeThread(store: string, value: unknown, origin: "live" | 
 export function callerThread(meta: unknown): string {
   const parsed = z.object({
     threadId: NativeID, callId: z.string().min(1),
-    "x-codex-turn-metadata": z.object({ thread_id: NativeID, turn_id: z.string().min(1), codex_version: z.literal(VERSION) }),
+    "x-codex-turn-metadata": z.object({ thread_id: NativeID, turn_id: z.string().min(1), codex_version: SupportedVersion }),
   }).safeParse(meta)
   if (!parsed.success || parsed.data.threadId !== parsed.data["x-codex-turn-metadata"].thread_id) throw new Error("CODEX_IDENTITY_UNSUPPORTED")
   return parsed.data.threadId

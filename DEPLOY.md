@@ -6,7 +6,7 @@ An operator guide for release **0.11.3**. Verification and deployment evidence l
 
 One MainSpace process, one SQLite database (schema v6), one local owner, and any compatible OpenCode, Claude Code or Codex host on the same machine. The server listens on `127.0.0.1:8787` by default and keeps its state in `$MASP_DATA_DIR` (default `~/.masp`).
 
-Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a local stdio MCP relay) and the Codex desktop app on Windows with engine `0.165.0-alpha.1.2` (hooks plus a metadata-bound MCP relay). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility check.
+Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a local stdio MCP relay) and the Codex desktop app on Windows with engine 0.165.0 or newer (verified on `0.165.0-alpha.1.2` and `0.166.0-alpha.5.1`) (hooks plus a metadata-bound MCP relay). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility check.
 
 Docker packaging and a Compose/Caddy profile exist, but they add no multi-user identity, remote credential provisioning, OAuth or federation. A completely idle Claude Code or Codex session is not woken: it receives queued work at its next turn. Those remain roadmap work.
 
@@ -112,7 +112,7 @@ npm run check
 npm run test:integration -- --maxWorkers=3
 ```
 
-The integration harnesses isolate host homes as well as server data. The Codex harness needs the pinned engine `0.165.0-alpha.1.2`; point `CODEX_BIN` at it (the parity workflow installs `@openai/codex@0.165.0-alpha.1.2` in isolation and sets `MASP_HARNESSES=codex`). Model tokens, shell grants and automatic review cannot approve SubSpace participation.
+The integration harnesses isolate host homes as well as server data. The Codex harness runs against a real Codex engine; point `CODEX_BIN` at one (the parity workflow installs the newest verified engine, `@openai/codex@0.166.0-alpha.5.1` in isolation and sets `MASP_HARNESSES=codex`). Model tokens, shell grants and automatic review cannot approve SubSpace participation.
 
 For a foreground server, choose an unused port and a fresh directory. PowerShell:
 

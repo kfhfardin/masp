@@ -4,13 +4,13 @@ import { join, resolve } from "node:path"
 import { z } from "zod"
 import { parse } from "smol-toml"
 import { FileStore, MainSpaceClient, adapterHeaders } from "@masp/adapter-core"
-import { NativeID, VERSION } from "./identity.js"
+import { NativeID, SupportedVersion } from "./identity.js"
 
 export const canonical = (path: string): string => {
   const result = realpathSync.native(resolve(path))
   return process.platform === "win32" ? result.toLowerCase() : result
 }
-export const Enrollment = z.object({ id: NativeID, home: z.string(), sqlite: z.string(), server: z.string().url(), binary: z.string(), hostVersion: z.literal(VERSION) })
+export const Enrollment = z.object({ id: NativeID, home: z.string(), sqlite: z.string(), server: z.string().url(), binary: z.string(), hostVersion: SupportedVersion })
 export type Enrollment = z.infer<typeof Enrollment>
 export const dataDir = () => process.env.MASP_DATA_DIR ?? join(process.env.HOME ?? process.env.USERPROFILE ?? homedir(), ".masp")
 export function enrollment(): Enrollment {

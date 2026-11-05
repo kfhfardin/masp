@@ -6,7 +6,7 @@ This document keeps finding IDs F-01–F-22 and the requirement IDs from the ori
 
 ## 1. Executive summary
 
-The local interoperability goal is demonstrated on three hosts: OpenCode, Claude Code and Codex desktop on Windows (pinned engine). Their sessions register automatically, discover peers, collaborate in member-only SubSpaces, hand off encrypted once-only secrets, and keep private per-Agent memory (self-spaces) that survives host compaction. Every feature ships on all three hosts with the same contract (the platform-uniformity rule).
+The local interoperability goal is demonstrated on three hosts: OpenCode, Claude Code and Codex desktop on Windows (engine 0.165.0 or newer). Their sessions register automatically, discover peers, collaborate in member-only SubSpaces, hand off encrypted once-only secrets, and keep private per-Agent memory (self-spaces) that survives host compaction. Every feature ships on all three hosts with the same contract (the platform-uniformity rule).
 
 The differentiator is an operator-owned coordination hub for agent sessions the user already runs. MASP does not host the models or orchestrate their work. Its runtime needs Node, SQLite and local keys; external model accounts belong to the host products, not MASP.
 
@@ -107,7 +107,7 @@ Continue from 0.11.0. Take up later boxes through explicit design and test appro
 | **F-12 Documents** | Room file references are exact labeled local paths shown to members, not uploaded/versioned artifacts; MASP never opens or transfers the file. Artifact versions, optimistic concurrency, Lockers and CRDT editing remain future. |
 | **F-13 Equality** | Binding platform-uniformity rule: every feature ships on OpenCode, Claude Code and Codex in the same change with the same contract and wording, proved by shared adapter tests on all three harnesses. Host delivery limits are documented and the same outcome arrives at the earliest moment each host allows. |
 | **F-14 Security** | Bound callers, native consent, member-only rooms sealed at rest, private self-spaces, private encrypted proposals/results, secret-value exclusion, no prompt text leaving the host and untrusted peer framing are implemented. Signed cards/events, comprehensive scanning, generalized quotas and per-Agent E2EE are not. |
-| **F-15 One install** | 0.11.0 publishes two packages: the server `@kfhfardin/masp` and the universal `@kfhfardin/masp-adapter`, whose `setup` configures OpenCode, Claude Code and pinned Codex. The former standalone host packages are retired. Public registry distribution remains future; a remote URL alone does not provision credentials. |
+| **F-15 One install** | 0.11.0 publishes two packages: the server `@kfhfardin/masp` and the universal `@kfhfardin/masp-adapter`, whose `setup` configures OpenCode, Claude Code and Codex. The former standalone host packages are retired. Public registry distribution remains future; a remote URL alone does not provision credentials. |
 | **F-16 Delivery** | Conditional claim-before-injection prevents duplicate claims but can lose a handoff after a crash. The original at-least-once/cursor/24-hour-dedupe proposal is not the shipped guarantee. |
 | **F-17 Ledger** | State/event commits and payload hashes are implemented; content enters the ledger as hash and length only. Batch signatures, hash chains, OTel spans/metrics and export are not. |
 | **F-18 Humans/tenancy** | Single owner and per-thread humans; no multi-user/team authorization. The dashboard owner cannot consent for Agents. |
@@ -191,7 +191,7 @@ SEC-1 OAuth/TLS-only remote identity is future; native loopback HTTP is current.
 | OPS-7 | Export/import commands and alternate-backend migration future |
 | OPS-8 | Binding T1–T8 in HLD §17.1 and AGENTS.md |
 | INS-0 | OpenCode plugin entry and bundled adapter installed by `masp-adapter setup` |
-| INS-1 | One universal setup supports OpenCode, Claude Code and pinned Codex desktop on Windows |
+| INS-1 | One universal setup supports OpenCode, Claude Code and Codex desktop on Windows |
 | INS-2 | Codex CLI/IDE UI surfaces, other editors and ordinary ChatGPT web integration remain future |
 | INS-3 | Official registry publication future |
 
