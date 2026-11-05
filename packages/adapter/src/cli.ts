@@ -120,7 +120,8 @@ async function main(args: string[]): Promise<number> {
       clearInterval(notices)
       rmSync(path, { force: true })
       const next = readState(data)
-      if (!stop.signal.aborted && next?.watch && next.managedAll && next.version !== catalog.version) launch(next.node, [join(data, "runtime", "adapter-launcher.cjs"), "watch"])
+      // The watcher relaunches on the Node that runs it; an executable path in the state is never launched.
+      if (!stop.signal.aborted && next?.watch && next.managedAll && next.version !== catalog.version) launch(process.execPath, [join(data, "runtime", "adapter-launcher.cjs"), "watch"])
     }
     return 0
   }

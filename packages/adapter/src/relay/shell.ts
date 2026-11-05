@@ -1,11 +1,12 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ElicitResultSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { existsSync, realpathSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { dist } from "../catalog.js"
-import { dataDir, statePath } from "../install/state.js"
+import { releasesDir, verifyAdapterRelease } from "../install/runtime.js"
+import { dataDir, readState, type InstallState } from "../install/state.js"
 import { RELAY_ENGINE_API, type RelayEngine } from "./engine.js"
 import { planUpgrade } from "./upgrade.js"
 
@@ -15,11 +16,17 @@ async function loadEngine(root: string, origin: string): Promise<RelayEngine> {
   return mod.createEngine({ origin })
 }
 
+// A release's code runs the moment it is imported, so the checks come first: every shipped file matches the release's
+// own catalog, the catalog lists the engine, and the release is not older than the engine running now.
+// `<runtime>/node_modules/@kfhfardin/masp-adapter/dist` is the engine's directory.
+const verifyRelease = (engineDist: string, atLeast: string) => verifyAdapterRelease(dirname(dirname(dirname(dirname(engineDist)))), { atLeast, files: ["relay-engine.js"] })
+
 // A temp or home directory can be reached through a symlink (macOS /var is /private/var): compare real paths.
 const canonical = (path: string): string => { try { return realpathSync.native(path) } catch { return resolve(path) } }
 
-function installState(): { runtime?: unknown; server?: unknown } | undefined {
-  try { return JSON.parse(readFileSync(statePath(dataDir()), "utf8")) as { runtime?: unknown; server?: unknown } } catch { return undefined }
+// The installation's state as data: parsed against its schema or ignored. It never names code to load unverified.
+function installState(): InstallState | undefined {
+  try { return readState(dataDir()) } catch { return undefined }
 }
 
 // The stdio MCP server the host talks to. It owns that connection for the life of the process and holds no release logic:
@@ -38,17 +45,16 @@ export async function runShell(origin: string): Promise<void> {
 
   const switchEngine = async (): Promise<void> => {
     if (!initialized || engine.busy()) return
-    const plan = planUpgrade({ currentDist: engine.root, state: installState(), exists: existsSync, canonical })
+    const plan = planUpgrade({ currentDist: engine.root, state: installState(), releases: releasesDir(dataDir()), exists: existsSync, canonical })
     if (!plan || loaded.has(canonical(plan.dist)) || Date.now() - (failed.get(plan.dist) ?? 0) < 60_000) return
     let next: RelayEngine
-    try { next = await loadEngine(plan.dist, plan.origin ?? origin) }
+    try { verifyRelease(plan.dist, engine.version); next = await loadEngine(plan.dist, origin) }
     catch (error) { failed.set(plan.dist, Date.now()); console.error(`[masp] relay could not load the installed release: ${error instanceof Error ? error.message : String(error)}`); return }
     if (engine.busy()) return
     loaded.add(canonical(plan.dist))
     const previous = engine
     const before = JSON.stringify(previous.tools())
     engine = next
-    if (plan.origin) origin = plan.origin
     await previous.stop()
     engine.start(canElicit)
     console.error(`[masp] relay moved from ${previous.version} to ${engine.version}`)

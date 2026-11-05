@@ -217,7 +217,7 @@ Backups are written **outside `D`**, in a sibling `<D>-backups/` directory (for 
 5. It renames the complete stage to `releases/<version>`. An existing directory for that version is validated, never overwritten.
 6. Launchers use durable absolute paths. No service, hook or MCP command runs `npx` or references its cache.
 
-The stable launcher `adapter-launcher.cjs` reads `install/state.json` to find the committed runtime and loads one of its entries: `hook` (Claude hook), `relay` (Claude relay), `codex-hook <store>`, `codex-relay <store>`, `watch` or `cli`. It sets `MASP_DATA_DIR` and `MASP_SERVER`; for Codex actions it also sets the store ID and selects the Codex binding. It resolves files only; it never reads domain data or approves tools. The MainSpace service is pinned to the server runtime explicitly and changes only at the controlled upgrade step. State writes use temporary files and atomic rename.
+The stable launcher `adapter-launcher.cjs` reads `install/state.json` to find the committed runtime, which must resolve to a direct child of `<data>/runtime/releases` (anything else is refused before any code loads), and loads one of its entries: `hook` (Claude hook), `relay` (Claude relay), `codex-hook <store>`, `codex-relay <store>`, `watch` or `cli`. It sets `MASP_DATA_DIR` and `MASP_SERVER`; for Codex actions it also sets the store ID and selects the Codex binding. It resolves files only; it never reads domain data or approves tools. The MainSpace service is pinned to the server runtime explicitly and changes only at the controlled upgrade step. State writes use temporary files and atomic rename.
 
 Host processes already running old code keep it until their supported reload or reconnect path completes, so old release directories are kept.
 
