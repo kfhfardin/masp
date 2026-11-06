@@ -10,7 +10,7 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-06 for release **0.11.6** (prepared, not yet published), on `main` at `9e33001`.
+Checked 2026-11-06 for release **0.11.6** (published 2026-11-06, tag at `88bb69c`; not yet deployed), on `main` at `9e33001`.
 
 | check | result |
 |---|---|
@@ -18,8 +18,8 @@ Checked 2026-11-06 for release **0.11.6** (prepared, not yet published), on `mai
 | Integration files | **45 approved files**: I1–I48, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
 | Server suite | 35 of 35 cases in 20 files (I44 included); I38 run alone passed (164 s) after a first solo run hit the 300 s test limit |
 | Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and the installed Codex engine: **66 of 66 cases in 23 files** (55 in a `--maxWorkers=3` run of 19 files, then I47, I39, I41 and I34 together, 11 of 11), I16b included; I36 alone passed on the identical tree (`security/r2-5-codex-ceiling`, 285 s) after two solo runs failed at the known installer/registry time limits |
-| CI | [CI 42167533414](https://github.com/kfhfardin/masp/actions/runs/42167533414) passed on `9e33001` |
-| Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64; last verified run [41261204287](https://github.com/kfhfardin/masp/actions/runs/41261204287) (before 0.11.0, see the release history) |
+| CI | [CI 42167533414](https://github.com/kfhfardin/masp/actions/runs/42167533414) passed on `9e33001`, [CI 42168320671](https://github.com/kfhfardin/masp/actions/runs/42168320671) on the release commit `88bb69c` |
+| Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64: passed on `9e33001` ([42167533370](https://github.com/kfhfardin/masp/actions/runs/42167533370)) and `88bb69c` ([42168320639](https://github.com/kfhfardin/masp/actions/runs/42168320639)) |
 | Manual | M2–M7, M9 and M10 passed; M11 passed on Windows (macOS and Linux display not yet human-verified); M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
@@ -34,7 +34,7 @@ Security round 2 (reviewer @opencode-c28f, each fix reviewed and verified separa
 - **R2-5 (Low):** Codex is capped at the newest tested major engine. A newer major is refused and `incompatible`, and `doctor` names an untested build.
 - **Owned-entry drift:** `doctor` and reconciliation judge host config drift on MASP-owned entries only, so Claude Code's own rewrites of `~/.claude.json` no longer report `config_conflict`.
 
-No schema change (v6), no new integration file. LLD 09 release acceptance: passed. Verification on `main` at `9e33001`: `npm run check` passed 152 unit cases; the server suite passed 35 of 35, and I38 passed alone; every host integration passed, 66 of 66 cases in 23 files; I36 passed alone on the identical tree; ci passed (run 42167533414). Native parity on `9e33001` was running when this was recorded; the last completed parity, on `61d86bf`, passed (run 42082143754). Publication, deployment and the release-history row are recorded separately, after the owner authorizes them.
+No schema change (v6), no new integration file. LLD 09 release acceptance: passed. Verification on `main` at `9e33001`: `npm run check` passed 152 unit cases; the server suite passed 35 of 35, and I38 passed alone; every host integration passed, 66 of 66 cases in 23 files; I36 passed alone on the identical tree; ci and native parity passed on all four platforms on `9e33001` (runs 42167533414 and 42167533370) and on the release commit `88bb69c` (runs 42168320671 and 42168320639). Published 2026-11-06 on the owner's authorization (see the release history); not yet deployed to the owner's service.
 
 ### 0.11.5 release acceptance
 
@@ -444,6 +444,7 @@ Each entry names the release, its gates and where the evidence is retained. Coun
 | 0.11.1 (2026-11-05) | Security release for the twelve audit findings plus the I20 and subspaceOpen test fixes, 134 unit cases. Tag at `63acfff`, [CI 41847291412](https://github.com/kfhfardin/masp/actions/runs/41847291412) and [parity 41847291889](https://github.com/kfhfardin/masp/actions/runs/41847291889) passed, [release 41963098623](https://github.com/kfhfardin/masp/actions/runs/41963098623) published both packages, the image and the Release. Superseded by 0.11.2: the schema v4 migration step stopped a server from restarting on a database with a replaced vault secret. |
 | 0.11.2 (2026-11-05) | Fixes that restart failure (`migrate.test.ts`), 135 unit cases. Tag at `4eacad2`, [release 41983707441](https://github.com/kfhfardin/masp/actions/runs/41983707441) published both packages (`@kfhfardin/masp@0.11.2`, `@kfhfardin/masp-adapter@0.11.2`), `ghcr.io/kfhfardin/masp:0.11.2`, `:0.11` and `:latest`, and the Release with both tarballs. Installed on the owner's service the same day (see Local deployment). |
 | 0.11.3 (2026-11-05) | Relay self-upgrade over the host's open connection (I47) and one floor-based version policy for every host, so Codex 0.165.0 or newer is accepted (verified 0.165.0-alpha.1.2, 0.166.0-alpha.5.1 and the latest stable 0.166.0), 139 unit cases. Tag at `e317875`, ci and native parity passed on all four platforms with Codex 0.166.0, release workflow 42015258157 published both packages, `ghcr.io/kfhfardin/masp:0.11.3`, `:0.11` and `:latest`, and the Release with both tarballs. Installed on the owner's service the same day. |
+| 0.11.6 (2026-11-06) | Security round 2 (R2-1 to R2-5, reviewed by @opencode-c28f) and owned-entry drift for `doctor`; 152 unit cases. Tag at `88bb69c`, ci and native parity passed on all four platforms (runs 42168320671 and 42168320639), [release workflow 42172660725](https://github.com/kfhfardin/masp/actions/runs/42172660725) published both packages (`@kfhfardin/masp@0.11.6`, `@kfhfardin/masp-adapter@0.11.6`), `ghcr.io/kfhfardin/masp:0.11.6`, `:0.11` and `:latest`, and the Release with both tarballs. Not yet installed on the owner's service. |
 | 0.11.5 (2026-11-05) | LLD 10 §10: a local MASP window and system notification for a new subspace invitation on every host (I48, M11 on Windows); 143 unit cases. Tag at `293019b`, ci and native parity passed on all four platforms, release workflow 42069602419 published both packages, the GHCR image and the Release. Installed on the owner's service the same day; open relays followed it without a reconnect. |
 | 0.11.4 (2026-11-05) | LLD 10: MASP rules in every context, a clear "not answered" result, and the Claude Code hook's allow decision for MASP's own calls; 140 unit cases. Tag at `21607ba`, ci and native parity passed on all four platforms, release workflow 42039854236 published both packages, `ghcr.io/kfhfardin/masp:0.11.4`, `:0.11` and `:latest`, and the Release. Installed on the owner's service the same day; open relays followed it without a reconnect. |
 
