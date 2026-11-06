@@ -10,19 +10,23 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-06 for release **0.11.7** (published and deployed 2026-11-06, tag at `9b6c9fa`), on main at 736decc.
+Checked 2026-11-06 for release **0.11.8** (prepared), on main at da4ec3f.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **155 unit cases in 54 files** |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **157 unit cases in 54 files** |
 | Integration files | **45 approved files**: I1–I48, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
 | Server suite | 36 of 36 cases in 20 files (I38 run alone for 0.11.6) |
-| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and the installed Codex engine: **66 of 66 cases in 23 files** on 736decc (I47 included, I36 excluded; I36 last passed alone on the 0.11.6 tree) |
+| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and the installed Codex engine: **66 of 66 cases in 23 files** on da4ec3f (I47 included, I36 excluded; I36 last passed alone on the 0.11.6 tree) |
 | CI | [CI 42167533414](https://github.com/kfhfardin/masp/actions/runs/42167533414) passed on `9e33001`, [CI 42168320671](https://github.com/kfhfardin/masp/actions/runs/42168320671) on the release commit `88bb69c` |
 | Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64: passed on `9e33001` ([42167533370](https://github.com/kfhfardin/masp/actions/runs/42167533370)) and `88bb69c` ([42168320639](https://github.com/kfhfardin/masp/actions/runs/42168320639)) |
 | Manual | M2–M7, M9 and M10 passed; M11 passed on Windows (macOS and Linux display not yet human-verified); M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
+
+### 0.11.8 release acceptance
+
+The Agent's own header (see The Agent's own header below): every Agent sets a title naming its current work and a one-line summary with `masp_describe {title, summary}`, is directed by its context and the standing MASP rules to set it at start and keep it current, and its title replaces the host's session title for every viewer. Schema v7 (additive `agent.agent_title`, no data rewritten). No new integration file. LLD 09 release acceptance: passed. Verification on `da4ec3f` (the merged commit, identical to the tested branch): `npm run check` passed 157 unit cases; the server suite passed 36 of 36, including I28 and I44 on schema v7; every host integration passed on OpenCode, Claude Code and Codex, 66 of 66 cases in 23 files (I31 [codex] after one parallel-run timeout, 3 of 3 alone; I36 excluded, installer only). CI, native parity and publication are recorded in the release history once the owner authorizes them.
 
 ### 0.11.7 release acceptance
 
