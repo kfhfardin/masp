@@ -2,7 +2,8 @@ import { z } from "zod"
 import { CODEX_LATEST_TESTED, RegisterRequest, codexAccepted } from "@masp/shared"
 import { handleFor } from "@masp/adapter-core"
 
-// The newest verified engine, for fixtures and messages. What is accepted is any engine from the floor in HOST_SUPPORT on.
+// The newest verified engine, for fixtures and messages. What is accepted is any engine from the floor in HOST_SUPPORT on,
+// up to its ceiling (the major of the newest tested engine); a newer major is refused as CODEX_VERSION_UNSUPPORTED.
 export const VERSION = CODEX_LATEST_TESTED
 export const SupportedVersion = z.string().refine((version) => codexAccepted(version), "CODEX_VERSION_UNSUPPORTED")
 export const NativeID = z.string().uuid()

@@ -9,6 +9,7 @@ The wire contract between MainSpace and every adapter, plus id helpers. Zod sche
 - `subspace.ts`: SubSpace views (`kind: "room" | "self"`), typed fields, secret metadata (including self-space vault state), invitations and join requests. No public view contains a secret value; the owner's room view is metadata only.
 - `tools.ts`, `subspace-tools.ts`: 21 of the 22 model tools (5 core in `tools.ts`, 16 SubSpace in `subspace-tools.ts`) and their JSON Schema catalog definitions, shared by every host. The 22nd, `masp_approval_status`, is declared by each tool surface (MainSpace MCP, the relay, the OpenCode plugin). `CONFIRMED_TOOL_NAMES` names the tools whose command always ends in the user's native form; a host may let only those through its own permission layer (the Claude Code hook does), and a unit test in the Claude Code adapter keeps the list in step with the catalog and with `ApprovalService`.
 - `ids.ts`: UUIDv7 id helpers and `prn_local`.
+- `hosts.ts`: `HOST_SUPPORT` and `hostSupport`, the one version policy for every host: a floor, the verified builds, and for Codex alone a ceiling (`maximumMajor`, the newest tested major; past it `beyond`, refused). `codexAccepted` is what the Codex binding and discovery check.
 
 ## Core functions (the only unit-test targets)
 None. This package is schemas and short helpers, exercised by every server and adapter test that parses a request or response.

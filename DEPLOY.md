@@ -14,7 +14,7 @@ Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a loca
 | Claude Code | 2.1.316 or newer | 2.1.316, 2.1.318 |
 | Codex desktop (Windows) | engine 0.165.0 or newer | 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0 |
 
-Support is a floor per host with no ceiling (`HOST_SUPPORT` in `@masp/shared`): a newer build, a new major version or a prerelease is accepted and configured as untested; an older or unreadable one is refused. CI parity runs the newest verified Codex engine (`0.166.0`, the latest stable build). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility check.
+Support is a floor per host (`HOST_SUPPORT` in `@masp/shared`): a newer build or a prerelease is accepted and configured as untested (`doctor` reports `support: "untested"` for it); an older or unreadable one is refused. OpenCode and Claude Code have no ceiling. Codex has one, `maximumMajor`, the major of the newest tested engine: a newer major is refused for calls (`CODEX_VERSION_UNSUPPORTED`) and reported `incompatible` by setup and doctor, because Codex identity rests on per-call metadata whose meaning a new major could change without changing its shape. To lift it, verify the new engine end to end and add it to the tested list; the ceiling follows. CI parity runs the newest verified Codex engine (`0.166.0`, the latest stable build). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility check.
 
 Docker packaging and a Compose/Caddy profile exist, but they add no multi-user identity, remote credential provisioning, OAuth or federation. A completely idle Claude Code or Codex session is not woken: it receives queued work at its next turn. Those remain roadmap work.
 

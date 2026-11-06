@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { isDowngrade, planHost } from "../src/install/policy.js"
 
 describe("planHost", () => {
-  it("configures every host from its floor on, including a newer major or a prerelease, and never an older or unreadable one", () => {
+  it("configures every host from its floor on, including a prerelease and (except past Codex's ceiling) a newer major, and never an older or unreadable one", () => {
     expect(planHost({ detected: true, active: false }, "opencode", false, false)).toBe("version_unknown")
     expect(planHost({ detected: true, version: "2.0.28", active: true }, "opencode", false, false)).toBe("incompatible")
     expect(planHost({ detected: true, version: "3.0.0", active: true }, "opencode", false, false)).toBe("ready_to_configure")
@@ -12,6 +12,9 @@ describe("planHost", () => {
     expect(planHost({ detected: true, version: "2.1.300", active: false }, "claude-code", false, false)).toBe("incompatible")
     expect(planHost({ detected: true, version: "0.166.0-alpha.5.1", active: false }, "codex", false, false)).toBe("configured_pending_activation")
     expect(planHost({ detected: true, version: "0.164.0", active: false }, "codex", false, false)).toBe("incompatible")
+    // a Codex engine of a newer major than any tested one is past the ceiling: named, not configured
+    expect(planHost({ detected: true, version: "1.0.0", active: false }, "codex", false, false)).toBe("incompatible")
+    expect(planHost({ detected: true, version: "0.999.0", active: false }, "codex", false, false)).toBe("configured_pending_activation")
     expect(planHost({ detected: true, version: "not-a-version", active: false }, "codex", false, false)).toBe("version_unknown")
   })
   it("respects an exclusion and user drift rather than repairing them on a timer", () => {

@@ -9,14 +9,15 @@ export function isDowngrade(current: string, target: string): boolean {
   if (current.includes("-") && !target.includes("-")) return false
   return current.localeCompare(target, "en", { numeric: true }) > 0
 }
-// The same policy for every host (`hostSupport`): any version from the host's floor on is configured, including a newer
-// major or a prerelease; an older one is `incompatible` and an unreadable one `version_unknown`.
+// The same policy for every host (`hostSupport`): any version from the host's floor on is configured, including a
+// prerelease; an older one, or one past the host's ceiling (Codex: a newer major than its newest tested engine), is
+// `incompatible`, and an unreadable one `version_unknown`.
 export function planHost(evidence: HostEvidence, platform: Platform, excluded: boolean, drift: boolean): string {
   if (excluded) return "disabled"
   if (!evidence.detected) return "not_installed"
   if (drift) return "config_conflict"
   const support = hostSupport(platform, evidence.version)
   if (support === "unknown") return "version_unknown"
-  if (support === "unsupported") return "incompatible"
+  if (support === "unsupported" || support === "beyond") return "incompatible"
   return evidence.active ? "ready_to_configure" : "configured_pending_activation"
 }
