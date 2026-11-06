@@ -10,19 +10,31 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-05 for release **0.11.5**.
+Checked 2026-11-06 for release **0.11.6** (prepared, not yet published), on `main` at `9e33001`.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **143 unit cases in 49 files** |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **152 unit cases in 53 files** |
 | Integration files | **45 approved files**: I1–I48, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
-| Server suite | 35 of 35 cases in 20 files (I44 included; I38 run alone) |
-| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and pinned Codex `0.165.0-alpha.1.2`: **63 of 63 cases in 23 files** (59 in the parallel run, I47 and I36 alone), I16b included |
-| CI | Five jobs (checks, server, OpenCode, Claude, Docker) passed in [CI 41592036637](https://github.com/kfhfardin/masp/actions/runs/41592036637) on `d797a19` |
+| Server suite | 35 of 35 cases in 20 files (I44 included); I38 run alone passed (164 s) after a first solo run hit the 300 s test limit |
+| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and the installed Codex engine: **66 of 66 cases in 23 files** (55 in a `--maxWorkers=3` run of 19 files, then I47, I39, I41 and I34 together, 11 of 11), I16b included; I36 alone passed on the identical tree (`security/r2-5-codex-ceiling`, 285 s) after two solo runs failed at the known installer/registry time limits |
+| CI | [CI 42167533414](https://github.com/kfhfardin/masp/actions/runs/42167533414) passed on `9e33001` |
 | Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64; last verified run [41261204287](https://github.com/kfhfardin/masp/actions/runs/41261204287) (before 0.11.0, see the release history) |
 | Manual | M2–M7, M9 and M10 passed; M11 passed on Windows (macOS and Linux display not yet human-verified); M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
+
+### 0.11.6 release acceptance
+
+Security round 2 (reviewer @opencode-c28f, each fix reviewed and verified separately before merge; see the R2 sections below) and the owned-entry drift fix:
+- **R2-2 (High):** `install/state.json` never names code to load unverified. The relay shell, the launcher and the watcher parse it with the schema, confine `runtime` to `<data>/runtime/releases`, verify the release's catalog hashes and refuse a downgrade before any import. The watcher relaunches `process.execPath`, and a hot-swap no longer changes the relay's origin.
+- **R2-1 (High):** the Claude Code `PreToolUse` hook auto-allows only MASP tools that end in MASP's own native form (`CONFIRMED_TOOL_NAMES`). Say, field_set, describe, ack and the reads go through Claude Code's own permission rules again.
+- **R2-3 (Low):** Windows PowerShell is spawned only by its absolute System32 path, in both packages.
+- **R2-4 (Low):** an error or a stale proposal after the user's answer reaches the Agent as itself, never as `not_answered`.
+- **R2-5 (Low):** Codex is capped at the newest tested major engine. A newer major is refused and `incompatible`, and `doctor` names an untested build.
+- **Owned-entry drift:** `doctor` and reconciliation judge host config drift on MASP-owned entries only, so Claude Code's own rewrites of `~/.claude.json` no longer report `config_conflict`.
+
+No schema change (v6), no new integration file. LLD 09 release acceptance: passed. Verification on `main` at `9e33001`: `npm run check` passed 152 unit cases; the server suite passed 35 of 35, and I38 passed alone; every host integration passed, 66 of 66 cases in 23 files; I36 passed alone on the identical tree; ci passed (run 42167533414). Native parity on `9e33001` was running when this was recorded; the last completed parity, on `61d86bf`, passed (run 42082143754). Publication, deployment and the release-history row are recorded separately, after the owner authorizes them.
 
 ### 0.11.5 release acceptance
 

@@ -22,7 +22,7 @@ Adapters and the server share **only** `@masp/shared` and talk **only** over HTT
 
 Implemented scope: **Box 1 registration**, **Box 2 discovery**, **Box 6 Part 1 owner dispatch**, **Part 2 SubSpaces** with native per-thread participation consent and outcome notices (LLD 07 §17), and LLD 09 self-spaces and member-only, sealed rooms. Every host gets the same 22 tools: in process in OpenCode, through bound MCP relays in Claude Code and Codex. SQLite (schema v6) is the only database. Project workspaces, artifacts/Lockers, capability-key delegation/OAuth, more host adapters, idle Claude Code/Codex wake-up and A2A federation are roadmap work; do not implement them without approval.
 
-Current state: release **0.11.5**. Release, acceptance and deployment evidence lives in `TESTING.md` only. Every release, publication and deployment needs the owner's separate authorization; a version field alone is never publication evidence (verify the tag, release artifacts and publication outcome). Approving a test is not consent inside a host thread: native human responses must be obtained for new consent.
+Current state: release **0.11.6**. Release, acceptance and deployment evidence lives in `TESTING.md` only. Every release, publication and deployment needs the owner's separate authorization; a version field alone is never publication evidence (verify the tag, release artifacts and publication outcome). Approving a test is not consent inside a host thread: native human responses must be obtained for new consent.
 
 ## Non-negotiable design rules
 

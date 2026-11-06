@@ -5,8 +5,8 @@ The universal MASP installer and the only adapter package. It bundles the OpenCo
 With GitHub Packages credentials configured:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.11.5 setup
-npx --yes @kfhfardin/masp-adapter@0.11.5 doctor
+npx --yes @kfhfardin/masp-adapter@0.11.6 setup
+npx --yes @kfhfardin/masp-adapter@0.11.6 doctor
 ```
 
 Setup stages a durable runtime under `$MASP_DATA_DIR/runtime/releases/<version>`, starts the local MainSpace service, installs origin-bound credentials and configures every compatible detected host, preserving unrelated settings. It never restarts a host, trusts Codex hooks or approves participation for you.
@@ -22,6 +22,6 @@ Other flags: `--server <origin>`, `--no-service` (attach to a running server), `
 
 - **OpenCode:** an in-process V2 plugin entry in `opencode.jsonc`.
 - **Claude Code:** seven hooks and a `masp` MCP entry. New installs use the local stdio relay, which reconnects to MainSpace after an outage without a manual reconnect; `--claude-transport http` selects direct HTTP. Existing installs keep their transport.
-- **Codex:** seven lifecycle hooks, a store enrollment and a relay that binds each call to reserved native thread metadata. Supported on the Windows desktop app with engine 0.165.0 or newer (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`); the human reviews and trusts the hooks in Codex.
+- **Codex:** seven lifecycle hooks, a store enrollment and a relay that binds each call to reserved native thread metadata. Supported on the Windows desktop app with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`); the human reviews and trusts the hooks in Codex.
 
 The standalone OpenCode and Claude Code adapter packages are retired; this package replaces them. See [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md) for upgrades and state.

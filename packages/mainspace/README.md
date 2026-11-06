@@ -15,8 +15,8 @@ The MainSpace server, CLI and dashboard for [MASP](https://github.com/kfhfardin/
 You normally do not install this package directly. The paired `@kfhfardin/masp-adapter` stages the matching server version and configures every supported host:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.11.5 setup
-npx --yes @kfhfardin/masp-adapter@0.11.5 doctor
+npx --yes @kfhfardin/masp-adapter@0.11.6 setup
+npx --yes @kfhfardin/masp-adapter@0.11.6 doctor
 ```
 
 Distribution is private on GitHub Packages and needs package read access. Node.js 22+ is required.

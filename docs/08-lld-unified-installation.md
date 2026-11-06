@@ -19,7 +19,7 @@ The normal entry point is:
 npx --yes @kfhfardin/masp-adapter@<release> setup
 ```
 
-`<release>` is a published paired release, for example `0.11.5`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
+`<release>` is a published paired release, for example `0.11.6`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
 
 ```text
 User runs one adapter command
@@ -28,7 +28,7 @@ User runs one adapter command
   -> start or verify one MainSpace
   -> configure OpenCode when present
   -> configure Claude Code when present
-  -> configure Codex when present on a supported engine, 0.165.0 or newer (§14)
+  -> configure Codex when present on a supported engine, 0.165.0 or newer (0.x) (§14)
   -> verify and report any remaining activation step
 ```
 
@@ -50,7 +50,7 @@ The former standalone adapter packages `@kfhfardin/opencode-masp` and `@kfhfardi
 |---|---|---|
 | OpenCode | In-process V2 plugin and native permission API | Supported; catalog minimum 2.2.0, tested 2.2.0 and 2.2.5 |
 | Claude Code | Seven hooks, `PreToolUse` caller binding, stdio recovery relay (default) or direct HTTP MCP | Supported; catalog tested 2.1.316 |
-| Codex desktop on Windows | Trusted Codex hooks and metadata-bound MCP relay | Supported on engine 0.165.0 or newer (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`) |
+| Codex desktop on Windows | Trusted Codex hooks and metadata-bound MCP relay | Supported on engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`) |
 | Codex CLI and IDE UI | Same local configuration | Not claimed; no surface-specific acceptance |
 | Remote/cloud Codex or ordinary ChatGPT web conversations | Would need separate remote identity, callback and lifecycle design | Outside this design |
 

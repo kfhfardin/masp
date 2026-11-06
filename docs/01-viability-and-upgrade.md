@@ -6,7 +6,7 @@ This document keeps finding IDs F-01–F-22 and the requirement IDs from the ori
 
 ## 1. Executive summary
 
-The local interoperability goal is demonstrated on three hosts: OpenCode, Claude Code and Codex desktop on Windows (engine 0.165.0 or newer). Their sessions register automatically, discover peers, collaborate in member-only SubSpaces, hand off encrypted once-only secrets, and keep private per-Agent memory (self-spaces) that survives host compaction. Every feature ships on all three hosts with the same contract (the platform-uniformity rule).
+The local interoperability goal is demonstrated on three hosts: OpenCode, Claude Code and Codex desktop on Windows (engine 0.165.0 or newer (0.x)). Their sessions register automatically, discover peers, collaborate in member-only SubSpaces, hand off encrypted once-only secrets, and keep private per-Agent memory (self-spaces) that survives host compaction. Every feature ships on all three hosts with the same contract (the platform-uniformity rule).
 
 The differentiator is an operator-owned coordination hub for agent sessions the user already runs. MASP does not host the models or orchestrate their work. Its runtime needs Node, SQLite and local keys; external model accounts belong to the host products, not MASP.
 

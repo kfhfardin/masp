@@ -8,7 +8,7 @@ This document describes registration as implemented in 0.11.0: automatic identit
 
 Automatic identity for supported host sessions, backfill, durable registration, activity, parent linkage, setup and health. Registration is an adapter operation and does not require a model turn or a participation prompt. Joining a SubSpace is a separate native-consent operation (LLD 07 §17).
 
-Three hosts are supported: OpenCode (V2 plugin, in process), Claude Code (hooks plus a stdio MCP relay) and Codex desktop on Windows with engine 0.165.0 or newer (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`) (hooks plus a metadata-bound MCP relay). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility gate. Codex identity rules are detailed in [LLD 08 §14](08-lld-unified-installation.md).
+Three hosts are supported: OpenCode (V2 plugin, in process), Claude Code (hooks plus a stdio MCP relay) and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`) (hooks plus a metadata-bound MCP relay). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility gate. Codex identity rules are detailed in [LLD 08 §14](08-lld-unified-installation.md).
 
 ### 1.1 Definitions
 
@@ -53,7 +53,7 @@ No adapter reports the user's prompt text. A new user turn forces an unthrottled
 
 ## 2. Installation
 
-`npx --yes @kfhfardin/masp-adapter@0.11.5 setup` installs and pairs every detected host; `doctor` checks it. [DEPLOY.md](../DEPLOY.md) is the authoritative procedure, including the backup-backed `upgrade`. The universal adapter `@kfhfardin/masp-adapter` and the server `@kfhfardin/masp` are the only published packages; the host workspaces are private build inputs bundled into the adapter. Native local authenticated setup needs the server's keys to exist before it writes adapter `auth.json`. Remote URLs do not provision credentials automatically.
+`npx --yes @kfhfardin/masp-adapter@0.11.6 setup` installs and pairs every detected host; `doctor` checks it. [DEPLOY.md](../DEPLOY.md) is the authoritative procedure, including the backup-backed `upgrade`. The universal adapter `@kfhfardin/masp-adapter` and the server `@kfhfardin/masp` are the only published packages; the host workspaces are private build inputs bundled into the adapter. Native local authenticated setup needs the server's keys to exist before it writes adapter `auth.json`. Remote URLs do not provision credentials automatically.
 
 ### 2.1 Topology
 
