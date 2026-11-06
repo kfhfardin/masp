@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         **Never paste secrets.** That includes `owner.key`, `adapter-*.key`, any `auth.json`, agent tokens (`agent_token`, `mk_…`), secret values and room content. Replace them with `<REDACTED>`.
-        A security problem goes to a [private report](https://github.com/kfhfardin/masp/security/advisories/new), not here.
+        A security problem goes by email to kfhfardin@gmail.com (see SECURITY.md), not here.
 
         Title: replace `Area` with one of Server, Installer, Relay, Consent, Rooms, Discovery, Dispatch, Notify, Docs, CI, Release, Deploy, and `Host` with OpenCode, ClaudeCode, Codex or general-adapter (all three hosts).
   - type: input

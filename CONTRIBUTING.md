@@ -8,7 +8,7 @@ Only the owner pushes to this repository. Everyone else forks it, works on a bra
 
 ## Issues
 
-Use one of the issue forms; blank issues are off. Security problems go to a [private report](SECURITY.md), never a public issue. Never paste keys, tokens, `auth.json` contents, secret values or room content anywhere.
+Use one of the issue forms; blank issues are off. Security problems go by private email to kfhfardin@gmail.com ([SECURITY.md](SECURITY.md)), never an issue. Never paste keys, tokens, `auth.json` contents, secret values or room content anywhere.
 
 A new feature or behaviour change starts as a **design proposal**. A new integration test starts as a **test proposal**: the owner approves it (`status/approved`) before its `TESTING.md` row and file are created.
 

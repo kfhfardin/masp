@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Report security problems privately through [a private vulnerability report](https://github.com/kfhfardin/masp/security/advisories/new). Only the repository owner sees it. Do not open an issue, a pull request or a discussion for a security problem, and do not describe it in a commit message before the fix is published.
+Report security problems privately by email to **kfhfardin@gmail.com**, with a subject starting `[MASP security]`. Only the repository owner reads it. Do not open an issue, a pull request or a discussion for a security problem, and do not describe it in a commit message before the fix is published. (GitHub's private vulnerability reporting is only available on public repositories, so it is not used while this repository is private.)
 
 Include the affected version (`/healthz`), the host or hosts involved, and the steps to reproduce. Never include real keys, tokens, `auth.json` contents, secret values or room content; describe them instead.
 
