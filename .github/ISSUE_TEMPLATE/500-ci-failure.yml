@@ -1,0 +1,48 @@
+name: CI or parity failure
+description: A ci, native parity or release job failed.
+title: "[CI][Host]: "
+labels: ["type/ci-failure"]
+body:
+  - type: input
+    id: run
+    attributes:
+      label: Run link
+    validations:
+      required: true
+  - type: dropdown
+    id: workflow
+    attributes:
+      label: Workflow
+      options: [ci, native parity, release]
+    validations:
+      required: true
+  - type: checkboxes
+    id: lanes
+    attributes:
+      label: Lanes that failed
+      options:
+        - label: Linux x64
+        - label: Linux ARM64
+        - label: macOS ARM64
+        - label: macOS Intel
+        - label: Windows (local)
+  - type: input
+    id: tests
+    attributes:
+      label: Failing tests
+      placeholder: "I22 [codex], I31 [codex]"
+    validations:
+      required: true
+  - type: dropdown
+    id: pattern
+    attributes:
+      label: Pattern
+      options: [Fails every run, Failed first run then passed on rerun, Not rerun yet]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error
+      description: The assertion or timeout message.
+      render: text

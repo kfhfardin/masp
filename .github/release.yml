@@ -1,0 +1,16 @@
+changelog:
+  exclude:
+    labels: [type/chore, duplicate, wontfix]
+  categories:
+    - title: Security
+      labels: [type/security]
+    - title: Features
+      labels: [type/feature, type/design]
+    - title: Fixes
+      labels: [type/bug]
+    - title: Hosts
+      labels: [type/host-version, host/opencode, host/claude-code, host/codex, host/general-adapter]
+    - title: Documentation
+      labels: [type/docs]
+    - title: Other
+      labels: ["*"]

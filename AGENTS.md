@@ -1,6 +1,6 @@
 # MASP repository
 
-Read this before changing anything. This file is the working rules. Start at `docs/README.md` for documentation scope and `DEPLOY.md` for operational instructions.
+Read this before changing anything. This file is the working rules. Start at `docs/README.md` for documentation scope and `DEPLOY.md` for operational instructions. `CONTRIBUTING.md` covers the GitHub process (issue forms, `[Area][Host]` titles, pull requests from forks) and `SECURITY.md` private reporting.
 
 ## What this repository is
 

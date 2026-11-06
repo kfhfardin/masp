@@ -1,0 +1,35 @@
+name: Host version
+description: A host shipped a version MASP has not verified, or now refuses (incompatible, version_unknown, CODEX_VERSION_UNSUPPORTED).
+title: "[Hosts][Host]: support "
+labels: ["type/host-version"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Supported builds are one list, `HOST_SUPPORT` in `packages/shared/src/hosts.ts`. A newer build within the policy is accepted as untested (`doctor` shows `support: "untested"`). Codex is capped at the newest tested major, so a new Codex major is refused until it is verified and added to the list.
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host
+      options: [OpenCode, Claude Code, Codex desktop]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Exact version string
+      description: As the host prints it (`opencode --version`, `claude --version`, `codex --version`).
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What MASP reports
+      description: The host's entry in `doctor --json`, and any refusal code from a tool call.
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: What changed in the host
+      description: Release notes or source links. For Codex, say whether the per-call MCP metadata (`x-codex-turn-metadata`) or hook payloads changed.

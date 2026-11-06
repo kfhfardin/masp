@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem (private)
+    url: https://github.com/kfhfardin/masp/security/advisories/new
+    about: Never open a public issue for a security problem. Report it privately; only the owner sees it.
+  - name: Operator guide (DEPLOY.md)
+    url: https://github.com/kfhfardin/masp/blob/main/DEPLOY.md
+    about: Install, upgrade, doctor and troubleshooting steps.

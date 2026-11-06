@@ -1,0 +1,36 @@
+area/server:
+  - changed-files:
+      - any-glob-to-any-file: packages/mainspace/**
+area/installer:
+  - changed-files:
+      - any-glob-to-any-file: [packages/adapter/src/install/**, packages/adapter/src/cli.ts, packages/adapter/src/hosts/**]
+area/relay:
+  - changed-files:
+      - any-glob-to-any-file: packages/adapter/src/relay/**
+area/notify:
+  - changed-files:
+      - any-glob-to-any-file: [packages/adapter/src/notify/**, packages/adapter-core/src/notify.ts]
+area/consent:
+  - changed-files:
+      - any-glob-to-any-file: [packages/mainspace/src/services/approval.ts, packages/mainspace/src/routes/mcp.ts, packages/adapters/opencode/src/consent.ts, packages/adapters/claude-code/src/pretooluse.ts]
+area/tests:
+  - changed-files:
+      - any-glob-to-any-file: [test-integration/**, packages/*/test/**, packages/adapters/*/test/**, TESTING.md]
+area/ci:
+  - changed-files:
+      - any-glob-to-any-file: .github/**
+host/opencode:
+  - changed-files:
+      - any-glob-to-any-file: packages/adapters/opencode/**
+host/claude-code:
+  - changed-files:
+      - any-glob-to-any-file: packages/adapters/claude-code/**
+host/codex:
+  - changed-files:
+      - any-glob-to-any-file: packages/adapters/codex/**
+host/general-adapter:
+  - changed-files:
+      - any-glob-to-any-file: [packages/adapter-core/**, packages/shared/**, test-integration/adapters/**]
+type/docs:
+  - changed-files:
+      - any-glob-to-any-file: [docs/**, README.md, DEPLOY.md, CONTRIBUTING.md, SECURITY.md]

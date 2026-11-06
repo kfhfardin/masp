@@ -1,0 +1,46 @@
+name: Design proposal
+description: A new feature or a change to how MASP behaves. Discussed here first; it becomes an LLD only if the owner approves it.
+title: "[Design][Area]: "
+labels: ["type/design", "status/needs-owner-approval"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read `AGENTS.md` first. Roadmap items (project workspaces, artifacts/Lockers, capability keys/OAuth, more hosts, idle wake-up, federation) need the owner's approval before any work.
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: The problem, and who has it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+    validations:
+      required: true
+  - type: textarea
+    id: hosts
+    attributes:
+      label: Every host
+      description: |
+        Platform uniformity: every user-visible feature ships on OpenCode, Claude Code and Codex in the same change, with the same contract and wording. Say how each host does it. Where a host cannot, name the limit and when it gets the same outcome.
+      value: |
+        - OpenCode:
+        - Claude Code:
+        - Codex:
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Consent, confidentiality and data
+      description: Does it change native consent, room confidentiality, the ledger, retention (no SQL DELETE) or credentials?
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Documents affected
+      placeholder: "docs/07-lld-box6-part2-subspaces.md, TESTING.md"

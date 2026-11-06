@@ -1,0 +1,46 @@
+name: Integration test proposal
+description: Propose an integration test. No test file may exist until the owner approves it (rule T6).
+title: "[Tests]: I<n> "
+labels: ["type/test-proposal", "status/needs-owner-approval"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        These fields mirror a `TESTING.md` row. After the owner approves (label `status/approved`), the row is added with status `approved`, and only then is the file created. Unit tests need no approval, only a `TESTING.md` row.
+  - type: input
+    id: id
+    attributes:
+      label: Id and file
+      placeholder: "I49 test-integration/adapters/I49-<slug>.test.ts"
+    validations:
+      required: true
+  - type: textarea
+    id: exercises
+    attributes:
+      label: Exercises
+      description: The API paths and operations it drives.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it must exist
+      description: What no existing approved test covers. Each path and operation has exactly one owning test.
+    validations:
+      required: true
+  - type: textarea
+    id: proves
+    attributes:
+      label: Proves
+    validations:
+      required: true
+  - type: checkboxes
+    id: harnesses
+    attributes:
+      label: Harnesses
+      description: An adapter-facing feature runs on all three.
+      options:
+        - label: Server only (test-integration/server/)
+        - label: OpenCode
+        - label: Claude Code
+        - label: Codex

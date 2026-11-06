@@ -1,0 +1,16 @@
+# The owner reviews every change. The lines below mark the areas where a change affects consent, credentials,
+# stored data or code loading.
+*                                              @kfhfardin
+
+/packages/mainspace/src/services/approval.ts   @kfhfardin
+/packages/mainspace/src/services/auth.ts       @kfhfardin
+/packages/mainspace/src/services/secret.ts     @kfhfardin
+/packages/mainspace/src/db/                    @kfhfardin
+/packages/mainspace/src/routes/mcp.ts          @kfhfardin
+/packages/adapter/src/install/                 @kfhfardin
+/packages/adapter/src/relay/                   @kfhfardin
+/packages/adapters/claude-code/src/pretooluse.ts @kfhfardin
+/packages/adapters/codex/src/identity.ts       @kfhfardin
+/packages/shared/src/hosts.ts                  @kfhfardin
+/.github/                                      @kfhfardin
+/SECURITY.md                                   @kfhfardin
