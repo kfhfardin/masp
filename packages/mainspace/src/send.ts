@@ -6,7 +6,7 @@ import { join } from "node:path"
 // `masp send` and `masp dispatches` (LLD 06 §5.7): the Principal's command-line face, over the same HTTP the
 // dashboard uses. Nothing here touches the database.
 
-interface AgentLite { agent_id: string; handle: string; presence: string; platform: string; title: string | null; last_seen: number }
+interface AgentLite { agent_id: string; handle: string; presence: string; platform: string; summary: string | null; last_seen: number }
 
 async function json<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T }> {
   const headers = new Headers(init?.headers)
@@ -34,7 +34,7 @@ export async function resolveTarget(server: string, target: string): Promise<{ a
   const holders = (all.body?.agents ?? []).filter((a) => a.handle === handle)
   if (holders.length === 1) return { agent: holders[0]! }
   if (holders.length === 0) return { error: `no agent has the handle ${handle}` }
-  return { error: `${holders.length} agents have used ${handle}; pass an id:\n` + holders.map((a) => `  ${a.agent_id}  ${a.presence}  ${a.platform}  ${a.title ?? ""}`).join("\n") }
+  return { error: `${holders.length} agents have used ${handle}; pass an id:\n` + holders.map((a) => `  ${a.agent_id}  ${a.presence}  ${a.platform}  ${a.summary ?? ""}`).join("\n") }
 }
 
 export interface SendOptions {

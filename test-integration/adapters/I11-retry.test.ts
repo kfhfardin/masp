@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { join } from "node:path"
 import { harnesses, type Rig } from "../harness/index.js"
-import { freePort, get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
+import { agentSideGet, freePort, get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
 for (const h of harnesses) {
   describe(`[${h.platform}]`, () => {
@@ -40,7 +40,7 @@ for (const h of harnesses) {
         30_000,
         "registration after the server came up",
       )
-      const row = (await get(server.baseUrl, "/v1/agents")).json.agents.find((a: { host_session_id: string }) => a.host_session_id === s.id)
+      const row = (await agentSideGet(server.baseUrl, "/v1/agents", h.platform)).json.agents.find((a: { host_session_id: string }) => a.host_session_id === s.id)
       expect(row).toMatchObject({ platform: h.platform, origin: "live", presence: "online", title: "created while down" })
     }, 60_000)
   })

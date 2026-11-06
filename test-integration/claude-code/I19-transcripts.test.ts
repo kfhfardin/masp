@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { get, startServer, installCredentials, type RunningServer } from "../helpers/server.js"
+import { agentSideGet, get, startServer, installCredentials, type RunningServer } from "../helpers/server.js"
 
 const HOOK = join(process.cwd(), "packages", "adapter", "dist", "adapters", "claude-code", "hook.js")
 const skip = !existsSync(HOOK)
@@ -32,7 +32,8 @@ function write(relPath: string, lines: string[], mtime?: number) {
 
 const backfill = () => execFileSync(process.execPath, [HOOK, "--backfill"], { env, stdio: "ignore", timeout: 60_000, windowsHide: true })
 const marker = () => JSON.parse(readFileSync(join(home, ".masp", "claude-code", "backfill.json"), "utf8")) as { scanned: number; enqueued: number }
-const rows = async () => (await get(server.baseUrl, "/v1/agents?platform=claude-code&limit=100")).json.agents as {
+// As the Claude Code adapter: the transcript titles it reports reach agent-side callers only (privacy P1).
+const rows = async () => (await agentSideGet(server.baseUrl, "/v1/agents?platform=claude-code&limit=100", "claude-code")).json.agents as {
   host_session_id: string; kind: string; parent_agent_id: string | null; title: string | null; directory: string; host_version: string
   model: { providerID: string; id: string } | null; host_created_at: number; host_updated_at: number; origin: string
 }[]

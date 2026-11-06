@@ -50,8 +50,13 @@ it("I20a: the MCP server lists the three discovery tools and answers whoami and 
   expect(out.agents.find((e) => e.agent_id === a)!.self).toBe(true)
   expect(out.total).toBe(3)
   expect(out.total_active).toBe(2)
-  const active = (await call("masp_agents", { active_only: true })).structuredContent as { agents: Entry[] }
+  // Privacy P1: a bound Agent's listing carries titles; the anonymous listing does not, and its search cannot find one.
+  expect((out.agents as (Entry & { title: string | null })[]).find((e) => e.agent_id === a)!.title).toBe("Fix login redirect")
+  const active = (await call("masp_agents", { active_only: true })).structuredContent as { agents: (Entry & { title: string | null })[] }
   expect(active.agents.map((e) => e.agent_id).sort()).toEqual([a, b].sort())
+  expect(active.agents.every((e) => e.title === null)).toBe(true)
+  expect(((await call("masp_agents", { query: "login redirect" })).structuredContent as { agents: Entry[] }).agents).toEqual([])
+  expect(((await call("masp_agents", { agent_id: a, query: "login redirect" })).structuredContent as { agents: Entry[] }).agents.map((e) => e.agent_id)).toEqual([a])
   expect(JSON.stringify(all)).not.toContain("agent_key")
   // A claimed identity must be the authenticated caller; the anonymous listing above stays open.
   expect((await client.callTool({ name: "masp_agents", arguments: { agent_id: a } })).isError).toBe(true)

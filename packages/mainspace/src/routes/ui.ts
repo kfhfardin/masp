@@ -226,12 +226,12 @@ const PAGE = `<!doctype html>
     <div class="cards" id="cards"></div>
     <div class="section">
       <h2>Active now <span class="muted" id="active-sub">what every agent sees</span></h2>
-      <div class="tbl"><table><thead><tr><th>Agent</th><th>Space</th><th>Title</th><th>Says</th><th>Seen</th></tr></thead><tbody id="active"></tbody></table></div>
+      <div class="tbl"><table><thead><tr><th>Agent</th><th>Space</th><th>Says</th><th>Seen</th></tr></thead><tbody id="active"></tbody></table></div>
       <div class="empty" id="active-empty" hidden>No agent has been active in the last few minutes.</div>
     </div>
     <div class="section">
       <h2>Recently active <span class="muted">last used first</span></h2>
-      <div class="tbl"><table><thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table></div>
+      <div class="tbl"><table><thead><tr><th>Agent</th><th>Says</th><th>Directory</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="recent"></tbody></table></div>
       <div class="empty" id="recent-empty" hidden>No agents yet. Open a session in OpenCode or Claude Code and it will appear here.</div>
     </div>
     <div class="promos">
@@ -245,7 +245,7 @@ const PAGE = `<!doctype html>
     <div class="cards" id="cards-agents"></div>
     <div class="section">
       <div class="controls">
-        <input type="search" id="q" placeholder="Search handle, title, directory, id">
+        <input type="search" id="q" placeholder="Search handle, summary, directory, id">
         <select id="platform"><option value="">any platform</option><option value="opencode">OpenCode</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option></select>
         <select id="kind"><option value="">any kind</option><option value="thread">thread</option><option value="subagent">subagent</option></select>
         <select id="origin"><option value="">any origin</option><option value="live">live</option><option value="backfill">history</option></select>
@@ -254,7 +254,7 @@ const PAGE = `<!doctype html>
       <div class="split" id="split">
         <div style="min-width:0">
           <div class="tbl"><table>
-            <thead><tr><th>Agent</th><th>Title</th><th>Directory</th><th class="c-model">Model</th><th class="c-opened">Opened</th><th>Last seen</th><th>Presence</th><th class="c-id">Agent id</th></tr></thead>
+            <thead><tr><th>Agent</th><th>Says</th><th>Directory</th><th class="c-model">Model</th><th class="c-opened">Opened</th><th>Last seen</th><th>Presence</th><th class="c-id">Agent id</th></tr></thead>
             <tbody id="rows"></tbody>
           </table></div>
           <div id="empty" class="empty" hidden></div>
@@ -297,7 +297,7 @@ const PAGE = `<!doctype html>
     <div class="section"><div class="owner" id="owner"></div></div>
     <div class="section">
       <h2>Agents owned <span class="muted">every session this owner has opened, last used first</span></h2>
-      <div class="tbl"><table><thead><tr><th>Agent</th><th>Kind</th><th>Title</th><th class="c-opened">Opened</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="owned"></tbody></table></div>
+      <div class="tbl"><table><thead><tr><th>Agent</th><th>Kind</th><th>Says</th><th class="c-opened">Opened</th><th>Last seen</th><th>Presence</th></tr></thead><tbody id="owned"></tbody></table></div>
     </div>
   </section>
 
@@ -414,7 +414,7 @@ function cardsHtml(c, clickable) {
 
 function matches(a) {
   const q = $("q").value.trim().toLowerCase();
-  if (q && ![a.handle, a.title, a.directory, a.agent_id, a.host_session_id].some((v) => String(v ?? "").toLowerCase().includes(q))) return false;
+  if (q && ![a.handle, a.summary, a.directory, a.agent_id, a.host_session_id].some((v) => String(v ?? "").toLowerCase().includes(q))) return false;
   if ($("platform").value && a.platform !== $("platform").value) return false;
   if ($("kind").value && a.kind !== $("kind").value) return false;
   if ($("origin").value && a.origin !== $("origin").value) return false;
@@ -438,15 +438,14 @@ function row(a, rel) {
     + (rel === "pending" ? '<span class="badge">parent pending</span>' : "")
     + (rel === "hidden" ? '<span class="badge">parent filtered out</span>' : "");
   const model = a.model ? esc(a.model.providerID + "/" + a.model.id) : "";
-  const work = a.summary ? '<div class="muted">says: ' + esc(a.summary) + '</div>' : "";
-  return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + badges + '</td><td class="wrap">' + esc(a.title) + work
+  return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + badges + '</td><td class="wrap">' + esc(a.summary)
     + '</td>' + dirCell(a) + '<td class="c-model">' + model + '</td><td class="when c-opened">' + when(a.host_created_at) + '</td><td class="when">' + when(a.last_seen)
     + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td><td class="id c-id"><code title="' + esc(a.agent_id) + '">' + esc(a.agent_id) + '</code></td></tr>';
 }
 
 function dirCell(a) { return '<td class="dir"><code title="' + esc(a.directory) + '">' + esc(a.directory) + '</code></td>'; }
 
-// Box 2: the same small table the agents have in their context (GET /v1/roster): titles and summaries only.
+// Box 2: the active table (GET /v1/roster). The owner sees each Agent's own summary, never its host session title.
 const agoText = (s) => (s == null ? "" : s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : Math.floor(s / 3600) + " h ago");
 function renderActive() {
   const list = roster ? roster.active : agents.filter((a) => a.presence === "online");
@@ -455,8 +454,7 @@ function renderActive() {
     const a = byId(e.agent_id) || e;
     const parent = e.parent_handle ? '<span class="badge">subagent of ' + esc(e.parent_handle) + '</span>' : (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "");
     return '<tr class="link active" data-id="' + esc(e.agent_id) + '"><td class="who">' + avatar(a) + esc(e.handle) + platformBadge(a) + parent
-      + '</td><td><code title="' + esc(e.directory) + '">' + esc(e.space ? e.space.name : "") + '</code></td><td class="wrap">' + esc(e.title)
-      + '</td><td class="wrap">' + esc(e.summary) + '</td><td class="when">' + esc(agoText(e.seen_ago_s)) + '</td></tr>';
+      + '</td><td><code title="' + esc(e.directory) + '">' + esc(e.space ? e.space.name : "") + '</code></td><td class="wrap">' + esc(e.summary) + '</td><td class="when">' + esc(agoText(e.seen_ago_s)) + '</td></tr>';
   }).join("");
   $("active-empty").hidden = list.length > 0;
 }
@@ -466,7 +464,7 @@ function renderOverview() {
   renderActive();
   const recent = agents.slice(0, 6);
   $("recent").innerHTML = recent.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + platformBadge(a) + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
-    + '</td><td class="wrap">' + esc(a.title) + '</td>' + dirCell(a) + '<td class="when">' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
+    + '</td><td class="wrap">' + esc(a.summary) + '</td>' + dirCell(a) + '<td class="when">' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
   $("recent-empty").hidden = agents.length > 0;
 }
 
@@ -503,7 +501,7 @@ async function renderDetail() {
     ["parent", parent ? parent.handle + " (" + parent.agent_id + ")" : (a.parent_agent_id ?? (a.host_parent_session_id ? "pending: " + a.host_parent_session_id : "none"))],
     ["subagents", children.length ? children.map((c) => c.handle).join(", ") : "none"],
     ["owner", owner ? owner.display_name + " (" + a.principal_id + ")" : a.principal_id],
-    ["title", a.title], ["says", a.summary], ["space", a.space ? a.space.name + " (" + a.space.key + ")" : ""],
+    ["says", a.summary], ["space", a.space ? a.space.name + " (" + a.space.key + ")" : ""],
     ["directory", a.directory], ["project", a.project_id], ["model", a.model ? a.model.providerID + "/" + a.model.id : ""],
     ["platform", a.platform + " " + a.host_version], ["host session", a.host_session_id],
     ["opened", full(a.host_created_at)], ["registered", full(a.created_at)], ["last seen", full(a.last_seen)], ["first online", full(a.first_online_at)],
@@ -534,7 +532,7 @@ function renderOwner() {
     + '<div class="muted">owner since ' + esc(full(o.created_at)) + '</div>'
     + '<h3>Role</h3><div class="muted">Owns this MainSpace and every agent in it. The root of every key chain: can mint or revoke any key (Box 3), and recover any workspace whose agents have gone (Box 4).</div></div>'
     + '<div class="cards" style="flex:1;margin:0">' + cardsHtml({ all: o.agents.total, online: o.agents.online, threads: o.agents.threads, subagents: o.agents.subagents, history: o.agents.history, by_platform: o.agents.by_platform || {} }, false) + '</div>';
-  $("owned").innerHTML = agents.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + platformBadge(a) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.title)
+  $("owned").innerHTML = agents.map((a) => '<tr class="link ' + rowTone(a) + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + platformBadge(a) + '</td><td>' + esc(a.kind) + '</td><td class="wrap">' + esc(a.summary)
     + '</td><td class="when c-opened">' + when(a.host_created_at) + '</td><td class="when">' + when(a.last_seen) + '</td><td class="' + esc(a.presence) + '">' + esc(a.presence) + '</td></tr>').join("");
 }
 

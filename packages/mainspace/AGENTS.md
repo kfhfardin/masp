@@ -27,6 +27,7 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 - `isServeCommandLine` (`src/setup/safe.ts`) → `test/isServeCommandLine.test.ts`: the check before `uninstallService` kills a process on Windows
 - `windowsPowerShell` (`src/setup/safe.ts`) → `test/windowsPowerShell.test.ts`: the system's own `powershell.exe` by absolute path, or nothing; never a bare name through PATH
 - `DiscoveryService.describe` → `test/describe.test.ts`; `DiscoveryService.active` → `test/active.test.ts`
+- `forViewer` (`src/services/viewer.ts`) → `test/forViewer.test.ts`: the owner and anonymous callers never see a host session title (privacy P1)
 - `DispatchService.create` → `test/dispatchCreate.test.ts`; `DispatchService.markDelivered` → `test/markDelivered.test.ts`
 - SubSpace, self-space, confidentiality, file-reference, authentication and approval core functions: the complete list and file mapping are in `src/services/AGENTS.md`.
 

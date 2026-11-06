@@ -380,7 +380,7 @@ On 2026-11-02 the owner reported that every agent could see the latest message o
 
 ### 16.3 Limits
 
-A host-generated title is a summary of the conversation chosen by the host, not by MASP. Titles stay visible because the owner asked for a work summary; a future change could replace them with agent-written summaries only.
+A host-generated title is a summary of the conversation chosen by the host, not by MASP, so it can say what the user asked. Agents still see titles in their context and tools. Since privacy P1 (2026-11-06) the MainSpace owner and anonymous callers do not: the dashboard and owner-side API responses show each Agent's own `masp_describe` summary instead, and the owner's search never matches a title. Titles were never written to the ledger.
 
 ## 17. Implementation notes
 

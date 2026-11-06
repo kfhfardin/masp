@@ -52,8 +52,16 @@ it("I8b: the status page renders with the platform facet and the browser script 
   expect(html).toContain('id="send-text"')
   expect(html).toContain("/dispatches\", { method: \"POST\"")
 
+  // Privacy P1: the owner's page shows each Agent's own summary, never a host session title.
+  expect(html).not.toContain("<th>Title</th>")
+  expect(html).not.toContain("a.title")
+  expect(html).not.toContain("e.title")
+  expect(html).toContain("<th>Says</th>")
+  expect(html).toContain('placeholder="Search handle, summary, directory, id"')
+
   const agents = (await get(server.baseUrl, "/v1/agents?limit=200")).json.agents
   expect(agents.map((a: { handle: string }) => a.handle).sort()).toEqual(["@claude-000a", "@opencode-hist", "@opencode-live"])
+  expect(agents.every((a: { title: string | null }) => a.title === null)).toBe(true)          // registerBody sends a title
 
   const principal = (await get(server.baseUrl, "/v1/principal")).json
   expect(principal.agents.total).toBe(3)

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { HANDLE_PREFIX } from "@masp/shared"
 import { harnesses, normDir, type Rig } from "../harness/index.js"
-import { get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
+import { agentSideGet, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
 for (const h of harnesses) {
   describe(`[${h.platform}]`, () => {
@@ -22,8 +22,9 @@ for (const h of harnesses) {
       await rig.close()
     })
 
+    // Read as the host's adapter: the title it reported reaches agent-side callers only (privacy P1).
     const rowFor = async (id: string) =>
-      (await get(server.baseUrl, "/v1/agents?limit=100")).json.agents.find((a: { host_session_id: string }) => a.host_session_id === id)
+      (await agentSideGet(server.baseUrl, "/v1/agents?limit=100", h.platform)).json.agents.find((a: { host_session_id: string }) => a.host_session_id === id)
 
     it.skipIf(skip)("I9: a session opened on the platform is registered live within 2 seconds", async () => {
       const started = Date.now()

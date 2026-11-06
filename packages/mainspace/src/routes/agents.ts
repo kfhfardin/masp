@@ -6,6 +6,7 @@ import type { DispatchService } from "../services/dispatch.js"
 import type { SubspaceService } from "../services/subspace.js"
 import type { AuthService } from "../services/auth.js"
 import type { RegistryService } from "../services/registry.js"
+import { forViewer, viewerOf } from "../services/viewer.js"
 
 export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService, dispatch: DispatchService, subspaces: SubspaceService, auth: AuthService): Hono {
   const r = new Hono()
@@ -35,7 +36,8 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
         origin: origin.success ? origin.data : undefined,
         presence: presence.success ? presence.data : undefined,
       })
-      return c.json({ agents, next_cursor })
+      const viewer = viewerOf(auth.identify(c.req.raw))
+      return c.json({ agents: agents.map((a) => forViewer(a, viewer)), next_cursor })
     } catch (e) {
       if (e instanceof InvalidCursor) return c.json({ error: "VALIDATION", issues: [{ path: ["cursor"] }] }, 400)
       throw e
@@ -44,7 +46,7 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
 
   r.get("/:id", (c) => {
     const agent = registry.get(c.req.param("id"))
-    return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
+    return agent ? c.json(forViewer(agent, viewerOf(auth.identify(c.req.raw)))) : c.json({ error: "NOT_FOUND" }, 404)
   })
 
   // The adapter reports that the session behind this Agent just did something (and, if changed, its title), or

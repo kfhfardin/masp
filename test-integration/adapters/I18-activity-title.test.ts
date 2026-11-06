@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { harnesses, type Rig } from "../harness/index.js"
-import { get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
+import { agentSideGet, get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
 interface Agent { agent_id: string; host_session_id: string; title: string | null; presence: string; last_seen: number }
 
@@ -46,7 +46,10 @@ for (const h of harnesses) {
       expect(events[1]!.payload.via).toBe("activity")
 
       await rig.rename(s, "Named after its first exchange")
-      await waitFor(async () => (await byId()).title === "Named after its first exchange", 10_000, "the title to follow")
+      // Agent-side callers follow the title; the owner never sees it (privacy P1).
+      const titleFor = async () => ((await agentSideGet(server.baseUrl, `/v1/agents/${agent.agent_id}`, h.platform)).json as Agent).title
+      await waitFor(async () => (await titleFor()) === "Named after its first exchange", 10_000, "the title to follow")
+      expect((await byId()).title).toBeNull()
 
       const { agents } = (await get(server.baseUrl, "/v1/agents?limit=1")).json as { agents: Agent[] }
       expect(agents[0]!.agent_id).toBe(agent.agent_id)   // last used first

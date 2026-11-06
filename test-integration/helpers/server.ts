@@ -200,3 +200,10 @@ export async function get(baseUrl: string, path: string): Promise<{ status: numb
   const res = await fixtureFetch(`${baseUrl}${path}`)
   return { status: res.status, json: await res.json().catch(() => null), headers: res.headers }
 }
+
+// A read as a host adapter sees it (a platform adapter credential, agent-side). Host session titles reach Agents and
+// adapters only, never the owner (privacy P1), so a test that checks the title a host reported reads through this.
+export async function agentSideGet(baseUrl: string, path: string, platform: Platform = "opencode"): Promise<{ status: number; json: any }> {
+  const res = await fetch(`${baseUrl}${path}`, { headers: registrationHeaders(baseUrl, platform) })
+  return { status: res.status, json: await res.json().catch(() => null) }
+}

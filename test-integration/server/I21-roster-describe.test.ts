@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
 import { fixtureFetch as fetch } from "../helpers/server.js"
-import { authHeaders, get, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
+import { authHeaders, get, post, registerBody, registrationHeaders, startServer, type RunningServer } from "../helpers/server.js"
 
 let server: RunningServer
 let a: string, b: string, old: string
@@ -68,7 +68,7 @@ it("I21b: describe sets handle and summary with the active-handle rule; the even
   await describe(a, { summary: "moving the OAuth callback; tests next" })                                   // no-op
   expect((await get(server.baseUrl, `/v1/events?type=agent.described`)).json.events).toHaveLength(1)
 
-  // LLD 09 §16: a work line sent by an older adapter is discarded; others see only titles and summaries.
+  // LLD 09 §16: a work line sent by an older adapter is discarded; others see only titles (Agents only) and summaries.
   await fetch(`${server.baseUrl}/v1/agents/${b}/activity`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ working_on: "draft the test cases from §4" }) })
   const roster = await (await fetch(`${server.baseUrl}/v1/roster`)).json()
   const entry = roster.active.find((e: { agent_id: string }) => e.agent_id === b)
@@ -76,4 +76,32 @@ it("I21b: describe sets handle and summary with the active-handle rule; the even
   expect(entry).not.toHaveProperty("working_on")
   expect(JSON.stringify([roster, (await get(server.baseUrl, "/v1/agents?limit=100")).json])).not.toContain("draft the test cases")
   expect(old).toBeTruthy()
+})
+
+it("I21c: a host session title reaches Agents and adapters only; the owner and anonymous callers see the summary (privacy P1)", async () => {
+  const secret = "Ask about my medical results"
+  const t = (await post(server.baseUrl, registerBody({ host_session_id: "ses_titled", handle: "@opencode-ttt0", title: secret }))).json.agent_id
+  await fetch(`${server.baseUrl}/v1/agents/${t}/describe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ summary: "reviewing a lab report format" }) })
+  const as = async (path: string, headers: Record<string, string>) => (await globalThis.fetch(server.baseUrl + path, { headers })).json()
+  const anonymous = {}, owner = authHeaders(server.baseUrl), adapter = registrationHeaders(server.baseUrl), agent = authHeaders(server.baseUrl, t)
+  const paths = ["/v1/agents?limit=100", `/v1/agents/${t}`, "/v1/roster", "/v1/directory?limit=100", "/v1/directory?query=medical"]
+
+  for (const viewer of [anonymous, owner]) {
+    const bodies = await Promise.all(paths.map(p => as(p, viewer)))
+    expect(JSON.stringify(bodies)).not.toContain(secret)
+    expect(bodies[1]).toMatchObject({ agent_id: t, title: null, summary: "reviewing a lab report format" })
+    expect(bodies[4].agents).toEqual([])                                           // a query cannot reveal a title
+  }
+  for (const viewer of [adapter, agent]) {
+    expect((await as(`/v1/agents/${t}`, viewer)).title).toBe(secret)
+    expect((await as("/v1/roster", viewer)).active.find((e: { agent_id: string }) => e.agent_id === t).title).toBe(secret)
+    expect((await as("/v1/directory?query=medical", viewer)).agents.map((e: { agent_id: string }) => e.agent_id)).toEqual([t])
+  }
+  // Owner and agent views never share an etag, so one is never revalidated as the other.
+  const ownerTag = (await globalThis.fetch(server.baseUrl + "/v1/roster", { headers: owner })).headers.get("etag")
+  const adapterTag = (await globalThis.fetch(server.baseUrl + "/v1/roster", { headers: adapter })).headers.get("etag")
+  expect(ownerTag).not.toBe(adapterTag)
+  expect((await globalThis.fetch(server.baseUrl + "/v1/roster", { headers: { ...adapter, "if-none-match": ownerTag! } })).status).toBe(200)
+  // The ledger never held it: no event payload carries a title.
+  expect(JSON.stringify((await get(server.baseUrl, `/v1/events?subject_id=${t}`)).json.events)).not.toContain(secret)
 })

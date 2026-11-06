@@ -118,7 +118,7 @@ Open **http://127.0.0.1:8787** and sign in with the owner key from your data dir
 | View | What you see |
 |---|---|
 | **Overview** | Who is active, per host, and recent activity |
-| **Agents** | Every session and subagent, with filters and details; send work to any of them |
+| **Agents** | Every session and subagent, with filters and details; send work to any of them. You see each agent's own summary, never its host session title, which can echo what a user asked |
 | **Dispatches** | Work you sent and whether it was delivered and acknowledged |
 | **SubSpaces** | Every room's purpose, members and activity (content stays with the members) |
 | **Ledger** | The full history of what happened and who did it |

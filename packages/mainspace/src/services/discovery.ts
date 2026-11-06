@@ -11,6 +11,7 @@ import {
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import type { RegistryService } from "./registry.js"
+import { forViewer, type Viewer } from "./viewer.js"
 
 export class HandleTaken extends Error {
   override readonly name = "HandleTaken"
@@ -46,22 +47,24 @@ export class DiscoveryService {
 
   // The small table every agent has in context: active agents, newest activity first, with an etag that changes
   // only when something an agent can see changes.
-  active(opts: { windowMin?: number | undefined; space?: string | undefined } = {}): RosterView {
+  active(opts: { windowMin?: number | undefined; space?: string | undefined } = {}, viewer: Viewer = "agent"): RosterView {
     const now = this.clock()
     const windowMs = Math.min(opts.windowMin ?? this.windowMin(), 60) * 60_000
     const cutoff = now - Math.min(windowMs, this.activeWindowMs)
     const rows = this.repo.listAgents({ limit: this.rosterMax, presence: "online", presence_cutoff: cutoff })
     const handles = this.handlesFor(rows)
     const entries = rows
-      .map((r) => this.entry(r, now, cutoff, handles))
+      .map((r) => forViewer(this.entry(r, now, cutoff, handles), viewer))
       .filter((e) => (opts.space ? e.space.key === opts.space : true))
-    const etag = 'W/"' + createHash("sha256").update(JSON.stringify(entries.map(fingerprint))).digest("hex").slice(0, 16) + '"'
+    // The two views differ, so they never share an etag: a cached owner view is never revalidated as an agent view.
+    const etag = 'W/"' + createHash("sha256").update(JSON.stringify([viewer, entries.map(fingerprint)])).digest("hex").slice(0, 16) + '"'
     const total = this.repo.countAgents("prn_local", cutoff).total
     return { etag, generated_at: now, window_min: Math.min(windowMs, this.activeWindowMs) / 60_000, total_agents: total, active: entries }
   }
 
-  // Every agent, any presence, paginated. `active_only` narrows to the window.
-  directory(input: AgentsInput): AgentsOutput {
+  // Every agent, any presence, paginated. `active_only` narrows to the window. The owner's view has no titles, and its
+  // search never matches one, so a query cannot reveal a title either.
+  directory(input: AgentsInput, viewer: Viewer = "agent"): AgentsOutput {
     const now = this.clock()
     const cutoff = now - this.activeWindowMs
     const page = this.registry.list({
@@ -75,7 +78,7 @@ export class DiscoveryService {
     const handles = this.handlesFor(rows)
     const q = input.query?.trim().toLowerCase()
     const entries = rows
-      .map((r) => this.entry(r, now, cutoff, handles))
+      .map((r) => forViewer(this.entry(r, now, cutoff, handles), viewer))
       .filter((e) => (input.space ? e.space.key === input.space : true))
       .filter((e) => (q ? [e.handle, e.title ?? "", e.summary ?? "", e.space.name].some((v) => v.toLowerCase().includes(q)) : true))
       .map((e) => (input.agent_id && e.agent_id === input.agent_id ? { ...e, self: true } : e))

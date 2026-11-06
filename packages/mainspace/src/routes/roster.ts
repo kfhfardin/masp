@@ -1,10 +1,12 @@
 import { Hono } from "hono"
 import { AgentsInput } from "@masp/shared"
+import type { AuthService } from "../services/auth.js"
 import type { DiscoveryService } from "../services/discovery.js"
 import type { SubspaceService } from "../services/subspace.js"
+import { viewerOf } from "../services/viewer.js"
 
-// GET /v1/roster: the active table (LLD 05 §5.2). ETag so adapters poll cheaply.
-export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceService): Hono {
+// GET /v1/roster: the active table (LLD 05 §5.2). ETag so adapters poll cheaply. Titles go to agent-side callers only.
+export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceService, auth: AuthService): Hono {
   const r = new Hono()
   r.get("/", (c) => {
     const q = c.req.query()
@@ -12,7 +14,7 @@ export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceSer
     const view = discovery.active({
       windowMin: windowMin !== undefined && Number.isFinite(windowMin) && windowMin > 0 ? windowMin : undefined,
       space: q.space,
-    })
+    }, viewerOf(auth.identify(c.req.raw)))
     // Box 6 Part 2: a per-agent section (subspaces, invitations) when agent_id is given; it is part of the etag so
     // a change in the caller's rooms refreshes the block, while the shared table stays shared.
     const section = q.agent_id ? subspaces.contextFor(q.agent_id) : undefined
@@ -32,8 +34,8 @@ function fingerprint(section: unknown): string {
 }
 
 // GET /v1/directory: masp_agents over plain HTTP, same input and output shapes as the tool, for adapters that serve
-// the tools in process (the OpenCode plugin).
-export function directoryRoutes(discovery: DiscoveryService): Hono {
+// the tools in process (the OpenCode plugin). Titles go to agent-side callers only.
+export function directoryRoutes(discovery: DiscoveryService, auth: AuthService): Hono {
   const r = new Hono()
   r.get("/", (c) => {
     const q = c.req.query()
@@ -48,7 +50,7 @@ export function directoryRoutes(discovery: DiscoveryService): Hono {
       ...(q.limit ? { limit: Number(q.limit) } : {}),
     })
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
-    return c.json(discovery.directory(parsed.data))
+    return c.json(discovery.directory(parsed.data, viewerOf(auth.identify(c.req.raw))))
   })
   return r
 }

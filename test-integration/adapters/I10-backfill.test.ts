@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { harnesses, type HostSession, type Rig } from "../harness/index.js"
-import { get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
+import { agentSideGet, get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
 for (const h of harnesses) {
   describe(`[${h.platform}]`, () => {
@@ -30,7 +30,8 @@ for (const h of harnesses) {
         30_000,
         "backfill of the five seeded sessions",
       )
-      const agents = (await get(server.baseUrl, "/v1/agents?limit=100")).json.agents as {
+      // As the host's adapter: titles reach agent-side callers only (privacy P1).
+      const agents = (await agentSideGet(server.baseUrl, "/v1/agents?limit=100", h.platform)).json.agents as {
         agent_id: string; host_session_id: string; platform: string; origin: string; presence: string; created_at: number; host_created_at: number; title: string
       }[]
       const ids = seeded.map((s) => s.id)

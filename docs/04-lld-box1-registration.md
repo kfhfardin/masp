@@ -75,7 +75,7 @@ OpenCode loads the installed plugin bundle from its `opencode.jsonc` entry. Clau
 
 ### 4.1 Entity model
 
-One Principal owns Agent rows; Agent rows may reference a parent Agent. `(platform, host_session_id)` is unique. Agent metadata includes handle, title, directory/project, model, host version/timestamps, origin, last-seen and first-online timestamps, plus the discovery fields summary and described-at (LLD 05).
+One Principal owns Agent rows; Agent rows may reference a parent Agent. `(platform, host_session_id)` is unique. Agent metadata includes handle, title, directory/project, model, host version/timestamps, origin, last-seen and first-online timestamps, plus the discovery fields summary and described-at (LLD 05). The title is stored for Agents but returned only to agent-side callers; the owner and anonymous callers get `title: null` (privacy P1). No ledger event carries a title.
 
 ### 4.2 Persistence
 

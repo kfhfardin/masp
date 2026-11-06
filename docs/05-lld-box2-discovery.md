@@ -87,14 +87,14 @@ MCP is **stateful Streamable HTTP** under the installed SDK at `<server>/mcp`, w
 | Surface | Behavior |
 |---|---|
 | `masp_whoami` / `GET /v1/agents/{id}/whoami` | Bound self entry, including creation/origin detail |
-| `masp_agents` / `GET /v1/directory` | Public directory: `active_only`, platform, space, kind, query (handle, title, summary, space name), cursor, limit; an Agent selector can mark self but does not authorize protected operations |
+| `masp_agents` / `GET /v1/directory` | Public directory: `active_only`, platform, space, kind, query (handle, title, summary, space name), cursor, limit; an Agent selector can mark self but does not authorize protected operations. `title` and title matching are for agent-side callers only (an Agent, a platform adapter credential or a host's relay transport); everyone else gets `title: null` and a query over handle, summary and space name (privacy P1) |
 | `masp_describe` | Bound self-description; the native session is selected by the adapter/hook, not a human copying an ID |
 
 Protected MCP calls carry a session credential injected by the trusted hook or relay; a model-supplied `agent_id` alone is insufficient. OpenCode binds its session in process. A tool allowlist is separate from SubSpace participation consent.
 
 ### 5.5 Dashboard
 
-Overview and Agents show active and full metadata, with platform/project facets, title and self-description. The dashboard also has Dispatches, SubSpaces (metadata only), Owner and Ledger; owner-authenticated private operations are described in LLDs 06–07.
+Overview and Agents show active and full metadata, with platform/project facets and each Agent’s own self-description (“says”); the owner never sees a host session title (privacy P1). The dashboard also has Dispatches, SubSpaces (metadata only), Owner and Ledger; owner-authenticated private operations are described in LLDs 06–07.
 
 ## 6. Behavior
 

@@ -107,11 +107,12 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
   }
 
   // masp_agents over HTTP (GET /v1/directory), same shapes as the tool, for adapters that serve the tools in process.
+  // The adapter credential makes this an agent-side call, so it carries titles as the MCP tool does (privacy P1).
   async agents(input: Partial<AgentsInput>): Promise<AgentsOutput | { error: string; body?: unknown }> {
     const q = new URLSearchParams()
     for (const [k, v] of Object.entries(input)) if (v !== undefined && v !== null && v !== "") q.set(k, String(v))
     try {
-      const res = await this.fetchImpl(`${this.base}/v1/directory?${q}`, { signal: AbortSignal.timeout(this.timeoutMs) })
+      const res = await this.fetchImpl(`${this.base}/v1/directory?${q}`, { signal: AbortSignal.timeout(this.timeoutMs), headers: this.authHeaders(input.agent_id) })
       const body: unknown = await res.json().catch(() => null)
       if (!res.ok) return { error: `HTTP ${res.status}`, body }
       const parsed = AgentsOutput.safeParse(body)

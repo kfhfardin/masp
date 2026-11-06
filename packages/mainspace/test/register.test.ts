@@ -55,6 +55,17 @@ describe("RegistryService.register", () => {
     expect(JSON.stringify(events)).not.toContain(row.agent_key_hash)
   })
 
+  it("never puts the host session title into the ledger: events are owner-visible history (privacy P1)", () => {
+    const { repo, registry } = setup()
+    registry.register(req({ title: "Ask about my medical results", origin: "backfill" }))
+    const id = registry.register(req({ host_session_id: "ses_b", idempotency_key: "ses_b", title: "Ask about my medical results" })).body.agent_id
+    registry.touch(id, 2_000_000, "Renamed private question")
+    const events = repo.listEvents({ since: 0, limit: 50 })
+    expect(events.map((e) => e.type)).toEqual(["agent.registered", "agent.registered", "agent.online"])
+    for (const e of events) expect(e.payload).not.toHaveProperty("title")
+    expect(JSON.stringify(events)).not.toMatch(/medical|private question/)
+  })
+
   it("backfill: creates offline with last_seen from the host, registered only, no online event", () => {
     const { repo, registry } = setup()
     const r = registry.register(req({ origin: "backfill" }))

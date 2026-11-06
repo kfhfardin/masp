@@ -99,9 +99,11 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     return completed.status === "executed" ? collected.result : collected
   }
   // The anonymous listing stays open to local clients; once an identity is claimed it must be the authenticated caller.
+  // Titles go to an authenticated Agent or a host's own relay transport, never to an anonymous client (privacy P1).
   server.registerTool("masp_agents", { description: DISCOVERY_TOOLS.masp_agents.description, inputSchema: { ...DISCOVERY_TOOLS.masp_agents.input.shape, agent_token: token } }, input => guarded(() => {
     const asked = DISCOVERY_TOOLS.masp_agents.input.parse(input)
-    return discovery.directory(input.agent_id !== undefined || input.agent_token !== undefined ? { ...asked, agent_id: auth.mcp(input).agentID } : asked)
+    const claimed = input.agent_id !== undefined || input.agent_token !== undefined
+    return discovery.directory(claimed ? { ...asked, agent_id: auth.mcp(input).agentID } : asked, claimed || trusted ? "agent" : "owner")
   }))
   server.registerTool("masp_whoami", { description: DISCOVERY_TOOLS.masp_whoami.description, inputSchema: { agent_id: z.string().optional(), agent_token: token } }, input => guarded(() => discovery.whoami(auth.mcp(input).agentID)))
   server.registerTool("masp_describe", { description: DISCOVERY_TOOLS.masp_describe.description, inputSchema: { ...DISCOVERY_TOOLS.masp_describe.input.shape, agent_token: token } }, input => guarded(() => discovery.describe(auth.mcp(input).agentID, input)))

@@ -121,11 +121,11 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
 
   app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
-  app.route("/v1/roster", rosterRoutes(discovery, subspaces))
+  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))
-  app.route("/v1/directory", directoryRoutes(discovery))
+  app.route("/v1/directory", directoryRoutes(discovery, auth))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
   app.route("/healthz", healthRoutes(registry, version))
