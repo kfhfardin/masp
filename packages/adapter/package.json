@@ -1,6 +1,6 @@
 {
   "name": "@kfhfardin/masp-adapter",
-  "version": "0.11.6",
+  "version": "0.11.7",
   "description": "Universal MASP installer and bundled coding-agent adapters",
   "type": "module",
   "license": "Apache-2.0",

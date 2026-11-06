@@ -5,8 +5,8 @@ The Codex adapter for [MASP](https://github.com/kfhfardin/masp): lifecycle hooks
 Supported: the Codex desktop app on Windows with engine **0.165.0 or newer, 0.x only** (a newer major is refused until it is verified) (verified on 0.165.0-alpha.1.2, 0.166.0-alpha.5.1 and 0.166.0). Older engines fail the compatibility check; a newer engine is accepted, and each call is still checked for the exact reserved metadata; standalone Codex CLI/IDE UI, ordinary ChatGPT web and cloud sessions are not claimed.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.11.6 setup --platform codex
-npx --yes @kfhfardin/masp-adapter@0.11.6 doctor
+npx --yes @kfhfardin/masp-adapter@0.11.7 setup --platform codex
+npx --yes @kfhfardin/masp-adapter@0.11.7 doctor
 ```
 
 Setup finds Codex on PATH or in the Windows desktop bin directory; `CODEX_BIN` selects an explicit executable. It preserves TOML and unrelated hooks and adds seven MASP lifecycle hooks, a store enrollment and the relay entry. The human reviews and trusts the hooks through Codex's `/hooks`; setup never trusts hooks, approves participation or upgrades Codex. A cloned or missing store enrollment must be recovered explicitly rather than silently merged.

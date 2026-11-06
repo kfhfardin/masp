@@ -10,19 +10,23 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-06 for release **0.11.6** (published and deployed 2026-11-06, tag at `88bb69c`), on `main` at `9e33001`.
+Checked 2026-11-06 for release **0.11.7** (prepared), on main at 736decc.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **152 unit cases in 53 files** |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **155 unit cases in 54 files** |
 | Integration files | **45 approved files**: I1–I48, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
-| Server suite | 35 of 35 cases in 20 files (I44 included); I38 run alone passed (164 s) after a first solo run hit the 300 s test limit |
-| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and the installed Codex engine: **66 of 66 cases in 23 files** (55 in a `--maxWorkers=3` run of 19 files, then I47, I39, I41 and I34 together, 11 of 11), I16b included; I36 alone passed on the identical tree (`security/r2-5-codex-ceiling`, 285 s) after two solo runs failed at the known installer/registry time limits |
+| Server suite | 36 of 36 cases in 20 files (I38 run alone for 0.11.6) |
+| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and the installed Codex engine: **66 of 66 cases in 23 files** on 736decc (I47 included, I36 excluded; I36 last passed alone on the 0.11.6 tree) |
 | CI | [CI 42167533414](https://github.com/kfhfardin/masp/actions/runs/42167533414) passed on `9e33001`, [CI 42168320671](https://github.com/kfhfardin/masp/actions/runs/42168320671) on the release commit `88bb69c` |
 | Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64: passed on `9e33001` ([42167533370](https://github.com/kfhfardin/masp/actions/runs/42167533370)) and `88bb69c` ([42168320639](https://github.com/kfhfardin/masp/actions/runs/42168320639)) |
 | Manual | M2–M7, M9 and M10 passed; M11 passed on Windows (macOS and Linux display not yet human-verified); M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
+
+### 0.11.7 release acceptance
+
+Privacy P1 (reviewer @opencode-c28f, see Privacy P1 below): the MainSpace owner and anonymous callers never see an Agent's host session title, on the dashboard or through the API; Agents keep it. No schema change (v6), no new integration file. Since 0.11.6 `main` also carries the GitHub issue and pull request process and email reporting for security problems (documentation and `.github` only). LLD 09 release acceptance: passed. Verification on `main` at `736decc` (P1 merged): `npm run check` passed 155 unit cases; the server suite passed 36 of 36; every host integration passed on OpenCode, Claude Code and Codex, 66 of 66 cases in 23 files with I47 included and I36 excluded (installer only, untouched by P1). CI, native parity and publication are recorded in the release history once the owner authorizes them.
 
 ### 0.11.6 release acceptance
 
