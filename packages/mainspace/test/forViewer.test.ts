@@ -30,10 +30,30 @@ describe("forViewer", () => {
     expect(viewerOf({ kind: "adapter", platform: "codex" })).toBe("agent")
     expect(viewerOf({ kind: "human", principalID: LOCAL_PRINCIPAL_ID })).toBe("owner")
     expect(viewerOf(undefined)).toBe("owner")
-    const view = { handle: "@a", title: "Ask about my medical results", summary: "Reviewing docs" }
+    const view = { handle: "@a", title: "Ask about my medical results", title_source: "host" as const, summary: "Reviewing docs" }
     expect(forViewer(view, "agent")).toBe(view)
-    expect(forViewer(view, "owner")).toEqual({ handle: "@a", title: null, summary: "Reviewing docs" })
+    expect(forViewer(view, "owner")).toEqual({ handle: "@a", title: null, title_source: null, summary: "Reviewing docs" })
     expect(view.title).toBe("Ask about my medical results")                          // the stored view is not changed
+    // A title the Agent set itself is its own words about its work: everyone sees it.
+    const own = { handle: "@a", title: "Lab report schema", title_source: "agent" as const, summary: "Reviewing docs" }
+    expect(forViewer(own, "owner")).toBe(own)
+  })
+
+  it("an Agent's own title replaces the host's for every viewer, and clearing it brings back the host's for Agents only", () => {
+    const { registry, discovery, add } = setup()
+    const id = add("bbbb", { title: "Ask about my medical results" })
+    const ownerEntry = () => discovery.active({}, "owner").active.find((e) => e.agent_id === id)!
+    const agentEntry = () => discovery.active({}, "agent").active.find((e) => e.agent_id === id)!
+    discovery.describe(id, { title: "Lab report schema" })
+    expect(ownerEntry()).toMatchObject({ title: "Lab report schema", title_source: "agent" })
+    expect(agentEntry()).toMatchObject({ title: "Lab report schema", title_source: "agent" })
+    expect(registry.get(id)).toMatchObject({ title: "Lab report schema", title_source: "agent" })
+    registry.touch(id, now, "Renamed by the host")                                    // a host report never overwrites it
+    expect(agentEntry().title).toBe("Lab report schema")
+    expect(discovery.directory(AgentsInput.parse({ query: "lab report" }), "owner").agents.map((e) => e.agent_id)).toEqual([id])
+    discovery.describe(id, { title: "" })
+    expect(ownerEntry()).toMatchObject({ title: null, title_source: null })
+    expect(agentEntry()).toMatchObject({ title: "Renamed by the host", title_source: "host" })
   })
 
   it("applies to the active table and the directory, whose owner search never matches a title", () => {

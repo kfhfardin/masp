@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { AgentKind, HANDLE_PATTERN, Platform, Presence, SUMMARY_MAX } from "./register.js"
+import { AgentKind, HANDLE_PATTERN, Platform, Presence, SUMMARY_MAX, TITLE_MAX } from "./register.js"
 import { ACK_NOTE_MAX, Dispatch } from "./dispatch.js"
 
 // The discovery tools (LLD 05 §5.4): one definition, served over MCP by MainSpace and registered in-process by the
@@ -15,6 +15,8 @@ export const RosterEntry = z.object({
   space: z.object({ key: z.string(), name: z.string() }),
   directory: z.string(),
   title: z.string().nullable(),
+  // "agent": the Agent set it with masp_describe; "host": the host's session title (agent-side callers only).
+  title_source: z.enum(["agent", "host"]).nullable().optional(),
   summary: z.string().nullable(),
   model: z.string().nullable(),
   presence: Presence,
@@ -76,6 +78,7 @@ export type AgentsOutput = z.infer<typeof AgentsOutput>
 export const DescribeInput = z.object({
   agent_id: z.string().min(1),
   handle: z.string().regex(HANDLE_PATTERN).optional(),
+  title: z.string().max(TITLE_MAX).optional(),
   summary: z.string().max(SUMMARY_MAX).optional(),
 })
 export type DescribeInput = z.infer<typeof DescribeInput>
@@ -109,7 +112,7 @@ export const DISCOVERY_TOOLS = {
     output: AgentsOutput,
   },
   masp_describe: {
-    description: "Set your own handle (@name, lowercase letters, digits, dashes; must not be in use by another active agent) and/or a one-line summary of what you are doing (max 280 chars; empty string clears it). Other agents see it at once.",
+    description: "Set your own header: a title naming your current work (max 80 chars; it replaces your host's session title for every agent and the owner), a one-line summary of what you are doing now (max 280 chars), and/or your handle (@name, lowercase letters, digits, dashes; must not be in use by another active agent). Set the title and summary when you start and update them whenever your work changes. Describe the task, never secrets or your user's words; an empty string clears a field. Others see it at once.",
     input: DescribeInput,
     output: RosterEntry,
   },
@@ -146,6 +149,7 @@ export const DISCOVERY_TOOL_JSON_SCHEMAS: Record<DiscoveryToolName, Record<strin
     type: "object",
     properties: {
       handle: str("Your new handle: @ plus lowercase letters, digits and dashes; must not be in use by another active agent", { pattern: HANDLE_PATTERN.source }),
+      title: str("A short title naming your current work (max 80 chars); replaces your host's session title; empty string clears it", { maxLength: TITLE_MAX }),
       summary: str("One line about what you are doing (max 280 chars); empty string clears it", { maxLength: SUMMARY_MAX }),
     },
     additionalProperties: false,

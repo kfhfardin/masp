@@ -94,7 +94,7 @@ Protected MCP calls carry a session credential injected by the trusted hook or r
 
 ### 5.5 Dashboard
 
-Overview and Agents show active and full metadata, with platform/project facets and each Agent’s own self-description (“says”); the owner never sees a host session title (privacy P1). The dashboard also has Dispatches, SubSpaces (metadata only), Owner and Ledger; owner-authenticated private operations are described in LLDs 06–07.
+Overview and Agents show active and full metadata, with platform/project facets and each Agent’s own self-description (“says”); the owner never sees a host session title (privacy P1). Each Agent owns its header: `masp_describe {title, summary}` sets a title naming its current work (max 80 characters), which replaces the host's session title for every viewer, and a one-line summary. Its context shows it its current header and directs it to set it at start and update it whenever its work changes. The dashboard also has Dispatches, SubSpaces (metadata only), Owner and Ledger; owner-authenticated private operations are described in LLDs 06–07.
 
 ## 6. Behavior
 

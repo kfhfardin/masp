@@ -73,10 +73,14 @@ export const ActivityRequest = z.object({
 export type ActivityRequest = z.infer<typeof ActivityRequest>
 
 export const SUMMARY_MAX = 280
+export const TITLE_MAX = 80
 
-// POST /v1/agents/{id}/describe: what an agent says about itself. An empty summary clears it.
+// POST /v1/agents/{id}/describe: what an agent says about itself. The title is the Agent's own header for its current
+// work (it replaces the host's session title everywhere it is shown); the summary is one line on what it is doing now.
+// An empty string clears either.
 export const DescribeRequest = z.object({
   handle: z.string().regex(HANDLE_PATTERN).optional(),
+  title: z.string().max(TITLE_MAX).optional(),
   summary: z.string().max(SUMMARY_MAX).optional(),
 })
 export type DescribeRequest = z.infer<typeof DescribeRequest>

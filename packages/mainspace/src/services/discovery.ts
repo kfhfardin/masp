@@ -6,11 +6,12 @@ import {
   type RosterEntry,
   type RosterView,
   SUMMARY_MAX,
+  TITLE_MAX,
   spaceOf,
 } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import type { RegistryService } from "./registry.js"
+import { shownTitle, type RegistryService } from "./registry.js"
 import { forViewer, type Viewer } from "./viewer.js"
 
 export class HandleTaken extends Error {
@@ -103,6 +104,7 @@ export class DiscoveryService {
       const row = this.repo.getAgent(agentID)
       if (!row) return undefined
       const summary = patch.summary === undefined ? undefined : clean(patch.summary, SUMMARY_MAX)
+      const title = patch.title === undefined ? undefined : clean(patch.title, TITLE_MAX)
       const handle = patch.handle
       if (handle !== undefined && handle !== row.handle) {
         const holder = this.repo.findActiveByHandle(handle, cutoff)
@@ -110,10 +112,13 @@ export class DiscoveryService {
       }
       const change: Record<string, { from: string | null; to: string | null }> = {}
       if (handle !== undefined && handle !== row.handle) change.handle = { from: row.handle, to: handle }
+      // The event records only the Agent's own title, never the host's (privacy P1).
+      if (title !== undefined && (title || null) !== (row.agent_title ?? null)) change.title = { from: row.agent_title ?? null, to: title || null }
       if (summary !== undefined && (summary || null) !== (row.summary ?? null)) change.summary = { from: row.summary ?? null, to: summary || null }
       if (Object.keys(change).length === 0) return this.entry(row, now, cutoff, this.handlesFor([row]))
-      const patchRow: { handle?: string; summary?: string | null } = {}
+      const patchRow: { handle?: string; title?: string | null; summary?: string | null } = {}
       if (change.handle && handle !== undefined) patchRow.handle = handle
+      if (change.title) patchRow.title = title || null
       if (change.summary) patchRow.summary = summary || null
       this.repo.describeAgent(agentID, patchRow, now)
       this.ledger.append({ type: "agent.described", actor: agentID, subject_kind: "agent", subject_id: agentID, now, payload: change })
@@ -143,7 +148,7 @@ export class DiscoveryService {
       parent_handle: r.parent_agent_id ? (handles.get(r.parent_agent_id) ?? null) : null,
       space: spaceOf(r.directory),
       directory: r.directory,
-      title: r.title,
+      ...shownTitle(r),
       summary: r.summary ?? null,
       model: r.model_provider && r.model_id ? `${r.model_provider}/${r.model_id}` : null,
       presence: r.last_seen >= cutoff ? "online" : "offline",
@@ -155,7 +160,7 @@ export class DiscoveryService {
 
 // What the etag covers: anything an agent can see change. Ages are excluded so a quiet minute is a 304.
 function fingerprint(e: RosterEntry): unknown {
-  return [e.agent_id, e.handle, e.parent_handle, e.space.key, e.title, e.summary, e.model]
+  return [e.agent_id, e.handle, e.parent_handle, e.space.key, e.title, e.title_source, e.summary, e.model]
 }
 
 // One line, no control characters, bounded.

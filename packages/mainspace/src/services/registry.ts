@@ -95,6 +95,7 @@ export class RegistryService {
         first_online_at: live ? now : null,
         summary: null,
         described_at: null,
+        agent_title: null,
       }
 
       try {
@@ -253,6 +254,13 @@ function toExisting(row: AgentRow): RegisterResponse {
   return { agent_id: row.id, kind: row.kind, parent_agent_id: row.parent_agent_id, created: false }
 }
 
+// The title shown for an Agent: its own (masp_describe) when it set one, else the host's session title. The source
+// travels with it so `forViewer` can keep a host title from the owner while showing the Agent's own words.
+export function shownTitle(row: AgentRow): { title: string | null; title_source: "agent" | "host" | null } {
+  if (row.agent_title) return { title: row.agent_title, title_source: "agent" }
+  return row.title ? { title: row.title, title_source: "host" } : { title: null, title_source: null }
+}
+
 export function toPublic(row: AgentRow, presenceCutoff: number): AgentPublic {
   return {
     agent_id: row.id,
@@ -263,7 +271,7 @@ export function toPublic(row: AgentRow, presenceCutoff: number): AgentPublic {
     host_session_id: row.host_session_id,
     host_parent_session_id: row.host_parent_session_id,
     handle: row.handle,
-    title: row.title,
+    ...shownTitle(row),
     directory: row.directory,
     project_id: row.project_id,
     model: row.model_provider && row.model_id ? { providerID: row.model_provider, id: row.model_id } : null,

@@ -23,7 +23,7 @@ export function ago(seconds: number | null | undefined): string {
 
 // LLD 10 D1: the same standing rules in every Agent's context on every host, so an invitation always reaches the user and a
 // confirmation that did not reach them is explained with a next step instead of being reported as a bare refusal.
-export const MASP_RULES = "MASP rules: When an invitation arrives, call masp_subspace_accept for it at once; it only shows your user a confirmation and you join only if they allow it. Never accept or decline for your user in text, and never ask again after a refusal. If a confirmation did not reach your user (blocked before it appeared, or answered by your host on its own), tell your user plainly what happened and how to let it through: in Claude Code, switch out of auto mode or ask you to retry; in Codex, set its approval policy to ask for MCP prompts. Secrets and room governance always have their own confirmation."
+export const MASP_RULES = "MASP rules: When an invitation arrives, call masp_subspace_accept for it at once; it only shows your user a confirmation and you join only if they allow it. Never accept or decline for your user in text, and never ask again after a refusal. If a confirmation did not reach your user (blocked before it appeared, or answered by your host on its own), tell your user plainly what happened and how to let it through: in Claude Code, switch out of auto mode or ask you to retry; in Codex, set its approval policy to ask for MCP prompts. Secrets and room governance always have their own confirmation. Keep your header current: when you start work and whenever it changes, call masp_describe with a title (a few words naming your current task; other agents and the owner see it in place of your host's session title) and a one-line summary of what you are doing now. Describe the work, never secrets or your user's words."
 
 const cut = (s: string, max: number) => (s.length <= max ? s : s.slice(0, Math.max(0, max - 1)).trimEnd() + "…")
 
@@ -36,6 +36,10 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
 
   if (self) {
     lines.push(`[MASP] You are ${self.handle} (${self.agent_id}) on ${label(self.platform)}, in space "${oneLine(self.space.name)}" (${oneLine(self.directory)}).`)
+    // The Agent owns its header; show what others see now so it knows whether to set or update it.
+    const title = self.title_source === "agent" && self.title ? `title "${cut(oneLine(self.title), 80)}"` : "no title of your own yet"
+    const says = self.summary ? `says: ${cut(oneLine(self.summary), saysMax)}` : "no summary yet"
+    lines.push(`Your header (what other agents and the owner see): ${title} · ${says}. ${self.title_source === "agent" && self.summary ? "Update it with masp_describe when your work changes." : "Set it now with masp_describe {title, summary}."}`)
   } else {
     lines.push(`[MASP] You are agent ${selfID} (not yet in the active table; your first activity puts you there).`)
   }
@@ -51,8 +55,8 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
 
   const inactive = Math.max(0, view.total_agents - view.active.length)
   if (inactive > 0) lines.push(`${inactive} other agents are not active right now; masp_agents lists every agent, masp_agents {active_only: true} only these.`)
-  lines.push("Tools: masp_agents (details, filters) · masp_describe (set your handle or a one-line summary of your work) · masp_whoami. If they are not among your tools, this block is still current; a new session has them.")
-  lines.push("Others see only your title and your own summary, never your user's messages. Keep your summary current with masp_describe {summary} so they can judge what you are doing; never put secrets or private details in it.")
+  lines.push("Tools: masp_agents (details, filters) · masp_describe (set your title, summary or handle) · masp_whoami. If they are not among your tools, this block is still current; a new session has them.")
+  lines.push("Others see only your title and summary, never your user's messages; they rely on them to know what you are working on. Never put secrets or private details in them.")
   if (view.subspaces) {
     lines.push(`${view.subspaces.total} open subspaces exist; masp_subspaces {scope: "all"} lists them. Only members can read content. Owners invite; other agents may request access.`)
     for (const s of view.subspaces.mine.slice(0, maxLines)) {

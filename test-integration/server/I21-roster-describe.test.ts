@@ -104,4 +104,20 @@ it("I21c: a host session title reaches Agents and adapters only; the owner and a
   expect((await globalThis.fetch(server.baseUrl + "/v1/roster", { headers: { ...adapter, "if-none-match": ownerTag! } })).status).toBe(200)
   // The ledger never held it: no event payload carries a title.
   expect(JSON.stringify((await get(server.baseUrl, `/v1/events?subject_id=${t}`)).json.events)).not.toContain(secret)
+
+  // The Agent sets its own header: its title replaces the host's for everyone, the owner included, and stays through
+  // later host reports; clearing it hides the title from the owner again and gives Agents the host's back.
+  const own = await fetch(`${server.baseUrl}/v1/agents/${t}/describe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Lab report schema" }) })
+  expect(await own.json()).toMatchObject({ agent_id: t, title: "Lab report schema", title_source: "agent" })
+  await fetch(`${server.baseUrl}/v1/agents/${t}/activity`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Host renamed it" }) })
+  for (const viewer of [anonymous, owner, adapter]) {
+    expect(await as(`/v1/agents/${t}`, viewer)).toMatchObject({ title: "Lab report schema", title_source: "agent" })
+    expect((await as("/v1/roster", viewer)).active.find((e: { agent_id: string }) => e.agent_id === t).title).toBe("Lab report schema")
+  }
+  expect((await as("/v1/directory?query=lab%20report", owner)).agents.map((e: { agent_id: string }) => e.agent_id)).toEqual([t])
+  expect((await get(server.baseUrl, `/v1/events?type=agent.described&subject_id=${t}`)).json.events.at(-1).payload.title).toEqual({ from: null, to: "Lab report schema" })
+  expect((await (await fetch(`${server.baseUrl}/v1/agents/${t}/describe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "x".repeat(81) }) })).status)).toBe(400)
+  await fetch(`${server.baseUrl}/v1/agents/${t}/describe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "" }) })
+  expect((await as(`/v1/agents/${t}`, owner)).title).toBeNull()
+  expect((await as(`/v1/agents/${t}`, adapter)).title).toBe("Host renamed it")
 })

@@ -46,8 +46,9 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
       if (!id) return { content: JSON.stringify(notRegistered) }
       const parsed = DISCOVERY_TOOLS.masp_describe.input.omit({ agent_id: true }).safeParse(input ?? {})
       if (!parsed.success) return { content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
-      const patch: { handle?: string; summary?: string } = {}
+      const patch: { handle?: string; title?: string; summary?: string } = {}
       if (parsed.data.handle !== undefined) patch.handle = parsed.data.handle
+      if (parsed.data.title !== undefined) patch.title = parsed.data.title
       if (parsed.data.summary !== undefined) patch.summary = parsed.data.summary
       const r = await deps.client.describe(id, patch)
       const out = r.kind === "ok" ? r.value : { error: (r.body as { error?: string } | null)?.error ?? `HTTP ${r.status}`, ...(typeof r.body === "object" && r.body ? r.body : {}) }

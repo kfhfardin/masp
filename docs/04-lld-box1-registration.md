@@ -79,7 +79,7 @@ One Principal owns Agent rows; Agent rows may reference a parent Agent. `(platfo
 
 ### 4.2 Persistence
 
-`schema.sql` contains the initial tables; `sqlite.ts` applies forward-only migrations through current **schema v6**. The stored `presence` field is a historical write snapshot, not read-time truth. Domain records and events are not deleted. Allowed mutations across the system are listed in `packages/mainspace/src/db/AGENTS.md`; registration's own changes are insert, parent backfill and monotonic activity.
+`schema.sql` contains the initial tables; `sqlite.ts` applies forward-only migrations through current **schema v7** (v7: the Agent’s own title, gent_title). The stored `presence` field is a historical write snapshot, not read-time truth. Domain records and events are not deleted. Allowed mutations across the system are listed in `packages/mainspace/src/db/AGENTS.md`; registration's own changes are insert, parent backfill and monotonic activity.
 
 ### 4.3 Platform and handles
 

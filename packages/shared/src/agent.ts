@@ -12,6 +12,8 @@ export const AgentPublic = z.object({
   host_parent_session_id: z.string().nullable(),
   handle: z.string(),
   title: z.string().nullable(),
+  // "agent": set by the Agent with masp_describe; "host": the host's session title (agent-side callers only).
+  title_source: z.enum(["agent", "host"]).nullable().optional(),
   directory: z.string(),
   project_id: z.string().nullable(),
   model: ModelRef.nullable(),

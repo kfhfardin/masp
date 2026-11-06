@@ -89,7 +89,7 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     }
   }
 
-  async describe(agentID: string, patch: { handle?: string; summary?: string }): Promise<DescribeOutcome> {
+  async describe(agentID: string, patch: { handle?: string; title?: string; summary?: string }): Promise<DescribeOutcome> {
     try {
       const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/describe`, {
         method: "POST",

@@ -275,6 +275,15 @@ export class SqliteRepository implements Repository {
     `)
     if (version < 6) this.db.exec(`UPDATE agent SET working_on = NULL, working_on_at = NULL WHERE working_on IS NOT NULL OR working_on_at IS NOT NULL`)
     this.db.exec(`UPDATE schema_version SET version = 6 WHERE version < 6`)
+    this.migrateV7()
+  }
+
+  // Schema v7: the Agent's own title (masp_describe), kept apart from the host's session title so a host report never
+  // overwrites it and the owner can be shown the Agent's words without the host's. Additive; no data rewritten.
+  private migrateV7(): void {
+    const have = new Set((this.db.prepare(`PRAGMA table_info(agent)`).all() as { name: string }[]).map((c) => c.name))
+    if (!have.has("agent_title")) this.db.exec(`ALTER TABLE agent ADD COLUMN agent_title TEXT`)
+    this.db.exec(`UPDATE schema_version SET version = 7 WHERE version < 7`)
   }
 
   findSelfSubspace(agentID: string): SubspaceRow | undefined {
@@ -631,16 +640,17 @@ export class SqliteRepository implements Repository {
       .run(at, at, at, title ?? null, id)
   }
 
-  describeAgent(id: string, patch: { handle?: string; summary?: string | null }, at: number): void {
+  describeAgent(id: string, patch: { handle?: string; title?: string | null; summary?: string | null }, at: number): void {
     this.db
       .prepare(
         `UPDATE agent
          SET handle = COALESCE(?, handle),
+             agent_title = CASE WHEN ? THEN ? ELSE agent_title END,
              summary = CASE WHEN ? THEN ? ELSE summary END,
              described_at = ?
          WHERE id = ?`,
       )
-      .run(patch.handle ?? null, patch.summary !== undefined ? 1 : 0, patch.summary ?? null, at, id)
+      .run(patch.handle ?? null, patch.title !== undefined ? 1 : 0, patch.title ?? null, patch.summary !== undefined ? 1 : 0, patch.summary ?? null, at, id)
   }
 
   findActiveByHandle(handle: string, presenceCutoff: number): AgentRow | undefined {

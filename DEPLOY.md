@@ -4,7 +4,7 @@ An operator guide for release **0.11.7**. Verification and deployment evidence l
 
 ## Supported operating model
 
-One MainSpace process, one SQLite database (schema v6), one local owner, and any compatible OpenCode, Claude Code or Codex host on the same machine. The server listens on `127.0.0.1:8787` by default and keeps its state in `$MASP_DATA_DIR` (default `~/.masp`).
+One MainSpace process, one SQLite database (schema v7), one local owner, and any compatible OpenCode, Claude Code or Codex host on the same machine. The server listens on `127.0.0.1:8787` by default and keeps its state in `$MASP_DATA_DIR` (default `~/.masp`).
 
 Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a local stdio MCP relay) and the Codex desktop app on Windows (hooks plus a metadata-bound MCP relay).
 

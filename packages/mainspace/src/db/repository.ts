@@ -26,6 +26,8 @@ export interface AgentRow {
   // Box 2 (schema v2). The schema-v2 working_on columns remain, cleared and never written (LLD 09 §16).
   summary: string | null
   described_at: number | null
+  // Schema v7: the Agent's own title (masp_describe). It replaces the host's `title` wherever a title is shown.
+  agent_title: string | null
 }
 
 export interface NewEvent {
@@ -154,8 +156,8 @@ export interface Repository {
   // Records activity: last_seen and host_updated_at move forward (never back), first_online_at is set if null,
   // title mirrors the host's when given. working_on is retired and never written (LLD 09 §16).
   touchAgent(id: string, at: number, title?: string): void
-  // Box 2: the agent's own handle and summary (the third allowed UPDATE).
-  describeAgent(id: string, patch: { handle?: string; summary?: string | null }, at: number): void
+  // Box 2: the agent's own handle, title and summary (the third allowed UPDATE).
+  describeAgent(id: string, patch: { handle?: string; title?: string | null; summary?: string | null }, at: number): void
   findActiveByHandle(handle: string, presenceCutoff: number): AgentRow | undefined
   getAgent(id: string): AgentRow | undefined
   listAgents(opts: ListAgentsOptions): AgentRow[]

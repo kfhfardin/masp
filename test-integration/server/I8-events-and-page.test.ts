@@ -52,16 +52,17 @@ it("I8b: the status page renders with the platform facet and the browser script 
   expect(html).toContain('id="send-text"')
   expect(html).toContain("/dispatches\", { method: \"POST\"")
 
-  // Privacy P1: the owner's page shows each Agent's own summary, never a host session title.
+  // Privacy P1 and the Agent's own header: the page shows the title and summary an Agent set itself (masp_describe); the
+  // owner's API it reads never carries a host session title, so none can reach the page.
   expect(html).not.toContain("<th>Title</th>")
-  expect(html).not.toContain("a.title")
-  expect(html).not.toContain("e.title")
-  expect(html).toContain("<th>Says</th>")
-  expect(html).toContain('placeholder="Search handle, summary, directory, id"')
+  expect(html).not.toContain("<th>Says</th>")
+  expect(html).toContain("<th>Working on</th>")
+  expect(html).toContain("not set by the agent")
+  expect(html).toContain('placeholder="Search handle, title, summary, directory, id"')
 
   const agents = (await get(server.baseUrl, "/v1/agents?limit=200")).json.agents
   expect(agents.map((a: { handle: string }) => a.handle).sort()).toEqual(["@claude-000a", "@opencode-hist", "@opencode-live"])
-  expect(agents.every((a: { title: string | null }) => a.title === null)).toBe(true)          // registerBody sends a title
+  expect(agents.every((a: { title: string | null }) => a.title === null)).toBe(true)          // registerBody sends a host title
 
   const principal = (await get(server.baseUrl, "/v1/principal")).json
   expect(principal.agents.total).toBe(3)

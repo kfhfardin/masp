@@ -34,7 +34,7 @@ it("I44: self-spaces — v5→v6 migration, live and lazy provisioning, the self
     {
       const check = db()
       try {
-        expect(check.prepare("SELECT version FROM schema_version").get()).toEqual({ version: 6 })
+        expect(check.prepare("SELECT version FROM schema_version").get()).toEqual({ version: 7 })
         expect(check.prepare("SELECT working_on FROM agent WHERE id = ?").get(legacy)).toEqual({ working_on: null })
         expect(check.prepare("SELECT count(*) n FROM subspace WHERE kind = 'self'").get()).toEqual({ n: 0 })   // no bulk provisioning
       } finally { check.close() }

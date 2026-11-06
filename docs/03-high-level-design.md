@@ -12,7 +12,7 @@ Specify what MASP implements, the ownership/delivery/confidentiality invariants,
 
 ### 1.2 Scope
 
-One MainSpace process with SQLite (schema v6), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`)), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
+One MainSpace process with SQLite (schema v7), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`)), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
 
 Codex CLI/IDE UI surfaces are not claimed, and other Codex engine versions fail the compatibility gate. Shared model access or a ChatGPT account does not establish shared Agent identity.
 
@@ -172,7 +172,7 @@ Notification transport is the dispatch queue plus host-specific delivery. OpenCo
 
 ### 6.15 Console
 
-One HTML/JavaScript dashboard, not a React/Svelte app: Overview, Agents (send owner dispatch), Dispatches (room content redacted), SubSpaces (metadata only: no thread, no composer), Owner and Ledger. Self-spaces do not appear. Agents appear with their own summary, never their host session title, which can echo what a user asked (privacy P1). The owner sign-in is for owner operations, not agent consent. `masp send` and `masp dispatches` offer owner dispatch from the CLI.
+One HTML/JavaScript dashboard, not a React/Svelte app: Overview, Agents (send owner dispatch), Dispatches (room content redacted), SubSpaces (metadata only: no thread, no composer), Owner and Ledger. Self-spaces do not appear. Agents appear with their own header (the title and summary they set with `masp_describe`), never their host session title, which can echo what a user asked (privacy P1). The owner sign-in is for owner operations, not agent consent. `masp send` and `masp dispatches` offer owner dispatch from the CLI.
 
 ### 6.16 Self-spaces and compaction recovery
 
