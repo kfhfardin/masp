@@ -363,4 +363,4 @@ Use `packages/shared/src/register.ts`, `tools.ts`, `dispatch.ts`, `subspace.ts`,
 
 ## Appendix C: Design traceability
 
-Findings F-01–F-22 and original requirement IDs remain in Document 1. Numbered LLDs trace the delivered boxes and LLD 09; Document 2 visualizes current flows and labeled future directions. Generalized future WorkSpaces/keys/cards must not be read as permission to bypass SubSpace consent, member-only confidentiality or data-retention rules.
+Findings F-01–F-22 and original requirement IDs remain in Document 1. Numbered LLDs (Documents 04–10) trace the delivered boxes, installation, self-spaces/confidentiality and host confirmation; Document 2 visualizes current flows and labeled future directions. Generalized future WorkSpaces/keys/cards must not be read as permission to bypass SubSpace consent, member-only confidentiality or data-retention rules.

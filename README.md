@@ -9,7 +9,7 @@
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.11.9-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.11.0) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
-[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-9_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
+[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-10_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**
 
@@ -181,7 +181,7 @@ Try a checkout beside a running installation with a separate `MASP_DATA_DIR` and
 | Read | For |
 |---|---|
 | [AGENTS.md](AGENTS.md) | Rules for changing anything: architecture boundaries, platform uniformity, testing rules |
-| [docs/](docs/README.md) | Design documents: registration, discovery, dispatch, SubSpaces, installation, self-spaces |
+| [docs/](docs/README.md) | 10 design documents: viability, architecture, HLD, registration, discovery, dispatch, SubSpaces, installation, self-spaces, host confirmation |
 | [TESTING.md](TESTING.md) | Every test, its approval and the verification record |
 | [DEPLOY.md](DEPLOY.md) | Credentials, backups, upgrades, containers and releases |
 
@@ -202,7 +202,7 @@ masp/
 │   ├── adapter/         universal installer and host bundles
 │   └── mainspace/       server, dashboard and CLI
 ├── test-integration/    server, shared host and host-specific tests
-└── docs/                design documents
+└── docs/                10 design documents (01–10)
 ```
 
 ### License
