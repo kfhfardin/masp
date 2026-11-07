@@ -17,6 +17,7 @@ Setup stages a durable runtime under `$MASP_DATA_DIR/runtime/releases/<version>`
 | `upgrade` | Backup-backed paired upgrade of an existing installation |
 | `doctor` | JSON diagnostics of runtime, service, hosts and credentials |
 | `enable <platform>` / `disable <platform>` | Managed-host policy |
+| `notify [on\|off]` | Local desktop notice for new subspace invitations (the watcher checks every 5 s) |
 
 Other flags: `--server <origin>`, `--no-service` (attach to a running server), `--no-watch`/`--watch` (future-host reconciliation), `--claude-transport relay|http`, `--resume`, `--json`. Interactive terminals get a short per-host receipt; piped output and `--json` stay machine-readable.
 

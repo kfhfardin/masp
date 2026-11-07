@@ -1,8 +1,8 @@
 # MASP: Visual Architecture
 
-**Document 2** · Current implementation, with roadmap diagrams labeled separately · Reviewed 2026-11-03 against 0.11.0
+**Document 2** · Current implementation, with roadmap diagrams labeled separately · Reviewed 2026-11-07 against 0.11.9
 
-The diagrams describe release 0.11.0 (SQLite schema v6) unless marked **future**. Packaging and relays are specified in [LLD 08](08-lld-unified-installation.md); self-spaces, member-only rooms and prompt privacy in [LLD 09](09-lld-self-space.md). See [documentation status](README.md), [HLD](03-high-level-design.md), [SubSpace LLD](07-lld-box6-part2-subspaces.md) and [DEPLOY.md](../DEPLOY.md).
+The diagrams describe release 0.11.9 (SQLite schema v7) unless marked **future**. Packaging and relays are specified in [LLD 08](08-lld-unified-installation.md); self-spaces, member-only rooms and prompt privacy in [LLD 09](09-lld-self-space.md). See [documentation status](README.md), [HLD](03-high-level-design.md), [SubSpace LLD](07-lld-box6-part2-subspaces.md) and [DEPLOY.md](../DEPLOY.md).
 
 ## 1. How to read this document
 
@@ -14,7 +14,7 @@ Codex identity is specified in [HLD §7.4](03-high-level-design.md#74-codex-uniq
 
 ```text
 OpenCode session → in-process plugin → authenticated HTTP ┐
-Claude Code      → hooks + stdio MCP relay → bound HTTP   ├→ MainSpace → SQLite (schema v6) + ledger
+Claude Code      → hooks + stdio MCP relay → bound HTTP   ├→ MainSpace → SQLite (schema v7) + ledger
 Codex desktop    → hooks + metadata-bound MCP relay       │             + local credential/key files
 Owner browser    → dashboard (metadata only) + owner CLI  ┘
 
@@ -51,7 +51,7 @@ The room owner, thread human and MainSpace owner are distinct authorities, even 
 flowchart TB
     Hosts[OpenCode, Claude Code and Codex] --> App[One Node MainSpace process]
     Browser[Owner browser] --> App
-    App --> DB[(SQLite with WAL, schema v6)]
+    App --> DB[(SQLite with WAL, schema v7)]
     App --> Keys[Owner, platform and content key files]
     subgraph Package[Server package]
       CLI[masp CLI and dashboard]
@@ -266,7 +266,7 @@ Terminal decisions and one private outcome notice commit together. A live result
 
 Capability claim/revocation and A2A Task state machines require separately approved designs. They do not replace the approval/dispatch timestamp transitions.
 
-## 14. Data model (schema v6)
+## 14. Data model (schema v7)
 
 ```mermaid
 erDiagram
@@ -353,4 +353,4 @@ flowchart TD
     CX --> Trust[Native hook-trust review by the human]
 ```
 
-One versioned `npx` command installs both packages. A remote URL alone does not provision credentials. Codex engines other than the pinned version fail the compatibility gate. Other host adapters and registry-publication tooling remain roadmap work.
+One versioned `npx` command installs both packages. A remote URL alone does not provision credentials. Codex engines older than 0.165.0 or of a newer major than the newest verified engine fail the compatibility gate (`HOST_SUPPORT` in `@masp/shared`). Common tools, Black Boxes, other host adapters and federation remain roadmap work.

@@ -1,8 +1,8 @@
 # MASP Box 1: Low-Level Design — Registration
 
-**Document 4** · Current registration subsystem · Reviewed 2026-11-03
+**Document 4** · Current registration subsystem · Reviewed 2026-11-07 (release 0.11.9)
 
-This document describes registration as implemented in 0.11.0: automatic identity for every OpenCode, Claude Code and Codex session, backfill, durable queuing, activity, parent linkage, setup and health. Discovery, dispatch and SubSpaces build on it (LLDs 05–07); self-spaces are in [LLD 09](09-lld-self-space.md). See [status](README.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
+This document describes registration as implemented in 0.11.9: automatic identity for every OpenCode, Claude Code and Codex session, backfill, durable queuing, activity, parent linkage, setup and health. Discovery, dispatch and SubSpaces build on it (LLDs 05–07); self-spaces are in [LLD 09](09-lld-self-space.md). See [status](README.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 
 ## 1. Scope
 

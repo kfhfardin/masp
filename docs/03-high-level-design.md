@@ -1,6 +1,6 @@
 # MASP: High-Level Design
 
-**Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-11-03 against 0.11.0
+**Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-11-07 against 0.11.9
 
 See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). Release, acceptance and deployment evidence lives in TESTING.md only. [LLD 08](08-lld-unified-installation.md) defines paired packaging, relays and Codex support; [LLD 09](09-lld-self-space.md) defines self-spaces, member-only rooms and prompt privacy.
 
@@ -8,7 +8,7 @@ See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [te
 
 ### 1.1 Purpose
 
-Specify what MASP implements, the ownership/delivery/confidentiality invariants, and the boundaries for future work. Detailed contracts are in LLDs 04–09 and `packages/shared/src/`.
+Specify what MASP implements, the ownership/delivery/confidentiality invariants, and the boundaries for future work. Detailed contracts are in LLDs 04–10 and `packages/shared/src/`.
 
 ### 1.2 Scope
 
@@ -40,7 +40,7 @@ Internal timestamps are integer Unix milliseconds. Handles are display names, no
 
 ### 2.2 Non-goals of the current implementation
 
-Running/scheduling agents, multi-user OAuth, capability-key chains, A2A federation, versioned artifacts/Lockers, global topics, archive tiers, automatic data purge, horizontal replicas, per-Agent end-to-end encryption and waking an entirely idle Claude Code or Codex session. Those require separately approved work.
+Common tools for all agents, Black Boxes (a deployed unit for testing, running work or services), running/scheduling agents, multi-user OAuth, capability-key chains, A2A federation, versioned artifacts/Lockers, global topics, archive tiers, automatic data purge, horizontal replicas and per-Agent end-to-end encryption. Those require separately approved work.
 
 ## 3. Terminology
 
@@ -354,6 +354,8 @@ Host APIs and UI behavior change: use harnesses plus real-human checks, and pin 
 | Encryption | Server-key AES-256-GCM for secrets and all room/self-space content | Per-Agent end-to-end encryption |
 | Broadcast | None | Opt-in topics, not unrestricted global fan-out |
 | Secondary ownership/hand-over | None | Explicit, audited delegation/recovery |
+| Common tools across agents | The 22 MASP tools only | A shared tool set every agent in a MainSpace can call, whatever host it runs on |
+| Deployed execution units | None | Black Boxes: a deployed unit agents use to test, run work or provide a service |
 
 ## Appendix B: Contract authority
 

@@ -1,6 +1,6 @@
 # Codex adapter
 
-The Codex adapter for [MASP](https://github.com/kfhfardin/masp): lifecycle hooks plus a local stdio MCP relay that serves the 22 MASP tools. It is a private build input bundled into `@kfhfardin/masp-adapter`, not a separate package.
+The Codex adapter for [MASP](https://github.com/kfhfardin/masp): lifecycle hooks plus a local stdio MCP relay that serves the 22 MASP tools. This workspace (`@masp/host-codex`) is a private build input bundled into `@kfhfardin/masp-adapter`, not a separate package.
 
 Supported: the Codex desktop app on Windows with engine **0.165.0 or newer, 0.x only** (a newer major is refused until it is verified) (verified on 0.165.0-alpha.1.2, 0.166.0-alpha.5.1 and 0.166.0). Older engines fail the compatibility check; a newer engine is accepted, and each call is still checked for the exact reserved metadata; standalone Codex CLI/IDE UI, ordinary ChatGPT web and cloud sessions are not claimed.
 

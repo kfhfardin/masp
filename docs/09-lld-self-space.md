@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Self-Spaces, Member-Only Rooms and Prompt Privacy
 
-**Document 9** · current design as of release 0.11.0 (schema v6)
+**Document 9** · introduced in 0.11.0 (schema v6); current as of release 0.11.9 (schema v7)
 
 This document specifies three related privacy features:
 

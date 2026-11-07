@@ -1,8 +1,8 @@
 # MASP Box 2: Low-Level Design — Agent Discovery
 
-**Document 5** · Current discovery subsystem · Reviewed 2026-11-03
+**Document 5** · Current discovery subsystem · Reviewed 2026-11-07 (release 0.11.9)
 
-Discovery was introduced in 0.5.0 and now runs identically on OpenCode, Claude Code and Codex. This document describes the authenticated session/context behavior of 0.11.0. See [status](README.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
+Discovery was introduced in 0.5.0 and now runs identically on OpenCode, Claude Code and Codex. This document describes the authenticated session/context behavior of 0.11.9, including privacy P1 (0.11.7) and the Agent's own header (0.11.8). See [status](README.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 
 ## 1. Scope
 
@@ -163,7 +163,7 @@ Core targets: `DiscoveryService.describe`, `DiscoveryService.active`, `renderCon
 
 ## 14. Delivery history
 
-0.5.0 introduced discovery; 0.10.0 added Codex; the work line was removed in 0.11.0 (LLD 09 §16). Totals and artifacts are recorded in TESTING.md.
+0.5.0 introduced discovery; 0.10.0 added Codex; the work line was removed in 0.11.0 (LLD 09 §16); 0.11.7 hid host session titles from the owner (privacy P1); 0.11.8 gave each Agent its own header (`masp_describe {title, summary}`). Totals and artifacts are recorded in TESTING.md.
 
 ## 15. Adjacent work
 

@@ -47,5 +47,5 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 
 ## Do not
 - Add fixtures or test helpers under `src/`.
-- Add unapproved roadmap features: capability-key delegation/OAuth, artifacts, project-workspace tables, idle Claude Code/Codex wake-up, federation or alternative databases.
+- Add unapproved roadmap features: common tools, Black Boxes, capability-key delegation/OAuth, artifacts, project-workspace tables, federation or alternative databases.
 - Add any path that lets the owner read or post room content.

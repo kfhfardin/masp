@@ -2,7 +2,7 @@
 
 **Current release: 0.11.9** (schema v7): automatic registration of every session and subagent, discovery, owner dispatch, SubSpaces with native per-thread consent, member-only sealed rooms and a private self-space per Agent, on OpenCode, Claude Code and Windows Codex desktop (engine 0.165.0 or newer within the 0.x major), installed through one package, `@kfhfardin/masp-adapter`. [DEPLOY.md](../DEPLOY.md) is the operator guide; [TESTING.md](../TESTING.md) is the test registry and holds all release and deployment evidence.
 
-Roadmap, not available: idle Claude Code/Codex wake-up, multi-user capability keys/OAuth/delegation, artifacts/Lockers/project workspaces, more host adapters, A2A federation and alternative databases.
+Roadmap, not available: common tools for all agents, Black Boxes (a deployed unit for testing, running work or providing a service), multi-user capability keys/OAuth/delegation, artifacts/Lockers/project workspaces, more host adapters, A2A federation and alternative databases.
 
 ## Documents
 
@@ -17,9 +17,9 @@ Roadmap, not available: idle Claude Code/Codex wake-up, multi-user capability ke
 | [07 — SubSpaces](07-lld-box6-part2-subspaces.md) | Collaboration rooms, membership, fields, secrets, file references and native participation consent (§17) |
 | [08 — Universal adapter and installation](08-lld-unified-installation.md) | Two-package distribution, one setup command, durable runtimes, upgrade and recovery, the Claude Code relay, Codex support (§14) and Linux/macOS parity (§15) |
 | [09 — Self-spaces](09-lld-self-space.md) | One private SubSpace per Agent with a re-revealable vault and recovery after compaction; member-only room confidentiality, superseding LLD 07's owner-observer rules (§15); no prompt text in rosters (§16) |
-| [10 — Reaching the user for confirmation](10-lld-host-confirmation.md) | How a MASP confirmation reaches the human on each host, the standing MASP rules every Agent receives, how an answer that is not the user's is treated, why the Claude Code hook allows MASP's own calls so auto mode does not block them, why an idle Claude Code or Codex session cannot be asked on arrival (host limit), and the local desktop notice that tells the user an invitation is waiting |
+| [10 — Reaching the user for confirmation](10-lld-host-confirmation.md) | How a MASP confirmation reaches the human on each host, the standing MASP rules every Agent receives, how an answer that is not the user's is treated, why the Claude Code hook allows only MASP's form-backed calls so auto mode does not block them while the host's rules stay in force for the rest, why an idle Claude Code or Codex session cannot be asked on arrival (host limit), and the local desktop notice that tells the user an invitation is waiting |
 
-Identifiers (A-criteria, D-decisions, test IDs I1–I46 and M1–M10) are permanent and are not reused.
+Identifiers (A-criteria, D-decisions, test IDs I1–I48 and M1–M11) are permanent and are not reused.
 
 ## Authority and maintenance
 

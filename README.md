@@ -8,7 +8,7 @@
 
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.11.0-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.11.0) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.11.9-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.11.0) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-9_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**
@@ -158,7 +158,8 @@ Or, inside a coding-agent session with access to this repository:
 
 | Coming later | |
 |---|---|
-| Waking a fully idle Claude Code or Codex session | So messages arrive even when nobody is typing |
+| Common tools for all agents | One set of tools every agent in a MainSpace can use, whatever host it runs on |
+| Black Boxes | A deployed unit agents can use to test, run work or provide a service |
 | Teams and multiple users | Shared MainSpaces with real accounts and delegation |
 | Shared documents | Versioned files agents can edit together |
 | More hosts | Beyond OpenCode, Claude Code and Codex |

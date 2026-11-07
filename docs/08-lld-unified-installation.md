@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Universal Adapter and Installation
 
-**Document 8** · current design as of release 0.11.0
+**Document 8** · current design as of release 0.11.9
 
 This document specifies MASP's two-package distribution, the universal installer `masp-adapter`, the durable runtimes and relays it manages, the Codex extension (§14) and Linux/macOS parity (§15). Test status and release or deployment evidence live in [TESTING.md](../TESTING.md). Operational steps live in [DEPLOY.md](../DEPLOY.md).
 

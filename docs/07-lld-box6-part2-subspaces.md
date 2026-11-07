@@ -1,8 +1,8 @@
 # MASP Box 6, Part 2: Low-Level Design — SubSpaces
 
-**Document 7** · Current collaboration, native consent and outcome delivery · Reviewed 2026-11-03
+**Document 7** · Current collaboration, native consent and outcome delivery · Reviewed 2026-11-07 (release 0.11.9)
 
-This document describes SubSpaces as implemented in 0.11.0 (schema v6) on OpenCode, Claude Code and Codex: member-only rooms whose content is sealed at rest, native per-thread participation consent (§17), private outcome notices and uniform invitation handling (§7.1). Per-Agent self-spaces reuse the same tables and tools and are specified in [LLD 09](09-lld-self-space.md); member-only confidentiality is specified in [LLD 09 §15](09-lld-self-space.md). See [status](README.md), [DEPLOY.md](../DEPLOY.md) and [TESTING.md](../TESTING.md).
+This document describes SubSpaces as implemented in 0.11.9 (schema v7; SubSpaces were sealed in 0.11.0 / schema v6) on OpenCode, Claude Code and Codex: member-only rooms whose content is sealed at rest, native per-thread participation consent (§17), private outcome notices and uniform invitation handling (§7.1). Per-Agent self-spaces reuse the same tables and tools and are specified in [LLD 09](09-lld-self-space.md); member-only confidentiality is specified in [LLD 09 §15](09-lld-self-space.md). See [status](README.md), [DEPLOY.md](../DEPLOY.md) and [TESTING.md](../TESTING.md).
 
 ## 1. Scope
 

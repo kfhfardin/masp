@@ -1,8 +1,8 @@
 # MASP: Viability Assessment and Upgrade Plan
 
-**Document 1** · Research and decision traceability · Reviewed 2026-11-03 against 0.11.0
+**Document 1** · Research and decision traceability · Reviewed 2026-11-07 against 0.11.9
 
-This document keeps finding IDs F-01–F-22 and the requirement IDs from the original specification review, and records their **current disposition** in release 0.11.0. The original full-system proposal is not a description of delivered software. See [documentation status](README.md), [visual architecture](02-design-architecture.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
+This document keeps finding IDs F-01–F-22 and the requirement IDs from the original specification review, and records their **current disposition** in release 0.11.9. The original full-system proposal is not a description of delivered software. See [documentation status](README.md), [visual architecture](02-design-architecture.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 
 ## 1. Executive summary
 
@@ -68,7 +68,7 @@ One SQLite server is the implemented operating model. Container packaging exists
 
 | ID | Risk | Current response / future work |
 |---|---|---|
-| R1 | Host cannot surface/wake on inbound information | OpenCode delivers immediately, even when idle; Claude Code and Codex deliver at the next hook or bounded Stop continuation. Waking a fully idle Claude Code/Codex session remains future |
+| R1 | Host cannot surface/wake on inbound information | OpenCode delivers immediately, even when idle; Claude Code and Codex deliver at the next hook or bounded Stop continuation, and the watcher shows a local desktop notice when a subspace invitation arrives (LLD 10 §10). Waking a fully idle Claude Code or Codex session is not pursued |
 | R2 | Protocol/host churn | Pin/test actual dependencies (Codex engine pinned, others fail the compatibility gate), keep host logic in adapters, verify native UI separately |
 | R3 | Other vendors' connector or plan restrictions | Future adapter-specific validation; no claim that unlisted platforms are supported |
 | R4 | Peer prompt injection | Provenance framing, bound identity and consent; peer text never authorizes actions; vault reveal needs native confirmation every time |
@@ -87,7 +87,7 @@ The original feasibility scores and week-based estimates were planning judgments
 
 ### 4.7 Verdict
 
-Continue from 0.11.0. Take up later boxes through explicit design and test approval, on all three hosts at once. Source-level feasibility of a new host is not evidence of a working adapter.
+Continue from 0.11.9. Roadmap items (common tools for all agents, Black Boxes as a deployed unit for testing, running work or services, multi-user capability keys/delegation, versioned documents, more hosts, A2A federation) are taken up through explicit design and test approval, on all three hosts at once. Source-level feasibility of a new host is not evidence of a working adapter.
 
 ## 5. Findings and current disposition
 
@@ -107,7 +107,7 @@ Continue from 0.11.0. Take up later boxes through explicit design and test appro
 | **F-12 Documents** | Room file references are exact labeled local paths shown to members, not uploaded/versioned artifacts; MASP never opens or transfers the file. Artifact versions, optimistic concurrency, Lockers and CRDT editing remain future. |
 | **F-13 Equality** | Binding platform-uniformity rule: every feature ships on OpenCode, Claude Code and Codex in the same change with the same contract and wording, proved by shared adapter tests on all three harnesses. Host delivery limits are documented and the same outcome arrives at the earliest moment each host allows. |
 | **F-14 Security** | Bound callers, native consent, member-only rooms sealed at rest, private self-spaces, private encrypted proposals/results, secret-value exclusion, no prompt text leaving the host and untrusted peer framing are implemented. Signed cards/events, comprehensive scanning, generalized quotas and per-Agent E2EE are not. |
-| **F-15 One install** | 0.11.0 publishes two packages: the server `@kfhfardin/masp` and the universal `@kfhfardin/masp-adapter`, whose `setup` configures OpenCode, Claude Code and Codex. The former standalone host packages are retired. Public registry distribution remains future; a remote URL alone does not provision credentials. |
+| **F-15 One install** | MASP publishes two packages (since 0.11.0): the server `@kfhfardin/masp` and the universal `@kfhfardin/masp-adapter`, whose `setup` configures OpenCode, Claude Code and Codex. The former standalone host packages are retired. Public registry distribution remains future; a remote URL alone does not provision credentials. |
 | **F-16 Delivery** | Conditional claim-before-injection prevents duplicate claims but can lose a handoff after a crash. The original at-least-once/cursor/24-hour-dedupe proposal is not the shipped guarantee. |
 | **F-17 Ledger** | State/event commits and payload hashes are implemented; content enters the ledger as hash and length only. Batch signatures, hash chains, OTel spans/metrics and export are not. |
 | **F-18 Humans/tenancy** | Single owner and per-thread humans; no multi-user/team authorization. The dashboard owner cannot consent for Agents. |

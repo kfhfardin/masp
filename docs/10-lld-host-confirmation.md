@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Reaching the User for Confirmation on Every Host
 
-**Document 10** · implemented in release 0.11.4; the local invitation notice (§10) in 0.11.5
+**Document 10** · implemented in release 0.11.4, the local invitation notice (§10) in 0.11.5, and the R2-1/R2-4 hardening in 0.11.6; current as of 0.11.9
 
 This document specifies how a MASP confirmation (joining a room, sharing or revealing a secret, governance) reaches the human on each host, what an Agent must do when it does not, and how MASP treats an answer the host gives on its own. It builds on native per-thread consent (LLD 07 §17) and the relay (LLD 08). Test status is in [TESTING.md](../TESTING.md).
 
