@@ -10,10 +10,10 @@ One repository, one server, one universal adapter, one contract:
 |---|---|---|---|
 | `packages/mainspace` | `@kfhfardin/masp` (bin `masp`) | Its own process: `masp serve` | MainSpace registry, ledger, HTTP API, dashboard and server CLI |
 | `packages/adapter` | `@kfhfardin/masp-adapter` (bin `masp-adapter`) | Installer, reconciliation worker and MCP relay | Paired durable installation; bundles every host adapter |
-| `packages/adapters/opencode` | Private build input, bundled into `masp-adapter` | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent |
-| `packages/adapters/claude-code` | Private build input, bundled into `masp-adapter` | Claude hooks, one process per event | Registration, context/dispatch delivery and PreToolUse identity binding |
-| `packages/adapters/codex` | Private build input, bundled into `masp-adapter` | Codex hooks and metadata-bound local relay | Store-scoped concrete-thread identity, metadata backfill, active context and native consent |
-| `packages/adapter-core` | `@masp/adapter-core` (internal, bundled) | Inside every adapter | Durable queue, activity, authenticated client, roster caching, dispatch framing and polling |
+| `packages/adapters/opencode` (`@masp/host-opencode`) | Private build input, bundled into `masp-adapter` | Inside OpenCode, loaded from `opencode.jsonc` | Registers every OpenCode session as an Agent |
+| `packages/adapters/claude-code` (`@masp/host-claude-code`) | Private build input, bundled into `masp-adapter` | Claude hooks, one process per event | Registration, context/dispatch delivery and PreToolUse identity binding |
+| `packages/adapters/codex` (`@masp/host-codex`) | Private build input, bundled into `masp-adapter` | Codex hooks and metadata-bound local relay | Store-scoped concrete-thread identity, metadata backfill, active context and native consent |
+| `packages/adapter-core` | `@masp/adapter-core` (internal, bundled) | Inside every adapter | Durable queue, activity, authenticated client, roster caching, dispatch framing and polling, and the local files the installer writes and the hosts read (paths, `meta.json`, Codex enrollment) |
 | `packages/shared` | `@masp/shared` (internal, bundled) | Imported by all | The wire contract (Zod schemas), `Platform` enum, id helpers |
 
 `@kfhfardin/masp` and `@kfhfardin/masp-adapter` are the only published packages and always share one version. Host workspaces are never published on their own; the former standalone adapter packages are retired. The universal package bundles the private libraries and the MCP SDK; its one external runtime dependency is the published `@opencode/plugin`.

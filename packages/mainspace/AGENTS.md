@@ -7,7 +7,7 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 - `src/cli.ts`: `masp serve | setup | doctor | service | send | dispatches | verify-state | protect-rooms`; env parsing, bind guard, wiring. Not core.
 - `src/protect.ts`: `masp protect-rooms --backup-dir`, the LLD 09 §15.6 one-time migration for rooms created before 0.11.0 (service stopped; verified backup with keys; `sealExistingRooms`; `verify-state` against the backup). Not core.
 - `src/send.ts`: `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory; ambiguity is an error), `--wait` follow. Not core (I27).
-- `src/setup/`: server-side `setup` (delegates to the universal adapter), server-only `doctor`, `service`; see its AGENTS.md. **Core:** `upsertOpenCodeConfig`, `upsertClaudeSettings` (legacy helpers).
+- `src/setup/`: server-side `setup` (delegates to the universal adapter), server-only `doctor`, `service`; see its AGENTS.md. **Core:** `unsafeWindowsArg`, `isServeCommandLine`, `windowsPowerShell`. The server holds no host-configuration code; that lives in `packages/adapter`.
 - `src/server.ts`: `createApp(deps)`, the Hono app factory, with the browser guard on every route: a non-loopback `Host` (DNS rebinding, skipped only with `MASP_ALLOW_REMOTE=1`), `Sec-Fetch-Site: cross-site|same-site` and a foreign `Origin` are refused with 403. CLI and adapter clients send none of those headers. Not core.
 - `src/config.ts`: `MASP_*` environment. Not core.
 - `src/crypto.ts`: `mintKey()`, `sha256hex()`. Not core.
@@ -20,8 +20,6 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 - `RegistryService.list` → `test/list.test.ts`
 - `SqliteRepository.linkWaitingChildren` → `test/linkWaitingChildren.test.ts`
 - `RegistryService.touch` (and the derived presence it relies on) → `test/touch.test.ts`
-- `upsertOpenCodeConfig` → `test/upsertOpenCodeConfig.test.ts`
-- `upsertClaudeSettings` → `test/upsertClaudeSettings.test.ts`
 - `SqliteRepository.migrate` → `test/migrate.test.ts`: every start re-runs every migration step, so a database holding a replaced vault secret must migrate again without error (a unique index from schema v4 once made such a server unable to restart)
 - `unsafeWindowsArg` (with `safeBrowserUrl`, `src/setup/safe.ts`) → `test/unsafeWindowsArg.test.ts`: the characters that must never reach a Windows shell, batch file or script, and the only URLs handed to `start`
 - `isServeCommandLine` (`src/setup/safe.ts`) → `test/isServeCommandLine.test.ts`: the check before `uninstallService` kills a process on Windows

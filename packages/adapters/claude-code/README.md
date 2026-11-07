@@ -2,7 +2,7 @@
 
 The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). Claude Code has no in-process plugin API, so this adapter is a single hook script that Claude Code runs at lifecycle events, plus the local stdio MCP relay that serves the 22 MASP tools.
 
-This workspace is a private build input bundled into `@kfhfardin/masp-adapter`. The former standalone `@kfhfardin/claude-code-masp` package is retired.
+This workspace (`@masp/host-claude-code`) is a private build input bundled into `@kfhfardin/masp-adapter`. The former standalone `@kfhfardin/claude-code-masp` package is retired.
 
 ```sh
 npx --yes @kfhfardin/masp-adapter@0.11.8 setup --platform claude-code

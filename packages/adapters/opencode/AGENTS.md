@@ -3,7 +3,7 @@
 ## Purpose
 The in-process OpenCode adapter: registration/backfill, activity, per-Agent context, the 22 tools, native participation confirmation and room/owner/approval-outcome delivery through `session.synthetic`. Shared mechanics come from `@masp/adapter-core`; host APIs stay here.
 
-Private build input (workspace name `@kfhfardin/opencode-masp`, never published): its bundle ships inside `@kfhfardin/masp-adapter`, which installs it and passes an explicit `dataDir` option so credentials bind to the selected local installation without changing the host process environment.
+Private build input (workspace name `@masp/host-opencode`, never published): its bundle ships inside `@kfhfardin/masp-adapter`, which installs it and passes an explicit `dataDir` option so credentials bind to the selected local installation without changing the host process environment.
 
 ## Layout
 - `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.

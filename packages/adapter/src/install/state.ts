@@ -1,16 +1,16 @@
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
+import { home as userHome, maspDataDir } from "@masp/adapter-core"
 import { Platform } from "../catalog.js"
 
 export const HostRecord = z.object({ status: z.string(), files: z.record(z.string()), version: z.string().optional() })
 export const InstallState = z.object({ version: z.string(), server: z.string(), runtime: z.string(), node: z.string(), local: z.boolean(), managedAll: z.boolean(), watch: z.boolean(), transport: z.enum(["http", "relay"]), excluded: z.array(Platform), hosts: z.record(HostRecord), updatedAt: z.number() })
 export type InstallState = z.infer<typeof InstallState>
 export type HostRecord = z.infer<typeof HostRecord>
-export const home = () => process.env.HOME ?? process.env.USERPROFILE ?? homedir()
-export const dataDir = () => resolve(process.env.MASP_DATA_DIR ?? join(home(), ".masp"))
+export const home = (): string => userHome()
+export const dataDir = (): string => maspDataDir()
 export const statePath = (data: string) => join(data, "install", "state.json")
 export const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 export const readText = (file: string): string | undefined => existsSync(file) ? readFileSync(file, "utf8") : undefined

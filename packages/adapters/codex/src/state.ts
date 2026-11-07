@@ -1,25 +1,18 @@
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, unlinkSync, readdirSync } from "node:fs"
-import { homedir } from "node:os"
-import { join, resolve } from "node:path"
-import { z } from "zod"
+import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync, readdirSync } from "node:fs"
+import { join } from "node:path"
 import { parse } from "smol-toml"
-import { FileStore, MainSpaceClient, adapterHeaders } from "@masp/adapter-core"
-import { NativeID, SupportedVersion } from "./identity.js"
+import { CodexEnrollment, FileStore, MainSpaceClient, adapterHeaders, canonicalPath, codexHomeDir, codexStoreFile, maspDataDir } from "@masp/adapter-core"
+import { NativeID } from "./identity.js"
 
-export const canonical = (path: string): string => {
-  const result = realpathSync.native(resolve(path))
-  return process.platform === "win32" ? result.toLowerCase() : result
-}
-export const Enrollment = z.object({ id: NativeID, home: z.string(), sqlite: z.string(), server: z.string().url(), binary: z.string(), hostVersion: SupportedVersion })
-export type Enrollment = z.infer<typeof Enrollment>
-export const dataDir = () => process.env.MASP_DATA_DIR ?? join(process.env.HOME ?? process.env.USERPROFILE ?? homedir(), ".masp")
+export type Enrollment = CodexEnrollment
+export const dataDir = (): string => maspDataDir()
 export function enrollment(): Enrollment {
   const id = NativeID.parse(process.env.MASP_CODEX_STORE)
-  const result = Enrollment.parse(JSON.parse(readFileSync(join(dataDir(), "codex/stores", id + ".json"), "utf8")))
-  const home = process.env.CODEX_HOME ?? join(process.env.HOME ?? process.env.USERPROFILE ?? homedir(), ".codex")
+  const result = CodexEnrollment.parse(JSON.parse(readFileSync(codexStoreFile(dataDir(), id), "utf8")))
+  const home = codexHomeDir()
   const config = parse(readFileSync(join(home, "config.toml"), "utf8"))
   const sqlite = typeof config.sqlite_home === "string" ? config.sqlite_home : process.env.CODEX_SQLITE_HOME ?? home
-  if (result.id !== id || result.server !== process.env.MASP_SERVER || canonical(home) !== result.home || canonical(sqlite) !== result.sqlite) throw new Error("CODEX_STORE_ENROLLMENT_REQUIRED")
+  if (result.id !== id || result.server !== process.env.MASP_SERVER || canonicalPath(home) !== result.home || canonicalPath(sqlite) !== result.sqlite) throw new Error("CODEX_STORE_ENROLLMENT_REQUIRED")
   return result
 }
 export const threadDir = (store: Enrollment, native: string): string => join(dataDir(), "codex/threads", store.id, NativeID.parse(native))

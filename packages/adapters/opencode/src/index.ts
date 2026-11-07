@@ -1,7 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, adapterHeaders } from "@masp/adapter-core"
-import { homedir } from "node:os"
-import { join } from "node:path"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, adapterHeaders, maspDataDir } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { buildSystemPart, userTurns } from "./context.js"
@@ -25,7 +23,7 @@ export default Plugin.define({
     const host = ctx as unknown as PluginHost
     const options = parseOptions(host.options, log.warn)
     const store = new PluginStore(host.storage)
-    const authHeaders = adapterHeaders("opencode", options.dataDir ?? process.env.MASP_DATA_DIR ?? join(homedir(), ".masp"), options.server)
+    const authHeaders = adapterHeaders("opencode", options.dataDir ?? maspDataDir(), options.server)
     const client = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, authHeaders)
     const queue = new RegistrationQueue({ client, store, log })
     const builder = new RegistrationBuilder(host.app.version)

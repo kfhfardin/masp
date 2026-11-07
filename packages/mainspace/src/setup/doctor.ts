@@ -1,18 +1,11 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
-import type { Platform } from "@masp/shared"
-import { HOOK_EVENTS, claudeHookPath, claudeLastLogError, claudeMcpConfigured, claudePendingCount, claudeSettingsFile, claudeVersion, findClaude, maspHookEvents, readClaudeMeta } from "./claude.js"
-import { findMaspEntry } from "./config.js"
-import { findOpenCode, openCodeVersion, supportsBackfill } from "./opencode.js"
-import { adapterInstallDir, dataDir, openCodeConfigFile, pluginInstallDir } from "./paths.js"
-import { pluginInstalled } from "./plugin.js"
+import { dataDir } from "./paths.js"
 import { serviceStatus } from "./service.js"
-import { detectPlatforms } from "./setup.js"
 
+// `masp doctor` checks MainSpace only. Host installation, configuration and activation are `masp-adapter doctor`.
 export interface DoctorOptions {
-  serverOnly?: boolean
   server: string
-  only?: Platform | undefined
   env?: NodeJS.ProcessEnv
   log?: (line: string) => void
 }
@@ -60,13 +53,7 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
     valid && privateMode ? r.ok("subspace secret key present (Windows access follows directory ACLs)") : r.bad("subspace secret key has invalid length or non-private permissions")
   } else r.note("subspace secret key will be created on first secret use")
 
-  const platforms = opts.serverOnly ? [] : opts.only ? [opts.only] : detectPlatforms(env)
-  if (!opts.serverOnly && platforms.length === 0) r.bad(`no supported agent platform found on this machine (OpenCode, Claude Code)`)
-  if (opts.serverOnly) r.note("Host checks: masp-adapter doctor")
-  for (const p of platforms) {
-    if (p === "opencode") doctorOpenCode(opts, env, r)
-    if (p === "claude-code") doctorClaudeCode(opts, env, r)
-  }
+  r.note("Host checks: masp-adapter doctor")
 
   try {
     const res = await fetch(`${opts.server}/v1/agents?limit=1`, { signal: AbortSignal.timeout(2_000) })
@@ -79,59 +66,3 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
   return problems === 0 ? 0 : 1
 }
 
-function doctorClaudeCode(opts: DoctorOptions, env: NodeJS.ProcessEnv, r: Report): void {
-  const hook = claudeHookPath(env)
-  existsSync(hook) ? r.ok(`Claude Code hook present at ${hook}`) : r.bad(`Claude Code hook missing at ${hook}; run masp setup`)
-
-  const file = claudeSettingsFile(env)
-  if (!existsSync(file)) r.bad(`Claude Code settings missing at ${file}; run masp setup`)
-  else {
-    const events = maspHookEvents(readFileSync(file, "utf8"))
-    const missing = HOOK_EVENTS.filter((e) => !events.includes(e))
-    missing.length === 0 ? r.ok(`Claude Code hooks configured for ${HOOK_EVENTS.length} events`) : r.bad(`Claude Code hooks missing for ${missing.join(", ")}; run masp setup`)
-  }
-
-  const meta = readClaudeMeta(env)
-  if (!meta) r.bad(`Claude Code adapter has no meta.json; run masp setup`)
-  else if (meta.server && meta.server !== opts.server) r.bad(`Claude Code hook points at ${meta.server} but this check used ${opts.server}`)
-  else r.ok(`Claude Code hook points at ${meta.server ?? opts.server}`)
-
-  const bin = findClaude(env)
-  if (bin) {
-    r.ok(`Claude Code ${claudeVersion(bin) ?? "?"} at ${bin}`)
-    claudeMcpConfigured(bin, opts.server, env) ? r.ok(`Claude Code MCP entry masp → ${opts.server}/mcp`) : r.bad(`Claude Code has no MCP entry for ${opts.server}/mcp; run masp setup`)
-  } else r.note(`Claude Code CLI not on PATH (its config directory exists)`)
-
-  const pending = claudePendingCount(env)
-  pending > 0 ? r.note(`Claude Code: ${pending} registration(s) pending; they are sent at the next hook event`) : r.ok(`Claude Code: nothing pending`)
-  const lastError = claudeLastLogError(env)
-  if (lastError) r.note(`Claude Code hook log, last problem: ${lastError.slice(0, 160)}`)
-  const bf = join(adapterInstallDir("claude-code", env), "backfill.json")
-  if (existsSync(bf)) {
-    try {
-      const b = JSON.parse(readFileSync(bf, "utf8")) as { at?: number; scanned?: number; enqueued?: number }
-      r.ok(`Claude Code history scanned ${b.at ? new Date(b.at).toLocaleString() : "?"}: ${b.scanned ?? "?"} transcript(s) read, ${b.enqueued ?? "?"} registered`)
-    } catch { /* unreadable marker: the next backfill rewrites it */ }
-  } else r.note(`Claude Code history not scanned yet (masp setup runs it, or: node "${hook}" --backfill)`)
-}
-
-function doctorOpenCode(opts: DoctorOptions, env: NodeJS.ProcessEnv, r: Report): void {
-  pluginInstalled(env) ? r.ok(`OpenCode plugin files present in ${pluginInstallDir(env)}`) : r.bad(`OpenCode plugin files missing; run masp setup`)
-
-  const file = openCodeConfigFile(env)
-  if (!existsSync(file)) r.bad(`OpenCode config missing at ${file}; run masp setup`)
-  else {
-    const entry = findMaspEntry(readFileSync(file, "utf8"))
-    if (!entry) r.bad(`no MASP plugin entry in ${file}; run masp setup`)
-    else if (entry.server && entry.server !== opts.server) r.bad(`OpenCode plugin points at ${entry.server} but this check used ${opts.server}`)
-    else r.ok(`OpenCode plugin configured (${entry.package})`)
-  }
-
-  const bin = findOpenCode(env)
-  if (!bin) r.bad(`OpenCode CLI not found on PATH; cannot restart it or read its version`)
-  else {
-    const v = openCodeVersion(bin)
-    r.ok(`OpenCode ${v ?? "?"} at ${bin}`)
-    supportsBackfill(v, env) ? r.ok(`OpenCode backfill of existing sessions supported`) : r.note(`OpenCode backfill needs 2.2.0+ or a running background service; new sessions register live`)
-  }
-}

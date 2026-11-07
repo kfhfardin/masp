@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { Catalog, type Catalog as CatalogType } from "../catalog.js"
 import { atomicWrite, hash } from "./state.js"
@@ -104,9 +104,4 @@ import(pathToFileURL(entry).href).catch(() => { process.stderr.write('[masp] lau
 `
   atomicWrite(file, source)
   return file
-}
-
-export function runtimeVersions(data: string): string[] {
-  const dir = join(data, "runtime", "releases")
-  return existsSync(dir) ? readdirSync(dir).filter(name => !name.includes(".stage-")) : []
 }

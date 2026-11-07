@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { randomUUID } from "node:crypto"
 import { makeHome, startOpenCode } from "./opencode.js"
 import { authHeaders, registrationHeaders, registerBody, startServer, waitFor } from "./server.js"
-import { upsertClaudeSettings } from "../../packages/mainspace/src/setup/claude.js"
+import { patchHostConfig } from "../../packages/adapter/src/hosts/config.js"
 
 const stateFile = process.argv[3]!
 if (process.argv[2] === "--launch") {
@@ -48,7 +48,9 @@ if (process.argv[2] === "--launch") {
     writeFileSync(join(ccDir, "meta.json"), JSON.stringify({ server: server.baseUrl, hostVersion: "manual-M5" }))
     writeFileSync(join(ccDir, "auth.json"), JSON.stringify({ server: server.baseUrl, token: readFileSync(join(server.dataDir, "adapter-claude-code.key"), "utf8").trim() }), { mode: 0o600 })
     const settings = join(home.home, "claude-settings.json"), mcp = join(home.home, "claude-mcp.json")
-    writeFileSync(settings, upsertClaudeSettings(undefined, { hookPath: hook, nodePath: process.execPath }))
+    // The installer's own hook layout (events, sync/async, timeouts). The copied hook takes the launcher's place; it ignores the
+    // launcher's "hook" action argument.
+    writeFileSync(settings, patchHostConfig("claude-code", undefined, { data: server.dataDir, server: server.baseUrl, plugin: "", launcher: hook, node: process.execPath, transport: "http" }))
     writeFileSync(mcp, JSON.stringify({ mcpServers: { masp: { type: "http", url: server.baseUrl + "/mcp" } } }))
     // Reserve the exact native session before issuing its invitation; real SessionStart will replay it.
     execFileSync(process.execPath, [hook], { env: { ...process.env, MASP_DATA_DIR: server.dataDir, MASP_SERVER: server.baseUrl }, input: JSON.stringify({ session_id: ccSession, cwd: home.project2, hook_event_name: "SessionStart", source: "startup", session_title: "M5 Claude native consent" }), stdio: ["pipe", "ignore", "ignore"] })

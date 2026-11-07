@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { home } from "@masp/adapter-core"
 import { join } from "node:path"
 import type { SessionListInput, SessionListOutput } from "./types.js"
 
@@ -13,7 +13,7 @@ interface ServiceRegistration {
 
 // OpenCode's background service registers itself here (documented in its troubleshooting guide).
 export function serviceRegistrationPath(env: NodeJS.ProcessEnv = process.env): string {
-  const state = env.XDG_STATE_HOME ?? join(env.HOME ?? env.USERPROFILE ?? homedir(), ".local", "state")
+  const state = env.XDG_STATE_HOME ?? join(home(env), ".local", "state")
   return join(state, "opencode", "service.json")
 }
 

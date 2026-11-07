@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { parse, stringify, type TomlTable } from "smol-toml"
 import { home } from "../install/state.js"
@@ -7,15 +7,12 @@ import { findExecutable, run } from "../install/process.js"
 import { edit, parseConfig, type HostConfigOptions } from "./config.js"
 import type { HostEvidence } from "../install/policy.js"
 import { CODEX_LATEST_TESTED } from "@masp/shared"
+import { canonicalPath as canonical, codexHomeDir, type CodexEnrollment } from "@masp/adapter-core"
+export type { CodexEnrollment }
 
-export const codexHome = () => process.env.CODEX_HOME ?? join(home(), ".codex")
+export const codexHome = () => codexHomeDir()
 export const codexConfig = () => join(codexHome(), "config.toml")
 export const codexHooks = () => join(codexHome(), "hooks.json")
-const canonical = (path: string) => {
-  const result = existsSync(path) ? realpathSync.native(path) : resolve(path)
-  return process.platform === "win32" ? result.toLowerCase() : result
-}
-export interface CodexEnrollment { id: string; home: string; sqlite: string; server: string; binary: string; hostVersion: string }
 export function codexBinary(): string | undefined {
   const explicit = findExecutable("codex", process.env.CODEX_BIN)
   if (explicit) return explicit

@@ -1,7 +1,7 @@
 import { callerThread, hostID } from "./identity.js"
 import { clientFor, enrollment, threadStore } from "./state.js"
 import { metadata } from "./discovery.js"
-import { Enrollment } from "./state.js"
+import { CodexEnrollment } from "@masp/adapter-core"
 
 export async function bindCall(meta: unknown, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const id = callerThread(meta)
@@ -15,7 +15,7 @@ export async function bindCall(meta: unknown, input: Record<string, unknown>): P
 }
 
 export async function inspectStore(value: unknown): Promise<Record<string, unknown>> {
-  const store = Enrollment.parse(value)
+  const store = CodexEnrollment.parse(value)
   try {
     return await metadata(store, async call => {
       const result = await call("hooks/list", { cwds: [store.home] }) as { data: { hooks: { command?: string; enabled: boolean; trustStatus: string }[]; errors: unknown[] }[] }

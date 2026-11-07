@@ -1,20 +1,13 @@
 {
-  "name": "@kfhfardin/claude-code-masp",
-  "version": "0.8.0",
-  "description": "Claude Code adapter for MASP: a hook script that registers every session and subagent with a MainSpace the moment it starts, reports activity, and backfills history from transcripts.",
+  "name": "@masp/host-claude-code",
+  "version": "0.1.0",
+  "description": "MASP host adapter for Claude Code: the hook script run once per hook event. Private build input, bundled into @kfhfardin/masp-adapter.",
   "license": "Apache-2.0",
   "private": true,
-  "publishConfig": { "registry": "https://npm.pkg.github.com" },
-  "repository": { "type": "git", "url": "git+https://github.com/kfhfardin/masp.git", "directory": "packages/adapters/claude-code" },
-  "homepage": "https://github.com/kfhfardin/masp#readme",
-  "keywords": ["claude-code", "claude-code-hooks", "masp", "agents", "registry"],
   "type": "module",
-  "bin": { "masp-claude-code-hook": "./dist/hook.js" },
-  "files": ["dist/hook.js", "dist/hook.js.map", "README.md"],
   "engines": { "node": ">=22" },
   "scripts": {
-    "build": "tsc -b && node build.mjs",
-    "prepublishOnly": "npm run build"
+    "build": "tsc -b && node build.mjs"
   },
   "devDependencies": {
     "@masp/adapter-core": "0.1.0",

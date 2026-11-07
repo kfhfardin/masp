@@ -12,6 +12,7 @@ import { backupConfig, backupState, health, identifyServer, installWatcher, star
 import { launch, run } from "./process.js"
 import { pathToFileURL } from "node:url"
 import { hostSupport } from "@masp/shared"
+import { ClaudeMeta, CodexEnrollment, codexStoreFile } from "@masp/adapter-core"
 
 export interface Options {
   data: string; server: string; catalog: Catalog; command: "setup" | "upgrade" | "reconcile"
@@ -57,8 +58,8 @@ async function plans(options: Options, state: InstallState | undefined, runtime:
     if (!remove && status !== "ready_to_configure" && status !== "configured_pending_activation") continue
     if (platform === "codex") {
       config.codex ??= prepareCodex(options.data, options.server)
-      const file = join(options.data, "codex/stores", config.codex.id + ".json")
-      const before = readText(file), after = JSON.stringify(config.codex, null, 2) + "\n"
+      const file = codexStoreFile(options.data, config.codex.id)
+      const before = readText(file), after = JSON.stringify(CodexEnrollment.parse(config.codex), null, 2) + "\n"
       if (!remove && before !== after) changes.push({ file, before, after })
     }
     for (const file of files) {
@@ -163,8 +164,9 @@ export async function install(options: Options): Promise<{ code: number; state?:
       credentials(data, options.server, platform, local)
       if (platform === "claude-code") {
         const file = join(data, platform, "meta.json")
-        const previous = JSON.parse(readText(file) ?? "{}") as Record<string, unknown>
-        atomicWrite(file, JSON.stringify({ ...previous, server: options.server, hostVersion: result.version ?? "unknown", hookPath: join(adapterRoot(expectedRuntime), "dist", "adapters", platform, "hook.js") }, null, 2))
+        const previous = ClaudeMeta.safeParse(JSON.parse(readText(file) ?? "{}"))
+        const meta: ClaudeMeta = { ...(previous.success ? previous.data : {}), server: options.server, hostVersion: result.version ?? "unknown", hookPath: join(adapterRoot(expectedRuntime), "dist", "adapters", platform, "hook.js") }
+        atomicWrite(file, JSON.stringify(ClaudeMeta.parse(meta), null, 2))
       }
     }
     applyChanges(initialPlan.changes)

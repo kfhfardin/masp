@@ -37,7 +37,7 @@ const USAGE = `masp ${VERSION}
   masp serve
       Run MainSpace in the foreground (MASP_PORT, MASP_HOST, MASP_DATA_DIR, MASP_LOG_LEVEL).
   masp doctor [--platform ${PLATFORMS.join("|")}] [--server URL]
-      Check MainSpace. Use masp-adapter doctor for host configuration and activation.
+      Check MainSpace. Use masp-adapter doctor for host configuration and activation (--platform is accepted and ignored).
   masp verify-state <database-path> [--baseline <backup-database>] | --runtime-only
       Read-only integrity and retained-record checks for the universal installer.
   masp protect-rooms --backup-dir <empty-dir>
@@ -80,7 +80,6 @@ async function main(argv: string[]): Promise<number> {
     console.error(`--platform must be one of ${PLATFORMS.join(", ")}, got ${platformFlag}`)
     return 2
   }
-  const only = platforms.success ? platforms.data : undefined
 
   switch (command) {
     case "--version":
@@ -99,7 +98,7 @@ async function main(argv: string[]): Promise<number> {
     case "protect-rooms":
       return protectRooms(configFromEnv().dataDir, flag(argv, "--backup-dir"), server)
     case "doctor":
-      return doctor({ server, only, serverOnly: true })
+      return doctor({ server })
     case "service": {
       const sub = argv[1]
       if (sub === "install") { const r = installService({ port }); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }

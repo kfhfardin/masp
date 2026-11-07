@@ -9,7 +9,10 @@ import { NativeHost, codexBinary, type Json } from "../codex/native.js"
 import { installedCli, runNode, VERSION } from "./universal.js"
 import { findOpenCode, startOpenCode } from "./opencode.js"
 import { authHeaders, startServer, waitFor } from "./server.js"
-import { findClaude } from "../../packages/mainspace/src/setup/claude.js"
+import { findExecutable } from "../../packages/adapter/src/install/process.js"
+
+// The real Claude Code executable, as the universal installer finds it (CLAUDE_BIN, then PATH).
+const findClaude = () => findExecutable("claude", process.env.CLAUDE_BIN)
 
 const file = process.argv[3]!
 if (!file) throw new Error("Supply --launch/--worker and a state file")

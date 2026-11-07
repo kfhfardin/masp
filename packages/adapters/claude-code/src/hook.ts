@@ -2,9 +2,8 @@
 // runs `node hook.js --backfill` once with no stdin. Either way: drain what is pending, do the one thing, exit 0,
 // print nothing (LLD §8.3). A MASP problem must never block Claude, so every path ends in exit 0.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
-import { ActivityReporter, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders } from "@masp/adapter-core"
+import { ActivityReporter, ClaudeMeta, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir } from "@masp/adapter-core"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
@@ -14,29 +13,20 @@ import type { HookInput } from "./types.js"
 
 const DEFAULT_SERVER = "http://127.0.0.1:8787"
 
-interface Meta {
-  server?: string
-  hostVersion?: string
-  roster?: { enabled?: boolean; maxLines?: number; shareWork?: boolean }
-  dispatch?: { enabled?: boolean; wakeBudget?: number }
-}
-
-function home(env: NodeJS.ProcessEnv): string {
-  return env.HOME ?? env.USERPROFILE ?? homedir()
-}
-
 export function adapterDir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.MASP_DATA_DIR ?? join(home(env), ".masp"), "claude-code")
+  return join(maspDataDir(env), "claude-code")
 }
 
 export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.CLAUDE_CONFIG_DIR ?? join(home(env), ".claude")
+  return claudeDir(env)
 }
 
-function readMeta(dir: string): Meta {
+// meta.json as the installer wrote it; anything unreadable or malformed means the defaults.
+function readMeta(dir: string): ClaudeMeta {
   try {
     const f = join(dir, "meta.json")
-    return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Meta) : {}
+    const parsed = existsSync(f) ? ClaudeMeta.safeParse(JSON.parse(readFileSync(f, "utf8"))) : undefined
+    return parsed?.success ? parsed.data : {}
   } catch {
     return {}
   }

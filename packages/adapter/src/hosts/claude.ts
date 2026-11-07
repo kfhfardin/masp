@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { home } from "../install/state.js"
+import { claudeConfigDir } from "@masp/adapter-core"
 import { findExecutable, run } from "../install/process.js"
 import { edit, parseConfig, type HostConfigOptions } from "./config.js"
 import type { HostEvidence } from "../install/policy.js"
 
-export const claudeDirectory = () => process.env.CLAUDE_CONFIG_DIR ?? join(home(), ".claude")
+export const claudeDirectory = () => claudeConfigDir()
 export const claudeSettings = () => join(claudeDirectory(), "settings.json")
 export const claudeMcp = () => process.env.CLAUDE_CONFIG_DIR ? join(claudeDirectory(), ".claude.json") : join(home(), ".claude.json")
 const events = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse"]
