@@ -134,6 +134,12 @@ it("a delivered message is read: the next default read does not return it again,
     f.rooms.say(id, { agent_id: f.a, text: "four" })
     const four = f.dispatch.pending({ agent_id: f.b }).find(d => d.text === "four")!
     f.dispatch.markDelivered(four.dispatch_id, f.b, "claude-code.context")   // out of order: the cursor stays
-    expect(f.rooms.read(id, f.b).messages.map(m => m.text)).toEqual(["three", "four"])   // nothing skipped
+    const three = f.dispatch.pending({ agent_id: f.b }).find(d => d.text === "three")!
+    f.dispatch.markDelivered(three.dispatch_id, f.b, "claude-code.context")  // the gap is filled: the cursor catches up over both
+    expect(f.rooms.read(id, f.b).messages).toEqual([])
+    f.rooms.say(id, { agent_id: f.a, text: "five" })
+    f.rooms.say(id, { agent_id: f.a, text: "six" })
+    f.dispatch.markDelivered(f.dispatch.pending({ agent_id: f.b }).find(d => d.text === "six")!.dispatch_id, f.b, "claude-code.context")
+    expect(f.rooms.read(id, f.b).messages.map(m => m.text)).toEqual(["five", "six"])    // a gap: nothing skipped
   } finally { f.repo.close() }
 })

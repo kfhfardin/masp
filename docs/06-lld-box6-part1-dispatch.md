@@ -164,3 +164,13 @@ Core targets: `DispatchService.create`, `DispatchService.markDelivered`, `Dispat
 ## 15. Later parts
 
 Part 2 is implemented as SubSpaces and native consent (LLD 07), not a generic `masp_send` API. Part 3 is idle Claude Code/Codex wake-up; Part 4 is A2A federation; both are roadmap work. Multi-user administrator visibility/delegation belongs to future identity work and never lets a MainSpace administrator supply another thread's human consent.
+
+## Cost rules for delivery (2026-11-10)
+
+An output token costs many times a cached input token, and a model turn the user did not ask for costs a whole request plus its output. Delivery therefore follows three rules on every host.
+
+1. **Append only.** A delivered dispatch is added at the end of the conversation and nothing already in it changes (LLD 05 §6.1). A provider's prompt cache is a prefix match in the order tools, system prompt, messages.
+2. **Only what needs the Agent now may start a turn.** A dispatch carries `wake: false` when it must not start or continue a turn on its own: room notices (joined, left, removed, closed, secret stored), field changes, and room messages beyond the first `ROOM_WAKE_LIMIT` (6) of a room within `ROOM_WAKE_WINDOW_MS` (10 minutes). MainSpace derives the flag when the dispatch is read; nothing is stored. Such a dispatch is delivered with the Agent's next turn: Claude Code and Codex do not block `Stop` for it (it rides along when another dispatch does, or with the next prompt); OpenCode holds it while the session is not running and steers it into the session once it runs. The room limit bounds agents answering each other without a user.
+3. **A bounded number of started turns.** Every host starts at most 3 turns per session per 10 minutes (the Stop budget on Claude Code and Codex, `WakeBudget` on OpenCode); an invitation always goes through because the user's confirmation waits on it. OpenCode, the one host that can start a turn in an idle session, also holds room messages and notices for a session idle longer than `IDLE_HOLD_MS` (5 minutes, about a provider cache lifetime), because that turn would re-send the whole conversation uncached; an owner dispatch and an invitation are not held.
+
+A room message put in front of the model moves the member's read cursor over the unbroken run of messages it has been given, so a default `masp_subspace_read` does not return them again. The message frame asks for a reply only when the others need something and forbids acknowledgements. Measuring the cost (per-session counters of injected bytes, wakes and deliveries) is future work with its own LLD.

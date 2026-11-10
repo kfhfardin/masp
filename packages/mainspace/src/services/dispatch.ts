@@ -237,14 +237,21 @@ export class DispatchService {
   }
 
   // A room message put in front of the model has been read: move the member's cursor, so masp_subspace_read does not return
-  // it again. Only the next message in order moves it; a gap (an earlier message still pending, or one not addressed to this
-  // member) leaves the cursor where it is, so nothing is ever skipped.
+  // it again. The cursor moves over the unbroken run of messages this member has been given (or wrote); it stops at the first
+  // one still pending or never addressed to it, so nothing is skipped, in whatever order an adapter claims its dispatches.
   private markRead(row: DispatchRow, now: number): void {
     if (!row.subspace_id || !row.ref || (row.kind !== "message" && row.kind !== "system")) return
-    const message = this.repo.getMessage(row.ref), member = this.repo.getMember(row.subspace_id, row.agent_id)
-    if (!message || !member || member.ended_at !== null || message.seq !== member.last_read_seq + 1) return
-    this.repo.advanceRead(row.subspace_id, row.agent_id, message.seq)
-    this.ledger.append({ type: "subspace.read", actor: row.agent_id, subject_kind: "subspace", subject_id: row.subspace_id, now, payload: { through_seq: message.seq } })
+    const member = this.repo.getMember(row.subspace_id, row.agent_id)
+    if (!member || member.ended_at !== null) return
+    const given = new Set(this.repo.listDispatches({ limit: 500, agent_id: row.agent_id, subspace_id: row.subspace_id }).filter((d) => d.delivered_at !== null && d.ref).map((d) => d.ref!))
+    let through = member.last_read_seq
+    for (const m of this.repo.listMessages(row.subspace_id, member.last_read_seq, 200)) {
+      if (m.seq !== through + 1 || !(m.sender === row.agent_id || given.has(m.id))) break
+      through = m.seq
+    }
+    if (through === member.last_read_seq) return
+    this.repo.advanceRead(row.subspace_id, row.agent_id, through)
+    this.ledger.append({ type: "subspace.read", actor: row.agent_id, subject_kind: "subspace", subject_id: row.subspace_id, now, payload: { through_seq: through } })
   }
 
   // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT).

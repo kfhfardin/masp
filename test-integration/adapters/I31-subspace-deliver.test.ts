@@ -40,7 +40,8 @@ for (const h of harnesses) it.skipIf(!h.available())(`I31 [${h.platform}]: subsp
     expect(block ?? "").not.toContain("Your subspace " + id)
     await waitFor(async () => (await rig.modelContext(b, bID))?.includes("token") === true, 10000, "the waiting secret in the model's own context")
     // The default read is the bare minimum: the messages not read yet, no member list, fields or shared files.
-    const read = await tool(b, "masp_subspace_read", { subspace_id: id }) as unknown as { messages: { text: string }[]; members?: unknown; waiting_secrets?: string[] }
+    // What was delivered to the model counts as read (on the hook hosts the prompt above delivered both), so the whole thread is asked for.
+    const read = await tool(b, "masp_subspace_read", { subspace_id: id, since_seq: 0 }) as unknown as { messages: { text: string }[]; members?: unknown; waiting_secrets?: string[] }
     expect(read.messages.map(m => m.text)).toEqual(expect.arrayContaining(["batch-first", "batch-second"]))
     expect(read).not.toHaveProperty("members")
     expect(read.waiting_secrets).toEqual(["token"])
