@@ -4,6 +4,11 @@ import { z } from "zod"
 
 export const DISPATCH_TEXT_MAX = 4000
 export const ACK_NOTE_MAX = 1000
+// A model turn the user did not ask for costs a whole request and its output, so only what needs the Agent now starts one.
+// Within one room, the first ROOM_WAKE_LIMIT messages in ROOM_WAKE_WINDOW_MS may wake their recipients; later ones wait for
+// the recipient's next turn, which bounds agents answering each other without a user.
+export const ROOM_WAKE_LIMIT = 6
+export const ROOM_WAKE_WINDOW_MS = 10 * 60_000
 
 export const DispatchMode = z.enum(["queue", "steer"])
 export type DispatchMode = z.infer<typeof DispatchMode>
@@ -43,6 +48,9 @@ export const Dispatch = z.object({
   delivered_via: z.string().nullable(),
   acknowledged_at: z.number().int().nullable(),
   ack_note: z.string().nullable(),
+  // false: deliver with the Agent's next turn, never start or continue a turn for it (room notices, field changes, messages
+  // past the room's wake limit). Absent means it may wake.
+  wake: z.boolean().optional(),
 })
 export type Dispatch = z.infer<typeof Dispatch>
 

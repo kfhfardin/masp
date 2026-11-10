@@ -511,6 +511,10 @@ export class SqliteRepository implements Repository {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ? AND sender = ? AND kind = 'say' AND created_at >= ?`).get(subspaceID, sender, since) as { n: number }).n
   }
 
+  countRoomSays(subspaceID: string, since: number, uptoSeq: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ? AND kind = 'say' AND created_at >= ? AND seq <= ?`).get(subspaceID, since, uptoSeq) as { n: number }).n
+  }
+
   upsertField(row: FieldRow): void {
     this.db.prepare(`INSERT INTO subspace_field (subspace_id, name, type, value, set_by, set_at) VALUES (@subspace_id, @name, @type, @value, @set_by, @set_at)
       ON CONFLICT (subspace_id, name) DO UPDATE SET type = excluded.type, value = excluded.value, set_by = excluded.set_by, set_at = excluded.set_at`).run({ ...row, value: this.seal(`field|${row.subspace_id}|${row.name}`, row.value) })

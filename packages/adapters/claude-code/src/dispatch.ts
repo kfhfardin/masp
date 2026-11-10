@@ -123,7 +123,8 @@ export class HookDispatcher {
     if (!rec || !this.deps.dispatch) return undefined
     const pending = await this.pendingFor(rec.agentID)
     const wakes = Array.isArray(rec.meta?.wakes) ? (rec.meta.wakes as number[]) : []
-    const decision = stopDecision(pending, wakes, input.stop_hook_active === true, this.now(), this.deps.wakeBudget ?? DEFAULT_WAKE_BUDGET)
+    // A dispatch marked wake: false waits for the user's next turn; when something else continues the turn it rides along.
+    const decision = stopDecision(pending.some((d) => d.wake !== false) ? pending : [], wakes, input.stop_hook_active === true, this.now(), this.deps.wakeBudget ?? DEFAULT_WAKE_BUDGET)
     if (decision.kind === "continue") return undefined
     const claimed: string[] = []
     for (const d of pending) await claimAndDeliver(this.deps.dispatch, d, "claude-code.stop", async (text) => { claimed.push(text) }, this.deps.log)

@@ -63,7 +63,7 @@ it("I33: authenticated native decisions, independent membership consent, free co
     const joining = await act(b, root + "/invitations/answer", { answer: "accept" })
     await finish(b, joining.body)
     const eventsBefore = (await call("/v1/events?type=approval.requested&limit=500", authHeaders(base))).body.events
-    expect((await act(b, root + "/messages", { text: "free room conversation" })).body.text).toBe("free room conversation")
+    expect((await act(b, root + "/messages", { text: "free room conversation" })).body).toMatchObject({ kind: "say", seq: expect.any(Number) })
     expect((await act(b, root + "/fields/status", { type: "text", value: "ready" }, "PUT")).status).toBe(200)
     expect((await call("/v1/events?type=approval.requested&limit=500", authHeaders(base))).body.events).toEqual(eventsBefore)
     expect((await act(c, root + "?agent_id=" + c)).status).toBe(403)
@@ -207,7 +207,7 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     expect((await stillPending.json()).status).toBe("pending")
     const complete = await call(await connect("accept"), "masp_approval_status", {})
     expect(complete).toMatchObject({ purpose: "Headless pending", relation: "owner" })
-    expect(await call(headless, "masp_subspace_say", { subspace_id: complete.subspace_id, text: "No elicitation after joining" })).toMatchObject({ text: "No elicitation after joining" })
+    expect(await call(headless, "masp_subspace_say", { subspace_id: complete.subspace_id, text: "No elicitation after joining" })).toMatchObject({ kind: "say", message_id: expect.any(String) })
 
     // R2-4: the user answers Allow, but an invitee renames itself while the form is open, so the proposal is stale when
     // MASP decides. That is MASP's outcome, not a missing answer: the Agent sees "stale" and is never told to ask again.

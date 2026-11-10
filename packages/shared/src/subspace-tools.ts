@@ -13,6 +13,7 @@ import {
   SUBSPACE_PURPOSE_MAX,
   SecretRef,
   SubspaceSummary,
+  MessageReceipt,
   SubspaceReadCompact,
   SubspaceView,
 } from "./subspace.js"
@@ -35,7 +36,7 @@ export const SUBSPACE_TOOLS = {
   masp_subspace_say: {
     description: "Say something in a subspace you are a member of. Every other member receives it inside its own session, framed as from you (not from its user). `to` narrows delivery to some members; the message is still in the thread for all. Max 16000 chars. With subspace_id \"self\" it saves a note to your private memory instead: only you can read it, and it survives compaction.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, text: z.string().min(1).max(MESSAGE_TEXT_MAX), to: z.array(agentRef).optional(), idempotency_key: idempotencyKey }),
-    output: Message,
+    output: MessageReceipt,
   },
   masp_subspace_read: {
     description: "Read a subspace: by default only the messages you have not read yet (since_seq 0 for the whole thread) and what needs you to act (waiting secrets, pending invitations and requests); details true adds the members, fields, secret names and shared files. Your own private memory (subspace_id \"self\") always returns everything. Reading marks the messages delivered to you. A non-member gets the existence view only. subspace_id \"self\" reads your private memory: your own notes, fields and vault names, which survive context compaction.",

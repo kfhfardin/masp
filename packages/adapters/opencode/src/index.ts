@@ -4,7 +4,7 @@ import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { appendText, buildSystemPart, userTurns } from "./context.js"
 import { confirmParticipation } from "./consent.js"
-import { SessionStatusMap, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
+import { SessionStatusMap, WakeBudget, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
@@ -142,7 +142,7 @@ export default Plugin.define({
     const deliveryLifetime = new AbortController()
     if (options.dispatch.enabled) {
       const delivery = {
-        host, client, statuses, findSession: (id: string) => store.findSession(id), log,
+        host, client, statuses, budget: new WakeBudget(), findSession: (id: string) => store.findSession(id), log,
         acceptsSession: (session: SessionInfo) => filter.acceptsLive(session),
         signal: deliveryLifetime.signal,
         ...(typeof host.permission?.assert === "function" && typeof host.permission.hook === "function" ? {

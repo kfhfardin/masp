@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto"
 import {
   LOCAL_PRINCIPAL_ID,
+  ROOM_WAKE_LIMIT,
+  ROOM_WAKE_WINDOW_MS,
   dispatchID,
   dispatchState,
   type CreateDispatchRequest,
@@ -175,6 +177,7 @@ export class DispatchService {
       if (!this.readable(row)) throw new DispatchNotYours()
       if (!this.repo.markDelivered(id, now, via)) throw new AlreadyDelivered(row.delivered_via, row.delivered_at)
       this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via } })
+      this.markRead(row, now)
       return this.toPublic(this.repo.getDispatch(id)!)
     })
   }
@@ -233,6 +236,26 @@ export class DispatchService {
     return { dispatches: out.map((r) => this.toPublic(r)), pending }
   }
 
+  // A room message put in front of the model has been read: move the member's cursor, so masp_subspace_read does not return
+  // it again. Only the next message in order moves it; a gap (an earlier message still pending, or one not addressed to this
+  // member) leaves the cursor where it is, so nothing is ever skipped.
+  private markRead(row: DispatchRow, now: number): void {
+    if (!row.subspace_id || !row.ref || (row.kind !== "message" && row.kind !== "system")) return
+    const message = this.repo.getMessage(row.ref), member = this.repo.getMember(row.subspace_id, row.agent_id)
+    if (!message || !member || member.ended_at !== null || message.seq !== member.last_read_seq + 1) return
+    this.repo.advanceRead(row.subspace_id, row.agent_id, message.seq)
+    this.ledger.append({ type: "subspace.read", actor: row.agent_id, subject_kind: "subspace", subject_id: row.subspace_id, now, payload: { through_seq: message.seq } })
+  }
+
+  // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT).
+  private wakes(r: DispatchRow, message: { kind: string; seq: number; created_at: number } | undefined): boolean {
+    if (!r.subspace_id) return true
+    if (r.kind === "system") return false
+    if (r.kind !== "message" || !message) return true
+    if (message.kind !== "say") return false
+    return this.repo.countRoomSays(r.subspace_id, message.created_at - ROOM_WAKE_WINDOW_MS, message.seq) <= ROOM_WAKE_LIMIT
+  }
+
   private toPublic(r: DispatchRow, viewer: Viewer = "agent"): Dispatch {
     const agent = this.repo.getAgent(r.agent_id)
     const room = r.subspace_id ? this.repo.getSubspace(r.subspace_id) : undefined
@@ -267,6 +290,7 @@ export class DispatchService {
       delivered_via: r.delivered_via,
       acknowledged_at: r.acknowledged_at,
       ack_note: r.ack_note,
+      ...(this.wakes(r, message) ? {} : { wake: false }),
     }
   }
 }

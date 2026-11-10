@@ -85,7 +85,10 @@ export class CodexAdapter {
           if (next.text) parts.push(next.text)
         }
       }
-      for (const dispatch of await client.pending({ agentID: record.agentID }) ?? []) await claimAndDeliver(client, dispatch, stop ? "codex.stop" : "codex.context", async text => { parts.push(text) }, silentLogger)
+      const pending = await client.pending({ agentID: record.agentID }) ?? []
+      // A dispatch marked wake: false never continues a turn on its own; it rides along with one that does, or the next prompt.
+      if (stop && !pending.some(d => d.wake !== false)) return {}
+      for (const dispatch of pending) await claimAndDeliver(client, dispatch, stop ? "codex.stop" : "codex.context", async text => { parts.push(text) }, silentLogger)
       if (!parts.length) return {}
       if (stop) {
         await files.setAgent(key, { ...record, meta: { ...record.meta, wakes: [...wakes, Date.now()] } })

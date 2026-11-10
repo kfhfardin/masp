@@ -57,7 +57,7 @@ function rig(opts: { heads?: Record<string, string[]>; serverUp?: boolean; roste
       return { kind: "ok", value: { ...d!, state: "delivered", delivered_via: via } }
     },
   }
-  const send = (id: string, text: string) => pendingList.push({ dispatch_id: id, agent_id: "agt_1", agent_handle: "@claude-0001", sender: "prn_local", sender_name: "ana", text, mode: "queue", state: "pending", created_at: now, delivered_at: null, delivered_via: null, acknowledged_at: null, ack_note: null })
+  const send = (id: string, text: string, wake?: boolean) => pendingList.push({ ...(wake === false ? { wake } : {}), dispatch_id: id, agent_id: "agt_1", agent_handle: "@claude-0001", sender: "prn_local", sender_name: "ana", text, mode: "queue", state: "pending", created_at: now, delivered_at: null, delivered_via: null, acknowledged_at: null, ack_note: null })
   const dispatcher = new HookDispatcher({ store, queue, reporter, builder: new ClaudeRequestBuilder("2.1.308"), log: silentLogger, now: () => now, readHead: (p) => opts.heads?.[p], budgetMs: 1_000, roster, dispatch: dispatchClient, wakeBudget: 2 })
   return { dispatcher, store, registered, activity, claimed, send, tick: (ms: number) => { now += ms }, now: () => now, bump: () => { etag++ }, invite: () => { etag++; invited = true } }
 }
@@ -184,4 +184,19 @@ describe("HookDispatcher.handle", () => {
     expect(up.registered).toHaveLength(1)
     expect(up.activity.at(-1)).toEqual({ id: "agt_1", at: up.now(), title: "Picked up again" })
   })
+})
+
+it("Stop is not blocked for a dispatch that must not wake; it rides along with one that may, or with the next prompt", async () => {
+  const r = rig()
+  await r.dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "startup" })
+  r.send("dsp_quiet", "someone joined", false)
+  expect(await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })).toBeUndefined()
+  expect(r.claimed).toEqual([])
+  r.send("dsp_loud", "please review")
+  const stop = await r.dispatcher.handle({ ...base, hook_event_name: "Stop" })
+  expect(stop?.reason).toContain("someone joined")
+  expect(stop?.reason).toContain("please review")
+  r.send("dsp_quiet_2", "a field changed", false)
+  const next = await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "hi" })
+  expect(next?.additionalContext).toContain("a field changed")
 })

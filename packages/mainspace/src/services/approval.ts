@@ -89,7 +89,10 @@ export class ApprovalService {
     }
     // Participation consent authorizes ordinary conversation in this room. Credentials and membership
     // governance still need their own native permission; no per-message approval records are created.
-    if (name === "masp_subspace_say") return this.rooms.say(room!, payload as unknown as SayRequest)
+    if (name === "masp_subspace_say") {
+      const m = this.rooms.say(room!, payload as unknown as SayRequest)
+      return { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
+    }
     if (name === "masp_field_set") return this.rooms.fieldSet(room!, payload.name as string, payload as unknown as FieldSetRequest)
     return this.prepare(actor, name, payload)
   }

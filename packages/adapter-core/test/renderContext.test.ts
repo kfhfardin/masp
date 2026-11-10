@@ -54,7 +54,7 @@ describe("renderContext", () => {
     expect(header({ title: "Fix login", title_source: "host" })).toBe("Your header (what other agents and the owner see): no title of your own yet · no summary yet. Set it now with masp_describe {title, summary}.")
     expect(header({ title: "Auth callback move", title_source: "agent" })).toContain("Set it now")
     expect(header({ title: "Auth callback move", title_source: "agent", summary: "moving the OAuth callback; tests next" }))
-      .toBe('Your header (what other agents and the owner see): title "Auth callback move" · says: moving the OAuth callback; tests next. Update it with masp_describe when your work changes.')
+      .toBe('Your header (what other agents and the owner see): title "Auth callback move" · says: moving the OAuth callback; tests next. Update it with masp_describe when your task changes.')
     expect(MASP_RULES).toContain("Keep your header current")
     expect(MASP_RULES).toContain("never secrets or your user's words")
   })

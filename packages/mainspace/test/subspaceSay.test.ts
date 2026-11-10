@@ -1,5 +1,6 @@
 import { expect, it } from "vitest"
 import { fixture } from "./subspace-fixture.js"
+import { ROOM_WAKE_LIMIT, ROOM_WAKE_WINDOW_MS } from "@masp/shared"
 import { RATE_WINDOW_MS } from "../src/services/subspace.js"
 
 it("fans out to offline members and advances read receipts only for the page actually read", () => {
@@ -98,5 +99,41 @@ it("readForAgent returns the bare minimum unless details are asked for, and the 
     expect(full.fields.map(x => x.name)).toEqual(["status"])
     const self = f.rooms.resolveSelf(f.a).id
     expect(f.rooms.readForAgent(self, f.a, undefined, 50, false)).toMatchObject({ kind: "self", fields: [], members: expect.any(Array) })
+  } finally { f.repo.close() }
+})
+
+it("marks what may wake a recipient: the first messages of a room in the window, never notices or field changes", () => {
+  const f = fixture()
+  try {
+    const id = f.open()
+    for (let i = 1; i <= ROOM_WAKE_LIMIT + 2; i++) f.rooms.say(id, { agent_id: f.a, text: "m" + i })
+    f.rooms.fieldSet(id, "status", { agent_id: f.a, type: "text", value: "draft" })
+    const pending = f.dispatch.pending({ agent_id: f.b })
+    const says = pending.filter(d => d.kind === "message" && d.text.startsWith("m"))
+    expect(says.map(d => d.wake !== false)).toEqual([...Array(ROOM_WAKE_LIMIT).fill(true), false, false])
+    expect(pending.filter(d => d.kind === "system").every(d => d.wake === false)).toBe(true)
+    expect(pending.find(d => d.text.includes("status"))?.wake).toBe(false)
+    // A quiet window later the room may wake its members again.
+    f.tick(ROOM_WAKE_WINDOW_MS + 1)
+    f.rooms.say(id, { agent_id: f.a, text: "later" })
+    expect(f.dispatch.pending({ agent_id: f.b }).find(d => d.text === "later")?.wake).toBeUndefined()
+  } finally { f.repo.close() }
+})
+
+it("a delivered message is read: the next default read does not return it again, and a gap never skips a message", () => {
+  const f = fixture()
+  try {
+    const id = f.open()
+    f.rooms.read(id, f.b)                                                    // b is up to date
+    f.rooms.say(id, { agent_id: f.a, text: "one" })
+    f.rooms.say(id, { agent_id: f.a, text: "two" })
+    const one = f.dispatch.pending({ agent_id: f.b }).find(d => d.text === "one")!
+    f.dispatch.markDelivered(one.dispatch_id, f.b, "claude-code.context")    // put in front of the model: read
+    expect(f.rooms.read(id, f.b).messages.map(m => m.text)).toEqual(["two"])
+    f.rooms.say(id, { agent_id: f.a, text: "three" })
+    f.rooms.say(id, { agent_id: f.a, text: "four" })
+    const four = f.dispatch.pending({ agent_id: f.b }).find(d => d.text === "four")!
+    f.dispatch.markDelivered(four.dispatch_id, f.b, "claude-code.context")   // out of order: the cursor stays
+    expect(f.rooms.read(id, f.b).messages.map(m => m.text)).toEqual(["three", "four"])   // nothing skipped
   } finally { f.repo.close() }
 })

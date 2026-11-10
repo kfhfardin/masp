@@ -80,6 +80,10 @@ export const Message = z.object({
 })
 export type Message = z.infer<typeof Message>
 
+// What masp_subspace_say returns: the model wrote the text itself, so it is not sent back.
+export const MessageReceipt = Message.pick({ message_id: true, subspace_id: true, seq: true, kind: true, created_at: true })
+export type MessageReceipt = z.infer<typeof MessageReceipt>
+
 export const Field = z.object({
   name: z.string(),
   type: FieldType,

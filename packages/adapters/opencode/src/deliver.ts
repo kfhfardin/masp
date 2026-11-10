@@ -21,10 +21,33 @@ export class SessionStatusMap {
 
 export type Decision = { channel: DeliveredVia; delivery: "queue" | "steer" } | "hold"
 
+export const WAKE_WINDOW_MS = 10 * 60_000
+export const DEFAULT_WAKE_BUDGET = 3
+
+// Turns started for a session that was not running, per session per window: the same bound the hook hosts put on Stop.
+export class WakeBudget {
+  private readonly wakes = new Map<string, number[]>()
+  constructor(private readonly budget = DEFAULT_WAKE_BUDGET, private readonly now: () => number = Date.now) {}
+  left(sessionID: string): boolean {
+    const recent = (this.wakes.get(sessionID) ?? []).filter((t) => this.now() - t < WAKE_WINDOW_MS)
+    this.wakes.set(sessionID, recent)
+    return recent.length < this.budget
+  }
+  spend(sessionID: string): void { this.wakes.set(sessionID, [...(this.wakes.get(sessionID) ?? []), this.now()]) }
+}
+
+// What decideDelivery needs to know about one dispatch beyond its mode.
+export interface DeliveryContext { wake?: boolean | undefined; kind?: string | undefined; budgetLeft?: boolean | undefined }
+
 // Pure (LLD 06 §7.2): which synthetic delivery, or hold. `gone` means the host no longer has the session.
-export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: boolean): Decision {
+// A session that is not running is only started for a dispatch that may wake it (`wake` not false) and while the wake
+// budget lasts; an invitation always goes through, because the user's confirmation is waiting on it. What is held joins the
+// session's next turn: steered into it once it runs, so it never starts a turn of its own.
+export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: boolean, d: DeliveryContext = {}): Decision {
   if (gone) return "hold"
-  if (mode === "steer" && status === "running") return { channel: "opencode.steer", delivery: "steer" }
+  if (status === "running") return mode === "steer" || d.wake === false ? { channel: "opencode.steer", delivery: "steer" } : { channel: "opencode.synthetic", delivery: "queue" }
+  if (d.wake === false) return "hold"
+  if (d.kind !== "invitation" && d.budgetLeft === false) return "hold"
   return { channel: "opencode.synthetic", delivery: "queue" }
 }
 
@@ -32,6 +55,7 @@ export interface DelivererDeps {
   host: Pick<PluginHost, "session">
   client: DispatchClient
   statuses: SessionStatusMap
+  budget?: WakeBudget
   findSession: (agentID: string) => Promise<string | undefined>
   acceptsSession?: (session: SessionInfo) => boolean
   confirmInvitation?: (sessionID: string, agentID: string, subspaceID: string) => Promise<unknown>
@@ -57,8 +81,10 @@ export function makeDeliverer(deps: DelivererDeps): (d: Dispatch) => Promise<Del
     } catch {
       gone = true
     }
-    const decision = decideDelivery(deps.statuses.get(sessionID), d.mode, gone)
+    const status = deps.statuses.get(sessionID)
+    const decision = decideDelivery(status, d.mode, gone, { wake: d.wake, kind: d.kind, budgetLeft: deps.budget?.left(sessionID) })
     if (decision === "hold") return undefined
+    if (status !== "running") deps.budget?.spend(sessionID)
     return claimAndDeliver(deps.client, d, decision.channel, async (text) => {
       if (d.kind === "invitation" && d.subspace_id && deps.confirmInvitation) {
         // Human decisions may take minutes. Start now, independently of both model execution
@@ -103,8 +129,11 @@ export function makeBatchDeliverer(deps: DelivererDeps): (list: Dispatch[]) => P
         if (!sessionID || !deps.host.session.synthetic) continue
         const session = await deps.host.session.get({ sessionID })
         if (deps.acceptsSession && !deps.acceptsSession(session)) continue
-        const decision = decideDelivery(deps.statuses.get(sessionID), first.mode, false)
+        const status = deps.statuses.get(sessionID)
+        // One turn for the group: it wakes the session if any of its messages may.
+        const decision = decideDelivery(status, first.mode, false, { wake: group.some((d) => d.wake !== false), kind: first.kind, budgetLeft: deps.budget?.left(sessionID) })
         if (decision === "hold") continue
+        if (status !== "running") deps.budget?.spend(sessionID)
         const claimed: Dispatch[] = []
         for (const d of group) if ((await deps.client.delivered(d.dispatch_id, d.agent_id, decision.channel)).kind === "ok") claimed.push(d)
         if (!claimed.length) continue
