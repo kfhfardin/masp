@@ -77,7 +77,7 @@ export class ApprovalService {
     if (name === "masp_subspace_read") {
       const member = room && this.repo.getMember(room, actor.agentID)
       if (member && member.ended_at === null && !this.hasConsent(room!, actor.agentID)) return this.prepare(actor, "masp_subspace_accept", { subspace_id: room })
-      return this.rooms.read(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number)
+      return this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true)
     }
     if (name === "masp_subspace_leave" && !payload.note) return this.rooms.leave(room!, actor.agentID)
     if (name === "masp_subspace_decline" && !payload.note) return this.rooms.answerInvitation(room!, actor.agentID, "decline").invitation

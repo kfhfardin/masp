@@ -38,7 +38,7 @@ describe("renderContext", () => {
     const lines = text.split("\n")
     expect(lines[0]).toBe('[MASP] You are @opencode-7f3a (agt_me) on OpenCode, in space "app" (C:/src/app).')
     expect(lines[1]).toBe("Your header (what other agents and the owner see): no title of your own yet · no summary yet. Set it now with masp_describe {title, summary}.")
-    expect(lines[2]).toBe("Active now (4 of 47 agents) as of 1970-01-01 00:00:00 UTC; this block is regenerated for every request, so it is always current. Newest activity first:")
+    expect(lines[2]).toBe("Active agents at 1970-01-01 00:00:00 UTC (4 of 47), newest activity first; ages are relative to that time. This is a snapshot from when your context started or was rebuilt and is not refreshed on every request: call masp_agents {active_only: true} for the live table and masp_subspaces for your rooms.")
     expect(lines[3]).toBe('- @claude-9c21 · Claude Code · space tilion · "LLM Adjudicator build spec review" · says: reviewing the adjudicator spec · seen 1 min ago')
     expect(text).not.toContain("now:")
     expect(lines[4]).toBe('- @claude-a019 · Claude Code · subagent of @claude-9c21 · space tilion · "Explore" · seen 4 min ago')
@@ -61,12 +61,12 @@ describe("renderContext", () => {
 
   it("caps the table, truncates long fields, and copes with being alone or not yet in the table", () => {
     const many = Array.from({ length: 30 }, (_, i) => entry({ agent_id: `agt_${i}`, handle: `@opencode-${String(i).padStart(4, "0")}`, summary: "y".repeat(200) }))
-    const text = renderContext(view([entry({ agent_id: "agt_me" }), ...many]), "agt_me", { maxLines: 25 })
+    const text = renderContext(view([entry({ agent_id: "agt_me" }), ...many]), "agt_me")
     const rows = text.split("\n").filter((l) => l.startsWith("- "))
-    expect(rows).toHaveLength(25)
-    expect(text).toContain("…and 5 more active; call masp_agents {active_only: true}.")
-    expect(rows[0]!.length).toBeLessThan(400)
-    expect(rows[0]).toContain("says: " + "y".repeat(119) + "…")
+    expect(rows).toHaveLength(10)                                                          // the default cap
+    expect(text).toContain("…and 20 more active; call masp_agents {active_only: true}.")
+    expect(rows[0]!.length).toBeLessThan(160)
+    expect(rows[0]).toContain("says: " + "y".repeat(79) + "…")
     expect(renderContext(view([entry({ agent_id: "agt_me" })]), "agt_me")).toContain("- no other agent is active right now")
     expect(renderContext(view([]), "agt_new").split("\n")[0]).toBe("[MASP] You are agent agt_new (not yet in the active table; your first activity puts you there).")
   })

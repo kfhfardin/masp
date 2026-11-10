@@ -34,12 +34,20 @@ for (const h of harnesses) it.skipIf(!h.available())(`I31 [${h.platform}]: subsp
     expect(input).not.toContain("synthetic-only")
     const roster = await ok<{ subspaces: { mine: { subspace_id: string; unread: number; secrets_waiting: string[] }[] } }>(server.baseUrl, "/v1/roster?agent_id=" + bID)
     expect(roster.subspaces.mine.find(s => s.subspace_id === id)).toMatchObject({ secrets_waiting: ["token"] })
-    if (block) expect(block).toContain("Your subspace " + id)
-    await waitFor(async () => (await rig.modelContext(b, bID))?.includes("Your subspace " + id) === true, 10000, "subspace in the model's own context")
-    expect(await rig.modelContext(b, bID)).toContain("token")
-    const read = await tool(b, "masp_subspace_read", { subspace_id: id }) as unknown as SubspaceView
+    // The room is not listed again in the context (it is read back on every later turn): the secret that now waits is told once,
+    // in the frame that carries the messages, on every host.
+    expect(input).toContain("Secrets awaiting you: token")
+    expect(block ?? "").not.toContain("Your subspace " + id)
+    await waitFor(async () => (await rig.modelContext(b, bID))?.includes("token") === true, 10000, "the waiting secret in the model's own context")
+    // The default read is the bare minimum: the messages not read yet, no member list, fields or shared files.
+    const read = await tool(b, "masp_subspace_read", { subspace_id: id }) as unknown as { messages: { text: string }[]; members?: unknown; waiting_secrets?: string[] }
     expect(read.messages.map(m => m.text)).toEqual(expect.arrayContaining(["batch-first", "batch-second"]))
-    expect(read.unread).toBe(0)
+    expect(read).not.toHaveProperty("members")
+    expect(read.waiting_secrets).toEqual(["token"])
+    expect(((await tool(b, "masp_subspace_read", { subspace_id: id })) as unknown as { messages: unknown[] }).messages).toEqual([])   // nothing twice
+    const full = await tool(b, "masp_subspace_read", { subspace_id: id, details: true }) as unknown as SubspaceView
+    expect(full.members.length).toBeGreaterThan(1)
+    expect(full.unread).toBe(0)
     const invited = await tool(a, "masp_subspace_invite", { subspace_id: id, agent: cID })
     expect(invited.error, JSON.stringify(invited)).toBeUndefined()
     if (h.activeHookDelivery) {

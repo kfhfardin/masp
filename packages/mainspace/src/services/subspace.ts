@@ -3,6 +3,7 @@ import {
   LOCAL_PRINCIPAL_ID,
   SUBSPACE_MAX_MEMBERS,
   MESSAGE_TEXT_MAX,
+  READ_COMPACT_MORE,
   SECRET_VALUE_MAX,
   invitationID,
   messageID,
@@ -18,6 +19,7 @@ import {
   type Message,
   type OpenSubspaceRequest,
   type PendingInvitation,
+  type SubspaceReadCompact,
   type Platform,
   type Relation,
   type SayRequest,
@@ -112,14 +114,17 @@ export class SubspaceService {
   }
 
   // The member's view, or the existence view with NOT_MEMBER for a non-member (LLD 07 §6.6a).
-  read(id: string, callerID: string, sinceSeq = 0, limit = 50): SubspaceView {
+  // Without `sinceSeq` a member gets what it has not read yet (every message already returned to it, and its own, is skipped),
+  // so reading a room twice does not return the thread twice; `sinceSeq` 0 is the whole thread. A self-space always starts at 0:
+  // after a compaction the Agent re-reads all of its own notes.
+  read(id: string, callerID: string, sinceSeq?: number, limit = 50): SubspaceView {
     const row = this.visible(id, callerID)
     if (callerID === LOCAL_PRINCIPAL_ID) return { ...this.summary(row, undefined), fields: [], messages: [], secrets: [], invitations: [], requests: [], next_seq: this.repo.nextMessageSeq(id), shared_files: [], content_private: true }
     const m = this.repo.getMember(id, callerID)
     if (!m) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, callerID), hint: "masp_subspace_request" })
     if (callerID !== LOCAL_PRINCIPAL_ID && !this.consent(id, callerID)) throw err("USER_APPROVAL_REQUIRED", 403)
     const maxSeq = m.ended_at !== null ? (m.ended_seq ?? 0) : undefined
-    const messages = this.repo.listMessages(id, sinceSeq, limit, maxSeq)
+    const messages = this.repo.listMessages(id, sinceSeq ?? (row.kind === "self" ? 0 : m.last_read_seq), limit, maxSeq)
     const last = messages[messages.length - 1]
     if (m.ended_at === null) {
       this.repo.transaction(() => {
@@ -139,6 +144,26 @@ export class SubspaceService {
       requests: m.ended_at === null && m.role === "owner" ? this.repo.listRequests(id).map((r) => this.requestView(r)) : [],
       next_seq: maxSeq !== undefined ? maxSeq + 1 : this.repo.nextMessageSeq(id),
       shared_files: this.sharedFiles(id, callerID),
+    }
+  }
+
+  // masp_subspace_read for an Agent: only the unread messages and what needs it to act, unless it asks for details. Its own
+  // self-space is always whole: that is where it recovers its state after a compaction.
+  readForAgent(id: string, callerID: string, sinceSeq: number | undefined, limit: number, details: boolean): SubspaceView | SubspaceReadCompact {
+    const view = this.read(id, callerID, sinceSeq, limit)
+    if (details || view.kind === "self") return view
+    const pending = <T extends { state: string }>(list: T[]) => list.filter((x) => x.state === "pending")
+    const invitations = pending(view.invitations), requests = pending(view.requests)
+    const waiting = view.secrets.filter((s) => s.state === "waiting" && s.for === callerID).map((s) => s.name)
+    return {
+      subspace_id: view.subspace_id, purpose: view.purpose, state: view.state, relation: view.relation, message_count: view.message_count,
+      messages: view.messages.map((m) => ({ seq: m.seq, from: m.sender_handle, kind: m.kind, text: m.text, ...(m.to?.length ? { to: m.to.map((t) => this.handleOf(t)) } : {}), ...(m.files?.length ? { files: m.files } : {}) })),
+      next_seq: view.next_seq,
+      ...(view.close_note ? { close_note: view.close_note } : {}),
+      ...(waiting.length ? { waiting_secrets: waiting } : {}),
+      ...(invitations.length ? { invitations } : {}),
+      ...(requests.length ? { requests } : {}),
+      more: READ_COMPACT_MORE,
     }
   }
 

@@ -13,6 +13,7 @@ import {
   SUBSPACE_PURPOSE_MAX,
   SecretRef,
   SubspaceSummary,
+  SubspaceReadCompact,
   SubspaceView,
 } from "./subspace.js"
 
@@ -37,9 +38,9 @@ export const SUBSPACE_TOOLS = {
     output: Message,
   },
   masp_subspace_read: {
-    description: "Read a subspace: members, fields, the thread in order (since_seq to continue), secret names and their state, pending invitations and requests. Reading marks the messages delivered to you. A non-member gets the existence view only. subspace_id \"self\" reads your private memory: your own notes, fields and vault names, which survive context compaction.",
-    input: z.object({ agent_id: id.optional(), subspace_id: sub, since_seq: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(200).default(50) }),
-    output: SubspaceView,
+    description: "Read a subspace: by default only the messages you have not read yet (since_seq 0 for the whole thread) and what needs you to act (waiting secrets, pending invitations and requests); details true adds the members, fields, secret names and shared files. Your own private memory (subspace_id \"self\") always returns everything. Reading marks the messages delivered to you. A non-member gets the existence view only. subspace_id \"self\" reads your private memory: your own notes, fields and vault names, which survive context compaction.",
+    input: z.object({ agent_id: id.optional(), subspace_id: sub, since_seq: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(200).default(50), details: z.boolean().optional() }),
+    output: z.union([SubspaceReadCompact, SubspaceView]),
   },
   masp_subspaces: {
     description: "List subspaces. scope: \"mine\" (default) lists your memberships; \"all\" lists every room's purpose, owner, members, state and your relation, including invitations. Use this to resolve the room the user names; don't ask them to copy an internal ID.",
@@ -129,7 +130,7 @@ const fieldTypeSchema = { type: "string", enum: [...FieldType.options], descript
 export const SUBSPACE_TOOL_JSON_SCHEMAS: Record<SubspaceToolName, Record<string, unknown>> = {
   masp_subspace_open: { type: "object", properties: { purpose: str("One line, visible to every agent on this MainSpace", { maxLength: SUBSPACE_PURPOSE_MAX }), members: { type: "array", items: agentArg, maxItems: SUBSPACE_MAX_MEMBERS, description: "Initial invitees; each thread confirms participation" }, fields: { type: "object", additionalProperties: { type: "object", properties: { type: fieldTypeSchema, value: {} }, required: ["type", "value"] }, description: "Typed fields to set at open" } }, required: ["purpose"], additionalProperties: false },
   masp_subspace_say: { type: "object", properties: { subspace_id: subspaceID, text: str("What you say; every other member receives it", { maxLength: MESSAGE_TEXT_MAX }), to: { type: "array", items: agentArg, description: "Deliver to these members only (still in the thread for all)" } }, required: ["subspace_id", "text"], additionalProperties: false },
-  masp_subspace_read: { type: "object", properties: { subspace_id: subspaceID, since_seq: { type: "integer", minimum: 0, description: "Messages after this seq" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50" } }, required: ["subspace_id"], additionalProperties: false },
+  masp_subspace_read: { type: "object", properties: { subspace_id: subspaceID, since_seq: { type: "integer", minimum: 0, description: "Messages after this seq. Omit for the messages you have not read yet; 0 for the whole thread" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50" }, details: { type: "boolean", description: "Also return members, fields, secret names and shared files (left out by default)" } }, required: ["subspace_id"], additionalProperties: false },
   masp_subspaces: { type: "object", properties: { scope: str("mine (default) or all", { enum: ["mine", "all"] }), state: str("open (default), closed or all", { enum: ["open", "closed", "all"] }) }, additionalProperties: false },
   masp_field_set: { type: "object", properties: { subspace_id: subspaceID, name: str("Field name: lowercase, digits, underscores", { pattern: FIELD_NAME_PATTERN.source }), type: fieldTypeSchema, value: { description: "The value, matching the type" } }, required: ["subspace_id", "name", "type", "value"], additionalProperties: false },
   masp_secret_put: { type: "object", properties: { subspace_id: subspaceID, name: str("Secret name", { pattern: FIELD_NAME_PATTERN.source }), value: str("The secret value; never shown anywhere", { maxLength: SECRET_VALUE_MAX }), for: str("@handle, agt_… id, or * for any member; omit for \"self\"") }, required: ["subspace_id", "name", "value"], additionalProperties: false },

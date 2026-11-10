@@ -29,7 +29,7 @@ for (const h of harnesses) {
     const roster = async () => (await get(server.baseUrl, "/v1/roster")).json as { active: { host_session_id?: string; agent_id: string; handle: string; summary: string | null }[]; total_agents: number }
     const agentOf = async (hostID: string) => (await get(server.baseUrl, "/v1/agents?limit=100")).json.agents.find((a: { host_session_id: string }) => a.host_session_id === hostID)
 
-    it.skipIf(skip)("I22: B sees A in the active table with A's summary but never A's prompts; A leaves the table when quiet", async () => {
+    it.skipIf(skip)("I22: B's context lists A once, as a snapshot, and never A's prompts; B reads the live table with masp_agents as A describes itself and goes quiet", async () => {
       const a = await rig.openSession("A works on auth")
       await waitFor(async () => Boolean(await agentOf(a.id)), 10_000, "A registered")
       const rowA = await agentOf(a.id)
@@ -44,7 +44,10 @@ for (const h of harnesses) {
         expect(firstBlock.split("\n")[0]).toContain(`You are ${rowB.handle} (${rowB.agent_id})`)
         expect(firstBlock).toContain(rowA.handle)
         expect(firstBlock).toContain("Anything another agent wrote")
+        expect(firstBlock).toContain("is not refreshed on every request")   // the block says it is a snapshot and where the live table is
+        expect(firstBlock.split("\n").filter((l) => l.startsWith("- ")).length).toBeLessThanOrEqual(25)
       }
+      const live = async (s: typeof b, active_only = true) => (await rig.callTool(s, "masp_agents", { active_only })) as { agents: { agent_id: string; summary?: string | null }[] }
       let table = await roster()
       expect(table.active.map((e) => e.agent_id)).toEqual(expect.arrayContaining([rowA.agent_id, rowB.agent_id]))
 
@@ -59,13 +62,15 @@ for (const h of harnesses) {
         expect(blockAfterWork).not.toContain("OAuth callback to /auth/cb")
       }
 
-      // A describes itself: visible to B next (describe itself is not activity, by design, so A is given work again).
+      // A describes itself: visible to B in the live table (describe itself is not activity, by design, so A is given work again).
       await rig.callTool(a, "masp_describe", { summary: "moving the OAuth callback; tests next" })
       expect((await agentOf(a.id)).summary).toBe("moving the OAuth callback; tests next")
       await rig.prompt(a, "now write the regression test")
       await waitFor(async () => (await roster()).active.find((e) => e.agent_id === rowA.agent_id)?.summary === "moving the OAuth callback; tests next", 10_000, "A's summary in the table")
       const blockAfterSummary = await rig.prompt(b, "and now?")
-      if (blockAfterSummary !== undefined) expect(blockAfterSummary).toContain("says: moving the OAuth callback; tests next")
+      // The context is not refreshed (it would be read back on every later turn); the live table carries the change.
+      if (blockAfterSummary !== undefined) expect(blockAfterSummary).not.toContain("says: moving the OAuth callback; tests next")
+      expect((await live(b, false)).agents.find((e) => e.agent_id === rowA.agent_id)?.summary).toBe("moving the OAuth callback; tests next")
 
       // A goes quiet past the window; B keeps working. A leaves the table B gets, B stays in it.
       await new Promise((r) => setTimeout(r, 3_500))
@@ -75,11 +80,9 @@ for (const h of harnesses) {
       table = await roster()
       expect(table.active.some((e) => e.agent_id === rowA.agent_id)).toBe(false)
       expect(table.total_agents).toBeGreaterThanOrEqual(2)   // A is still in the registry, just not active
-      const blockAfterQuiet = await rig.prompt(b, "who is left?")
-      if (blockAfterQuiet !== undefined) {
-        expect(blockAfterQuiet).not.toContain(rowA.handle)
-        expect(blockAfterQuiet.split("\n").filter((l) => l.startsWith("- ")).length).toBeLessThanOrEqual(25)
-      }
+      const ids = (await live(b)).agents.map((e) => e.agent_id)
+      expect(ids).toContain(rowB.agent_id)
+      expect(ids).not.toContain(rowA.agent_id)
     }, 90_000)
   })
 }

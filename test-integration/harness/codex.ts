@@ -16,6 +16,8 @@ class CodexRig implements Rig {
   private sessions = new Map<HostSession, string>()
   private parents = new Map<string, string>()
   private contexts = new Map<string, string>()
+  // What the last hook event printed for the model (undefined when it printed no context), unlike `contexts`, the last one seen.
+  private printed: string | undefined
   constructor() { mkdirSync(this.projectB) }
   async open(): Promise<void> { await this.host.open() }
   private remember(id: string, directory: string): HostSession {
@@ -30,6 +32,7 @@ class CodexRig implements Rig {
     const result = await runNode(join(this.home, ".masp/runtime/adapter-launcher.cjs"), ["codex-hook", this.host.storeID], this.host.env, session.directory, JSON.stringify(input))
     const output = JSON.parse(result.out || "{}") as Json
     const context = (output.hookSpecificOutput as Json)?.additionalContext ?? output.reason
+    this.printed = typeof context === "string" ? context : undefined
     if (typeof context === "string") this.contexts.set(session.id, context)
     return output
   }
@@ -84,7 +87,7 @@ class CodexRig implements Rig {
   async rename(s: HostSession, title: string): Promise<void> {
     await this.host.call("thread/name/set", { threadId: this.native(s), name: title }); await this.act(s)
   }
-  async prompt(s: HostSession, text: string): Promise<string | undefined> { await this.event(s, "UserPromptSubmit", { prompt: text }); return this.contexts.get(s.id) }
+  async prompt(s: HostSession, text: string): Promise<string | undefined> { await this.event(s, "UserPromptSubmit", { prompt: text }); return this.printed }
   async compact(s: HostSession): Promise<string | undefined> { this.contexts.delete(s.id); await this.event(s, "SessionStart", { source: "compact" }); return this.contexts.get(s.id) }
   async callTool(s: HostSession, name: string, input: Json): Promise<Json> {
     await this.host.call("thread/resume", { threadId: this.native(s) })

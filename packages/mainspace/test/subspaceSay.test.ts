@@ -62,3 +62,41 @@ it("scans only a room's newest messages for shared files, so a read costs the sa
   expect(files.map((x) => x.path)).toEqual(["/home/u/new-plan.md"])
   f.repo.close()
 })
+
+it("reads only what the member has not read yet by default; since_seq 0 is the whole thread; a self-space always starts at 0", () => {
+  const f = fixture()
+  try {
+    const id = f.open()
+    const says = (v: { messages: { kind: string; text: string }[] }) => v.messages.filter(m => m.kind === "say").map(m => m.text)
+    f.rooms.say(id, { agent_id: f.a, text: "one" })
+    f.rooms.say(id, { agent_id: f.a, text: "two" })
+    expect(says(f.rooms.read(id, f.b))).toEqual(["one", "two"])
+    expect(f.rooms.read(id, f.b).messages).toEqual([])                                       // read twice: nothing is returned twice
+    f.rooms.say(id, { agent_id: f.a, text: "three" })
+    expect(says(f.rooms.read(id, f.b))).toEqual(["three"])
+    expect(says(f.rooms.read(id, f.b, 0))).toEqual(["one", "two", "three"])
+    const self = f.rooms.resolveSelf(f.a).id
+    f.rooms.say(self, { agent_id: f.a, text: "note" })
+    expect(says(f.rooms.read(self, f.a))).toEqual(["note"])
+    expect(says(f.rooms.read(self, f.a))).toEqual(["note"])                                  // after a compaction all of it again
+  } finally { f.repo.close() }
+})
+
+it("readForAgent returns the bare minimum unless details are asked for, and the whole self-space always", () => {
+  const f = fixture()
+  try {
+    const id = f.open()
+    f.rooms.fieldSet(id, "status", { agent_id: f.a, type: "text", value: "draft" })
+    f.rooms.say(id, { agent_id: f.a, text: "hello" })
+    const compact = f.rooms.readForAgent(id, f.b, undefined, 50, false) as unknown as Record<string, unknown>
+    expect(Object.keys(compact).sort()).toEqual(["message_count", "messages", "more", "next_seq", "purpose", "relation", "state", "subspace_id"])
+    expect((compact.messages as { from: string; text: string }[]).some(m => m.text === "hello")).toBe(true)
+    const { more: _hint, ...rest } = compact
+    expect(JSON.stringify(rest)).not.toMatch(/"(members|fields|secrets|shared_files|space_key|created_at|sender|owner)"/)
+    const full = f.rooms.readForAgent(id, f.b, 0, 50, true) as unknown as { members: unknown[]; fields: { name: string }[] }
+    expect(full.members.length).toBeGreaterThan(1)
+    expect(full.fields.map(x => x.name)).toEqual(["status"])
+    const self = f.rooms.resolveSelf(f.a).id
+    expect(f.rooms.readForAgent(self, f.a, undefined, 50, false)).toMatchObject({ kind: "self", fields: [], members: expect.any(Array) })
+  } finally { f.repo.close() }
+})

@@ -38,9 +38,9 @@ function rig(opts: { heads?: Record<string, string[]>; serverUp?: boolean; roste
   const queue = new RegistrationQueue({ client, store, log: silentLogger, retry: "next-drain", now: () => now })
   const reporter = new ActivityReporter({ client, store, log: silentLogger, now: () => now })
   // A fake /v1/roster: one agent (the session itself as agt_1), etag bumped by `bump()`.
-  let etag = 1
+  let etag = 1, invited = false
   const fetchImpl = (async () => new Response(JSON.stringify({
-    etag: `W/"${etag}"`, generated_at: now, window_min: 10, total_agents: 3,
+    etag: `W/"${etag}"`, generated_at: now, window_min: 10, total_agents: 3, ...(invited ? { subspaces: { total: 1, mine: [], invited: [{ subspace_id: "sub_x", purpose: "Review", by: "@owner" }] } } : {}),
     active: [{ agent_id: "agt_1", handle: "@claude-0001", platform: "claude-code", kind: "thread", parent_handle: null, space: { key: "c:/users/ana/src/app", name: "app" }, directory: base.cwd, title: null, summary: null, model: null, presence: "online", last_seen: now, seen_ago_s: 0 }],
   }), { status: 200, headers: { etag: `W/"${etag}"` } })) as unknown as typeof fetch
   const roster = opts.roster === false ? undefined : new RosterClient({ base: "http://x", fetchImpl, cacheMs: 0, now: () => now })
@@ -59,7 +59,7 @@ function rig(opts: { heads?: Record<string, string[]>; serverUp?: boolean; roste
   }
   const send = (id: string, text: string) => pendingList.push({ dispatch_id: id, agent_id: "agt_1", agent_handle: "@claude-0001", sender: "prn_local", sender_name: "ana", text, mode: "queue", state: "pending", created_at: now, delivered_at: null, delivered_via: null, acknowledged_at: null, ack_note: null })
   const dispatcher = new HookDispatcher({ store, queue, reporter, builder: new ClaudeRequestBuilder("2.1.308"), log: silentLogger, now: () => now, readHead: (p) => opts.heads?.[p], budgetMs: 1_000, roster, dispatch: dispatchClient, wakeBudget: 2 })
-  return { dispatcher, store, registered, activity, claimed, send, tick: (ms: number) => { now += ms }, now: () => now, bump: () => { etag++ } }
+  return { dispatcher, store, registered, activity, claimed, send, tick: (ms: number) => { now += ms }, now: () => now, bump: () => { etag++ }, invite: () => { etag++; invited = true } }
 }
 
 const base = { session_id: "6f1e0c2a-0000-4000-8000-000000000001", cwd: "C:\\Users\\ana\\src\\app", transcript_path: "T" }
@@ -116,7 +116,7 @@ describe("HookDispatcher.handle", () => {
     expect(r.activity.at(-1)).toEqual({ id: "agt_2", at: r.now() })
   })
 
-  it("Box 2: SessionStart returns the active table; UserPromptSubmit reports activity, never the prompt, and re-injects only when the table changed; compaction is signalled", async () => {
+  it("Box 2: SessionStart returns the active table; UserPromptSubmit reports activity, never the prompt, and never re-injects the table, whatever changed; compaction is signalled", async () => {
     const r = rig()
     const start = await r.dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "startup" })
     expect(start?.additionalContext?.split("\n")[0]).toBe('[MASP] You are @claude-0001 (agt_1) on Claude Code, in space "app" (' + base.cwd + ").")
@@ -125,17 +125,22 @@ describe("HookDispatcher.handle", () => {
     const p1 = await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "Fix the login redirect\n\nand add a test" })
     expect(r.activity.at(-1)).toEqual({ id: "agt_1", at: r.now() })
     expect(JSON.stringify(r.activity)).not.toContain("login redirect")
-    expect(p1).toBeUndefined()                                                             // table unchanged: nothing printed
+    expect(p1).toBeUndefined()                                                             // nothing new: nothing printed
     r.bump()
     const before = r.activity.length
     const p2 = await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "Fix the login redirect" })
-    expect(p2?.additionalContext).toContain("[MASP] You are @claude-0001")                   // changed: injected again
+    expect(p2).toBeUndefined()                                                             // the table changed, but it is not added again: the model asks for it
     expect(r.activity.length).toBe(before + 1)                                               // every new user turn is reported at once, without its text
     r.tick(31_000)
     await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "now run the suite" })
     expect(r.activity.at(-1)).toEqual({ id: "agt_1", at: r.now() })
+    r.invite()
+    // A new invitation adds nothing here either: it reaches the model as its own dispatch frame.
+    expect(await r.dispatcher.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "go on" })).toBeUndefined()
+    const resumed = await r.dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "resume" })
+    expect(resumed).toBeUndefined()                                                          // a resume reloads the transcript that holds the block
     const compact = await r.dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "compact" })
-    expect(compact?.additionalContext).toBeDefined()                                         // context rebuilt: always injected
+    expect(compact?.additionalContext).toContain("Invitation: sub_x")                       // context rebuilt: the whole block again
     expect(r.activity.at(-1)).toMatchObject({ id: "agt_1", compacted: true })                // next context carries the recovery digest
     expect(await rig({ roster: false }).dispatcher.handle({ ...base, hook_event_name: "SessionStart", source: "startup" })).toBeUndefined()
   })

@@ -144,10 +144,10 @@ it("I33: v4 memberships survive restart but content and delivery await native co
     const decision = await fetch(`${base}/v1/approvals/${pending.approval_id}/decision`, { method: "POST", headers, body: JSON.stringify({ decision: "approve_once" }) })
     expect((await decision.json()).status).toBe("executed")
     expect(((await get(`/v1/dispatches?state=pending&agent_id=${agent}`)).dispatches as { kind: string }[]).filter(d => d.kind === "message")).toHaveLength(1)
-    expect(JSON.stringify(await get(`/v1/subspaces/sub_legacy?agent_id=${agent}`))).toContain("legacy-private-content")
+    expect(JSON.stringify(await get(`/v1/subspaces/sub_legacy?agent_id=${agent}&since_seq=0`))).toContain("legacy-private-content")
     await server.stop(); server = undefined
     server = await startServer({ dataDir: dir })
-    const restored = await fetch(`${server.baseUrl}/v1/subspaces/sub_legacy?agent_id=${agent}`, { headers: authHeaders(server.baseUrl, agent) })
+    const restored = await fetch(`${server.baseUrl}/v1/subspaces/sub_legacy?agent_id=${agent}&since_seq=0`, { headers: authHeaders(server.baseUrl, agent) })
     expect(restored.status).toBe(200)
     expect(JSON.stringify(await restored.json())).toContain("legacy-private-content")
   } finally { await server?.stop(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) }

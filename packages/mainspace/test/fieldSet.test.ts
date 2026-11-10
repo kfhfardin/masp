@@ -13,9 +13,9 @@ it("validates shared fields and records changes while observers cannot edit them
     }
     expect(() => f.rooms.fieldSet(id, "large", { agent_id: f.a, type: "json", value: "漢".repeat(3000) })).toThrow("TYPE")
     expect(() => f.rooms.fieldSet(id, "status", { agent_id: "prn_local", type: "text", value: "changed" })).toThrow()
-    expect(f.rooms.read(id, f.a).messages.filter(m => m.kind === "field")).toHaveLength(2)
+    expect(f.rooms.read(id, f.a, 0).messages.filter(m => m.kind === "field")).toHaveLength(2)
     f.rooms.fieldSet(id, "attempt", { agent_id: f.a, type: "number", value: 1, idempotency_key: "field-write" })
     f.rooms.fieldSet(id, "attempt", { agent_id: f.a, type: "number", value: 1, idempotency_key: "field-write" })
-    expect(f.rooms.read(id, f.a).messages.filter(m => m.text === "attempt = 1")).toHaveLength(1)
+    expect(f.rooms.read(id, f.a, 0).messages.filter(m => m.text === "attempt = 1")).toHaveLength(1)
   } finally { f.repo.close() }
 })

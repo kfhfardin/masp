@@ -25,6 +25,7 @@ Reusable adapter mechanics shared by every host: durable registration queue, act
 - `frameMessage` → `test/frameMessage.test.ts`: room messages carry peer provenance and a room reply path, never owner authority. Invitations get one frame on every host: open the user's native confirmation now with `masp_subspace_accept`, never decide for the user, never retry a refusal (I46).
 - `DispatchPoller.once` (with the loop and `claimAndDeliver`) → `test/pollerOnce.test.ts`
 - `ActivityReporter.report` → `test/report.test.ts` (throttle bypasses; no prompt text is ever sent)
+- `nextContext` (with `rebuildsContext`, `src/roster.ts`) → `test/nextContext.test.ts`: the whole block once per context and nothing afterwards; the cost rule behind it is in LLD 05 §6.1
 - `renderContext` → `test/renderContext.test.ts` (also per-Agent `RosterClient` isolation of SubSpace sections)
 - `planInviteNotices` (with `inviteNotice`) → `test/planInviteNotices.test.ts`
 

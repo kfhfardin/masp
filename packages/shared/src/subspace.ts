@@ -160,6 +160,32 @@ export const SubspaceView = SubspaceSummary.extend({
 })
 export type SubspaceView = z.infer<typeof SubspaceView>
 
+// What an Agent gets from masp_subspace_read unless it asks for details: the messages it has not read and whatever needs it
+// to act, not the member list, fields, secret names or shared files of the room. Every byte returned stays in its context.
+export const SubspaceReadCompact = z.object({
+  subspace_id: z.string(),
+  purpose: z.string(),
+  state: SubspaceState,
+  relation: Relation,
+  message_count: z.number().int(),
+  messages: z.array(z.object({
+    seq: z.number().int(),
+    from: z.string(),
+    kind: MessageKind,
+    text: z.string(),
+    to: z.array(z.string()).optional(),
+    files: z.array(SharedFileReference).optional(),
+  })),
+  next_seq: z.number().int(),
+  close_note: z.string().optional(),
+  waiting_secrets: z.array(z.string()).optional(),
+  invitations: z.array(Invitation).optional(),
+  requests: z.array(AccessRequest).optional(),
+  more: z.string(),
+})
+export type SubspaceReadCompact = z.infer<typeof SubspaceReadCompact>
+export const READ_COMPACT_MORE = "Members, fields, secret names and shared files are left out; masp_subspace_read {details: true} returns them."
+
 const agentRef = z.string().min(1)   // @handle or agt_…
 
 export const OpenSubspaceRequest = z.object({
@@ -214,8 +240,9 @@ export const SubspaceListQuery = z.object({
 
 export const SubspaceReadQuery = z.object({
   agent_id: z.string().min(1).optional(),
-  since_seq: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+  since_seq: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
+  details: z.enum(["1", "true"]).optional(),
 })
 
 export const isHandle = (s: string): boolean => HANDLE_PATTERN.test(s)

@@ -35,7 +35,7 @@ function installState(): InstallState | undefined {
 // that is in flight is never interrupted or replayed; the switch waits until the relay is idle.
 export async function runShell(origin: string): Promise<void> {
   let engine = await loadEngine(dist, origin)
-  const downstream = new Server({ name: "masp", version: engine.version }, { capabilities: { tools: { listChanged: true } } })
+  const downstream = new Server({ name: "masp", version: engine.version }, { capabilities: { tools: {} } })
   let canElicit = false
   let initialized = false
   let swap: Promise<void> | undefined
@@ -53,12 +53,13 @@ export async function runShell(origin: string): Promise<void> {
     if (engine.busy()) return
     loaded.add(canonical(plan.dist))
     const previous = engine
-    const before = JSON.stringify(previous.tools())
     engine = next
     await previous.stop()
     engine.start(canElicit)
     console.error(`[masp] relay moved from ${previous.version} to ${engine.version}`)
-    if (JSON.stringify(engine.tools()) !== before) void downstream.sendToolListChanged().catch(() => {})
+    // The host is not told when the new release's tool definitions differ: tools lead every request, so a changed list
+    // would void the cache of every open conversation. Open sessions keep the list they have (calls still reach the new
+    // engine); a new session gets the new one.
   }
   const maybeSwitch = (): Promise<void> => {
     swap ??= switchEngine().catch(() => {}).finally(() => { swap = undefined })

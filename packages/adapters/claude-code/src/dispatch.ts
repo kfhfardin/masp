@@ -1,4 +1,4 @@
-import { claimAndDeliver, renderContext, type ActivityReporter, type AdapterStore, type DispatchClient, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
+import { claimAndDeliver, nextContext, rebuildsContext, type ActivityReporter, type ContextMark, type AdapterStore, type DispatchClient, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
 import type { Dispatch } from "@masp/shared"
 import type { ClaudeRequestBuilder } from "./builder.js"
 import { firstTimestampFrom, titleFrom } from "./transcript.js"
@@ -17,7 +17,7 @@ export interface DispatchDeps {
   readHead?: (path: string) => string[] | undefined
   // How long one event may wait for its own registration to land before the process exits (ms).
   budgetMs?: number
-  // Box 2 (LLD 05 §8.1): the active table, injected on SessionStart and, when it changed, on UserPromptSubmit.
+  // Box 2 (LLD 05 §8.1): the active table, injected once when a context starts or is rebuilt; later only a new invitation or waiting secret.
   roster?: RosterClient | undefined
   rosterMaxLines?: number | undefined
   // Box 6 Part 1 (LLD 06 §8): pending dispatches delivered as context on the sync hooks, or by blocking Stop.
@@ -54,7 +54,7 @@ export class HookDispatcher {
         const start = input as SessionStartInput
         await this.sessionStart(start)
         // On compaction the context was rebuilt: inject again regardless of the etag.
-        return this.context(input.session_id, { force: start.source === "compact" || start.source === "startup" || start.source === "clear" || start.source === "fork" || start.source === undefined })
+        return this.context(input.session_id, { force: rebuildsContext(start.source) })
       }
       case "SubagentStart":
         await this.subagentStart(input as SubagentInput)
@@ -87,7 +87,7 @@ export class HookDispatcher {
     }
   }
 
-  // The active table for this session, only when it changed since the last injection (A21), unless forced;
+  // The active table for this session when its context starts or is rebuilt (forced), then only what needs the model to act (nextContext);
   // then any pending dispatches, each claimed (delivered, once) before it is printed (LLD 06 §8.1).
   private async context(sessionID: string, opts: { force: boolean }): Promise<HookOutput | undefined> {
     const rec = await this.deps.store.getAgent(sessionID)
@@ -95,9 +95,14 @@ export class HookDispatcher {
     const parts: string[] = []
     if (this.deps.roster) {
       const view = await this.deps.roster.get({ force: true, agentID: rec.agentID })
-      if (view && (opts.force || rec.meta?.rosterEtag !== view.etag)) {
-        await this.deps.store.setAgent(sessionID, { ...rec, meta: { ...rec.meta, rosterEtag: view.etag } })
-        parts.push(renderContext(view, rec.agentID, { maxLines: this.deps.rosterMaxLines }))
+      if (view) {
+        const prev = rec.meta?.contextMark as ContextMark | undefined
+        const next = nextContext(prev, view, rec.agentID, { force: opts.force, maxLines: this.deps.rosterMaxLines })
+        if (JSON.stringify(next.mark) !== JSON.stringify(prev)) {
+          const { rosterEtag: _old, ...meta } = rec.meta ?? {}
+          await this.deps.store.setAgent(sessionID, { ...rec, meta: { ...meta, contextMark: next.mark } })
+        }
+        if (next.text) parts.push(next.text)
       }
     }
     for (const d of await this.pendingFor(rec.agentID)) {
