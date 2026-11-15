@@ -1,10 +1,10 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, adapterHeaders, maspDataDir } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
-import { buildSystemPart, userTurns } from "./context.js"
+import { appendText, buildSystemPart, userTurns } from "./context.js"
 import { confirmParticipation } from "./consent.js"
-import { SessionStatusMap, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
+import { SessionStatusMap, WakeBudget, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
@@ -74,28 +74,49 @@ export default Plugin.define({
       },
     })
 
-    // 4. Box 2, D6: the identity line and the active table in every primary request's system prompt (LLD 05 §7.1).
+    // 4. Box 2, D6: the identity line and the active table, added to a user turn at the end of the context (LLD 05 §7.1).
     //    The user's own words are never reported (LLD 09 §16). Older runtimes without session.hook get no table.
     const registrations: Registration[] = []
     if (typeof host.permission?.hook === "function") registrations.push(await host.permission.hook("evaluate", event => {
       if (event.action === "masp.consent" && typeof event.metadata?.maspApprovalID === "string" && event.effect !== "deny") event.effect = "ask"
     }))
     if (options.roster.enabled && typeof host.session.hook === "function") {
-      const roster = new RosterClient({ base: options.server, timeoutMs: options.requestTimeoutMs, log, cacheMs: options.roster.refreshMs, authHeaders })
+      const roster = new RosterClient({ base: options.server, timeoutMs: options.requestTimeoutMs, log, cacheMs: 0, authHeaders })
       registrations.push(
         await host.session.hook("context", async (c) => {
           const rec = await store.getAgent(c.sessionID)
           if (!rec) return
-          const pending = Object.keys(c.tools ?? {}).length > 0 ? compacted.get(c.sessionID) : undefined
+          const primary = Object.keys(c.tools ?? {}).length > 0
+          const pending = primary ? compacted.get(c.sessionID) : undefined
           if (pending) { compacted.delete(c.sessionID); await pending }
-          const view = await roster.get({ agentID: rec.agentID, ...(pending ? { force: true } : {}) })
-          const decision = buildSystemPart(c, rec.agentID, view, { maxLines: options.roster.maxLines })
+          // The block goes at the end of the context, never into the system prompt: the system prompt leads every request, so
+          // any change in it voids the cache of the whole conversation. It is added to the user turn the session is on when it
+          // is first rendered (and again after a compaction, which rebuilds the history anyway), and from then on the same text
+          // is put on that same turn, so every request repeats the earlier ones byte for byte and only grows at the tail.
+          const users = c.messages.filter((m) => m.role === "user")
+          // Which user turn carries the table, and its text: kept with the Agent's record, so a plugin reload or an upgrade puts
+          // the same bytes on the same turn.
+          const saved = rec.meta?.contextAnchor as { turn: number; text: string } | undefined
+          const anchor = primary && !pending ? saved : undefined
+          let injected = false
+          if (anchor && anchor.turn <= users.length) { appendText(users[anchor.turn - 1]!, anchor.text); injected = true }
+          else if (primary && users.length > 0) {
+            const view = await roster.get({ agentID: rec.agentID, force: true })
+            const part = buildSystemPart(c, rec.agentID, view, { maxLines: options.roster.maxLines }).part
+            if (part) {
+              appendText(users[users.length - 1]!, part.text)
+              injected = true
+              if (view?.active.some((e) => e.agent_id === rec.agentID)) {
+                // The recovery digest is delivered once, with this request; the text repeated afterwards leaves it out.
+                await store.setAgent(c.sessionID, { ...rec, meta: { ...rec.meta, contextAnchor: { turn: users.length, text: renderContext(view, rec.agentID, { maxLines: options.roster.maxLines, recovery: false }) } } })
+              }
+            }
+          }
           const n = userTurns(c.messages)
-          if (decision.part && n > (turns.get(c.sessionID) ?? 0)) {
+          if (injected && n > (turns.get(c.sessionID) ?? 0)) {
             turns.set(c.sessionID, n)
             void activity.report(c.sessionID, undefined, { force: true }).catch(() => {})
           }
-          if (decision.part) c.system.push(decision.part)
         }),
       )
     } else if (options.roster.enabled) log.warn("this OpenCode has no session.hook; the active table is not injected (OpenCode 2.2.0+ needed)")
@@ -121,7 +142,7 @@ export default Plugin.define({
     const deliveryLifetime = new AbortController()
     if (options.dispatch.enabled) {
       const delivery = {
-        host, client, statuses, findSession: (id: string) => store.findSession(id), log,
+        host, client, statuses, budget: new WakeBudget(), findSession: (id: string) => store.findSession(id), log,
         acceptsSession: (session: SessionInfo) => filter.acceptsLive(session),
         signal: deliveryLifetime.signal,
         ...(typeof host.permission?.assert === "function" && typeof host.permission.hook === "function" ? {

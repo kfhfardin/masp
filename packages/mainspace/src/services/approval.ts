@@ -77,7 +77,7 @@ export class ApprovalService {
     if (name === "masp_subspace_read") {
       const member = room && this.repo.getMember(room, actor.agentID)
       if (member && member.ended_at === null && !this.hasConsent(room!, actor.agentID)) return this.prepare(actor, "masp_subspace_accept", { subspace_id: room })
-      return this.rooms.read(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number)
+      return this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true)
     }
     if (name === "masp_subspace_leave" && !payload.note) return this.rooms.leave(room!, actor.agentID)
     if (name === "masp_subspace_decline" && !payload.note) return this.rooms.answerInvitation(room!, actor.agentID, "decline").invitation
@@ -89,7 +89,10 @@ export class ApprovalService {
     }
     // Participation consent authorizes ordinary conversation in this room. Credentials and membership
     // governance still need their own native permission; no per-message approval records are created.
-    if (name === "masp_subspace_say") return this.rooms.say(room!, payload as unknown as SayRequest)
+    if (name === "masp_subspace_say") {
+      const m = this.rooms.say(room!, payload as unknown as SayRequest)
+      return { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
+    }
     if (name === "masp_field_set") return this.rooms.fieldSet(room!, payload.name as string, payload as unknown as FieldSetRequest)
     return this.prepare(actor, name, payload)
   }

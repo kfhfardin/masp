@@ -100,7 +100,7 @@ Overview and Agents show active and full metadata, with platform/project facets 
 
 ### 6.1 Context freshness
 
-OpenCode requests use an Agent-specific roster cache (default 30 s) and a freshly rendered context part. Claude Code forces a roster fetch at its relevant hooks and avoids reinjecting unchanged table context; Codex fetches without a cache at SessionStart and UserPromptSubmit. A cached roster is bounded freshness, not a fresh server query on every request.
+The block is a snapshot, given once when a context starts or is rebuilt (session start, clear, fork, compaction, first sight of a session, or a recovery digest to deliver) and not on every request: everything added to a conversation is read back on every later turn, and a changed system prompt voids the cache of the whole conversation. Injected context always goes at the end of the context, never into the system prompt or before earlier messages, so each request repeats the previous one byte for byte and only grows at the tail. OpenCode renders the table at its first primary request of a session and again after a compaction, adds it to the user turn the session is on, and puts the same text on that same turn in every later request (the `refreshMs` option is retired and ignored). Claude Code and Codex add the whole block at those moments and nothing afterwards (`nextContext`, state in `meta.contextMark`); what needs the model to act, an invitation or a secret now waiting, reaches it as its own dispatch frame. The table is compact and capped at 10 agents. OpenCode keeps the turn and text with the Agent's record (`meta.contextAnchor`), and the relay does not announce a changed tool list to open sessions after an upgrade, because tools lead every request. Roster changes, unread counts and ages are not pushed; the block says it is a snapshot and sends the model to `masp_agents {active_only: true}` and `masp_subspaces`. Room messages are framed small (no member or field list, a short footer) for the same reason.
 
 ### 6.2 Tool binding
 
@@ -147,7 +147,7 @@ Shared schemas: `tools.ts`, `agent.ts` (including `spaceOf`) and room-context sc
 
 ## 10. Configuration
 
-`MASP_ACTIVE_WINDOW_MIN`, `MASP_ROSTER_MAX`, `MASP_MCP`, `MASP_SELF_DIGEST_MAX`/`MASP_SELF_DIGEST_NOTES` and the OpenCode `roster` options (`enabled`, `refreshMs`, `maxLines`) govern the current behavior. See DEPLOY.md for defaults and host configuration. No OAuth or capability-key configuration is implemented.
+`MASP_ACTIVE_WINDOW_MIN`, `MASP_ROSTER_MAX`, `MASP_MCP`, `MASP_SELF_DIGEST_MAX`/`MASP_SELF_DIGEST_NOTES` and the OpenCode `roster` options (`enabled`, `maxLines`; `refreshMs` is retired) govern the current behavior. See DEPLOY.md for defaults and host configuration. No OAuth or capability-key configuration is implemented.
 
 ## 11. Security notes
 

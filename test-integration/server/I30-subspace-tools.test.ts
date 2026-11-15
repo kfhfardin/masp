@@ -27,7 +27,7 @@ it("I30: all sixteen subspace tools work through MCP with isolated caller member
     await call("masp_subspace_approve", a!, { subspace_id, agent: c })
     await call("masp_subspace_accept", c!, { subspace_id })
     for (const agent of [a, b, c]) await call("masp_subspace_say", agent!, { subspace_id, text: "Reply from " + agent })
-    const thread = await call("masp_subspace_read", a!, { subspace_id })
+    const thread = await call("masp_subspace_read", a!, { subspace_id, since_seq: 0 })
     expect((thread.messages as { kind: string }[]).filter(m => m.kind === "say")).toHaveLength(3)
     await call("masp_field_set", b!, { subspace_id, name: "status", type: "text", value: "reviewed" })
     await call("masp_secret_put", a!, { subspace_id, name: "token", for: b, value: "fake-token-for-test" })
@@ -42,5 +42,10 @@ it("I30: all sixteen subspace tools work through MCP with isolated caller member
     await call("masp_subspace_remove", a!, { subspace_id, member: c, reason: "test violation" })
     await call("masp_subspace_close", a!, { subspace_id, note: "done" })
     expect(await call("masp_subspace_read", a!, { subspace_id })).toMatchObject({ state: "closed" })
+    // The default read is the bare minimum: no member list, fields or secret names, and nothing already read.
+    const minimal = await call("masp_subspace_read", a!, { subspace_id }) as Record<string, unknown>
+    expect(minimal.messages).toEqual([])
+    for (const key of ["members", "fields", "secrets", "shared_files"]) expect(minimal).not.toHaveProperty(key)
+    expect(await call("masp_subspace_read", a!, { subspace_id, details: true })).toMatchObject({ members: expect.any(Array), fields: expect.any(Array) })
   } finally { await client.close(); await server.stop() }
 })

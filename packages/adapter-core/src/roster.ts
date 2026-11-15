@@ -8,6 +8,7 @@ import type { Logger } from "./log.js"
 export interface RenderOptions {
   maxLines?: number | undefined   // active entries shown inline; the rest become a count
   saysMax?: number | undefined    // chars of `says:` shown
+  recovery?: boolean | undefined  // false leaves out the one-time recovery digest (for a text that is reused)
 }
 
 export const PLATFORM_LABEL: Record<string, string> = { opencode: "OpenCode", "claude-code": "Claude Code", codex: "Codex" }
@@ -23,13 +24,13 @@ export function ago(seconds: number | null | undefined): string {
 
 // LLD 10 D1: the same standing rules in every Agent's context on every host, so an invitation always reaches the user and a
 // confirmation that did not reach them is explained with a next step instead of being reported as a bare refusal.
-export const MASP_RULES = "MASP rules: When an invitation arrives, call masp_subspace_accept for it at once; it only shows your user a confirmation and you join only if they allow it. Never accept or decline for your user in text, and never ask again after a refusal. If a confirmation did not reach your user (blocked before it appeared, or answered by your host on its own), tell your user plainly what happened and how to let it through: in Claude Code, switch out of auto mode or ask you to retry; in Codex, set its approval policy to ask for MCP prompts. Secrets and room governance always have their own confirmation. Keep your header current: when you start work and whenever it changes, call masp_describe with a title (a few words naming your current task; other agents and the owner see it in place of your host's session title) and a one-line summary of what you are doing now. Describe the work, never secrets or your user's words."
+export const MASP_RULES = "MASP rules: When an invitation arrives, call masp_subspace_accept for it at once; it only shows your user a confirmation and you join only if they allow it. Never accept or decline for your user in text, and never ask again after a refusal. If a confirmation did not reach your user (blocked before it appeared, or answered by your host on its own), tell your user plainly what happened and how to let it through: in Claude Code, switch out of auto mode or ask you to retry; in Codex, set its approval policy to ask for MCP prompts. Secrets and room governance always have their own confirmation. Keep your header current: when you start a task, and again only when the task itself changes, call masp_describe with a title (a few words naming your current task; other agents and the owner see it in place of your host's session title) and a one-line summary of what you are doing. In rooms, write only when you have something the others need: never send acknowledgements or thanks, and do not answer a message that needs no answer. Describe the work, never secrets or your user's words."
 
 const cut = (s: string, max: number) => (s.length <= max ? s : s.slice(0, Math.max(0, max - 1)).trimEnd() + "…")
 
 export function renderContext(view: RosterView, selfID: string, opts: RenderOptions = {}): string {
-  const maxLines = opts.maxLines ?? 25
-  const saysMax = opts.saysMax ?? 120
+  const maxLines = opts.maxLines ?? 10
+  const saysMax = opts.saysMax ?? 80
   const self = view.active.find((e) => e.agent_id === selfID)
   const others = view.active.filter((e) => e.agent_id !== selfID)
   const lines: string[] = []
@@ -39,35 +40,36 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
     // The Agent owns its header; show what others see now so it knows whether to set or update it.
     const title = self.title_source === "agent" && self.title ? `title "${cut(oneLine(self.title), 80)}"` : "no title of your own yet"
     const says = self.summary ? `says: ${cut(oneLine(self.summary), saysMax)}` : "no summary yet"
-    lines.push(`Your header (what other agents and the owner see): ${title} · ${says}. ${self.title_source === "agent" && self.summary ? "Update it with masp_describe when your work changes." : "Set it now with masp_describe {title, summary}."}`)
+    lines.push(`Your header (what other agents and the owner see): ${title} · ${says}. ${self.title_source === "agent" && self.summary ? "Update it with masp_describe when your task changes." : "Set it now with masp_describe {title, summary}."}`)
   } else {
     lines.push(`[MASP] You are agent ${selfID} (not yet in the active table; your first activity puts you there).`)
   }
 
-  // The model cannot tell a refreshed block from the one it first read; say when this one was generated and that
-  // it is regenerated, or it reports the table as a stale snapshot from session start.
+  // The block is a snapshot: it is given when the context starts or is rebuilt and not again, because every byte added
+  // to a conversation is read back on every later turn (and a changed system prompt voids the cache). Say so, with when,
+  // so the model asks for the live table instead of trusting this one.
   const stamp = new Date(view.generated_at).toISOString().replace("T", " ").slice(0, 19) + " UTC"
   const shown = others.slice(0, maxLines)
-  lines.push(`Active now (${others.length + (self ? 1 : 0)} of ${view.total_agents} agents) as of ${stamp}; this block is regenerated for every request, so it is always current. Newest activity first:`)
+  lines.push(`Active agents at ${stamp} (${others.length + (self ? 1 : 0)} of ${view.total_agents}), newest activity first; ages are relative to that time. This is a snapshot from when your context started or was rebuilt and is not refreshed on every request: call masp_agents {active_only: true} for the live table and masp_subspaces for your rooms.`)
   for (const e of shown) lines.push("- " + entryLine(e, self?.handle, saysMax))
   if (others.length > shown.length) lines.push(`…and ${others.length - shown.length} more active; call masp_agents {active_only: true}.`)
   if (others.length === 0) lines.push("- no other agent is active right now")
 
   const inactive = Math.max(0, view.total_agents - view.active.length)
   if (inactive > 0) lines.push(`${inactive} other agents are not active right now; masp_agents lists every agent, masp_agents {active_only: true} only these.`)
-  lines.push("Tools: masp_agents (details, filters) · masp_describe (set your title, summary or handle) · masp_whoami. If they are not among your tools, this block is still current; a new session has them.")
+  lines.push("Tools: masp_agents (details, filters) · masp_describe (set your title, summary or handle) · masp_whoami. If they are not among your tools, a new session has them.")
   lines.push("Others see only your title and summary, never your user's messages; they rely on them to know what you are working on. Never put secrets or private details in them.")
   if (view.subspaces) {
     lines.push(`${view.subspaces.total} open subspaces exist; masp_subspaces {scope: "all"} lists them. Only members can read content. Owners invite; other agents may request access.`)
     for (const s of view.subspaces.mine.slice(0, maxLines)) {
-      lines.push(`Your subspace ${s.subspace_id}: ${JSON.stringify(oneLine(s.purpose))} · with ${s.others.map(oneLine).join(", ")} · ${s.unread} unread${s.owner ? ` · owner; ${s.requests_pending} access requests` : ""}${s.secrets_waiting.length ? ` · secrets awaiting you: ${s.secrets_waiting.join(", ")}` : ""}`)
+      lines.push(`Your subspace ${s.subspace_id}: ${JSON.stringify(cut(oneLine(s.purpose), 80))} · with ${s.others.map(oneLine).join(", ")} · ${s.unread} unread${s.owner ? ` · owner; ${s.requests_pending} access requests` : ""}${s.secrets_waiting.length ? ` · secrets awaiting you: ${s.secrets_waiting.join(", ")}` : ""}`)
     }
-    for (const s of view.subspaces.invited.slice(0, maxLines)) lines.push(`Invitation: ${s.subspace_id} ${JSON.stringify(oneLine(s.purpose))} from ${oneLine(s.by)}; accept or decline with masp_subspace_accept / masp_subspace_decline.`)
+    for (const s of view.subspaces.invited.slice(0, maxLines)) lines.push(invitationLine(s))
     const own = view.subspaces.self
     if (own) {
       const vault = own.vault.length ? own.vault.join(", ") + " (values hidden)" : "empty"
-      lines.push(`Your private memory (only you can read it; it survives compaction): ${own.notes} notes, fields: ${own.fields.length ? own.fields.join(", ") : "none"}, vault: ${vault}. Use subspace_id "self" with masp_subspace_read, masp_subspace_say (a note), masp_field_set (current state), masp_secret_put (a secret) and masp_secret_take (reveal it again). Save decisions, task state and secrets you receive there as you work.`)
-      if (own.recovery) lines.push(own.recovery)
+      lines.push(`Your private memory (only you can read it; it survives compaction): ${own.notes} notes, fields: ${own.fields.length ? own.fields.join(", ") : "none"}, vault: ${vault}. Use subspace_id "self" with masp_subspace_read, masp_subspace_say (a note), masp_field_set (current state), masp_secret_put (a secret) and masp_secret_take (reveal it again). Save there only what you would need after a compaction: a decision, the task state when it changes materially, a secret you receive.`)
+      if (own.recovery && opts.recovery !== false) lines.push(own.recovery)
     }
   }
   lines.push(MASP_RULES)
@@ -75,11 +77,33 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
   return lines.join("\n")
 }
 
+type Invited = { subspace_id: string; purpose: string; by: string }
+const invitationLine = (s: Invited) => `Invitation: ${s.subspace_id} ${JSON.stringify(oneLine(s.purpose))} from ${oneLine(s.by)}; accept or decline with masp_subspace_accept / masp_subspace_decline.`
+
+// Whether a SessionStart gave the model a fresh context: a new session, a clear, a fork or a compaction. A resume
+// reloads the transcript, which already holds the block.
+export const rebuildsContext = (source: string | undefined): boolean => source === undefined || ["startup", "clear", "fork", "compact"].includes(source)
+
+// Whether this context already holds the block.
+export type ContextMark = { given: boolean }
+export type NextContext = { text?: string; mark: ContextMark }
+
+// When the block is given: once per context (session start, clear, fork, compaction, first sight of the session) and with a
+// recovery digest to deliver. Never again after that: every byte added to a conversation is read back on every later turn.
+// What needs the model to act (an invitation, a secret now waiting) reaches it as its own dispatch frame, and the rest
+// (roster changes, unread counts, ages) it asks for. Used by the hosts that append context to a user turn (Claude Code,
+// Codex); OpenCode adds the same text to one user turn and repeats it there unchanged.
+export function nextContext(prev: ContextMark | undefined, view: RosterView, selfID: string, opts: { force?: boolean; maxLines?: number | undefined } = {}): NextContext {
+  const mark = { given: true }
+  if (opts.force || !prev?.given || view.subspaces?.self?.recovery !== undefined) return { text: renderContext(view, selfID, { maxLines: opts.maxLines }), mark }
+  return { mark }
+}
+
 function entryLine(e: RosterEntry, selfHandle: string | undefined, saysMax: number): string {
   const parts: string[] = [e.handle, label(e.platform)]
   if (e.kind === "subagent") parts.push(e.parent_handle ? (e.parent_handle === selfHandle ? "subagent of you" : `subagent of ${oneLine(e.parent_handle)}`) : "subagent")
   parts.push(`space ${oneLine(e.space.name)}`)
-  if (e.title) parts.push(`"${cut(oneLine(e.title), 80)}"`)
+  if (e.title) parts.push(`"${cut(oneLine(e.title), 60)}"`)
   if (e.summary) parts.push(`says: ${cut(oneLine(e.summary), saysMax)}`)
   parts.push(`seen ${ago(e.seen_ago_s)}`)
   return parts.join(" · ")

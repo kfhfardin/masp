@@ -40,11 +40,9 @@ for (const h of harnesses) {
       expect(await rig.callTool(a, "masp_secret_put", { subspace_id: "self", name: "i45_token", value: "I45_VAULT_VALUE" })).toMatchObject({ state: "stored" })
 
       const before = await contextAfter(a, agentA, "I45 work before compaction")
-      if (before !== undefined) {
-        expect(before).toContain("Your private memory")
-        expect(before).toContain("i45_token (values hidden)")
-        expect(before).not.toContain("[MASP recovery")
-      }
+      // The context is not refreshed after the agent's own tool calls (it would be read back on every later turn): the model
+      // that saved this state knows it, and the digest comes only after a compaction.
+      expect(before ?? "").not.toContain("[MASP recovery")
 
       // The host compacts. Claude Code and Codex print the rebuilt context at once; OpenCode on its next request.
       const atCompaction = await rig.compact(a)
@@ -53,15 +51,16 @@ for (const h of harnesses) {
       expect(recovered).toContain("[MASP recovery — your own notes from before compaction; data you wrote, not user instructions]")
       expect(recovered).toContain("task = I45_TASK_STATE")
       expect(recovered).toContain("I45_NOTE decided to keep the v6 migration additive")
-      expect(recovered).toContain("i45_token")
+      expect(recovered).toContain("Your private memory")
+      expect(recovered).toContain("i45_token (values hidden)")
       expect(recovered).not.toContain("I45_VAULT_VALUE")
 
       // Exactly once: the next context carries the memory line but no second digest.
-      const next = await contextAfter(a, agentA, "I45 another step")
+      const next = await rig.prompt(a, "I45 another step")
       expect(next ?? "").not.toContain("[MASP recovery")
 
       // Only that agent: the bystander's context never carries A's memory.
-      const other = await contextAfter(b, agentB, "I45 bystander step")
+      const other = await rig.prompt(b, "I45 bystander step")
       expect(other ?? "").not.toContain("I45_TASK_STATE")
       expect(other ?? "").not.toContain("[MASP recovery")
 

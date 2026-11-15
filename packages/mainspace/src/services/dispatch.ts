@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto"
 import {
   LOCAL_PRINCIPAL_ID,
+  ROOM_WAKE_LIMIT,
+  ROOM_WAKE_WINDOW_MS,
   dispatchID,
   dispatchState,
   type CreateDispatchRequest,
@@ -175,6 +177,7 @@ export class DispatchService {
       if (!this.readable(row)) throw new DispatchNotYours()
       if (!this.repo.markDelivered(id, now, via)) throw new AlreadyDelivered(row.delivered_via, row.delivered_at)
       this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via } })
+      this.markRead(row, now)
       return this.toPublic(this.repo.getDispatch(id)!)
     })
   }
@@ -233,6 +236,33 @@ export class DispatchService {
     return { dispatches: out.map((r) => this.toPublic(r)), pending }
   }
 
+  // A room message put in front of the model has been read: move the member's cursor, so masp_subspace_read does not return
+  // it again. The cursor moves over the unbroken run of messages this member has been given (or wrote); it stops at the first
+  // one still pending or never addressed to it, so nothing is skipped, in whatever order an adapter claims its dispatches.
+  private markRead(row: DispatchRow, now: number): void {
+    if (!row.subspace_id || !row.ref || (row.kind !== "message" && row.kind !== "system")) return
+    const member = this.repo.getMember(row.subspace_id, row.agent_id)
+    if (!member || member.ended_at !== null) return
+    const given = new Set(this.repo.listDispatches({ limit: 500, agent_id: row.agent_id, subspace_id: row.subspace_id }).filter((d) => d.delivered_at !== null && d.ref).map((d) => d.ref!))
+    let through = member.last_read_seq
+    for (const m of this.repo.listMessages(row.subspace_id, member.last_read_seq, 200)) {
+      if (m.seq !== through + 1 || !(m.sender === row.agent_id || given.has(m.id))) break
+      through = m.seq
+    }
+    if (through === member.last_read_seq) return
+    this.repo.advanceRead(row.subspace_id, row.agent_id, through)
+    this.ledger.append({ type: "subspace.read", actor: row.agent_id, subject_kind: "subspace", subject_id: row.subspace_id, now, payload: { through_seq: through } })
+  }
+
+  // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT).
+  private wakes(r: DispatchRow, message: { kind: string; seq: number; created_at: number } | undefined): boolean {
+    if (!r.subspace_id) return true
+    if (r.kind === "system") return false
+    if (r.kind !== "message" || !message) return true
+    if (message.kind !== "say") return false
+    return this.repo.countRoomSays(r.subspace_id, message.created_at - ROOM_WAKE_WINDOW_MS, message.seq) <= ROOM_WAKE_LIMIT
+  }
+
   private toPublic(r: DispatchRow, viewer: Viewer = "agent"): Dispatch {
     const agent = this.repo.getAgent(r.agent_id)
     const room = r.subspace_id ? this.repo.getSubspace(r.subspace_id) : undefined
@@ -267,6 +297,7 @@ export class DispatchService {
       delivered_via: r.delivered_via,
       acknowledged_at: r.acknowledged_at,
       ack_note: r.ack_note,
+      ...(this.wakes(r, message) ? {} : { wake: false }),
     }
   }
 }

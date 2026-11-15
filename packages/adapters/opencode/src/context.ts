@@ -22,6 +22,11 @@ export function buildSystemPart(
   return out
 }
 
+// Adds a text part at the end of a message. The request is the host's copy for this model call, so the message is changed in place.
+export function appendText(m: MessageLike, text: string): void {
+  ;(m as { content: unknown }).content = [...m.content, { type: "text", text }]
+}
+
 // How many user turns the request carries: a new one is fresh activity, reported without its text (LLD 09 §16).
 export function userTurns(messages: readonly MessageLike[]): number {
   return messages.filter((m) => m.role === "user").length
@@ -34,7 +39,7 @@ export function lastUserText(messages: readonly MessageLike[]): string | undefin
     const m = messages[i]!
     if (m.role !== "user") continue
     const texts = m.content.filter((p) => p.type === "text" && typeof p.text === "string" && (p.text as string).trim()).map((p) => p.text as string)
-    const own = [...texts].reverse().find((t) => !/^\s*Instructions from:/i.test(t) && !/^\s*<system-reminder>/i.test(t) && !t.trimStart().startsWith(DISPATCH_FRAME_PREFIX) && !t.trimStart().startsWith("[MASP subspace "))
+    const own = [...texts].reverse().find((t) => !/^\s*Instructions from:/i.test(t) && !/^\s*<system-reminder>/i.test(t) && !t.trimStart().startsWith(DISPATCH_FRAME_PREFIX) && !t.trimStart().startsWith("[MASP subspace ") && !t.trimStart().startsWith("[MASP] You are"))
     if (own) return own
   }
   return undefined

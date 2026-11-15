@@ -25,7 +25,7 @@ export function subspacesRoutes(rooms: SubspaceService, approvals: ApprovalServi
     const q = SubspaceReadQuery.parse(c.req.query())
     const caller = auth.identify(c.req.raw)
     if (caller?.kind === "human") return c.json(rooms.read(c.req.param("id"), LOCAL_PRINCIPAL_ID, q.since_seq, q.limit))
-    const out = approvals.command(auth.agent(c.req.raw, q.agent_id), "masp_subspace_read", { subspace_id: c.req.param("id"), since_seq: q.since_seq, limit: q.limit })
+    const out = approvals.command(auth.agent(c.req.raw, q.agent_id), "masp_subspace_read", { subspace_id: c.req.param("id"), since_seq: q.since_seq, limit: q.limit, details: q.details !== undefined })
     return c.json(out as object, out && typeof out === "object" && "approval_id" in out ? 202 : 200)
   })
   const commands: [string, SubspaceToolName][] = [

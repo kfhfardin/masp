@@ -24,7 +24,7 @@ it("joins only after separate thread consent, then messages and fields run witho
     const count = f.repo.listApprovals("prn_local").length
     expect(f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room })).toMatchObject({ subspace_id: room })
     f.advance(86_400_000)
-    expect(f.approvals.command(f.actor(f.b), "masp_subspace_say", { subspace_id: room, text: "hello" })).toMatchObject({ text: "hello" })
+    expect(f.approvals.command(f.actor(f.b), "masp_subspace_say", { subspace_id: room, text: "hello" })).toEqual({ message_id: expect.any(String), subspace_id: room, seq: expect.any(Number), kind: "say", created_at: expect.any(Number) })   // a receipt: the text is not sent back
     expect(f.approvals.command(f.actor(f.b), "masp_field_set", { subspace_id: room, name: "status", type: "text", value: "ready" })).toMatchObject({ value: "ready" })
     expect(f.repo.listApprovals("prn_local")).toHaveLength(count)
     expect(f.approvals.command(f.actor(f.b), "masp_secret_put", { subspace_id: room, name: "token", value: "synthetic", for: f.a })).toMatchObject({ status: "approval_required" })
@@ -59,7 +59,7 @@ it("resolves \"self\" to the caller's self-space: notes and vault puts without p
   const f = approvalsFixture({ selfSpaces: true })
   try {
     const before = f.repo.listApprovals("prn_local").length
-    expect(f.approvals.command(f.actor(f.a), "masp_subspace_say", { subspace_id: "self", text: "remember the port is 8790" })).toMatchObject({ text: "remember the port is 8790" })
+    expect(f.approvals.command(f.actor(f.a), "masp_subspace_say", { subspace_id: "self", text: "remember the port is 8790" })).toMatchObject({ kind: "say", seq: expect.any(Number) })
     expect(f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: "self", name: "token", value: "synthetic" })).toMatchObject({ state: "stored" })
     expect(f.repo.listApprovals("prn_local")).toHaveLength(before)
     const own = f.repo.findSelfSubspace(f.a)!.id

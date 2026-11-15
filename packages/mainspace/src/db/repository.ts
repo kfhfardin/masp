@@ -196,6 +196,8 @@ export interface Repository {
   latestMessages(subspaceID: string, kind: string, n: number, maxSeq?: number): MessageRow[]
   findMessageByIdempotency(sender: string, key: string): MessageRow | undefined
   countRecentMessages(subspaceID: string, sender: string, since: number): number
+  // Agent messages (`say`) of a room created at or after `since`, up to and including `uptoSeq`.
+  countRoomSays(subspaceID: string, since: number, uptoSeq: number): number
   upsertField(row: FieldRow): void
   listFields(subspaceID: string): FieldRow[]
   insertSecret(row: SecretRow): void

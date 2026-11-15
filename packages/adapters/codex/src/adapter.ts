@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, claimAndDeliver, renderContext, silentLogger } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, claimAndDeliver, nextContext, rebuildsContext, silentLogger, type ContextMark } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
 import { clientFor, dataDir, nativeThreads, threadDir, withThread, writeJson, type Enrollment } from "./state.js"
@@ -78,9 +78,17 @@ export class CodexAdapter {
       if (!stop) {
         const roster = new RosterClient({ base: this.store.server, timeoutMs: 2000, log: silentLogger, cacheMs: 0, authHeaders: adapterHeaders("codex", dataDir(), this.store.server) })
         const view = await roster.get({ force: true, agentID: record.agentID })
-        if (view) parts.push(renderContext(view, record.agentID))
+        if (view) {
+          const prev = record.meta?.contextMark as ContextMark | undefined
+          const next = nextContext(prev, view, record.agentID, { force: input.hook_event_name === "SessionStart" && rebuildsContext(input.source) })
+          if (JSON.stringify(next.mark) !== JSON.stringify(prev)) await files.setAgent(key, { ...record, meta: { ...record.meta, contextMark: next.mark } })
+          if (next.text) parts.push(next.text)
+        }
       }
-      for (const dispatch of await client.pending({ agentID: record.agentID }) ?? []) await claimAndDeliver(client, dispatch, stop ? "codex.stop" : "codex.context", async text => { parts.push(text) }, silentLogger)
+      const pending = await client.pending({ agentID: record.agentID }) ?? []
+      // A dispatch marked wake: false never continues a turn on its own; it rides along with one that does, or the next prompt.
+      if (stop && !pending.some(d => d.wake !== false)) return {}
+      for (const dispatch of pending) await claimAndDeliver(client, dispatch, stop ? "codex.stop" : "codex.context", async text => { parts.push(text) }, silentLogger)
       if (!parts.length) return {}
       if (stop) {
         await files.setAgent(key, { ...record, meta: { ...record.meta, wakes: [...wakes, Date.now()] } })

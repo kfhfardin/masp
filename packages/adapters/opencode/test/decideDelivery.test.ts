@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Dispatch } from "@masp/shared"
 import { silentLogger, type DispatchClient } from "@masp/adapter-core"
-import { SessionStatusMap, decideDelivery, makeBatchDeliverer, makeDeliverer } from "../src/deliver.js"
+import { IDLE_HOLD_MS, SessionStatusMap, WAKE_WINDOW_MS, WakeBudget, decideDelivery, makeBatchDeliverer, makeDeliverer } from "../src/deliver.js"
 import type { PluginHost } from "../src/types.js"
 
 describe("decideDelivery", () => {
@@ -89,5 +89,47 @@ describe("decideDelivery", () => {
     expect(confirmInvitation).toHaveBeenCalledTimes(1)
     expect(synthetic).not.toHaveBeenCalled()
     expect(await makeDeliverer(deps)(d)).toBeUndefined()
+  })
+})
+
+describe("decideDelivery: what may start a turn", () => {
+  it("holds a non-waking dispatch for a session that is not running and steers it into one that is", () => {
+    expect(decideDelivery("idle", "queue", false, { wake: false, kind: "system" })).toBe("hold")
+    expect(decideDelivery("unknown", "queue", false, { wake: false, kind: "message" })).toBe("hold")
+    expect(decideDelivery("running", "queue", false, { wake: false, kind: "message" })).toEqual({ channel: "opencode.steer", delivery: "steer" })
+  })
+
+  it("starts no more turns than the wake budget allows, except for an invitation", () => {
+    let now = 0
+    const budget = new WakeBudget(3, () => now)
+    for (let i = 0; i < 3; i++) { expect(budget.left("ses")).toBe(true); budget.spend("ses") }
+    expect(budget.left("ses")).toBe(false)
+    expect(budget.left("other")).toBe(true)
+    expect(decideDelivery("idle", "queue", false, { kind: "message", budgetLeft: false })).toBe("hold")
+    expect(decideDelivery("idle", "queue", false, { kind: "invitation", budgetLeft: false })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    expect(decideDelivery("running", "queue", false, { kind: "message", budgetLeft: false })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    now += WAKE_WINDOW_MS
+    expect(budget.left("ses")).toBe(true)
+  })
+})
+
+describe("decideDelivery: a session idle past the cache lifetime", () => {
+  it("holds room messages and notices, lets an owner dispatch and an invitation through, and delivers once the session runs", () => {
+    let now = 0
+    const m = new SessionStatusMap(() => now)
+    expect(m.idleMs("ses")).toBeUndefined()                                   // never seen: not treated as long idle
+    m.note("ses", "session.idle")
+    now += IDLE_HOLD_MS
+    m.note("ses", "session.idle")                                             // a repeated idle event does not restart the clock
+    expect(decideDelivery("idle", "queue", false, { kind: "message", idleMs: m.idleMs("ses") })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    now += 1
+    const long = m.idleMs("ses")
+    expect(decideDelivery("idle", "queue", false, { kind: "message", idleMs: long })).toBe("hold")
+    expect(decideDelivery("idle", "queue", false, { kind: "system", idleMs: long })).toBe("hold")
+    expect(decideDelivery("idle", "queue", false, { kind: "owner", idleMs: long })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    expect(decideDelivery("idle", "queue", false, { kind: "invitation", idleMs: long })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    m.note("ses", "session.execution.started")
+    expect(m.idleMs("ses")).toBeUndefined()
+    expect(decideDelivery(m.get("ses"), "queue", false, { kind: "message", idleMs: m.idleMs("ses") })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
   })
 })
