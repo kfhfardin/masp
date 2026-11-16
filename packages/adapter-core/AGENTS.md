@@ -6,7 +6,7 @@ Reusable adapter mechanics shared by every host: durable registration queue, act
 ## Layout
 - `src/auth.ts`: `adapterHeaders` reads the platform adapter credential installed for one configured MainSpace origin and supplies authenticated session headers, never exposing the credential in tool inputs or results. Credentials are local adapter trust, not user-consent decisions.
 - `src/store.ts`: `AdapterStore` interface (`agents/`, `pending/`, activity throttle state) and `AgentRecord`. Not core.
-- `src/file-store.ts`: `FileStore`, an `AdapterStore` over one directory (`agents.json`, `pending/<id>.json`, `activity.json`, atomic writes) for adapters that run as a process per event. Knows no platform. Not core; exercised through the Claude Code and Codex harnesses.
+- `src/file-store.ts`: `FileStore`, an `AdapterStore` over one directory (`agents/<id>.json`, `pending/<id>.json`, `activity.json`, atomic writes) for adapters that run as a process per event. One file per session's record, so two hook processes writing at once never lose each other's context marks; records from the old shared `agents.json` are still read and never written. Knows no platform. **Core** (`setAgent`).
 - `src/queue.ts`: `RegistrationQueue.attempt` (+ `enqueue`, `drain(budgetMs?)`, `idle`, `stop`). Retry mode `timers` (long-lived adapter) or `next-drain` (per-event adapter leaves the request pending). **Core.**
 - `src/activity.ts`: `ActivityReporter.report`, at most one activity report per session per 30 s, only for registered sessions; titles and `compacted` signals bypass the throttle; throttle state lives in the store. A new user turn forces a text-free report. **Core.**
 - `src/client.ts`: `MainSpaceClient`, one `fetch` per call: register, activity, describe, directory (`GET /v1/directory`), whoami, roster, dispatch `pending`/`delivered`, `inbox`/`ack`, SubSpace tool forwarding and approval transport. Not core.
@@ -29,6 +29,7 @@ Reusable adapter mechanics shared by every host: durable registration queue, act
 - `nextContext` (with `rebuildsContext`, `src/roster.ts`) → `test/nextContext.test.ts`: the whole block once per context and nothing afterwards; the cost rule behind it is in LLD 05 §6.1
 - `renderContext` → `test/renderContext.test.ts` (also per-Agent `RosterClient` isolation of SubSpace sections)
 - `planInviteNotices` (with `inviteNotice`) → `test/planInviteNotices.test.ts`
+- `FileStore.setAgent` (with `getAgent`) → `test/setAgent.test.ts`: one file per session, so concurrent hooks never drop another session's record; the old shared file is still read
 
 ## Boundaries
 - Per-Agent roster caches never share SubSpace sections across sessions. Batch delivery groups room messages by recipient and room.

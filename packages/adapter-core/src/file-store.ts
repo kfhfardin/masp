@@ -4,23 +4,27 @@ import { RegisterRequest } from "@masp/shared"
 import { isAgentRecord, type AdapterStore, type AgentRecord, type Json } from "./store.js"
 
 // AdapterStore over one directory, for adapters that run as a short-lived process per event: nothing survives
-// in memory, so agents.json, pending/<id>.json and activity.json are the memory. Writes are atomic (temp file
-// then rename) so a sibling process spawned for a parallel event never reads a half-written file. Knows nothing
+// in memory, so agents/<id>.json, pending/<id>.json and activity.json are the memory. Writes are atomic (temp file
+// then rename) so a sibling process spawned for a parallel event never reads a half-written file. Each session's
+// record is a file of its own: the record holds the marks that keep the context block from being given twice
+// (LLD 05 §6.1), and two hook processes rewriting one shared file at the same moment could lose one of them. Records
+// written before this layout are read from the old shared agents.json, which is never written again. Knows nothing
 // about any platform; the adapter chooses the directory.
 export class FileStore implements AdapterStore {
   constructor(private readonly dir: string) {
     mkdirSync(join(dir, "pending"), { recursive: true })
+    mkdirSync(join(dir, "agents"), { recursive: true })
   }
 
   async getAgent(id: string): Promise<AgentRecord | undefined> {
-    const v = this.readJson(this.agentsFile)?.[id]
-    return isAgentRecord(v) ? v : undefined
+    const own = this.readJson(this.agentFile(id))
+    if (own !== undefined) return isAgentRecord(own) ? own : undefined
+    const legacy = this.readJson(this.legacyAgentsFile)?.[id]
+    return isAgentRecord(legacy) ? legacy : undefined
   }
 
   async setAgent(id: string, rec: AgentRecord): Promise<void> {
-    const all = this.readJson(this.agentsFile) ?? {}
-    all[id] = { agentID: rec.agentID, registeredAt: rec.registeredAt, ...(rec.meta ? { meta: rec.meta } : {}) }
-    this.writeAtomic(this.agentsFile, all)
+    this.writeAtomic(this.agentFile(id), { agentID: rec.agentID, registeredAt: rec.registeredAt, ...(rec.meta ? { meta: rec.meta } : {}) })
   }
 
   async getPending(id: string): Promise<RegisterRequest | undefined> {
@@ -58,7 +62,8 @@ export class FileStore implements AdapterStore {
     this.writeAtomic(this.activityFile, all)
   }
 
-  private get agentsFile() { return join(this.dir, "agents.json") }
+  private get legacyAgentsFile() { return join(this.dir, "agents.json") }
+  private agentFile(id: string) { return join(this.dir, "agents", encodeURIComponent(id) + ".json") }
   private get activityFile() { return join(this.dir, "activity.json") }
   private pendingFile(id: string) { return join(this.dir, "pending", encodeURIComponent(id) + ".json") }
 
