@@ -8,7 +8,7 @@
 
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.11.9-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.11.9) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.0-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.0) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-10_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**
@@ -42,8 +42,8 @@ flowchart LR
 You need **Node.js 22+**, read access to this private repository's packages, and at least one of OpenCode, Claude Code or the Codex desktop app.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.11.9 setup    # installs MainSpace and connects every host it finds
-npx --yes @kfhfardin/masp-adapter@0.11.9 doctor   # checks that everything is connected
+npx --yes @kfhfardin/masp-adapter@0.12.0 setup    # installs MainSpace and connects every host it finds
+npx --yes @kfhfardin/masp-adapter@0.12.0 doctor   # checks that everything is connected
 ```
 
 That's it. Open a new session in any connected host and it joins MASP on its own. Open **http://127.0.0.1:8787** to see your agents.
@@ -109,7 +109,7 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 | **Claude Code** | 2.1.316 or newer (verified: 2.1.316, 2.1.318) | Everything | At the session's next turn, or when its current turn ends |
 | **Codex desktop** (Windows) | engine 0.165.0 or newer, 0.x only (verified: 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0) | Everything | At the thread's next turn, or when its current turn ends |
 
-Every feature works the same on all three hosts. Any one of them is enough to start. A build newer than the verified ones, including a prerelease, is accepted and configured, and `doctor` marks it `support: "untested"`; an older one is refused with a clear message. OpenCode and Claude Code also accept a new major version. Codex does not: an engine of a newer major than the newest verified one is refused, because MASP identifies a Codex thread from metadata on each call, and a new major is verified (and added to the list) before it is trusted. `npx --yes @kfhfardin/masp-adapter@0.11.9 doctor` shows the build it found for each host.
+Every feature works the same on all three hosts. Any one of them is enough to start. A build newer than the verified ones, including a prerelease, is accepted and configured, and `doctor` marks it `support: "untested"`; an older one is refused with a clear message. OpenCode and Claude Code also accept a new major version. Codex does not: an engine of a newer major than the newest verified one is refused, because MASP identifies a Codex thread from metadata on each call, and a new major is verified (and added to the list) before it is trusted. `npx --yes @kfhfardin/masp-adapter@0.12.0 doctor` shows the build it found for each host.
 
 ## The dashboard
 

@@ -1,6 +1,6 @@
 # Deploying MASP
 
-An operator guide for release **0.11.9**. Verification and deployment evidence lives in [TESTING.md](TESTING.md).
+An operator guide for release **0.12.0**. Verification and deployment evidence lives in [TESTING.md](TESTING.md).
 
 ## Supported operating model
 
@@ -23,15 +23,15 @@ Docker packaging and a Compose/Caddy profile exist, but they add no multi-user i
 Distribution is private: two packages on GitHub Packages, an image on GHCR and tarballs on GitHub Releases. Configure the `@kfhfardin` scope and package-read credentials once through npm's own credential flow; never paste tokens into an agent conversation or commit them. Then:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.11.9 setup
-npx --yes @kfhfardin/masp-adapter@0.11.9 doctor
+npx --yes @kfhfardin/masp-adapter@0.12.0 setup
+npx --yes @kfhfardin/masp-adapter@0.12.0 doctor
 ```
 
 `@kfhfardin/masp-adapter` bundles the OpenCode, Claude Code and Codex adapters and stages the matching `@kfhfardin/masp` server under `$MASP_DATA_DIR/runtime/releases/<version>`. Service, hook and relay paths are durable and do not depend on npx's cache. No per-host package, registration command or manual config edit is needed. The standalone `@kfhfardin/opencode-masp` and `@kfhfardin/claude-code-masp` packages are retired.
 
 Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim is not installed. Developers use the repository's `npm install` and build instead.
 
-To verify tarballs independently, download the Release assets (`gh release download v0.11.9 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. Downloading needs repository access; installing also needs npm access to GitHub Packages and the public dependencies.
+To verify tarballs independently, download the Release assets (`gh release download v0.12.0 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. Downloading needs repository access; installing also needs npm access to GitHub Packages and the public dependencies.
 
 ### What setup does
 
@@ -89,8 +89,8 @@ Claude Code's synchronous `PreToolUse` hook replaces any model-supplied identity
 Preserve the existing database and run **one** MainSpace process on the intended port.
 
 1. **Verify the release.** Both package versions, the tag commit, CI and tarball digests must agree. Keep the current runtime available.
-2. **Inspect the plan.** Run `npx --yes @kfhfardin/masp-adapter@0.11.9 setup --plan --server <origin>` as the same user, with the same data directory.
-3. **Run the upgrade.** `npx --yes @kfhfardin/masp-adapter@0.11.9 upgrade --server <origin>` stages packages before downtime, verifies executable, PID and port ownership, and stops only that MainSpace.
+2. **Inspect the plan.** Run `npx --yes @kfhfardin/masp-adapter@0.12.0 setup --plan --server <origin>` as the same user, with the same data directory.
+3. **Run the upgrade.** `npx --yes @kfhfardin/masp-adapter@0.12.0 upgrade --server <origin>` stages packages before downtime, verifies executable, PID and port ownership, and stops only that MainSpace.
 4. **Check the backup.** The installer copies the stopped database, keys and adapter state outside the data directory, keeps the previous server artifact and checks SQLite integrity. `install/operation.json` records the backup location and phase. An external `MASP_SECRET_KEY` is retained in the protected backup. Never substitute an uncoordinated copy of a live SQLite/WAL file.
 5. **Check activation.** The matching server starts before host credentials and configuration are applied, and existing IDs and history are checked against the baseline. OpenCode reloads its plugin. An existing Claude Code session switching transport needs one MCP reconnect; after that, backend outages recover through the relay. From the release that introduced the relay shell onward, a running relay follows later upgrades by itself: it loads the newly installed release over the host's existing connection (within about five seconds of an idle session, or before the next call), so open Claude Code and Codex sessions need no reconnect. Relays started before that release still need one reconnect.
 6. **Check function.** Run `masp-adapter doctor`, read `/healthz`, and confirm registration, a native confirmation, room conversation and outcome delivery on each host. A configured hook or a fresh MCP connection does not prove that an older interactive session has adopted it.
@@ -157,12 +157,12 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_SELF_DIGEST_MAX` | `4000` | Recovery digest bound after compaction, 1000–16000 characters |
 | `MASP_SELF_DIGEST_NOTES` | `5` | Newest self-space notes considered for the digest, 0–50 |
 | `MASP_SERVER` | derived from `MASP_PORT` | Target origin for the owner CLI (`masp send`, `masp dispatches`, `masp usage`) and the default for `masp-adapter`; OpenCode uses its configured plugin `server` option |
-| `MASP_USAGE_WARNINGS` | on | Not yet released (LLD 11). `off` stops the token-usage warnings; usage is still recorded |
-| `MASP_USAGE_ACCEL_FACTOR` | `3` | Not yet released. How many times an Agent's own recent pace its newest 10 minutes must reach to warn |
-| `MASP_USAGE_ACCEL_FLOOR_UNCACHED` / `MASP_USAGE_ACCEL_FLOOR_OUTPUT` | `200000` / `50000` | Not yet released. The least uncached input or output tokens in 10 minutes that can warn |
-| `MASP_USAGE_GROWTH_TOKENS` | `60000` | Not yet released. Context growth over ten requests that warns |
+| `MASP_USAGE_WARNINGS` | on | LLD 11. `off` stops the token-usage warnings; usage is still recorded |
+| `MASP_USAGE_ACCEL_FACTOR` | `3` | How many times an Agent's own recent pace its newest 10 minutes must reach to warn |
+| `MASP_USAGE_ACCEL_FLOOR_UNCACHED` / `MASP_USAGE_ACCEL_FLOOR_OUTPUT` | `200000` / `50000` | The least uncached input or output tokens in 10 minutes that can warn |
+| `MASP_USAGE_GROWTH_TOKENS` | `60000` | Context growth over ten requests that warns |
 
-Token usage (LLD 11, not yet released) is read by each host's adapter from the host's own records and shown only to the owner: the dashboard's Usage view, `masp usage` and local notices. It never adds anything to a conversation. To stop collecting it, set `usage.enabled: false` in the Claude Code adapter's `meta.json` or the OpenCode plugin options; the Codex adapter has no switch of its own yet. `masp-adapter doctor` reports per host whether its Agents are reporting usage (`silent` when sessions were active in the last day and none reported) and any transcript or rollout the host replaced; this never changes its `ok`.
+Token usage (LLD 11, since 0.12.0) is read by each host's adapter from the host's own records and shown only to the owner: the dashboard's Usage view, `masp usage` and local notices. It never adds anything to a conversation. To stop collecting it, set `usage.enabled: false` in the Claude Code adapter's `meta.json` or the OpenCode plugin options; the Codex adapter has no switch of its own yet. `masp-adapter doctor` reports per host whether its Agents are reporting usage (`silent` when sessions were active in the last day and none reported) and any transcript or rollout the host replaced; this never changes its `ok`.
 
 The owner CLI sends `owner.key` only to the origin in `MASP_SERVER`, or the default derived from `MASP_PORT`. Set these consistently when using a custom target.
 
@@ -170,7 +170,7 @@ The owner CLI sends `owner.key` only to the origin in `MASP_SERVER`, or the defa
 
 ## Container packaging
 
-Build a local image from the checkout, or use a published GHCR tag (`0.11.9`, `0.11` or `latest`; pin the version for reproducibility):
+Build a local image from the checkout, or use a published GHCR tag (`0.12.0`, `0.12` or `latest`; pin the version for reproducibility):
 
 ```sh
 docker build -t masp:local .
@@ -193,7 +193,7 @@ docker cp masp:/data/adapter-claude-code.key "$MASP_DATA_DIR/adapter-claude-code
 docker cp masp:/data/adapter-codex.key "$MASP_DATA_DIR/adapter-codex.key"
 docker cp masp:/data/owner.key "$MASP_DATA_DIR/owner.key"
 chmod 600 "$MASP_DATA_DIR/"*.key
-npx --yes @kfhfardin/masp-adapter@0.11.9 setup --server "$MASP_SERVER" --no-service
+npx --yes @kfhfardin/masp-adapter@0.12.0 setup --server "$MASP_SERVER" --no-service
 ```
 
 The installer records the selected data directory in the OpenCode plugin option and the Claude Code and Codex launchers. Setup changes the host's MASP target, so use isolated host homes for a side-by-side trial. This is manual credential provisioning, not a verified cross-machine or team installer. Back up the **whole server volume**, including `secret.key`; the client directory alone cannot restore server secrets or sealed rooms.
