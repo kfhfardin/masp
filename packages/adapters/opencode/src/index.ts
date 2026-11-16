@@ -15,6 +15,7 @@ import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./to
 const log = consoleLogger("[masp]")
 import type { PluginHost, Registration, SessionInfo } from "./types.js"
 import { SessionWatcher } from "./watcher.js"
+import { UsageSender, usageFromEvent } from "./usage.js"
 
 export default Plugin.define({
   id: "masp",
@@ -62,11 +63,28 @@ export default Plugin.define({
     // compaction report, so it carries the recovery digest (LLD 09).
     const compacted = new Map<string, Promise<unknown>>()
     const turns = new Map<string, number>()
+    // LLD 11: each step's tokens, from the event OpenCode already sends, kept per session and sent when it goes idle or every
+    // 30 seconds. Out of band: nothing here is in a request path and nothing is added to any request (LLD 11 §7 A10).
+    const usage = options.usage.enabled ? new UsageSender(client, store, log) : undefined
+    const models = new Map<string, Promise<SessionInfo["model"]>>()
+    const modelOf = (sessionID: string) => {
+      if (!models.has(sessionID)) models.set(sessionID, host.session.get({ sessionID }).then(s => s.model).catch(() => undefined))
+      return models.get(sessionID)!
+    }
     watcher.start({
+      onUsage: (sessionID, event) => {
+        if (!usage) return
+        void modelOf(sessionID).then(model => {
+          const item = usageFromEvent(event, model)
+          if (item) usage.add(sessionID, item)
+          if (statuses.get(sessionID) === "idle") void usage.flush(sessionID)
+        })
+      },
       onCreated: (data) => void considerLive(data.sessionID).catch((e) => log.warn(`could not consider ${data.sessionID}`, e)),
       onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),
       onActivity: (sessionID, type) => {
         statuses.note(sessionID, type)
+        if (type === "session.idle") void usage?.flush(sessionID)
         void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e))
       },
       onCompacted: (sessionID) => {
@@ -170,6 +188,7 @@ export default Plugin.define({
     return () => {
       deliveryLifetime.abort()
       watcher.stop()
+      void usage?.stop()
       queue.stop()
       void poller?.stop()
       for (const r of registrations) void r.dispose().catch(() => {})

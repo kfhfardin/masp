@@ -26,6 +26,8 @@ export const ClaudeMeta = z.object({
   hookPath: z.string().optional(),
   roster: z.object({ enabled: z.boolean().optional(), maxLines: z.number().int().positive().optional() }).passthrough().optional(),
   dispatch: z.object({ enabled: z.boolean().optional(), wakeBudget: z.number().int().nonnegative().optional() }).passthrough().optional(),
+  // LLD 11: token usage read from transcripts; on unless turned off.
+  usage: z.object({ enabled: z.boolean().optional() }).passthrough().optional(),
 }).passthrough()
 export type ClaudeMeta = z.infer<typeof ClaudeMeta>
 

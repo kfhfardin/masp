@@ -18,11 +18,13 @@ Invitations (I46, platform uniformity): delivered at the next hook with the shar
 - `src/transcript.ts` — pure parsing of transcript records: `summarize`, `titleFrom`, `firstTimestampFrom`, `transcriptID`. **Core (`summarize`).**
 - `src/scanner.ts` — `scanTranscripts`: walks `projects/`, reads only the head (256 KB) and tail (32 KB) of each file, sessions then subagents, oldest first, incremental by mtime. Not core (real I/O; exercised by the Claude Code harness in `adapters/` and by I19).
 - `src/builder.ts` — `ClaudeRequestBuilder`: hook input or transcript summary → `RegisterRequest`. Not core (field mapping, exercised by `handle.test.ts`).
+- `src/usage.ts` — LLD 11: `meterEvent` reads the turn's token counts from the session's transcript (a subagent's own file on `SubagentStop`) after the hook's answer has been written, within 3 seconds, printing nothing; `sweepUsage` (`hook --usage-sweep`, run by the watcher every 30 seconds) reads transcripts changed in the last 10 minutes during long turns. Neither writes the Agent record. Not core (real I/O).
 - `src/log.ts` — `fileLogger`: warnings and errors to `<data>/claude-code/hook.log`, capped. Not core.
 
 ## Core functions (the only unit-test targets)
 - `HookDispatcher.handle` → `test/handle.test.ts` (in-memory `AdapterStore`, fake client, injected transcript heads)
 - `transcript.summarize` → `test/summarize.test.ts` (plus `titleFrom`, `transcriptID`, pure)
+- `usageFromTranscript` (`transcript.ts`, pure) → `test/usageFromTranscript.test.ts`: one sample per request by `message.id` (Claude Code writes one record per content block with the same usage), `<synthetic>` skipped; with adapter-core's reader over a real file
 - `stopDecision` → `test/stopDecision.test.ts`
 - `preToolUseDecision` → `test/preToolUseDecision.test.ts`
 
@@ -38,7 +40,7 @@ Invitations (I46, platform uniformity): delivered at the next hook with the shar
 - `Stop` (spike S9): input carries `stop_hook_active`, `last_assistant_message`, `permission_mode`, `prompt_id`; printing `{"decision":"block","reason":…}` makes Claude continue the turn with the reason verbatim as its input; the follow-up `Stop` has `stop_hook_active: true`.
 
 ## State (under `$MASP_DATA_DIR/claude-code/`, default `~/.masp/claude-code/`)
-`FileStore` files (`agents.json` with per-session metadata, `pending/*.json`, `activity.json`) plus `meta.json`, origin-bound `auth.json`, `backfill.json` and `hook.log`. `MASP_SERVER` overrides `meta.server`; the credential origin must match. Session tokens are short-lived call credentials, not native approval decisions.
+`FileStore` files (`agents/<id>.json` with per-session metadata, the old shared `agents.json` still read, `pending/*.json`, `activity.json`), `usage/<id>.json` (the local usage cursor hint) plus `meta.json`, origin-bound `auth.json`, `backfill.json` and `hook.log`. `MASP_SERVER` overrides `meta.server`; the credential origin must match. Session tokens are short-lived call credentials, not native approval decisions.
 
 ## Build
 `npm run build` runs `tsc -b` then `build.mjs` (esbuild): `dist/hook.js`, one file, no dependencies, `node:*` external. `packages/adapter/build.mjs` copies it to `dist/adapters/claude-code/` of `@kfhfardin/masp-adapter`; the installer stages it in the durable runtime.
@@ -46,7 +48,7 @@ Invitations (I46, platform uniformity): delivered at the next hook with the shar
 ## Boundaries
 - Depends on `@masp/adapter-core`, `@masp/shared`, `zod`, node builtins. Nothing else. Never imports from `packages/mainspace` or another adapter.
 - The hook uses registration/activity, roster, dispatch delivery and `/v1/auth/session` through adapter-core. The host's MCP client executes model tools separately against `/mcp`.
-- Reads transcripts only for `cwd`, timestamps, version, model and title records; never sends message content or prompt text. A leftover `roster.shareWork` setting in `meta.json` is ignored.
+- Reads transcripts only for `cwd`, timestamps, version, model, title records and (LLD 11) the token counts of assistant records; never sends message content or prompt text. Usage is read only after the hook's answer is written and on no event whose output reaches the model; `meta.usage.enabled: false` turns it off. A leftover `roster.shareWork` setting in `meta.json` is ignored.
 - Exit code is always 0. Only documented hook JSON reaches stdout. `Stop` continuation is bounded; an identity-binding failure denies the affected MASP tool through PreToolUse rather than impersonating a thread. No stdin human prompting, no adapter/owner credential in model context, and no idle-session wake process.
 - Never stores or logs the agent key.
 

@@ -1,0 +1,41 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, expect, it } from "vitest"
+import { findRollout, usageFromRollout } from "../src/usage.js"
+
+// Record shapes as Codex 0.16x writes them (checked on the owner's rollouts, 2026-11-14), text removed.
+const meta = JSON.stringify({ timestamp: "2026-11-15T06:10:51.000Z", type: "session_meta", payload: { id: "t", model_provider: "openai", cli_version: "0.166.0" } })
+const turn = (id: string, model: string) => JSON.stringify({ timestamp: "2026-11-15T06:10:52.000Z", type: "turn_context", payload: { turn_id: id, model, cwd: "C:/x" } })
+const usage = (response: string, turnID: string, input: number, cached: number, output: number, reasoning: number) => JSON.stringify({
+  timestamp: "2026-11-15T06:10:56.826Z", type: "token_usage_record",
+  payload: { thread_id: "t", turn_id: turnID, response_id: response, usage: { input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: 0, output_tokens: output, reasoning_output_tokens: reasoning, total_tokens: input + output }, thread_token_usage: { input_tokens: 99 } },
+})
+const count = JSON.stringify({ timestamp: "2026-11-15T06:10:57.000Z", type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 1 } } } })
+
+describe("usageFromRollout", () => {
+  it("one sample per response: cached input taken out of input, reasoning kept inside output, the model of its turn", () => {
+    const lines = [meta, turn("turn_1", "gpt-6.1-sol"), usage("resp_1", "turn_1", 28_184, 26_880, 231, 161), count, turn("turn_2", "gpt-6.1-mini"), usage("resp_2", "turn_2", 1_000, 0, 50, 0), "{broken"]
+      .map((text, i) => ({ offset: i * 100, text }))
+    expect(usageFromRollout(lines, { provider: "unknown", model: "fallback" })).toEqual([
+      { key: "resp_1", start: 200, sample: { at: Date.parse("2026-11-15T06:10:56.826Z"), provider: "openai", model: "gpt-6.1-sol", input: 1_304, cache_write: 0, cache_read: 26_880, output: 231, reasoning: 161, kind: "turn" } },
+      { key: "resp_2", start: 500, sample: { at: Date.parse("2026-11-15T06:10:56.826Z"), provider: "openai", model: "gpt-6.1-mini", input: 1_000, cache_write: 0, cache_read: 0, output: 50, reasoning: 0, kind: "turn" } },
+    ])
+    // A pass that starts after the thread's first lines uses what the registration knew.
+    expect(usageFromRollout([{ offset: 0, text: usage("resp_3", "turn_9", 10, 0, 5, 0) }], { provider: "openai", model: "gpt-6.1" })[0]!.sample).toMatchObject({ provider: "openai", model: "gpt-6.1" })
+  })
+
+  it("finds a thread's rollout in the day folders around its start", () => {
+    const home = mkdtempSync(join(tmpdir(), "masp-codex-"))
+    try {
+      const created = new Date(2026, 10, 14, 23, 50).getTime()
+      const dir = join(home, "sessions", "2026", "11", "15")
+      mkdirSync(dir, { recursive: true })
+      const id = "01a1ddd4-75f3-7a03-8934-5a0cb32cda75"
+      writeFileSync(join(dir, `rollout-2026-11-15T00-01-02-${id}.jsonl`), meta + "\n")
+      writeFileSync(join(dir, "rollout-2026-11-15T00-01-02-01a1ddd4-0000-7a03-8934-5a0cb32cda75.jsonl"), meta + "\n")
+      expect(findRollout(home, id, created)).toBe(join(dir, `rollout-2026-11-15T00-01-02-${id}.jsonl`))
+      expect(findRollout(home, id, new Date(2026, 9, 1).getTime())).toBeUndefined()
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+})

@@ -1,5 +1,6 @@
-import { AgentsOutput, Dispatch, DispatchListResponse, RegisterResponse, RosterEntry, type AgentsInput, type DeliveredVia, type RegisterRequest } from "@masp/shared"
+import { AgentsOutput, Dispatch, DispatchListResponse, RegisterResponse, RosterEntry, UsageCursorConflict, UsageReportResponse, type AgentsInput, type DeliveredVia, type RegisterRequest, type UsageReport } from "@masp/shared"
 import type { DeliveredOutcome, DispatchClient } from "./dispatch.js"
+import type { UsageAnswer, UsageClient } from "./usage.js"
 
 export type RegisterOutcome =
   | { kind: "ok"; value: RegisterResponse }
@@ -23,7 +24,7 @@ export type DescribeOutcome =
   | { kind: "ok"; value: RosterEntry }
   | { kind: "error"; status: number; body: unknown }
 
-export class MainSpaceClient implements RegisterClient, ActivityClient, DescribeClient, DispatchClient {
+export class MainSpaceClient implements RegisterClient, ActivityClient, DescribeClient, DispatchClient, UsageClient {
   async subspaceCall(name: string, input: Record<string, unknown>, agentID: string): Promise<unknown> {
     const { subspace_id, ...args } = input
     const base = `/v1/subspaces${typeof subspace_id === "string" ? "/" + encodeURIComponent(subspace_id) : ""}`
@@ -86,6 +87,24 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
       return res.ok
     } catch {
       return false
+    }
+  }
+
+  // LLD 11: the samples read from the host's record. The answer carries only the cursor; nothing comes back for a model.
+  async usage(agentID: string, report: UsageReport): Promise<UsageAnswer> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/usage`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...this.authHeaders(agentID) },
+        body: JSON.stringify(report),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      })
+      const body: unknown = await res.json().catch(() => null)
+      if (res.ok) { const ok = UsageReportResponse.safeParse(body); return ok.success ? ok.data : undefined }
+      const conflict = UsageCursorConflict.safeParse(body)
+      return res.status === 409 && conflict.success ? { expected: conflict.data.expected } : undefined
+    } catch {
+      return undefined
     }
   }
 

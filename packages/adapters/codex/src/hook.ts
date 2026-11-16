@@ -2,9 +2,12 @@ import { CodexAdapter } from "./adapter.js"
 import { enrollment } from "./state.js"
 import { writeJson, dataDir } from "./state.js"
 import { join } from "node:path"
+import { meterEvent, sweepUsage } from "./usage.js"
 
 async function main(): Promise<void> {
   const store = enrollment(), adapter = new CodexAdapter(store)
+  // LLD 11 §6.2: the watcher's pass over rollouts written during long turns. No hook event, nothing printed.
+  if (process.argv.includes("--usage-sweep")) { await sweepUsage(store); return }
   await adapter.drain()
   if (process.argv.includes("--backfill")) {
     const path = join(dataDir(), "codex/stores", store.id + ".backfill.json")
@@ -14,8 +17,12 @@ async function main(): Promise<void> {
   }
   let text = ""
   for await (const chunk of process.stdin) { text += String(chunk); if (text.length > 2_000_000) throw new Error("HOOK_TOO_LARGE") }
-  const output = await adapter.handle(JSON.parse(text))
+  const input = JSON.parse(text) as { hook_event_name: string; session_id: string; agent_id?: string }
+  const output = await adapter.handle(input)
   process.stdout.write(JSON.stringify(output) + "\n")
+  // LLD 11: the turn's token counts, read from the rollout after the output above is written. Prints nothing; a failure
+  // only leaves usage to be read next time (LLD 11 §7 A3, A5).
+  if (typeof input.session_id === "string") await meterEvent(store, input).catch(() => {})
 }
 const timeout = setTimeout(() => process.exit(0), process.argv.includes("--backfill") ? 120_000 : 12_000)
 main().catch(() => { process.stderr.write("[masp] Codex hook unavailable; identity/context deferred\n") }).finally(() => { clearTimeout(timeout); process.exit(0) })

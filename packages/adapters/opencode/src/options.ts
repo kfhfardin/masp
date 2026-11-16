@@ -22,6 +22,8 @@ const Schema = z
     tools: z.object({ enabled: z.boolean().default(true) }).strict().default({}),
     // Box 6 Part 1: deliver dispatches to this plugin's sessions through session.synthetic.
     dispatch: z.object({ enabled: z.boolean().default(true), pollWaitS: z.number().int().min(1).max(60).default(25) }).strict().default({}),
+    // LLD 11: the tokens of each model step, from OpenCode's own events, reported to MainSpace for the owner.
+    usage: z.object({ enabled: z.boolean().default(true) }).strict().default({}),
   })
   .strict()
 

@@ -1,3 +1,4 @@
+import type { LineAt, UsageRecord } from "@masp/adapter-core"
 import type { TranscriptSummary } from "./types.js"
 
 // Pure parsing of Claude Code transcript records (one JSON object per line). Record shapes verified on
@@ -92,4 +93,32 @@ export function summarize(head: readonly string[], tail: readonly string[], fact
   const title = titleFrom(head)
   if (title) summary.title = title
   return summary
+}
+
+// LLD 11: the token counts Claude Code recorded for each model request. An assistant record carries `message.usage`, and one
+// request is written as several records (one per content block) with the same `message.id` and the same figures, so a
+// request is counted once, from its first record's offset. `<synthetic>` records are not requests. No text is read.
+interface UsageRec {
+  type?: unknown
+  timestamp?: unknown
+  message?: { id?: unknown; model?: unknown; usage?: { input_tokens?: unknown; cache_creation_input_tokens?: unknown; cache_read_input_tokens?: unknown; output_tokens?: unknown; output_tokens_details?: { thinking_tokens?: unknown } } }
+}
+const tokens = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0)
+
+export function usageFromTranscript(lines: readonly LineAt[]): UsageRecord[] {
+  const byID = new Map<string, UsageRecord>()
+  for (const { offset, text } of lines) {
+    if (!text.startsWith("{") || !text.includes('"usage"')) continue
+    let r: UsageRec
+    try { r = JSON.parse(text) as UsageRec } catch { continue }
+    const m = r.message, u = m?.usage
+    if (r.type !== "assistant" || !u || typeof m?.id !== "string" || typeof m.model !== "string" || m.model === "<synthetic>") continue
+    const sample = {
+      at: ms(r.timestamp) ?? 0, provider: "anthropic", model: m.model.slice(0, 128),
+      input: tokens(u.input_tokens), cache_write: tokens(u.cache_creation_input_tokens), cache_read: tokens(u.cache_read_input_tokens),
+      output: tokens(u.output_tokens), reasoning: tokens(u.output_tokens_details?.thinking_tokens), kind: "turn" as const,
+    }
+    byID.set(m.id, { key: m.id, start: byID.get(m.id)?.start ?? offset, sample })
+  }
+  return [...byID.values()]
 }
