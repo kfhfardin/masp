@@ -156,7 +156,13 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_SECRET_KEY` | local `secret.key` | Base64url encoding of 32 key bytes; also seals room content and self-spaces |
 | `MASP_SELF_DIGEST_MAX` | `4000` | Recovery digest bound after compaction, 1000–16000 characters |
 | `MASP_SELF_DIGEST_NOTES` | `5` | Newest self-space notes considered for the digest, 0–50 |
-| `MASP_SERVER` | derived from `MASP_PORT` | Target origin for the owner CLI (`masp send`, `masp dispatches`) and the default for `masp-adapter`; OpenCode uses its configured plugin `server` option |
+| `MASP_SERVER` | derived from `MASP_PORT` | Target origin for the owner CLI (`masp send`, `masp dispatches`, `masp usage`) and the default for `masp-adapter`; OpenCode uses its configured plugin `server` option |
+| `MASP_USAGE_WARNINGS` | on | Not yet released (LLD 11). `off` stops the token-usage warnings; usage is still recorded |
+| `MASP_USAGE_ACCEL_FACTOR` | `3` | Not yet released. How many times an Agent's own recent pace its newest 10 minutes must reach to warn |
+| `MASP_USAGE_ACCEL_FLOOR_UNCACHED` / `MASP_USAGE_ACCEL_FLOOR_OUTPUT` | `200000` / `50000` | Not yet released. The least uncached input or output tokens in 10 minutes that can warn |
+| `MASP_USAGE_GROWTH_TOKENS` | `60000` | Not yet released. Context growth over ten requests that warns |
+
+Token usage (LLD 11, not yet released) is read by each host's adapter from the host's own records and shown only to the owner: the dashboard's Usage view, `masp usage` and local notices. It never adds anything to a conversation. To stop collecting it, set `usage.enabled: false` in the Claude Code adapter's `meta.json` or the OpenCode plugin options; the Codex adapter has no switch of its own yet.
 
 The owner CLI sends `owner.key` only to the origin in `MASP_SERVER`, or the default derived from `MASP_PORT`. Set these consistently when using a custom target.
 

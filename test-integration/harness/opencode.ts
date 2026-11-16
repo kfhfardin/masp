@@ -138,6 +138,24 @@ class OpenCodeRig implements Rig {
     return synthetic.map(text).filter((t): t is string => t !== undefined)
   }
 
+  async respond(s: HostSession, u: { input: number; cacheRead: number; output: number }): Promise<void> {
+    const oc = await this.running(), before = oc.modelRequests().length
+    oc.setUsage({ prompt_tokens: u.input + u.cacheRead, completion_tokens: u.output, cached_tokens: u.cacheRead })
+    try {
+      await this.prompt(s, "usage fixture")
+      await waitFor(async () => oc.modelRequests().length > before, 15000, "OpenCode model request with usage")
+      await new Promise((r) => setTimeout(r, 1_000))   // the step ends and the session goes idle
+    } finally { oc.setUsage(undefined) }
+  }
+
+  async sweepUsage(): Promise<void> { /* the plugin reports from OpenCode's own events */ }
+
+  contextMark(): unknown { return undefined }
+
+  async modelRequestCount(agentID: string): Promise<number | undefined> {
+    return (await this.running()).modelRequests().filter(text => text.includes(agentID)).length
+  }
+
   async finishTurn(): Promise<undefined> {
     return undefined
   }

@@ -70,6 +70,17 @@ export interface Rig {
   modelContext(s: HostSession, agentID: string): Promise<string | undefined>
   finishTurn(s: HostSession, stopHookActive?: boolean): Promise<{ blocked: boolean; reason?: string } | undefined>
 
+  // LLD 11. The host's model answers one request in this session with these token counts, recorded the host's own way
+  // (Claude Code: transcript records; Codex: the real engine's rollout against the loopback model; OpenCode: the real host's
+  // step events against the loopback model). `input` is the uncached input; `cacheRead` what the cache served.
+  respond(s: HostSession, usage: { input: number; cacheRead: number; output: number }): Promise<void>
+  // The watcher's pass over records written during long turns (Claude Code and Codex); OpenCode needs none.
+  sweepUsage(): Promise<void>
+  // The mark the adapter stored that this session's context block was given, when the harness can read it.
+  contextMark(s: HostSession): unknown
+  // How many model requests the host has sent for this Agent, when observable (OpenCode's loopback model); else undefined.
+  modelRequestCount(agentID: string): Promise<number | undefined>
+
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup
   configText(): string                                                     // the platform's config file as it is now
