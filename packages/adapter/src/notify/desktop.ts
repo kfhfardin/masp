@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
-import type { InviteNotice } from "@masp/adapter-core"
+// Any local notice: an invitation (LLD 10 §10) or a usage warning (LLD 11 §8). Only the title and body are shown.
+type InviteNotice = { title: string; body: string }
 import { windowsPowerShell } from "../install/process.js"
 
 // Shows one notice with what the operating system already has: nothing leaves the machine and no service is involved

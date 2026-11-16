@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs"
+import { spawn } from "node:child_process"
+import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { adapterHeaders, planInviteNotices, type InviteNotice } from "@masp/adapter-core"
-import { PendingInvitationList, Platform } from "@masp/shared"
+import { PendingInvitationList, Platform, UsageWarningList } from "@masp/shared"
 import { atomicWrite } from "../install/state.js"
 import { showNotice } from "./desktop.js"
+import { planUsageNotices, type UsageNotice } from "./usage.js"
 
 // LLD 10 §10: the local worker that tells the user a subspace invitation reached one of this machine's sessions.
 // Invitations only; each once; it decides nothing. State and settings live under <data>/notify and never leave the machine.
@@ -36,4 +38,45 @@ export async function checkInvitations(data: string, server: string, show: (noti
   }
   atomicWrite(statePath(data), JSON.stringify({ seen }, null, 2) + "\n")
   return shown
+}
+
+// LLD 11 §8: a local notice for each new usage warning of this machine's Agents, the same way as an invitation. MainSpace
+// remembers which were shown; a warning waiting from before the worker ran is marked without a notice. Returns how many were shown.
+export async function checkUsageWarnings(data: string, server: string, show: (notice: UsageNotice) => Promise<boolean> = showNotice, now = Date.now()): Promise<number> {
+  if (!notifyEnabled(data)) return 0
+  let shown = 0
+  for (const platform of Platform.options) {
+    const headers = adapterHeaders(platform, data, server)()
+    if (!headers.authorization) continue
+    let list: UsageWarningList
+    try {
+      const res = await fetch(`${server}/v1/usage/warnings?unnotified=1`, { headers, redirect: "error", signal: AbortSignal.timeout(5_000) })
+      if (!res.ok) continue
+      list = UsageWarningList.parse(await res.json())
+    } catch { continue }
+    const plan = planUsageNotices(list.warnings, now)
+    const mark = (id: string) => fetch(`${server}/v1/usage/warnings/${encodeURIComponent(id)}/notified`, { method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(5_000) }).catch(() => undefined)
+    for (const id of plan.quiet) await mark(id)
+    for (const notice of plan.notices) { await mark(notice.warning_id); if (await show(notice)) shown++ }
+  }
+  return shown
+}
+
+// LLD 11 §6.2: during a long turn no hook runs, so every 30 seconds the watcher asks each host's adapter to read what its
+// transcripts or rollouts gained. It runs the installed host entry points through the launcher, each in its own process
+// with no channel into any session; they print nothing and read the host's files read-only.
+export async function sweepUsage(data: string, server: string): Promise<void> {
+  const launcher = join(data, "runtime", "adapter-launcher.cjs")
+  const run = (args: string[]) => new Promise<void>(resolve => {
+    const child = spawn(process.execPath, [launcher, ...args], { stdio: "ignore", windowsHide: true })
+    const timer = setTimeout(() => { child.kill(); resolve() }, 30_000)
+    child.once("error", () => { clearTimeout(timer); resolve() })
+    child.once("exit", () => { clearTimeout(timer); resolve() })
+  })
+  if (adapterHeaders("claude-code", data, server)().authorization) await run(["hook", "--usage-sweep"])
+  if (adapterHeaders("codex", data, server)().authorization) {
+    let stores: string[] = []
+    try { stores = readdirSync(join(data, "codex", "stores")).filter(n => /^[0-9a-f-]{36}\.json$/i.test(n)).map(n => n.slice(0, -5)) } catch { /* no Codex store */ }
+    for (const id of stores) await run(["codex-hook", id, "--usage-sweep"])
+  }
 }

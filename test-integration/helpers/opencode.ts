@@ -73,6 +73,8 @@ export interface RunningOpenCode {
   logText(): string
   modelRequests(): readonly string[]
   holdModel(text: string): () => void
+  // LLD 11: the usage the loopback model reports from now on (OpenAI chat completions: cached tokens inside prompt_tokens).
+  setUsage(usage: { prompt_tokens: number; completion_tokens: number; cached_tokens: number } | undefined): void
 }
 
 export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.ProcessEnv = {}): Promise<RunningOpenCode> {
@@ -83,6 +85,7 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
   // issue tool calls before the test does; isolation of HOME alone does not disable hosted free models.
   const requests: string[] = []
   const holds = new Map<string, { wait: Promise<void>; release: () => void }>()
+  let usage: { prompt_tokens: number; completion_tokens: number; cached_tokens: number } | undefined
   const model = httpServer(async (req, res) => {
     const parts: Buffer[] = []
     for await (const part of req) parts.push(Buffer.from(part))
@@ -94,7 +97,8 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     // A compaction request asks for OpenCode's summary template; answer with one of its headings so the real
     // compaction completes (I45). Every other request gets the plain deterministic reply.
     const content = body.includes("<template>") && body.includes("## Objective") ? ["## Objective", "Continue the fixture task.", "## Work State", "Compacted by the test."].join("\n") : "OK"
-    res.end(`data: ${JSON.stringify(chunk({ role: "assistant", content }, null))}\n\ndata: ${JSON.stringify(chunk({}, "stop"))}\n\ndata: [DONE]\n\n`)
+    const tail = usage ? `data: ${JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test", choices: [], usage: { prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens, total_tokens: usage.prompt_tokens + usage.completion_tokens, prompt_tokens_details: { cached_tokens: usage.cached_tokens } } })}\n\n` : ""
+    res.end(`data: ${JSON.stringify(chunk({ role: "assistant", content }, null))}\n\ndata: ${JSON.stringify(chunk({}, "stop"))}\n\n${tail}data: [DONE]\n\n`)
   })
   await new Promise<void>(resolve => model.listen(0, "127.0.0.1", resolve))
   const address = model.address()
@@ -136,6 +140,7 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     baseUrl,
     headers,
     modelRequests: () => requests,
+    setUsage(next) { usage = next },
     holdModel(text) {
       let release!: () => void
       const wait = new Promise<void>(resolve => { release = resolve })

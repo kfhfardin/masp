@@ -5,7 +5,7 @@ import { loadCatalog, Platform } from "./catalog.js"
 import { doctor, install, setEnabled, type Options } from "./install/coordinator.js"
 import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
-import { checkInvitations, notifyEnabled, setNotify } from "./notify/worker.js"
+import { checkInvitations, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
 import { showNotice } from "./notify/desktop.js"
 
 const usage = `masp-adapter [setup|upgrade|reconcile|doctor|watch|enable <platform>|disable <platform>|notify [on|off]]
@@ -13,8 +13,8 @@ const usage = `masp-adapter [setup|upgrade|reconcile|doctor|watch|enable <platfo
   --claude-transport http|relay --resume --json
 Installation and credentials use MASP_DATA_DIR (default ~/.masp).
 Claude uses the local recovery relay by default; --claude-transport http retains direct HTTP.
-notify checks once for new subspace invitations and shows a local desktop notice; the watcher does this every few
-seconds. notify on|off turns the notices on or off. A notice never answers an invitation.`
+notify checks once for new subspace invitations and token-usage warnings and shows a local desktop notice; the watcher
+does this every few seconds. notify on|off turns the notices on or off. A notice never answers an invitation.`
 
 class UsageError extends Error {}
 
@@ -70,7 +70,7 @@ async function main(args: string[]): Promise<number> {
     if (toggle === "on" || toggle === "off") { setNotify(data, toggle === "on"); console.log(`MASP invitation notices ${toggle}`); return 0 }
     if (toggle !== undefined) throw new UsageError("notify takes on or off")
     // A one-shot check keeps running until its notice windows are closed, or they would close with it (see notify/desktop.ts).
-    console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkInvitations(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
+    console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkInvitations(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkUsageWarnings(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
     return 0
   }
   if (command === "doctor") { const report = await doctor(data, catalog); console.log(JSON.stringify(report, null, 2)); return report.ok ? 0 : 3 }
@@ -101,8 +101,17 @@ async function main(args: string[]): Promise<number> {
       const current = readState(data)
       if (checking || !current) return
       checking = true
-      void checkInvitations(data, current.server).catch(() => 0).finally(() => { checking = false })
+      // LLD 11 §8: usage warnings travel the same path, in the same round.
+      void checkInvitations(data, current.server).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).finally(() => { checking = false })
     }, 5_000)
+    // LLD 11 §6.2: token usage written during long turns, read every 30 seconds, one pass at a time.
+    let sweeping = false
+    const sweeps = setInterval(() => {
+      const current = readState(data)
+      if (sweeping || !current) return
+      sweeping = true
+      void sweepUsage(data, current.server).catch(() => undefined).finally(() => { sweeping = false })
+    }, 30_000)
     try {
       while (!stop.signal.aborted) {
         const current = readState(data)
@@ -118,6 +127,7 @@ async function main(args: string[]): Promise<number> {
       }
     } finally {
       clearInterval(notices)
+      clearInterval(sweeps)
       rmSync(path, { force: true })
       const next = readState(data)
       // The watcher relaunches on the Node that runs it; an executable path in the state is never launched.

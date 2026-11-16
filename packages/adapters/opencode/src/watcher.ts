@@ -23,6 +23,8 @@ export interface WatcherHandlers {
   onActivity(sessionID: string, type: string): void
   // LLD 09: the host compacted this session; its next context carries the recovery digest.
   onCompacted?(sessionID: string): void
+  // LLD 11: a model step (or the compaction request) ended, with its token counts. The event is passed as it came.
+  onUsage?(sessionID: string, event: unknown): void
 }
 
 export class SessionWatcher {
@@ -41,6 +43,7 @@ export class SessionWatcher {
           for await (const event of this.host.event.subscribe({ types: ["session.created", "session.renamed", "session.compaction.ended", ...ACTIVITY_EVENTS], signal })) {
             const sessionID = event.data?.sessionID
             if (!sessionID) continue
+            if (event.type === "session.step.ended" || event.type === "session.compaction.ended") handlers.onUsage?.(sessionID, event)
             if (event.type === "session.created") handlers.onCreated((event as SessionCreatedEvent).data)
             else if (event.type === "session.renamed") handlers.onRenamed(sessionID, (event as SessionRenamedEvent).data.title)
             else if (event.type === "session.compaction.ended") handlers.onCompacted?.(sessionID)

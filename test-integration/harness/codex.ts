@@ -108,6 +108,21 @@ class CodexRig implements Rig {
   async lastModelInput(s: HostSession): Promise<string | undefined> { return this.contexts.get(s.id) }
   async modelInputs(s: HostSession): Promise<string[]> { const value = this.contexts.get(s.id); return value ? [value] : [] }
   async modelContext(s: HostSession): Promise<string | undefined> { return this.contexts.get(s.id) }
+  async respond(s: HostSession, u: { input: number; cacheRead: number; output: number }): Promise<void> {
+    this.host.usage = { input_tokens: u.input + u.cacheRead, input_tokens_details: { cached_tokens: u.cacheRead }, output_tokens: u.output, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: u.input + u.cacheRead + u.output }
+    const { turn } = await this.host.call("turn/start", { threadId: this.native(s), input: [{ type: "text", text: "usage fixture", text_elements: [] }] }) as { turn: { id: string } }
+    await waitFor(async () => this.host.messages.some(m => m.method === "turn/completed" && ((m.params as Json)?.turn as Json)?.id === turn.id), 20000, "Codex turn with usage")
+  }
+  async sweepUsage(): Promise<void> {
+    const result = await runNode(join(this.home, ".masp/runtime/adapter-launcher.cjs"), ["codex-hook", this.host.storeID, "--usage-sweep"], this.host.env, this.home)
+    if (result.code) throw new Error("usage sweep failed: " + result.err)
+  }
+  async modelRequestCount(): Promise<number | undefined> { return undefined }
+  contextMark(s: HostSession): unknown {
+    const dir = join(this.home, ".masp", "codex", "threads", this.host.storeID, this.native(s), "agents")
+    const file = join(dir, encodeURIComponent(s.id) + ".json")
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { meta?: { contextMark?: unknown } }).meta?.contextMark : undefined
+  }
   async finishTurn(s: HostSession, stopHookActive = false): Promise<{ blocked: boolean; reason?: string }> {
     const out = await this.event(s, this.parents.has(this.native(s)) ? "SubagentStop" : "Stop", { stop_hook_active: stopHookActive })
     return { blocked: out.decision === "block", ...(typeof out.reason === "string" ? { reason: out.reason } : {}) }

@@ -5,8 +5,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { DispatchMode, LOCAL_PRINCIPAL_ID, PLATFORMS, Platform } from "@masp/shared"
-import { listDispatches, send } from "./send.js"
+import { DispatchMode, LOCAL_PRINCIPAL_ID, PLATFORMS, Platform, UsageGroup } from "@masp/shared"
+import { listDispatches, listUsage, send } from "./send.js"
 import { configFromEnv, isLoopback, type LogLevel } from "./config.js"
 import { SqliteRepository } from "./db/sqlite.js"
 import { mcpRoutes } from "./routes/mcp.js"
@@ -16,6 +16,7 @@ import { DispatchService } from "./services/dispatch.js"
 import { contentCipher, lazySecretKey } from "./services/secret.js"
 import { protectRooms } from "./protect.js"
 import { SubspaceService } from "./services/subspace.js"
+import { UsageService } from "./services/usage.js"
 import { AuthService } from "./services/auth.js"
 import { ApprovalService } from "./services/approval.js"
 import { Ledger } from "./services/ledger.js"
@@ -49,6 +50,8 @@ const USAGE = `masp ${VERSION}
       Send work to one agent; it reaches the model inside its session. --wait follows it to delivered / acknowledged.
   masp dispatches [--pending] [--agent @handle] [--limit N] [--server URL]
       List dispatches, newest first.
+  masp usage [--since 24h] [--by agent|model|space|platform] [--agent @handle] [--json] [--server URL]
+      Tokens each agent consumed (uncached input, cache write, cache read, output), as their hosts recorded them.
   masp --version
 `
 
@@ -116,6 +119,11 @@ async function main(argv: string[]): Promise<number> {
       if (!target || words.length === 0 || !mode.success) { console.error(USAGE); return 2 }
       return send({ server, target, text: words.join(" "), mode: mode.data, waitS: Number(flag(argv, "--wait") ?? 0) || 0 })
     }
+    case "usage": {
+      const by = UsageGroup.safeParse(flag(argv, "--by") ?? "agent")
+      if (!by.success) { console.error(USAGE); return 2 }
+      return listUsage({ server, since: flag(argv, "--since") ?? "24h", by: by.data, agent: flag(argv, "--agent"), json: argv.includes("--json") })
+    }
     case "dispatches":
       return listDispatches({ server, pending: argv.includes("--pending"), agent: flag(argv, "--agent"), limit: Number(flag(argv, "--limit") ?? 50) || 50 })
     default:
@@ -158,7 +166,8 @@ function serveForever(): number {
   const auth = AuthService.load(repo, config.dataDir, config.allowRemote)
   const approvals = new ApprovalService(repo, subspaces, ledger, cipher, auth, dispatch, Date.now, config.activeWindowMin * 60_000)
   dispatch.requireConsent((room, agent) => approvals.hasConsent(room, agent))
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const usage = new UsageService(repo, ledger, Date.now, config.usage)
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

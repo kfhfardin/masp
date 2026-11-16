@@ -148,8 +148,34 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     // Delivery is driven only by the hooks explicitly invoked by the test.
   }
 
-  // A turn ends: the Stop hook (synchronous) may block with pending dispatches as the reason.
+  // LLD 11: one model request as Claude Code records it: two assistant records (two content blocks) with one message id and usage.
+  async respond(s: HostSession, u: { input: number; cacheRead: number; output: number }): Promise<void> {
+    const parent = this.subagents.get(s.id), path = this.transcriptPath(s, parent)
+    if (!existsSync(path)) this.writeTranscript(s, { parent, createdAt: Date.now() - 1_000 })
+    const id = "msg_" + randomBytes(6).toString("hex"), at = new Date().toISOString()
+    const usage = { input_tokens: u.input, cache_creation_input_tokens: 0, cache_read_input_tokens: u.cacheRead, output_tokens: u.output }
+    const rec = (part: number) => JSON.stringify({ type: "assistant", isSidechain: Boolean(parent), timestamp: at, requestId: "req_" + id, message: { id, model: "claude-opus-5", role: "assistant", content: [{ type: "text", text: "part " + part }], usage } })
+    appendFileSync(path, rec(1) + "\n" + rec(2) + "\n")
+  }
+
+  async sweepUsage(): Promise<void> {
+    execFileSync(process.execPath, [join(this.home, ".masp", "runtime", "adapter-launcher.cjs"), "hook", "--usage-sweep"], { env: this.env, stdio: "ignore", timeout: 60_000, windowsHide: true })
+  }
+
+  async modelRequestCount(): Promise<number | undefined> { return undefined }
+
+  contextMark(s: HostSession): unknown {
+    const file = join(this.home, ".masp", "claude-code", "agents", encodeURIComponent(s.id) + ".json")
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { meta?: { contextMark?: unknown } }).meta?.contextMark : undefined
+  }
+
+  // A turn ends: the Stop hook (synchronous) may block with pending dispatches as the reason; a subagent's run ends with SubagentStop.
   async finishTurn(s: HostSession, stopHookActive = false): Promise<{ blocked: boolean; reason?: string }> {
+    const parent = this.subagents.get(s.id)
+    if (parent) {
+      this.hook({ session_id: parent, transcript_path: this.transcriptPath({ id: parent, directory: s.directory }), agent_transcript_path: this.transcriptPath(s, parent), cwd: s.directory, hook_event_name: "SubagentStop", agent_id: s.id, stop_hook_active: stopHookActive })
+      return { blocked: false }
+    }
     const out = this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "Stop", stop_hook_active: stopHookActive })
     const line = out.split("\n").find((l) => l.startsWith("{"))
     if (!line) return { blocked: false }

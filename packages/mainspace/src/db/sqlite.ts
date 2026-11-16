@@ -28,6 +28,9 @@ import {
   type NewEvent,
   type PrincipalRow,
   type Repository,
+  type UsageRow,
+  type UsageStateRow,
+  type UsageWarningRow,
 } from "./repository.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -284,6 +287,96 @@ export class SqliteRepository implements Repository {
     const have = new Set((this.db.prepare(`PRAGMA table_info(agent)`).all() as { name: string }[]).map((c) => c.name))
     if (!have.has("agent_title")) this.db.exec(`ALTER TABLE agent ADD COLUMN agent_title TEXT`)
     this.db.exec(`UPDATE schema_version SET version = 7 WHERE version < 7`)
+    this.migrateV8()
+  }
+
+  // Schema v8 (LLD 11): the tokens each Agent consumed, per model and 10-minute bucket; the reading position and recent
+  // requests per Agent; and the warnings. New tables only; counters only ever grow and nothing is deleted.
+  private migrateV8(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_usage (
+        agent_id     TEXT NOT NULL REFERENCES agent(id),
+        bucket       INTEGER NOT NULL,
+        provider     TEXT NOT NULL,
+        model        TEXT NOT NULL,
+        requests     INTEGER NOT NULL,
+        input        INTEGER NOT NULL,
+        cache_write  INTEGER NOT NULL,
+        cache_read   INTEGER NOT NULL,
+        output       INTEGER NOT NULL,
+        reasoning    INTEGER NOT NULL,
+        PRIMARY KEY (agent_id, bucket, provider, model)
+      );
+      CREATE INDEX IF NOT EXISTS agent_usage_bucket_idx ON agent_usage(bucket);
+      CREATE TABLE IF NOT EXISTS agent_usage_state (
+        agent_id      TEXT PRIMARY KEY REFERENCES agent(id),
+        cursor        INTEGER NOT NULL,
+        first_at      INTEGER,
+        last_at       INTEGER,
+        last_context  INTEGER NOT NULL,
+        peak_context  INTEGER NOT NULL,
+        recent        TEXT NOT NULL,
+        warned        TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS usage_warning (
+        id           TEXT PRIMARY KEY,
+        agent_id     TEXT NOT NULL REFERENCES agent(id),
+        rule         TEXT NOT NULL,
+        detail       TEXT NOT NULL,
+        created_at   INTEGER NOT NULL,
+        notified_at  INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS usage_warning_agent_idx ON usage_warning(agent_id, created_at);
+      CREATE INDEX IF NOT EXISTS usage_warning_created_idx ON usage_warning(created_at);
+    `)
+    this.db.exec(`UPDATE schema_version SET version = 8 WHERE version < 8`)
+  }
+
+  getUsageState(agentID: string): UsageStateRow | undefined {
+    return this.db.prepare(`SELECT * FROM agent_usage_state WHERE agent_id = ?`).get(agentID) as UsageStateRow | undefined
+  }
+  putUsageState(row: UsageStateRow): void {
+    this.db.prepare(`INSERT INTO agent_usage_state (agent_id, cursor, first_at, last_at, last_context, peak_context, recent, warned)
+      VALUES (@agent_id, @cursor, @first_at, @last_at, @last_context, @peak_context, @recent, @warned)
+      ON CONFLICT(agent_id) DO UPDATE SET cursor = excluded.cursor, first_at = excluded.first_at, last_at = excluded.last_at,
+        last_context = excluded.last_context, peak_context = excluded.peak_context, recent = excluded.recent, warned = excluded.warned`).run(row)
+  }
+  addUsage(row: UsageRow): void {
+    this.db.prepare(`INSERT INTO agent_usage (agent_id, bucket, provider, model, requests, input, cache_write, cache_read, output, reasoning)
+      VALUES (@agent_id, @bucket, @provider, @model, @requests, @input, @cache_write, @cache_read, @output, @reasoning)
+      ON CONFLICT(agent_id, bucket, provider, model) DO UPDATE SET requests = requests + excluded.requests, input = input + excluded.input,
+        cache_write = cache_write + excluded.cache_write, cache_read = cache_read + excluded.cache_read, output = output + excluded.output,
+        reasoning = reasoning + excluded.reasoning`).run(row)
+  }
+  listUsage(opts: { from: number; to: number; agentIDs?: readonly string[] | undefined }): UsageRow[] {
+    const ids = opts.agentIDs
+    if (ids && ids.length === 0) return []
+    const where = ids ? ` AND agent_id IN (${ids.map(() => "?").join(", ")})` : ""
+    return this.db.prepare(`SELECT * FROM agent_usage WHERE bucket >= ? AND bucket < ?${where} ORDER BY bucket`).all(opts.from, opts.to, ...(ids ?? [])) as UsageRow[]
+  }
+  listChildAgents(parentID: string): AgentRow[] {
+    return this.db.prepare(`SELECT * FROM agent WHERE parent_agent_id = ? ORDER BY host_created_at, id`).all(parentID) as AgentRow[]
+  }
+  insertUsageWarning(row: UsageWarningRow): void {
+    this.db.prepare(`INSERT INTO usage_warning (id, agent_id, rule, detail, created_at, notified_at) VALUES (@id, @agent_id, @rule, @detail, @created_at, @notified_at)`).run(row)
+  }
+  listUsageWarnings(opts: { agentID?: string | undefined; unnotified?: boolean | undefined; since?: number | undefined; limit: number }): UsageWarningRow[] {
+    const where: string[] = [], args: (string | number)[] = []
+    if (opts.agentID) { where.push("agent_id = ?"); args.push(opts.agentID) }
+    if (opts.unnotified) where.push("notified_at IS NULL")
+    if (opts.since !== undefined) { where.push("created_at >= ?"); args.push(opts.since) }
+    return this.db.prepare(`SELECT * FROM usage_warning${where.length ? " WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...args, opts.limit) as UsageWarningRow[]
+  }
+  usageStatus(platform: Platform, since: number): { active: number; reporting: number; last: number | null } {
+    const counts = this.db.prepare(`SELECT COUNT(*) AS active, COALESCE(SUM(CASE WHEN s.last_at >= @since THEN 1 ELSE 0 END), 0) AS reporting FROM agent a LEFT JOIN agent_usage_state s ON s.agent_id = a.id WHERE a.platform = @platform AND a.last_seen >= @since`).get({ platform, since }) as { active: number; reporting: number }
+    const last = this.db.prepare(`SELECT MAX(s.last_at) AS last FROM agent_usage_state s JOIN agent a ON a.id = s.agent_id WHERE a.platform = ?`).get(platform) as { last: number | null }
+    return { active: counts.active, reporting: counts.reporting, last: last.last }
+  }
+  getUsageWarning(id: string): UsageWarningRow | undefined {
+    return this.db.prepare(`SELECT * FROM usage_warning WHERE id = ?`).get(id) as UsageWarningRow | undefined
+  }
+  markUsageWarningNotified(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE usage_warning SET notified_at = ? WHERE id = ? AND notified_at IS NULL`).run(at, id).changes === 1
   }
 
   findSelfSubspace(agentID: string): SubspaceRow | undefined {

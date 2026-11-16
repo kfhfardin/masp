@@ -12,6 +12,7 @@ import { backupConfig, backupState, health, identifyServer, installWatcher, star
 import { launch, run } from "./process.js"
 import { pathToFileURL } from "node:url"
 import { hostSupport } from "@masp/shared"
+import { usageHealth } from "./usage-health.js"
 import { ClaudeMeta, CodexEnrollment, codexStoreFile } from "@masp/adapter-core"
 
 export interface Options {
@@ -250,5 +251,7 @@ export async function doctor(data: string, catalog: Catalog): Promise<Record<str
   // A configured host on a version newer than every verified one works, but the operator should see that it is unverified.
   const hosts = Object.fromEntries(Object.entries(result.hosts).map(([platform, host]) => [platform,
     host.status === "configured_pending_activation" && hostSupport(platform as Platform, host.version) === "untested" ? { ...host, support: "untested" } : host]))
-  return { ok, version: state.version, server: server ?? "unavailable", runtime, credentials: auth, hosts, transport: state.transport, relays, codex, nativeAcceptance: "requires_human_verification" }
+  // LLD 11: whether each host's Agents are reporting token usage, and records a host replaced. Report only; `ok` is unchanged.
+  const usage = server ? await usageHealth(data, state.server).catch(() => ({})) : {}
+  return { ok, version: state.version, server: server ?? "unavailable", runtime, credentials: auth, hosts, transport: state.transport, relays, codex, usage, nativeAcceptance: "requires_human_verification" }
 }

@@ -9,6 +9,7 @@ import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
 import { MASP_TOOL_PREFIX, preToolUseDecision, type PreToolUseCall } from "./pretooluse.js"
 import { readHead, scanTranscripts } from "./scanner.js"
+import { meterEvent, sweepUsage } from "./usage.js"
 import type { HookInput } from "./types.js"
 
 const DEFAULT_SERVER = "http://127.0.0.1:8787"
@@ -71,6 +72,12 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       return
     }
 
+    // LLD 11 §6.2: the watcher's pass over transcripts written during long turns. No hook event, nothing printed.
+    if (argv.includes("--usage-sweep")) {
+      if (meta.usage?.enabled !== false) await sweepUsage(claudeConfigDir(env), store, new MainSpaceClient(server, 2_000, fetch, authHeaders), dir)
+      return
+    }
+
     const raw = await readStdin(1_000)
     let input: HookInput | undefined
     try {
@@ -110,6 +117,9 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     } else if (out?.decision === "block" && input.hook_event_name === "Stop") {
       process.stdout.write(JSON.stringify({ decision: "block", reason: out.reason }) + "\n")
     }
+    // LLD 11: the turn's token counts, read from the transcript after the answer above is written. Prints nothing; a failure
+    // here only leaves usage to be read next time (LLD 11 §7 A3, A5).
+    if (meta.usage?.enabled !== false) await meterEvent(input, store, new MainSpaceClient(server, 2_000, fetch, authHeaders), dir).catch((e) => log.debug("usage not reported", e))
   } catch (e) {
     log.error("hook failed", e)
   }

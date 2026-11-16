@@ -5,15 +5,19 @@ The Codex adapter: lifecycle normalization, metadata-only backfill, per-store/pe
 
 Shared behavior (platform uniformity): the active table is added once per context (`SessionStart` unless a resume, or first sight of a thread) and nothing afterwards (`nextContext`, `meta.contextMark`); `Stop` is blocked only when a pending dispatch may wake (`wake` not false, LLD 06 Cost rules);  the adapter never reports prompt text; a new user turn forces a text-free activity report; `SessionStart` with source `compact` reports `compacted: true` so the next context carries the recovery digest once (I45). Invitations arrive at the next hook with the shared frame, and the agent's `masp_subspace_accept` opens the native form (I46). A fully idle thread receives them on its next turn (host limit, LLD 10 §9); meanwhile the universal adapter's watcher shows a local desktop notice (LLD 10 §10, I48) that decides nothing.
 
+## Token usage (LLD 11)
+`src/usage.ts`: `usageFromRollout` (**core**, `test/usageFromRollout.test.ts`) turns the thread's rollout records into samples (`token_usage_record` per response; cached input taken out of `input_tokens`; reasoning inside output; the model from the turn's `turn_context`); `findRollout` looks only in the day folders around the thread's start; `meterEvent` runs after the hook's output is written on `Stop` and `SubagentStop` (3 s; not on `SessionEnd`, whose hook has 3 s in all) and prints nothing; `sweepUsage` (`codex-hook <store> --usage-sweep`, from the watcher) reads rollouts changed in the last 10 minutes. The cursor hint lives in `<thread>/usage/`, never in the Agent record.
+
 ## Core functions (the only unit-test targets)
 - `normalizeThread` (store-scoped identity, parents, timestamp units) → `test/normalizeThread.test.ts`
 - `callerThread` (reserved native call metadata validation) → `test/callerThread.test.ts`
+- `usageFromRollout` (with `findRollout`, `src/usage.ts`) → `test/usageFromRollout.test.ts`
 - `CodexAdapter.handle` (lifecycle/context) is core but has no unit file; it is covered by I40/I41 and the shared `test-integration/adapters/` duties on the Codex harness.
 
 ## Boundaries
 - Never import MainSpace or another host adapter. Reuse adapter-core for registration, activity, context and dispatch.
 - Tokens exist only on the upstream relay request.
-- No transcript parsing, idle wake, hook auto-trust or permission synthesis. Native Codex hook trust is the human's step.
+- No transcript parsing beyond the token counts in the thread's own rollout (LLD 11, read-only, after the hook's output), no idle wake, hook auto-trust or permission synthesis. Native Codex hook trust is the human's step.
 
 ## Testing
 Unit tests in `test/`, listed in `TESTING.md`. Real I/O: I40 (onboarding), I41 (invocation and consent) and the shared adapter tests with `MASP_HARNESSES=codex`; M7 is human acceptance on the Windows desktop.

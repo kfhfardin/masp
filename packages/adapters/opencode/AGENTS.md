@@ -9,7 +9,7 @@ Private build input (workspace name `@masp/host-opencode`, never published): its
 - `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.
 - `src/options.ts` — parses `ctx.options` (`server`, optional absolute installer `dataDir`, `requestTimeoutMs`). Not core.
 - `src/types.ts` — the slice of OpenCode's `Context`, `SessionInfo`, and events this plugin depends on. The only place OpenCode shapes are named.
-- `src/watcher.ts` — `SessionWatcher`: one `ctx.event.subscribe` for `session.created`, `session.renamed`, `session.compaction.ended` and the activity events in `ACTIVITY_EVENTS`; routes each to `onCreated`, `onRenamed`, `onCompacted` or `onActivity`. Not core; one `for await`.
+- `src/watcher.ts` — `SessionWatcher`: one `ctx.event.subscribe` for `session.created`, `session.renamed`, `session.compaction.ended` and the activity events in `ACTIVITY_EVENTS`; routes each to `onCreated`, `onRenamed`, `onCompacted` or `onActivity`, and step and compaction ends also to `onUsage` (LLD 11). Not core; one `for await`.
 - `src/filter.ts` — `SessionFilter.acceptsLive`. **Core.**
 - `src/builder.ts` — `RegistrationBuilder.build`: `SessionInfo` → `RegisterRequest`. **Core.**
 - `src/backfill.ts` — `Backfill.run`. **Core.** Uses `ctx.session.list` when the runtime has it, else the fallback lister.
@@ -22,11 +22,15 @@ Private build input (workspace name `@masp/host-opencode`, never published): its
 
 Invitations (I43, I46, I48): the universal adapter's watcher also shows the same local desktop notice as on the other hosts (LLD 10 §10), which decides nothing. The recipient location's plugin claims an invitation and starts native confirmation immediately, without a model call and independently of the dispatch poller, also in an idle session. It then delivers the shared provenance-framed invitation plus the outcome. Pending, error or refusal never grants participation. Only room messages batch together, so invitations cannot bypass this path. If an accepted preview became stale because another invitee joined, at most one fresh native ask is prepared; it needs a new human answer, and a closed room cannot prepare one. Explicit tool refusal propagates; background refusal is caught and reported without restarting acceptance. Refusing acceptance denies that proposal; it does not answer the domain invitation. A native plain rejection can interrupt other outstanding asks in the same session; none are converted to approval or restarted. Unload suppresses late automatic decisions and delivery. The report-before-handoff crash window of owner dispatch remains.
 
+## Token usage (LLD 11)
+`src/usage.ts`: `usageFromEvent` (**core**, `test/usageFromEvent.test.ts`) turns `session.step.ended` and `session.compaction.ended` into a sample (OpenCode reports input without the cache and output without reasoning; its cost is ignored) with the event's durable sequence as cursor; `UsageSender` (not core) keeps each session's samples and sends them when the session goes idle or every 30 seconds, never from a request path. The watcher passes those events to it; nothing is added to any request. Plugin option `usage.enabled` (default true).
+
 ## Core functions (the only unit-test targets)
 - `confirmParticipation` → `test/confirmParticipation.test.ts`: prompt through `permission.assert` in the exact calling session, with a forced-ask `masp.consent` evaluate hook. Only after it resolves does the private adapter report approval. No host prompt means pending; reject propagates. I34 verifies the real permission API, wildcard grants and independent children; M5 verifies the human UI.
 - `SessionFilter.acceptsLive` → `test/acceptsLive.test.ts`
 - `RegistrationBuilder.build` → `test/build.test.ts`
 - `Backfill.run` → `test/backfillRun.test.ts` (including the HTTP fallback for runtimes without `session.list`)
+- `usageFromEvent` (`src/usage.ts`) → `test/usageFromEvent.test.ts`
 - `buildSystemPart` → `test/buildSystemPart.test.ts`
 - `decideDelivery` (with `SessionStatusMap`, `makeDeliverer`, `makeBatchDeliverer`) → `test/decideDelivery.test.ts`: native invitation tasks do not block other delivery, claim deduplication, exact recipient routing, location ownership and unload guards.
 

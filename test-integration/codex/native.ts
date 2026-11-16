@@ -39,6 +39,8 @@ export class NativeHost {
   readonly permissions = new Map<string, Json>()
   storeID = ""
   disableHooks = false
+  // LLD 11: what the loopback model reports for each response (OpenAI Responses usage: cached tokens inside input_tokens).
+  usage: Json = { input_tokens: 10, output_tokens: 5, total_tokens: 15 }
   responder: (input: Json) => Json[] = () => [{ type: "message", id: "msg_done", role: "assistant", status: "completed", content: [{ type: "output_text", text: "done", annotations: [] }] }]
   private model = createServer(async (req, res) => {
     if (!req.url?.includes("responses")) { res.writeHead(404).end(); return }
@@ -59,7 +61,7 @@ export class NativeHost {
       if (item.type === "function_call") emit("response.function_call_arguments.done", { item_id: item.id, output_index: index, arguments: item.arguments })
       emit("response.output_item.done", { output_index: index, item })
     })
-    emit("response.completed", { response: { ...response, status: "completed", output, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } } })
+    emit("response.completed", { response: { ...response, status: "completed", output, usage: this.usage } })
     res.end()
   })
   private calls = new Map<string, { name: string; args: Json; sent: boolean }>()

@@ -181,7 +181,7 @@ Try a checkout beside a running installation with a separate `MASP_DATA_DIR` and
 | Read | For |
 |---|---|
 | [AGENTS.md](AGENTS.md) | Rules for changing anything: architecture boundaries, platform uniformity, testing rules |
-| [docs/](docs/README.md) | 10 design documents: viability, architecture, HLD, registration, discovery, dispatch, SubSpaces, installation, self-spaces, host confirmation |
+| [docs/](docs/README.md) | 11 design documents: viability, architecture, HLD, registration, discovery, dispatch, SubSpaces, installation, self-spaces, host confirmation, token usage |
 | [TESTING.md](TESTING.md) | Every test, its approval and the verification record |
 | [DEPLOY.md](DEPLOY.md) | Credentials, backups, upgrades, containers and releases |
 
@@ -202,7 +202,7 @@ masp/
 │   ├── adapter/         universal installer and host bundles
 │   └── mainspace/       server, dashboard and CLI
 ├── test-integration/    server, shared host and host-specific tests
-└── docs/                10 design documents (01–10)
+└── docs/                11 design documents (01–11)
 ```
 
 ### License
