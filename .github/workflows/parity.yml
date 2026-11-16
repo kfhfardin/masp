@@ -1,7 +1,16 @@
 name: native parity
 
+# Linux lanes run every contract on every relevant change. macOS minutes cost about ten times Linux's, so the macOS lanes
+# run only what macOS alone can prove (real launchd lifecycle, POSIX Codex engine discovery, the relay's self-upgrade
+# on darwin paths) and only when code that differs on macOS changes, or when started by hand (before a release).
+
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Run the macOS lanes
+        type: boolean
+        default: true
   push:
     branches: [main, "parity/**"]
   pull_request:
@@ -19,7 +28,31 @@ defaults:
     shell: bash
 
 jobs:
-  native:
+  changes:
+    name: macOS-relevant changes
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.diff.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DISPATCH_MACOS: ${{ inputs.macos }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then echo "macos=$DISPATCH_MACOS" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then echo "macos=false" >> "$GITHUB_OUTPUT"; exit 0; fi   # the pull request ran it on this tree
+          if [ "$EVENT" = push ]; then echo "macos=true" >> "$GITHUB_OUTPUT"; exit 0; fi                                    # parity/** branches
+          git diff --name-only "$PR_BASE" HEAD | tee changed.txt
+          if grep -Eq '^(packages/adapter/src/(install/|hosts/|relay/|relay(-engine)?\.ts|notify/desktop\.ts)|packages/adapter-core/src/local\.ts|packages/mainspace/src/(setup/|config\.ts|send\.ts)|package-lock\.json|\.github/workflows/parity\.yml|test-integration/(server/I17-|server/I38-|adapters/I36-|adapters/I47-|codex/I40-|codex/native\.ts|helpers/universal\.ts))' changed.txt
+          then echo "macos=true" >> "$GITHUB_OUTPUT"; else echo "macos=false" >> "$GITHUB_OUTPUT"; fi
+
+  linux:
     name: ${{ matrix.runner }} / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -27,10 +60,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x64
           - runner: ubuntu-24.04
             arch: x64
           - runner: ubuntu-24.04-arm
@@ -80,7 +109,7 @@ jobs:
           MASP_PARITY_EVIDENCE: parity-results
         run: npx vitest run --project integration test-integration/adapters test-integration/codex --exclude '**/I16-*' --exclude '**/I36-*' --reporter=default --reporter=json --outputFile=parity-results/codex.json --maxWorkers=1
       - name: Prepare disposable Linux user manager
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           sudo loginctl enable-linger "$(id -un)"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
@@ -89,14 +118,9 @@ jobs:
         id: manager
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            systemctl --user show-environment
-            ! systemctl --user cat masp.service
-            ! systemctl --user cat masp-adapters.service
-          else
-            launchctl list > parity-results/launchd-before.txt
-            ! grep -E 'dev\.masp\.(mainspace|adapters)' parity-results/launchd-before.txt
-          fi
+          systemctl --user show-environment
+          ! systemctl --user cat masp.service
+          ! systemctl --user cat masp-adapters.service
       - name: Strict native lifecycle, one service scenario at a time
         if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         env:
@@ -106,6 +130,71 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           node --input-type=module -e 'import fs from "node:fs"; for(const name of ["server","opencode","claude","codex","lifecycle"]){const r=JSON.parse(fs.readFileSync(`parity-results/${name}.json`));if(!r.success||r.numPendingTests||r.numTodoTests||!r.numTotalTests||r.numPassedTests!==r.numTotalTests)throw Error(`${name}: failed or skipped cases`);console.log(`${name}: ${r.numPassedTests} passed`)}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-${{ matrix.runner }}-${{ matrix.arch }}
+          path: parity-results/
+
+  macos:
+    name: ${{ matrix.runner }} / ${{ matrix.arch }}
+    needs: changes
+    if: ${{ needs.changes.outputs.macos == 'true' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify native architecture and record environment
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p parity-results
+          node -e 'if(process.arch!==process.env.EXPECTED_ARCH)throw Error("Wrong architecture"); console.log(JSON.stringify({platform:process.platform,arch:process.arch,node:process.version,sha:process.env.GITHUB_SHA,image:process.env.ImageVersion},null,2))' | tee parity-results/environment.json
+          uname -a
+      - run: npm ci
+      - run: npm run build
+        id: build
+      - name: Install pinned native Codex
+        run: |
+          npm install --prefix "$RUNNER_TEMP/masp-codex" --no-audit --no-fund @openai/codex@0.166.0
+          CODEX_BIN=$(find "$RUNNER_TEMP/masp-codex/node_modules" -type f -path '*/vendor/*/bin/codex' | head -1)
+          test -n "$CODEX_BIN"
+          "$CODEX_BIN" --version | tee parity-results/codex-version.txt
+          grep -Fx 'codex-cli 0.166.0' parity-results/codex-version.txt
+          echo "CODEX_BIN=$CODEX_BIN" >> "$GITHUB_ENV"
+      - name: Darwin-specific contract (Codex engine discovery, relay self-upgrade)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          MASP_HARNESSES: claude-code,codex
+          MASP_PARITY_EVIDENCE: parity-results
+        run: npx vitest run --project integration test-integration/codex/I40-onboarding.test.ts test-integration/adapters/I47-relay-self-upgrade.test.ts --reporter=default --reporter=json --outputFile=parity-results/darwin.json --maxWorkers=1
+      - name: Require real native manager and unused service identities
+        id: manager
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          launchctl list > parity-results/launchd-before.txt
+          ! grep -E 'dev\.masp\.(mainspace|adapters)' parity-results/launchd-before.txt
+      - name: Strict native lifecycle, one service scenario at a time
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
+        env:
+          MASP_NATIVE_SERVICES: "1"
+        run: npx vitest run --project integration test-integration/server/I17-service-lifecycle.test.ts test-integration/adapters/I36-universal-install.test.ts test-integration/server/I38-managed-upgrade.test.ts --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=json --outputFile=parity-results/lifecycle.json
+      - name: Require every enrolled case to execute
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; for(const name of ["darwin","lifecycle"]){const r=JSON.parse(fs.readFileSync(`parity-results/${name}.json`));if(!r.success||r.numPendingTests||r.numTodoTests||!r.numTotalTests||r.numPassedTests!==r.numTotalTests)throw Error(`${name}: failed or skipped cases`);console.log(`${name}: ${r.numPassedTests} passed`)}'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
