@@ -10,19 +10,22 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
-Checked 2026-11-07 for release **0.11.9** (published 2026-11-07, tag at `b2b51b7`; not yet deployed), on main at 8070ee8.
+Checked 2026-11-16 for release **0.12.0** (prepared), on main at ffb4675.
 
 | check | result |
 |---|---|
-| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **148 unit cases in 52 files** |
+| Unit | `npm run check` (typecheck, unit tests, registry, ratio) passed **179 unit cases in 62 files** |
 | Integration files | **49 approved files**: I1–I52, with I32 retired with its route, I37 merged into I36 and I42 deferred (no file) |
-| Server suite | 36 of 36 cases in 20 files (I38 run alone for 0.11.6) |
-| Host suites | Every integration under `adapters/`, `opencode/`, `claude-code/` and `codex/` on OpenCode, Claude Code and the installed Codex engine: **66 of 66 cases in 23 files** on 8070ee8 (I47 included, I36 excluded; I36 last passed alone on the 0.11.6 tree) |
+| Integration run | `vitest --project integration --maxWorkers=3` on the 0.12.0 tree: 118 cases in 49 files; I34 [codex], I36, I38, I39 and I47 failed in that run, which overlapped the version bump, and each passed alone on the rebuilt 0.12.0 tree (I38 from PowerShell for Windows `tar.exe`) |
 | CI | [CI 42167533414](https://github.com/kfhfardin/masp/actions/runs/42167533414) passed on `9e33001`, [CI 42168320671](https://github.com/kfhfardin/masp/actions/runs/42168320671) on the release commit `88bb69c` |
 | Native parity | `.github/workflows/parity.yml` runs macOS ARM64/Intel and Linux x64/ARM64: passed on `9e33001` ([42167533370](https://github.com/kfhfardin/masp/actions/runs/42167533370)) and `88bb69c` ([42168320639](https://github.com/kfhfardin/masp/actions/runs/42168320639)) |
 | Manual | M2–M7, M9 and M10 passed; M11 passed on Windows (macOS and Linux display not yet human-verified); M1 is a historical partial result; M8 is deferred |
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
+
+### 0.12.0 release acceptance
+
+Since 0.11.9, `main` carries two merged pull requests. #1: every host's prompt cache stays valid, the context only grows at its tail, and nothing needless starts a turn or invites a reply (see Unprompted turns and output and Context growth). #2: LLD 11, token consumption per Agent for the owner, read out of band from each host's own records, with the Usage view, per-Agent usage pages, `masp usage`, local warnings sent like invitations and `doctor`'s usage report (see Token consumption per Agent), plus per-session adapter records (see Context marks lost between concurrent hooks). Schema v8 (additive `agent_usage`, `agent_usage_state`, `usage_warning`; no data rewritten). New integration files I50–I52. LLD 09 release acceptance: passed. Verification on `ffb4675` (the merged commit, identical to the tested branch `bf9c6d9`): `npm run check` passed 179 unit cases in 62 files; the parallel integration run passed 110 of 118 cases, and every file that failed in it (I34 [codex], I36, I38, I39, I47; the run overlapped the version change those installer and relay cases read) passed alone on the rebuilt 0.12.0 tree; PR #2's ci and native parity passed on all four platforms. On the release PR (#3), the macOS Intel parity lane failed I51 [opencode] (the first model request read before the loopback model had captured it, which then asserted the Claude Code/Codex context mark) and, on its re-run, I22 [claude-code] (B's own `masp_agents` read landed past I22's 3 s active window after its prompt); the other three lanes passed. Both are test timing, not product faults: I51 now waits up to 15 s for OpenCode's captured request, and I22 runs with a 6 s window and rereads B's live table after fresh activity until it lists B; both passed on all three harnesses locally in their usual time. CI, native parity on the release commit and publication are recorded in the release history once they complete.
 
 ### 0.11.9 release acceptance
 

@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Token Consumption per Agent
 
-**Document 11** · approved 2026-11-16 · **implemented on branch `feat/usage-metering`, not released** (schema v8). Decisions in §13; tests in §12 and TESTING.md
+**Document 11** · approved 2026-11-16 · **implemented in release 0.12.0** (schema v8). Decisions in §13; tests in §12 and TESTING.md
 
 This document specifies how MainSpace records the model tokens every Agent (thread and subagent) consumes, how that is broken down per model and token class, the usage page every Agent gets in the dashboard, and how the owner is notified when one thread's consumption accelerates. It builds on registration (LLD 04), the activity report (LLD 04 §7), the cost rules for delivery (LLD 05 §6.1, LLD 06) and the local notice (LLD 10 §10).
 

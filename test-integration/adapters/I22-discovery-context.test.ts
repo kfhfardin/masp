@@ -15,7 +15,7 @@ for (const h of harnesses) {
 
     beforeAll(async () => {
       if (skip) return
-      server = await startServer({ env: { MASP_ACTIVE_WINDOW_MIN: "0.05" } })   // 3 s window
+      server = await startServer({ env: { MASP_ACTIVE_WINDOW_MIN: "0.1" } })   // 6 s window: wide enough for a slow runner's prompt and tool call
       rig = await h.open()
       await rig.install(server.baseUrl)
     }, 120_000)
@@ -80,8 +80,13 @@ for (const h of harnesses) {
       table = await roster()
       expect(table.active.some((e) => e.agent_id === rowA.agent_id)).toBe(false)
       expect(table.total_agents).toBeGreaterThanOrEqual(2)   // A is still in the registry, just not active
-      const ids = (await live(b)).agents.map((e) => e.agent_id)
-      expect(ids).toContain(rowB.agent_id)
+      // B's own read follows fresh activity; on a slow runner the read can land past the window, so B works again and rereads.
+      let ids: string[] = []
+      await waitFor(async () => {
+        ids = (await live(b)).agents.map((e) => e.agent_id)
+        if (!ids.includes(rowB.agent_id)) await rig.prompt(b, "still here")
+        return ids.includes(rowB.agent_id)
+      }, 20_000, "B in its own live table")
       expect(ids).not.toContain(rowA.agent_id)
     }, 90_000)
   })
