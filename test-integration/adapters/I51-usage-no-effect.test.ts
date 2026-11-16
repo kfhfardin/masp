@@ -24,9 +24,16 @@ for (const h of harnesses) it.skipIf(!h.available())(`I51 [${h.platform}]: meter
 
     type Request = { messages: { role: string; content: unknown }[]; tools?: unknown }
     const j = (v: unknown) => JSON.stringify(v)
-    const request = async (text: string): Promise<Request | undefined> => {
-      const out = (await rig.prompt(s, text)) ?? await rig.modelContext(s, id)
+    const parse = (out: string | undefined): Request | undefined => {
       try { const parsed = JSON.parse(out ?? "") as Request; return Array.isArray(parsed.messages) ? parsed : undefined } catch { return undefined }
+    }
+    const request = async (text: string): Promise<Request | undefined> => {
+      const r = parse((await rig.prompt(s, text)) ?? await rig.modelContext(s, id))
+      if (r || h.platform !== "opencode") return r
+      // OpenCode's model request is captured by the loopback model; a slow runner may not have it yet.
+      let late: Request | undefined
+      await waitFor(async () => Boolean(late = parse(await rig.modelContext(s, id))), 15_000, "the captured model request")
+      return late
     }
     const blocks = (r: Request) => (j(r.messages).match(/\[MASP\] You are/g) ?? []).length
     const system = (r: Request) => j(r.messages.filter(m => m.role === "system"))
