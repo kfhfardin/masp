@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs"
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { USAGE_BATCH_MAX, type UsageReport, type UsageSample } from "@masp/shared"
 
@@ -62,29 +62,49 @@ export type UsageAnswer = { cursor: number } | { expected: number } | undefined
 export interface UsageClient { usage(agentID: string, report: UsageReport): Promise<UsageAnswer> }
 
 // Where the adapter remembers how far it read each session's record: a hint only, one small file per session, apart from the
-// Agent record. MainSpace holds the real cursor and corrects a wrong hint.
+// Agent record. MainSpace holds the real cursor and corrects a wrong hint. A record the host replaced with a shorter one is
+// noted here (`replaced`), so `masp-adapter doctor` can report it; reading resumes, and the note clears, once the file has
+// grown past the cursor again.
+export interface UsageHint { cursor: number; replaced?: { at: number; size: number; path: string } | undefined }
+
 export class UsageCursors {
   constructor(private readonly dir: string) {}
   private file(key: string) { return join(this.dir, encodeURIComponent(key) + ".json") }
-  get(key: string): number | undefined {
-    try { const v = (JSON.parse(readFileSync(this.file(key), "utf8")) as { cursor?: unknown }).cursor; return typeof v === "number" && v >= 0 ? v : undefined } catch { return undefined }
+  read(key: string): UsageHint | undefined {
+    try {
+      const v = JSON.parse(readFileSync(this.file(key), "utf8")) as UsageHint
+      return typeof v.cursor === "number" && v.cursor >= 0 ? v : undefined
+    } catch { return undefined }
   }
-  set(key: string, cursor: number): void {
+  get(key: string): number | undefined { return this.read(key)?.cursor }
+  set(key: string, cursor: number, replaced?: UsageHint["replaced"]): void {
     try {
       mkdirSync(this.dir, { recursive: true })
       const tmp = `${this.file(key)}.${process.pid}.${Date.now()}.tmp`
-      writeFileSync(tmp, JSON.stringify({ cursor }))
+      writeFileSync(tmp, JSON.stringify(replaced ? { cursor, replaced } : { cursor }))
       renameSync(tmp, this.file(key))
     } catch { /* a lost hint costs one corrected report */ }
   }
 }
 
-// Reads what a host file holds past the cursor and reports it; when MainSpace's cursor differs, reads again from there, once.
-// Never throws: usage that is not reported now is read again next time.
-export async function reportFile(client: UsageClient, cursors: UsageCursors, key: string, agentID: string, path: string, parse: (lines: readonly LineAt[]) => UsageRecord[], opts: { final: boolean; maxBytes?: number }): Promise<number> {
+// Reads what a host file holds past the cursor and reports it; when MainSpace's cursor differs, reads again from there.
+// A file shorter than the cursor is first checked against MainSpace (an empty report at the hinted cursor): if MainSpace
+// holds another cursor the hint was wrong and reading goes on from there; if it holds this one the host replaced the file,
+// which is noted for `doctor`. Never throws: usage that is not reported now is read again next time.
+export async function reportFile(client: UsageClient, cursors: UsageCursors, key: string, agentID: string, path: string, parse: (lines: readonly LineAt[]) => UsageRecord[], opts: { final: boolean; maxBytes?: number }, now: () => number = Date.now): Promise<number> {
   try {
-    let cursor = cursors.get(key) ?? 0
+    const hint = cursors.read(key)
+    let cursor = hint?.cursor ?? 0
     for (let attempt = 0; attempt < 3; attempt++) {
+      let size: number
+      try { size = statSync(path).size } catch { return 0 }
+      if (size < cursor) {
+        const answer = await client.usage(agentID, { cursor, next: cursor, samples: [] })
+        if (!answer) return 0
+        if ("expected" in answer) { cursor = answer.expected; cursors.set(key, cursor); continue }
+        if (!hint?.replaced) cursors.set(key, cursor, { at: now(), size, path })
+        return 0
+      }
       const pass = usagePass(path, cursor, parse, opts)
       if (!pass || (pass.next === cursor && pass.samples.length === 0)) return 0
       const answer = await client.usage(agentID, { cursor, next: pass.next, samples: pass.samples })

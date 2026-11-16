@@ -262,6 +262,7 @@ export interface Repository {
   insertUsageWarning(row: UsageWarningRow): void
   listUsageWarnings(opts: { agentID?: string | undefined; unnotified?: boolean | undefined; since?: number | undefined; limit: number }): UsageWarningRow[]
   getUsageWarning(id: string): UsageWarningRow | undefined
+  usageStatus(platform: Platform, since: number): { active: number; reporting: number; last: number | null }
   markUsageWarningNotified(id: string, at: number): boolean
   health(): boolean
   close(): void

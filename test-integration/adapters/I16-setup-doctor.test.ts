@@ -46,6 +46,8 @@ for (const h of harnesses) {
       const r = rig.masp("doctor", "--platform", h.platform, "--server", `http://127.0.0.1:${port}`)
       expect(r.code).toBe(0)
       expect(JSON.parse(r.out)).toHaveProperty("ok", true)
+      // LLD 11: doctor says whether this host's Agents report token usage (report only; it never changes ok).
+      expect(["idle", "reporting", "silent"]).toContain(JSON.parse(r.out).usage?.[h.platform]?.status)
     })
 
     it.skipIf(skip)("I16c: the platform loads the adapter from what setup wrote and registers a new session live", async () => {

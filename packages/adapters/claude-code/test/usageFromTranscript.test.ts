@@ -62,6 +62,21 @@ describe("usageFromTranscript", () => {
       expect(await reportFile(client, cursors, "ses", "agt_x", file, usageFromTranscript, { final: true })).toBe(0)
       expect(sent).toHaveLength(2)                                         // nothing new: no request at all
       expect(await reportFile({ usage: async () => { throw new Error("down") } }, cursors, "ses", "agt_x", file, usageFromTranscript, { final: true })).toBe(0)
+
+      // The host replaces the file with a shorter one: MainSpace confirms its cursor, so the record is noted for doctor and
+      // nothing is counted; once the file has grown past the cursor again, reading resumes and the note clears.
+      const counted = held
+      writeFileSync(file, assistant("msg_9", "2026-11-14T11:00:00.000Z", usage(1, 0, 1, 1)) + "\n")
+      expect(await reportFile(client, cursors, "ses", "agt_x", file, usageFromTranscript, { final: true }, () => 42)).toBe(0)
+      expect(held).toBe(counted)
+      expect(cursors.read("ses")).toMatchObject({ cursor: counted, replaced: { at: 42, path: file } })
+      appendFileSync(file, Array.from({ length: 12 }, (_, i) => assistant("msg_r" + i, "2026-11-14T11:00:01.000Z", usage(1, 0, 1, 1))).join("\n") + "\n")
+      expect(await reportFile(client, cursors, "ses", "agt_x", file, usageFromTranscript, { final: true })).toBeGreaterThan(0)
+      expect(cursors.read("ses")?.replaced).toBeUndefined()
+      // A hint larger than the file that MainSpace does not hold is simply wrong: reading goes on from MainSpace's cursor.
+      cursors.set("ses", 10_000_000)
+      expect(await reportFile(client, cursors, "ses", "agt_x", file, usageFromTranscript, { final: true })).toBe(0)
+      expect(cursors.read("ses")).toEqual({ cursor: held })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

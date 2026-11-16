@@ -116,3 +116,17 @@ it("I52d: usage is kept across a restart, in schema v8", async () => {
   expect(after.models).toEqual(before.models)
   expect(await (await report(a, "opencode", { cursor: 200, next: 210, samples: [] })).json()).toEqual({ cursor: 210 })
 })
+
+it("I52e: GET /v1/usage/status tells doctor whether a host's active Agents are reporting, to the owner or that host's adapter only", async () => {
+  const quiet = (await post(base(), registerBody({ host_session_id: "ses_usage_quiet", handle: "@opencode-q003" }))).json.agent_id
+  expect(quiet).toMatch(/^agt_/)
+  const status = (platform: string, headers: Record<string, string>) => fetch(`${base()}/v1/usage/status?platform=${platform}`, { headers })
+  const open = await (await status("opencode", registrationHeaders(base(), "opencode"))).json()
+  expect(open).toMatchObject({ platform: "opencode", window_ms: 86_400_000, active_agents: 3, reporting_agents: 2 })
+  expect(open.last_usage_at).toBeGreaterThan(now - 3_600_000)
+  expect(await (await status("codex", authHeaders(base()))).json()).toMatchObject({ platform: "codex", active_agents: 0, reporting_agents: 0, last_usage_at: null })
+  expect((await status("claude-code", registrationHeaders(base(), "opencode"))).status).toBe(403)   // another host's adapter
+  expect((await status("opencode", authHeaders(base(), a, "opencode"))).status).toBe(403)           // an Agent
+  expect((await status("opencode", {})).status).toBe(401)
+  expect((await status("nope", authHeaders(base()))).status).toBe(400)
+})

@@ -1,7 +1,7 @@
 import {
   USAGE_BUCKET_MS, ZERO_USAGE, contextOf, measureOf, spaceOf, uncachedOf, usageWarningID,
   type AgentUsage, type UsageGroup, type UsageMeasure, type UsageMetrics, type UsageReport, type UsageRows, type UsageRule,
-  type UsageTotals, type UsageWarning,
+  type UsageTotals, type UsageWarning, type Platform, type UsageStatus,
 } from "@masp/shared"
 import { DEFAULT_USAGE_LIMITS, type UsageLimits } from "../config.js"
 import type { AgentRow, Repository, UsageWarningRow } from "../db/repository.js"
@@ -287,6 +287,14 @@ export class UsageService {
       out.push(this.warning(w, agent))
     }
     return out
+  }
+
+  // Whether a host's Agents are reporting usage: Agents seen in the last day, how many of them had a request counted in it, and
+  // the newest counted request of any of the host's Agents. For `masp-adapter doctor`; read-only.
+  status(platform: Platform): UsageStatus {
+    const now = this.clock(), window = 24 * 3_600_000
+    const s = this.repo.usageStatus(platform, now - window)
+    return { platform, as_of: now, window_ms: window, active_agents: s.active, reporting_agents: s.reporting, last_usage_at: s.last }
   }
 
   // The one-time mark that a warning's local notice was shown.

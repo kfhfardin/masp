@@ -367,6 +367,11 @@ export class SqliteRepository implements Repository {
     if (opts.since !== undefined) { where.push("created_at >= ?"); args.push(opts.since) }
     return this.db.prepare(`SELECT * FROM usage_warning${where.length ? " WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...args, opts.limit) as UsageWarningRow[]
   }
+  usageStatus(platform: Platform, since: number): { active: number; reporting: number; last: number | null } {
+    const counts = this.db.prepare(`SELECT COUNT(*) AS active, COALESCE(SUM(CASE WHEN s.last_at >= @since THEN 1 ELSE 0 END), 0) AS reporting FROM agent a LEFT JOIN agent_usage_state s ON s.agent_id = a.id WHERE a.platform = @platform AND a.last_seen >= @since`).get({ platform, since }) as { active: number; reporting: number }
+    const last = this.db.prepare(`SELECT MAX(s.last_at) AS last FROM agent_usage_state s JOIN agent a ON a.id = s.agent_id WHERE a.platform = ?`).get(platform) as { last: number | null }
+    return { active: counts.active, reporting: counts.reporting, last: last.last }
+  }
   getUsageWarning(id: string): UsageWarningRow | undefined {
     return this.db.prepare(`SELECT * FROM usage_warning WHERE id = ?`).get(id) as UsageWarningRow | undefined
   }

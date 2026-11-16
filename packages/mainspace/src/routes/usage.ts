@@ -1,5 +1,5 @@
 import { Hono } from "hono"
-import { UsageGroup, UsageMeasure, UsageReport } from "@masp/shared"
+import { Platform, UsageGroup, UsageMeasure, UsageReport } from "@masp/shared"
 import type { AuthService } from "../services/auth.js"
 import type { UsageService } from "../services/usage.js"
 
@@ -47,6 +47,12 @@ export function usageRoutes(usage: UsageService, auth: AuthService): Hono {
     const who = auth.identify(c.req.raw)
     const changed = usage.notified(c.req.param("id"), who?.kind === "adapter" ? who.platform : undefined)
     return changed === undefined ? c.json({ error: "NOT_FOUND" }, 404) : c.json({ notified: changed })
+  })
+
+  r.get("/usage/status", (c) => {
+    const platform = Platform.safeParse(c.req.query("platform"))
+    if (!platform.success) return c.json({ error: "VALIDATION", issues: [{ path: ["platform"] }] }, 400)
+    return c.json(usage.status(platform.data))
   })
 
   r.get("/usage", (c) => {

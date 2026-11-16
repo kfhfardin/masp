@@ -133,3 +133,15 @@ export const AgentUsage = z.object({
   warnings: z.array(UsageWarning),
 })
 export type AgentUsage = z.infer<typeof AgentUsage>
+
+// GET /v1/usage/status?platform=: whether a host's Agents are reporting usage, for `masp-adapter doctor` (LLD 11 §14).
+// `active_agents` were seen in the last day; `reporting_agents` are those of them with a request counted in that day.
+export const UsageStatus = z.object({
+  platform: Platform,
+  as_of: z.number().int(),
+  window_ms: z.number().int(),
+  active_agents: z.number().int().nonnegative(),
+  reporting_agents: z.number().int().nonnegative(),
+  last_usage_at: z.number().int().nullable(),
+})
+export type UsageStatus = z.infer<typeof UsageStatus>

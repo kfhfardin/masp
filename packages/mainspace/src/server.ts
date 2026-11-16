@@ -95,6 +95,12 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
       } else auth.human(c.req.raw)
     }
     if (path === "/v1/usage" || path === "/v1/usage/metrics") auth.human(c.req.raw)
+    // `masp-adapter doctor`: the owner, or a platform's adapter credential asking about that platform only.
+    if (path === "/v1/usage/status") {
+      if (!who) throw new AuthError()
+      if (who.kind === "agent" || (who.kind === "adapter" && c.req.query("platform") !== who.platform)) throw new AuthError("FORBIDDEN", 403)
+      if (who.kind === "human") auth.human(c.req.raw)
+    }
     if (path.startsWith("/v1/usage/warnings")) {
       if (!who) throw new AuthError()
       if (who.kind === "agent") throw new AuthError("FORBIDDEN", 403)

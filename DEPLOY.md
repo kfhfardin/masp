@@ -162,7 +162,7 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_USAGE_ACCEL_FLOOR_UNCACHED` / `MASP_USAGE_ACCEL_FLOOR_OUTPUT` | `200000` / `50000` | Not yet released. The least uncached input or output tokens in 10 minutes that can warn |
 | `MASP_USAGE_GROWTH_TOKENS` | `60000` | Not yet released. Context growth over ten requests that warns |
 
-Token usage (LLD 11, not yet released) is read by each host's adapter from the host's own records and shown only to the owner: the dashboard's Usage view, `masp usage` and local notices. It never adds anything to a conversation. To stop collecting it, set `usage.enabled: false` in the Claude Code adapter's `meta.json` or the OpenCode plugin options; the Codex adapter has no switch of its own yet.
+Token usage (LLD 11, not yet released) is read by each host's adapter from the host's own records and shown only to the owner: the dashboard's Usage view, `masp usage` and local notices. It never adds anything to a conversation. To stop collecting it, set `usage.enabled: false` in the Claude Code adapter's `meta.json` or the OpenCode plugin options; the Codex adapter has no switch of its own yet. `masp-adapter doctor` reports per host whether its Agents are reporting usage (`silent` when sessions were active in the last day and none reported) and any transcript or rollout the host replaced; this never changes its `ok`.
 
 The owner CLI sends `owner.key` only to the origin in `MASP_SERVER`, or the default derived from `MASP_PORT`. Set these consistently when using a custom target.
 
