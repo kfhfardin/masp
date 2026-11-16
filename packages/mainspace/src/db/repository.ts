@@ -30,6 +30,41 @@ export interface AgentRow {
   agent_title: string | null
 }
 
+// LLD 11: one Agent's tokens for one model in one 10-minute bucket.
+export interface UsageRow {
+  agent_id: string
+  bucket: number
+  provider: string
+  model: string
+  requests: number
+  input: number
+  cache_write: number
+  cache_read: number
+  output: number
+  reasoning: number
+}
+
+// LLD 11: how far the host's record of an Agent has been counted, and what the warnings need. `recent` and `warned` are JSON.
+export interface UsageStateRow {
+  agent_id: string
+  cursor: number
+  first_at: number | null
+  last_at: number | null
+  last_context: number
+  peak_context: number
+  recent: string
+  warned: string
+}
+
+export interface UsageWarningRow {
+  id: string
+  agent_id: string
+  rule: string
+  detail: string
+  created_at: number
+  notified_at: number | null
+}
+
 export interface NewEvent {
   id: string
   type: string
@@ -218,6 +253,16 @@ export interface Repository {
   listRequestsFor(agentID: string): RequestRow[]
   answerRequest(id: string, at: number, answer: string, by: string, reason: string | null): boolean
   withdrawPending(subspaceID: string, at: number): void
+  // LLD 11 (schema v8): token usage. Counters only grow; the state row moves its cursor forward; a warning is marked notified once.
+  getUsageState(agentID: string): UsageStateRow | undefined
+  putUsageState(row: UsageStateRow): void
+  addUsage(row: UsageRow): void
+  listUsage(opts: { from: number; to: number; agentIDs?: readonly string[] | undefined }): UsageRow[]
+  listChildAgents(parentID: string): AgentRow[]
+  insertUsageWarning(row: UsageWarningRow): void
+  listUsageWarnings(opts: { agentID?: string | undefined; unnotified?: boolean | undefined; since?: number | undefined; limit: number }): UsageWarningRow[]
+  getUsageWarning(id: string): UsageWarningRow | undefined
+  markUsageWarningNotified(id: string, at: number): boolean
   health(): boolean
   close(): void
 }

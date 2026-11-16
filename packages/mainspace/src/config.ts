@@ -21,7 +21,19 @@ export interface Config {
   // LLD 09: the recovery digest injected after compaction.
   selfDigestMax: number
   selfDigestNotes: number
+  // LLD 11: the warnings about one Agent's token consumption.
+  usage: UsageLimits
 }
+
+export interface UsageLimits {
+  warnings: boolean
+  accelFactor: number
+  accelFloorUncached: number
+  accelFloorOutput: number
+  growthTokens: number
+}
+
+export const DEFAULT_USAGE_LIMITS: UsageLimits = { warnings: true, accelFactor: 3, accelFloorUncached: 200_000, accelFloorOutput: 50_000, growthTokens: 60_000 }
 
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"]
 
@@ -46,6 +58,18 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
   if (!Number.isInteger(selfDigestMax) || selfDigestMax < 1000 || selfDigestMax > 16000) throw new Error("MASP_SELF_DIGEST_MAX must be an integer in 1000..16000")
   const selfDigestNotes = Number(env.MASP_SELF_DIGEST_NOTES ?? 5)
   if (!Number.isInteger(selfDigestNotes) || selfDigestNotes < 0 || selfDigestNotes > 50) throw new Error("MASP_SELF_DIGEST_NOTES must be an integer in 0..50")
+  const positive = (name: string, fallback: number): number => {
+    const value = Number(env[name] ?? fallback)
+    if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive number`)
+    return value
+  }
+  const usage: UsageLimits = {
+    warnings: env.MASP_USAGE_WARNINGS !== "off",
+    accelFactor: positive("MASP_USAGE_ACCEL_FACTOR", DEFAULT_USAGE_LIMITS.accelFactor),
+    accelFloorUncached: positive("MASP_USAGE_ACCEL_FLOOR_UNCACHED", DEFAULT_USAGE_LIMITS.accelFloorUncached),
+    accelFloorOutput: positive("MASP_USAGE_ACCEL_FLOOR_OUTPUT", DEFAULT_USAGE_LIMITS.accelFloorOutput),
+    growthTokens: positive("MASP_USAGE_GROWTH_TOKENS", DEFAULT_USAGE_LIMITS.growthTokens),
+  }
   return {
     host: env.MASP_HOST ?? "127.0.0.1",
     port,
@@ -60,6 +84,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     messageMax,
     selfDigestMax,
     selfDigestNotes,
+    usage,
   }
 }
 

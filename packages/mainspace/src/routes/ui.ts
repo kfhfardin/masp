@@ -183,6 +183,18 @@ const PAGE = `<!doctype html>
     .chat-welcome { display: none; } .chat-layout.has-room .chat-list { display: none; }
     .chat-back { display: block; } .chat-bubble { max-width: 92%; } .chat-compose { padding: .6rem; }
   }
+  .usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; }
+  .usage-grid svg { width: 100%; height: auto; display: block; }
+  .usage-grid svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
+  .usage-grid svg text.lbl { fill: var(--fg); cursor: pointer; }
+  .legend { display: flex; flex-wrap: wrap; gap: .3rem .9rem; font-size: .76rem; color: var(--muted); margin-top: .4rem; }
+  .legend i { display: inline-block; width: .7rem; height: .7rem; border-radius: .15rem; margin-right: .3rem; vertical-align: -1px; }
+  .legend a { color: inherit; text-decoration: none; cursor: pointer; }
+  .warnbar { border: 1px solid rgba(248,81,73,.5); background: rgba(248,81,73,.1); border-radius: .6rem; padding: .55rem .8rem; margin-bottom: 1rem; font-size: .86rem; }
+  .warnbar div + div { margin-top: .25rem; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.child td:first-child { padding-left: 1.6rem; }
+  .flag { color: var(--bad); margin-left: .3rem; }
   @media (max-width: 800px) { body { grid-template-columns: 1fr; } nav { flex-direction: row; flex-wrap: wrap; } nav .group, nav .foot { display: none; } }
 </style>
 </head>
@@ -191,6 +203,7 @@ const PAGE = `<!doctype html>
   <div class="brand"><i></i><div>MASP<small id="brand-sub">MainSpace · local</small></div></div>
   <a href="#overview" data-view="overview">Overview</a>
   <a href="#agents" data-view="agents">Agents <span class="n" id="nav-agents"></span></a>
+  <a href="#usage" data-view="usage">Usage <span class="n" id="nav-usage"></span></a>
   <a href="#dispatches" data-view="dispatches">Dispatches <span class="n" id="nav-dispatches"></span></a>
 <a href="#subspaces" data-view="subspaces">Subspaces <span class="n" id="nav-subspaces"></span></a>
 <a href="#owner" data-view="owner">Owner</a>
@@ -262,6 +275,50 @@ const PAGE = `<!doctype html>
         <aside id="detail" hidden></aside>
       </div>
     </div>
+  </section>
+
+  <section class="view" id="view-usage">
+    <div id="usage-warn"></div>
+    <div class="section">
+      <h2>Metrics <span class="muted" id="usage-asof">tokens each agent consumed, as its host recorded them</span></h2>
+      <div class="controls">
+        <select id="u-period" aria-label="Period"><option value="1h">last hour</option><option value="6h">last 6 hours</option><option value="24h">last 24 hours</option></select>
+        <select id="u-measure" aria-label="Measure"><option value="uncached">uncached input</option><option value="total">all tokens</option><option value="output">output</option></select>
+        <label><input type="checkbox" id="u-rollup"> roll subagents into their thread</label>
+      </div>
+      <div class="usage-grid">
+        <div><h2>Top ten agents <span class="muted">by the measure, four classes stacked</span></h2><div id="u-top"></div><div class="legend" id="u-top-legend"></div></div>
+        <div><h2>Fastest growing <span class="muted">per 10 minutes, against each agent's own pace</span></h2><div id="u-growth"></div><div class="legend" id="u-growth-legend"></div></div>
+      </div>
+      <div class="tbl" style="margin-top:.8rem"><table><thead><tr><th>Agent</th><th class="num">Requests</th><th class="num">Uncached input</th><th class="num">Cache write</th><th class="num">Cache read</th><th class="num">Output</th><th class="num">Cache hit</th><th class="num">Context now</th><th class="num">Last 10 min</th><th class="num">Change</th></tr></thead><tbody id="u-table"></tbody></table></div>
+      <div class="empty" id="u-empty" hidden>No usage reported in this period.</div>
+    </div>
+    <div class="section">
+      <h2>Totals <span class="muted">threads with their subagents</span></h2>
+      <div class="controls">
+        <select id="u-span" aria-label="Span"><option value="3600000">last hour</option><option value="86400000" selected>last day</option><option value="604800000">last 7 days</option><option value="0">all time</option></select>
+        <select id="u-by" aria-label="Breakdown"><option value="agent">by agent</option><option value="model">by model</option><option value="platform">by platform</option><option value="space">by space</option></select>
+      </div>
+      <div class="cards" id="u-cards"></div>
+      <div class="tbl"><table><thead><tr><th>Name</th><th class="num">Requests</th><th class="num">Uncached input</th><th class="num">Cache write</th><th class="num">Cache read</th><th class="num">Output</th><th class="num">Cache hit</th></tr></thead><tbody id="u-rows"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-usage-agent">
+    <div class="section">
+      <h2 id="ua-title"></h2>
+      <p class="muted" id="ua-meta"></p>
+      <div class="controls"><select id="ua-period" aria-label="Period"><option value="1h">last hour</option><option value="6h">last 6 hours</option><option value="24h" selected>last 24 hours</option><option value="7d">last 7 days</option><option value="all">all time</option></select><a href="#usage">back to usage</a></div>
+      <div class="cards" id="ua-cards"></div>
+      <div id="ua-warn"></div>
+      <div class="usage-grid">
+        <div><h2>Over time <span class="muted">four classes per 10 minutes</span></h2><div id="ua-series"></div><div class="legend" id="ua-series-legend"></div></div>
+        <div><h2>Context per request <span class="muted">newest 20; when the lines meet, the cache is not working</span></h2><div id="ua-context"></div><div class="legend"><span><i style="background:#8b7cf6"></i>context</span><span><i style="background:#f85149"></i>uncached input</span></div></div>
+      </div>
+    </div>
+    <div class="section"><h2>Per model</h2><div class="tbl"><table><thead><tr><th>Model</th><th class="num">Requests</th><th class="num">Uncached input</th><th class="num">Cache write</th><th class="num">Cache read</th><th class="num">Output</th><th class="num">Reasoning</th><th class="num">Cache hit</th></tr></thead><tbody id="ua-models"></tbody></table></div></div>
+    <div class="section"><h2>Subagents</h2><div class="tbl"><table><thead><tr><th>Agent</th><th class="num">Requests</th><th class="num">Uncached input</th><th class="num">Cache write</th><th class="num">Cache read</th><th class="num">Output</th></tr></thead><tbody id="ua-subs"></tbody></table></div><div class="empty" id="ua-subs-empty" hidden>No subagents.</div></div>
+    <div class="section"><h2>Warnings</h2><div id="ua-warnings"></div></div>
   </section>
 
   <section class="view" id="view-dispatches">
@@ -339,11 +396,155 @@ const avatar = (a) => '<span class="avatar plat-' + esc(a.platform) + (a.kind ==
 
 function view() { return (location.hash || "#overview").slice(1); }
 function showView() {
-  const v = view();
-  for (const el of document.querySelectorAll(".view")) el.classList.toggle("show", el.id === "view-" + v);
-  for (const a of document.querySelectorAll("nav a[data-view]")) a.classList.toggle("active", a.dataset.view === v);
+  const v = view(), page = v.startsWith("usage/") ? "usage-agent" : v;
+  for (const el of document.querySelectorAll(".view")) el.classList.toggle("show", el.id === "view-" + page);
+  for (const a of document.querySelectorAll("nav a[data-view]")) a.classList.toggle("active", a.dataset.view === (page === "usage-agent" ? "usage" : v));
+  if (page === "usage" || page === "usage-agent") loadUsage(true);
 }
 window.addEventListener("hashchange", showView);
+
+// LLD 11: token usage. Read-only: the dashboard only asks MainSpace for what the adapters already reported.
+const CLASSES = [["input", "uncached input", "#8b7cf6"], ["cache_write", "cache write", "#d29922"], ["cache_read", "cache read", "#2ea043"], ["output", "output", "#f0a98b"]];
+const LINES = ["#8b7cf6", "#f0a98b", "#2ea043", "#d29922", "#58a6ff", "#f778ba", "#e3b341", "#79c0ff", "#a5d6ff", "#ff7b72"];
+const tok = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(Math.round(n || 0));
+const num = (n) => Number(n || 0).toLocaleString();
+const hit = (t) => { const c = t.input + t.cache_write + t.cache_read; return c ? Math.round(100 * t.cache_read / c) + "%" : "-"; };
+const sumOf = (t) => t.input + t.cache_write + t.cache_read + t.output;
+const RULE = { consumption_acceleration: "consuming faster", context_growth: "context growing fast", cache_miss: "prompt cache not working" };
+const warnText = (w) => {
+  const d = w.detail;
+  if (w.rule === "consumption_acceleration") return esc(w.agent_handle) + " is consuming faster: " + tok(d.latest) + " " + (d.measure === "output" ? "output" : "uncached input") + " tokens in 10 minutes, about " + tok(d.average) + " before";
+  if (w.rule === "context_growth") return esc(w.agent_handle) + "'s context grew " + tok(d.growth) + " tokens over " + esc(d.requests) + " requests, now " + tok(d.to);
+  return esc(w.agent_handle) + "'s prompt cache stopped working: " + esc(d.misses) + " requests sent " + tok(d.context) + " tokens uncached";
+};
+let usageAt = 0, usageBusy = false;
+const usageLink = (id, label) => '<a data-usage="' + esc(id) + '">' + esc(label) + "</a>";
+
+function barChart(rows) {
+  if (!rows.length) return '<div class="empty">Nothing reported yet.</div>';
+  const W = 560, left = 150, rowH = 24, h = rows.length * rowH + 6, max = Math.max(1, ...rows.map((r) => sumOf(r.totals)));
+  let out = '<svg viewBox="0 0 ' + W + " " + h + '" role="img" aria-label="Top agents by tokens">';
+  rows.forEach((r, i) => {
+    const y = 3 + i * rowH;
+    out += '<text class="lbl" data-usage="' + esc(r.agent_id) + '" x="0" y="' + (y + 15) + '">' + esc((r.title ? r.handle + " " + r.title : r.handle).slice(0, 24)) + "</text>";
+    let x = left;
+    for (const [k, name, color] of CLASSES) {
+      const w = (W - left - 60) * r.totals[k] / max;
+      if (w > 0) out += '<rect x="' + x.toFixed(1) + '" y="' + (y + 3) + '" width="' + w.toFixed(1) + '" height="' + (rowH - 8) + '" fill="' + color + '"><title>' + name + ": " + num(r.totals[k]) + "</title></rect>";
+      x += w;
+    }
+    out += '<text x="' + (x + 4).toFixed(1) + '" y="' + (y + 15) + '">' + tok(sumOf(r.totals)) + "</text>";
+  });
+  return out + "</svg>";
+}
+
+function lineChart(lines, labelOf) {
+  if (!lines.length || !lines[0].series.length) return '<div class="empty">No agent is consuming faster than before.</div>';
+  const W = 560, H = 200, left = 44, bottom = 22, n = lines[0].series.length;
+  const max = Math.max(1, ...lines.flatMap((l) => l.series.map((p) => p.value)));
+  const x = (i) => left + (W - left - 8) * (n === 1 ? 0 : i / (n - 1)), y = (v) => 6 + (H - bottom - 6) * (1 - v / max);
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Agents growing fastest">';
+  for (const f of [0, 0.5, 1]) out += '<text x="0" y="' + (y(max * f) + 4).toFixed(1) + '">' + tok(max * f) + '</text><line x1="' + left + '" x2="' + W + '" y1="' + y(max * f).toFixed(1) + '" y2="' + y(max * f).toFixed(1) + '" stroke="rgba(255,255,255,.08)"/>';
+  lines[0].series.forEach((p, i) => { if (i % Math.max(1, Math.ceil(n / 6)) === 0 || i === n - 1) out += '<text x="' + (x(i) - 14).toFixed(1) + '" y="' + (H - 6) + '">' + new Date(p.bucket).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "</text>"; });
+  lines.forEach((l, k) => {
+    const color = LINES[k % LINES.length], pts = l.series.map((p, i) => x(i).toFixed(1) + "," + y(p.value).toFixed(1));
+    const done = l.series.filter((p) => !p.partial).length;
+    out += '<polyline fill="none" stroke="' + color + '" stroke-width="2" points="' + pts.slice(0, done).join(" ") + '"><title>' + esc(labelOf(l)) + "</title></polyline>";
+    if (done < n && done > 0) out += '<polyline fill="none" stroke="' + color + '" stroke-width="2" stroke-dasharray="4 3" points="' + pts.slice(done - 1).join(" ") + '"/>';
+    for (const at of l.warned_at || []) { const i = l.series.findIndex((p) => at >= p.bucket && at < p.bucket + 600000); if (i >= 0) out += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(l.series[i].value).toFixed(1) + '" r="4" fill="#f85149"><title>warning</title></circle>'; }
+  });
+  return out + "</svg>";
+}
+
+function stackedSeries(series) {
+  if (!series.length) return '<div class="empty">Nothing in this period.</div>';
+  const W = 560, H = 180, left = 44, bottom = 22, n = series.length, max = Math.max(1, ...series.map(sumOf)), bw = (W - left - 4) / n;
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Tokens over time">';
+  for (const f of [0.5, 1]) out += '<text x="0" y="' + (6 + (H - bottom - 6) * (1 - f) + 4).toFixed(1) + '">' + tok(max * f) + "</text>";
+  series.forEach((b, i) => {
+    let yy = H - bottom;
+    for (const [k, name, color] of CLASSES) {
+      const h = (H - bottom - 6) * b[k] / max;
+      if (h > 0) { yy -= h; out += '<rect x="' + (left + i * bw).toFixed(1) + '" y="' + yy.toFixed(1) + '" width="' + Math.max(1, bw - 1).toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + color + '" opacity="' + (b.partial ? 0.55 : 1) + '"><title>' + new Date(b.bucket).toLocaleString() + " " + name + ": " + num(b[k]) + "</title></rect>"; }
+    }
+    if (i % Math.max(1, Math.ceil(n / 6)) === 0) out += '<text x="' + (left + i * bw).toFixed(1) + '" y="' + (H - 6) + '">' + new Date(b.bucket).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "</text>";
+  });
+  return out + "</svg>";
+}
+
+function contextChart(recent) {
+  if (recent.length < 2) return '<div class="empty">Fewer than two requests reported.</div>';
+  const W = 560, H = 180, left = 44, n = recent.length, ctx = recent.map((r) => r.input + r.cache_write + r.cache_read), unc = recent.map((r) => r.input + r.cache_write);
+  const max = Math.max(1, ...ctx), x = (i) => left + (W - left - 8) * i / (n - 1), y = (v) => 6 + (H - 28) * (1 - v / max);
+  const line = (vals, color) => '<polyline fill="none" stroke="' + color + '" stroke-width="2" points="' + vals.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ") + '"/>';
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Context per request">';
+  for (const f of [0, 0.5, 1]) out += '<text x="0" y="' + (y(max * f) + 4).toFixed(1) + '">' + tok(max * f) + "</text>";
+  return out + line(ctx, "#8b7cf6") + line(unc, "#f85149") + "</svg>";
+}
+
+const legend = () => CLASSES.map(([, name, color]) => '<span><i style="background:' + color + '"></i>' + name + "</span>").join("");
+const totalsRow = (label, t) => [t.requests, t.input, t.cache_write, t.cache_read, t.output].map((n) => '<td class="num">' + num(n) + "</td>").join("");
+
+async function loadUsage(force) {
+  const v = view();
+  if (!(v === "usage" || v.startsWith("usage/")) || usageBusy || (!force && Date.now() - usageAt < 10000)) return;
+  usageBusy = true; usageAt = Date.now();
+  try {
+    const warn = await fetch("/v1/usage/warnings").then((r) => r.ok ? r.json() : null).catch(() => null);
+    const recentWarn = (warn ? warn.warnings : []).filter((w) => Date.now() - w.created_at < 3600000);
+    $("nav-usage").textContent = recentWarn.length ? recentWarn.length + " warning" + (recentWarn.length > 1 ? "s" : "") : "";
+    if (v === "usage") await renderUsage(recentWarn); else await renderAgentUsage(v.slice(6));
+  } finally { usageBusy = false; }
+}
+
+async function renderUsage(warnings) {
+  $("usage-warn").innerHTML = warnings.length ? '<div class="warnbar">' + warnings.map((w) => "<div>" + warnText(w) + " · " + when(w.created_at) + " · " + usageLink(w.agent_id, "usage page") + "</div>").join("") + "</div>" : "";
+  const q = "period=" + $("u-period").value + "&measure=" + $("u-measure").value + ($("u-rollup").checked ? "&rollup=1" : "");
+  const res = await fetch("/v1/usage/metrics?" + q);
+  if (!res.ok) { $("u-top").innerHTML = '<div class="empty">' + (res.status === 401 || res.status === 403 ? "Sign in as the owner to see usage." : "Usage unavailable.") + "</div>"; return; }
+  const m = await res.json();
+  $("usage-asof").textContent = "as of " + new Date(m.as_of).toLocaleTimeString() + " · tokens only, as each host recorded them";
+  $("u-top").innerHTML = barChart(m.top); $("u-top-legend").innerHTML = legend();
+  $("u-growth").innerHTML = lineChart(m.growth, (l) => l.handle);
+  $("u-growth-legend").innerHTML = m.growth.map((l, k) => '<span><i style="background:' + LINES[k % LINES.length] + '"></i>' + usageLink(l.agent_id, l.handle) + " +" + tok(l.growth) + "</span>").join("");
+  const grow = new Map(m.growth.map((g) => [g.agent_id, g]));
+  $("u-table").innerHTML = m.top.map((a) => {
+    const g = grow.get(a.agent_id), flagged = warnings.some((w) => w.agent_id === a.agent_id);
+    return "<tr><td>" + usageLink(a.agent_id, a.handle) + (a.title ? ' <span class="muted">' + esc(a.title) + "</span>" : "") + (flagged ? '<span class="flag" title="warning">●</span>' : "") + "</td>" + totalsRow("", a.totals) + '<td class="num">' + hit(a.totals) + '</td><td class="num">' + tok(a.last_context) + '</td><td class="num">' + (g ? tok(g.latest) : "-") + '</td><td class="num">' + (g ? "+" + tok(g.growth) : "-") + "</td></tr>";
+  }).join("");
+  $("u-empty").hidden = m.top.length > 0;
+  const span = Number($("u-span").value), from = span ? Date.now() - span : 0;
+  const rows = await fetch("/v1/usage?group=" + $("u-by").value + "&from=" + from).then((r) => r.ok ? r.json() : null).catch(() => null);
+  if (!rows) return;
+  const t = rows.totals;
+  $("u-cards").innerHTML = [["requests", t.requests], ["uncached input", t.input], ["cache write", t.cache_write], ["cache read", t.cache_read], ["output", t.output]].map(([k, n]) => '<div class="card"><span class="muted">' + k + "</span><b>" + tok(n) + "</b></div>").join("") + '<div class="card"><span class="muted">cache hit</span><b>' + hit(t) + "</b></div>";
+  let list = rows.rows;
+  if ($("u-by").value === "agent") {
+    // Threads first, each followed by its subagents.
+    const parentOf = (id) => byId(id) ? byId(id).parent_agent_id : null, keys = new Set(list.map((r) => r.key));
+    const top = list.filter((r) => !parentOf(r.key) || !keys.has(parentOf(r.key)));
+    list = top.flatMap((r) => [r, ...list.filter((c) => parentOf(c.key) === r.key).map((c) => ({ ...c, child: true }))]);
+  }
+  $("u-rows").innerHTML = list.map((r) => '<tr class="' + (r.child ? "child" : "") + '"><td>' + ($("u-by").value === "agent" ? usageLink(r.key, r.label) : esc(r.label)) + "</td>" + totalsRow("", r) + '<td class="num">' + hit(r) + "</td></tr>").join("");
+}
+
+async function renderAgentUsage(id) {
+  const res = await fetch("/v1/agents/" + encodeURIComponent(id) + "/usage?period=" + $("ua-period").value);
+  if (!res.ok) { $("ua-title").textContent = res.status === 404 ? "No such agent" : "Sign in as the owner to see usage."; return; }
+  const u = await res.json(), parent = u.parent_agent_id ? byId(u.parent_agent_id) : null;
+  $("ua-title").innerHTML = esc(u.handle) + (u.title ? ' <span class="muted">' + esc(u.title) + "</span>" : "") + ' <span class="badge plat plat-' + esc(u.platform) + '">' + esc(platformLabel(u.platform)) + "</span>";
+  $("ua-meta").innerHTML = (parent ? "subagent of " + usageLink(parent.agent_id, parent.handle) + " · " : "") + (u.first_at ? "first request " + when(u.first_at) + " · last " + when(u.last_at) : "no usage reported yet");
+  const t = u.totals;
+  $("ua-cards").innerHTML = [["requests", t.requests], ["uncached input", t.input], ["cache write", t.cache_write], ["cache read", t.cache_read], ["output", t.output], ["context now", u.last_context], ["peak context", u.peak_context]].map(([k, n]) => '<div class="card"><span class="muted">' + k + "</span><b>" + tok(n) + "</b></div>").join("") + '<div class="card"><span class="muted">cache hit</span><b>' + hit(t) + "</b></div>" + (u.subagents.length ? '<div class="card"><span class="muted">with subagents</span><b>' + tok(sumOf(u.with_subagents)) + "</b></div>" : "");
+  const fresh = u.warnings.filter((w) => Date.now() - w.created_at < 3600000);
+  $("ua-warn").innerHTML = fresh.length ? '<div class="warnbar">' + fresh.map((w) => "<div>" + warnText(w) + " · " + when(w.created_at) + "</div>").join("") + "</div>" : "";
+  $("ua-series").innerHTML = stackedSeries(u.series); $("ua-series-legend").innerHTML = legend();
+  $("ua-context").innerHTML = contextChart(u.recent);
+  $("ua-models").innerHTML = u.models.map((m) => "<tr><td>" + esc(m.model) + ' <span class="muted">' + esc(m.provider) + "</span></td>" + totalsRow("", m) + '<td class="num">' + num(m.reasoning) + '</td><td class="num">' + hit(m) + "</td></tr>").join("");
+  $("ua-subs").innerHTML = u.subagents.map((s) => "<tr><td>" + usageLink(s.agent_id, s.handle) + (s.title ? ' <span class="muted">' + esc(s.title) + "</span>" : "") + "</td>" + totalsRow("", s.totals) + "</tr>").join("");
+  $("ua-subs-empty").hidden = u.subagents.length > 0;
+  $("ua-warnings").innerHTML = u.warnings.length ? u.warnings.map((w) => "<div>" + esc(RULE[w.rule] || w.rule) + " · " + warnText(w) + " · " + when(w.created_at) + "</div>").join("") : '<span class="muted">None.</span>';
+}
 
 function renderSubspaces() {
   const query = $("subspace-search").value.toLowerCase(), state = $("subspace-state").value;
@@ -517,7 +718,7 @@ async function renderDetail() {
   let evs = [];
   try { evs = (await (await fetch("/v1/events?subject_id=" + encodeURIComponent(a.agent_id) + "&limit=200")).json()).events || []; } catch {}
   const mine = dispatches.filter((d) => d.agent_id === a.agent_id);
-  panel.innerHTML = '<h2><span>' + avatar(a) + esc(a.handle) + '</span><button class="close" id="close">close</button></h2>'
+  panel.innerHTML = '<h2><span>' + avatar(a) + esc(a.handle) + '</span><button class="close" id="close">close</button></h2>' + '<p>' + usageLink(a.agent_id, "Token usage") + '</p>'
     + '<dl>' + fields.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join("") + '</dl>'
     + '<h3>Subspaces</h3>' + subspaces.filter(s => s.members.some(m => m.id === a.agent_id)).map(s => '<button class="close" data-subspace="' + esc(s.subspace_id) + '">' + esc(s.purpose) + ' (' + esc(s.state) + ')</button>').join(' ')
     + '<h3>Send work</h3><div class="send"><textarea id="send-text" placeholder="What this agent should do. It reaches the model inside its session, framed as from you through MASP."></textarea>'
@@ -606,6 +807,7 @@ async function refresh() {
     $("nav-events").textContent = events.length || "";
     $("updated").textContent = "updated " + new Date().toLocaleTimeString();
     renderAll();
+    void loadUsage(false);
   } catch (e) {
     $("conn").textContent = "MainSpace unreachable"; $("conn").className = "chip bad";
   }
@@ -613,6 +815,8 @@ async function refresh() {
 
 function openAgent(id) { selected = id; location.hash = "#agents"; renderAgents(); renderDetail(); }
 document.addEventListener("click", (ev) => {
+  const usage = ev.target.closest("[data-usage]");
+  if (usage) { location.hash = "#usage/" + usage.dataset.usage; return; }
   const room = ev.target.closest('[data-subspace]');
   if (room) { openSubspace(room.dataset.subspace); return; }
   const tr = ev.target.closest("tr.link[data-id]");
@@ -621,6 +825,7 @@ document.addEventListener("click", (ev) => {
   if (card) { cardFilter = cardFilter === card.dataset.card || card.dataset.card === "all" ? null : card.dataset.card; renderAgents(); }
 });
 for (const id of ["q", "platform", "kind", "origin", "presence"]) $(id).addEventListener("input", renderAgents);
+for (const id of ["u-period", "u-measure", "u-rollup", "u-span", "u-by", "ua-period"]) $(id).addEventListener("input", () => loadUsage(true));
 $("ev-type").addEventListener("input", renderLedger);
 $("d-state").addEventListener("input", renderDispatches);
 $("subspace-state").addEventListener("input", renderSubspaces);

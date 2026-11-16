@@ -1,9 +1,9 @@
-import type { Dispatch, DispatchMode } from "@masp/shared"
+import { cacheHitOf, type Dispatch, type DispatchMode, type UsageGroup, type UsageRows } from "@masp/shared"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-// `masp send` and `masp dispatches` (LLD 06 §5.7): the Principal's command-line face, over the same HTTP the
+// `masp send`, `masp dispatches` (LLD 06 §5.7) and `masp usage` (LLD 11): the Principal's command-line face, over the same HTTP the
 // dashboard uses. Nothing here touches the database.
 
 interface AgentLite { agent_id: string; handle: string; presence: string; platform: string; summary: string | null; last_seen: number }
@@ -97,6 +97,31 @@ export async function listDispatches(o: { server: string; pending: boolean; agen
     const when = new Date(d.created_at).toISOString().replace("T", " ").slice(0, 16)
     const tail = d.state === "acknowledged" ? (d.ack_note ? ` · ${d.ack_note}` : "") : d.state === "delivered" ? ` · via ${d.delivered_via}` : ""
     say(`${d.dispatch_id}  ${when}  ${d.agent_handle.padEnd(16)}  ${d.state.padEnd(12)}  ${d.text.replace(/\s+/g, " ").slice(0, 60)}${tail}`)
+  }
+  return 0
+}
+
+// `masp usage` (LLD 11): tokens per Agent, model, space or platform over a period, from what the adapters reported.
+export async function listUsage(o: { server: string; since: string; by: UsageGroup; agent?: string | undefined; json: boolean; out?: (line: string) => void }): Promise<number> {
+  const say = o.out ?? console.log
+  const m = /^(\d+)(m|h|d)$/.exec(o.since)
+  if (!m) { console.error("--since takes a number with m, h or d, for example 24h"); return 2 }
+  const ms = Number(m[1]) * (m[2] === "m" ? 60_000 : m[2] === "h" ? 3_600_000 : 86_400_000)
+  const q = new URLSearchParams({ group: o.by, from: String(Date.now() - ms) })
+  if (o.agent) {
+    const resolved = await resolveTarget(o.server, o.agent)
+    if ("error" in resolved) { console.error(resolved.error); return 1 }
+    q.set("root", resolved.agent.agent_id)
+  }
+  const r = await json<UsageRows>(`${o.server}/v1/usage?${q}`)
+  if (r.status !== 200) { console.error(`HTTP ${r.status}`); return 1 }
+  if (o.json) { say(JSON.stringify(r.body, null, 2)); return 0 }
+  if (r.body.rows.length === 0) { say("no usage reported in this period"); return 0 }
+  const n = (v: number) => v.toLocaleString("en-US")
+  const hit = (t: Parameters<typeof cacheHitOf>[0]) => { const h = cacheHitOf(t); return h === null ? "-" : Math.round(h * 100) + "%" }
+  say(["".padEnd(28), "requests".padStart(9), "uncached".padStart(13), "cache write".padStart(13), "cache read".padStart(14), "output".padStart(12), "cache hit".padStart(10)].join(" "))
+  for (const row of [...r.body.rows, { ...r.body.totals, key: "", label: "total" }]) {
+    say([row.label.slice(0, 28).padEnd(28), n(row.requests).padStart(9), n(row.input).padStart(13), n(row.cache_write).padStart(13), n(row.cache_read).padStart(14), n(row.output).padStart(12), hit(row).padStart(10)].join(" "))
   }
   return 0
 }

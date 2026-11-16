@@ -10,6 +10,7 @@ export const ID_PREFIX = {
   secret: "sec_",
   invitation: "inv_",
   request: "req_",
+  usageWarning: "uwn_",
 } as const
 
 // UUIDv7: 48-bit unix ms timestamp, version nibble 7, 74 random bits. Sorts by creation time.
@@ -55,6 +56,10 @@ export function invitationID(): string {
 
 export function requestID(): string {
   return ID_PREFIX.request + uuidv7()
+}
+
+export function usageWarningID(): string {
+  return ID_PREFIX.usageWarning + uuidv7()
 }
 
 export function isAgentID(s: unknown): s is string {

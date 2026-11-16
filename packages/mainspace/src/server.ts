@@ -9,6 +9,7 @@ import { directoryRoutes, rosterRoutes } from "./routes/roster.js"
 import { invitationsRoutes, subspacesRoutes } from "./routes/subspaces.js"
 import { uiRoutes } from "./routes/ui.js"
 import { approvalsRoutes } from "./routes/approvals.js"
+import { usageRoutes } from "./routes/usage.js"
 import { AuthError, type AuthService } from "./services/auth.js"
 import type { ApprovalService } from "./services/approval.js"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -16,6 +17,7 @@ import type { DiscoveryService } from "./services/discovery.js"
 import type { DispatchService } from "./services/dispatch.js"
 import type { SubspaceService } from "./services/subspace.js"
 import type { RegistryService } from "./services/registry.js"
+import type { UsageService } from "./services/usage.js"
 
 export interface AppDeps {
   registry: RegistryService
@@ -24,6 +26,8 @@ export interface AppDeps {
   subspaces: SubspaceService
   approvals: ApprovalService
   auth: AuthService
+  // LLD 11: token usage per Agent; absent in callers that do not serve it.
+  usage?: UsageService | undefined
   version: string
   dispatchWaitMaxS?: number | undefined
   // MASP_ALLOW_REMOTE=1: the server is deliberately reachable under a non-loopback name, so the Host check is skipped.
@@ -41,7 +45,7 @@ const hostnameOf = (host: string | undefined): string => {
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, version, log, mcp, dispatchWaitMaxS, allowRemote }: AppDeps): Hono {
+export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, version, log, mcp, dispatchWaitMaxS, allowRemote }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
@@ -80,6 +84,21 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
       if (who?.kind !== "adapter") throw new AuthError()
       const input = await c.req.raw.clone().json() as { platform?: string }
       if (input.platform !== who.platform) throw new AuthError("FORBIDDEN", 403)
+    }
+    // LLD 11: an Agent's adapter reports its usage; only the owner reads it. The notice worker (an adapter credential with no
+    // Agent) may list and mark the warnings of its own host's Agents, nothing else.
+    const usagePath = path.match(/^\/v1\/agents\/([^/]+)\/usage$/)
+    if (usagePath) {
+      if (method === "POST") {
+        if (who?.kind === "human") throw new AuthError("FORBIDDEN", 403)
+        auth.agent(c.req.raw, usagePath[1])
+      } else auth.human(c.req.raw)
+    }
+    if (path === "/v1/usage" || path === "/v1/usage/metrics") auth.human(c.req.raw)
+    if (path.startsWith("/v1/usage/warnings")) {
+      if (!who) throw new AuthError()
+      if (who.kind === "agent") throw new AuthError("FORBIDDEN", 403)
+      if (who.kind === "human") auth.human(c.req.raw)
     }
     const ownPath = path.match(/^\/v1\/agents\/([^/]+)\/(activity|describe|whoami|dispatches|recovery)$/)
     if (ownPath) {
@@ -125,6 +144,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))
+  if (usage) app.route("/v1", usageRoutes(usage, auth))
   app.route("/v1/directory", directoryRoutes(discovery, auth))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
