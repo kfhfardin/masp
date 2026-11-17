@@ -99,12 +99,12 @@ Evaluated where LLD 11's rules are (`UsageService.record`, on the Agent's newest
 
 | Rule | Fires when | Default |
 |---|---|---|
-| `large_context` | The newest request's `context` crosses a level with no compaction since the last crossing | levels every 100,000 tokens from 150,000 (`MASP_OPT_CONTEXT_LEVEL`) |
+| `large_context` | The newest request's `context` crosses a level with no compaction since the last crossing | the first level is the Agent's compaction floor (§8.1: half its context window, or `T*` when that is higher); then every 100,000 tokens (`MASP_OPT_CONTEXT_STEP`) |
 | `small_steps` | Over the newest 20 requests with no compaction among them: `context` of the newest is at least the floor, the requests span under 10 minutes, and `sum(cache_read) / sum(input + cache_write)` is over the ratio | floor 100,000; ratio 100 (`MASP_OPT_STEP_FLOOR`, `MASP_OPT_STEP_RATIO`). Healthy threads measured 17 to 80 |
 | `fan_out` | A thread has at least the count of subagents with a request in the same 10-minute window, and their combined input in that window is over the floor | 4 subagents; 10M tokens (`MASP_OPT_FANOUT_COUNT`, `MASP_OPT_FANOUT_FLOOR`) |
 | `model_switch` | A request on a different model from the previous request of the same Agent, with `cache_read` under 50% of the previous `context` and `input + cache_write` at least the floor | floor 50,000 (`MASP_OPT_SWITCH_FLOOR`) |
 | `cold_resume` | A request whose `cache_read` is under 50% of the previous `context`, on the same model, after a gap of at least the Agent's cache lifetime (§9.1), with no compaction between, and `input + cache_write` at least the floor | floor 50,000 (`MASP_OPT_COLD_FLOOR`) |
-| `cache_expiring` | Timer: the Agent's last request is within the lead time of its cache lifetime, its `last_context` is at least the floor, and its cache lifetime is at least the minimum | lead 5 minutes; floor 100,000; minimum lifetime 30 minutes (`MASP_OPT_EXPIRY_LEAD_S`, `MASP_OPT_EXPIRY_FLOOR`, `MASP_OPT_EXPIRY_MIN_TTL_S`) |
+| `cache_expiring` | Timer: the Agent's last request is within the lead time of its cache lifetime, its `last_context` is at least the floor, and its cache lifetime is at least the minimum | lead 5 minutes; the context is at or above the Agent's compaction floor (§8.1); minimum lifetime 30 minutes (`MASP_OPT_EXPIRY_LEAD_S`, `MASP_OPT_EXPIRY_MIN_TTL_S`) |
 | `partial_cache` | Over 10 consecutive requests with no compaction: uncached input (`input`, not `cache_write`) is over the floor and over the share of `context` on every one | floor 2,000; share 10% (`MASP_OPT_PARTIAL_FLOOR`, `MASP_OPT_PARTIAL_SHARE`). The notice names the model |
 
 **Output rule**
@@ -185,7 +185,15 @@ Too early, and the Agent loses working detail and pays for a summary it did not 
 
 where `K = r × T + o × S + w × C0`: one warm read of the context to summarise it, the summary `S` as output, and the rewrite of the smaller context. `r`, `w` and `o` are the relative weights of a cache-read, a cache-write and an output token (§16 Q13). All the other terms are the Agent's own recorded numbers: `g` from its newest samples, `C0` from the request after its last compaction (default 80,000 before it has had one), `S` from the compaction request's output (default 5,000).
 
-Worked on the measured session of F4 (`C0` 80k, `g` 2k to 3.3k, 1-hour cache): `T*` is about 170k to 195k. That session actually compacted at 353k to 968k. The first `large_context` level for an Agent is its `T*`, bounded to 120,000 to 250,000 (`MASP_OPT_CONTEXT_MIN`, `MASP_OPT_CONTEXT_MAX`); the fixed 150,000 of §6 is the value used until the Agent has enough samples.
+Worked on the measured session of F4 (`C0` 80k, `g` 2k to 3.3k, 1-hour cache): `T*` is about 170k to 195k. That session actually compacted at 353k to 968k.
+
+**The floor (owner decision, 2026-11-17): MainSpace does not suggest a compaction before the context is half the model's window.** Compaction is not to be done lightly: below the floor the model has room to work and only the model itself decides to compact. No pause signal, no cache-expiry and no `T*` brings a suggestion forward of it. From the floor on, the signals below take over.
+
+> `floor = max(MASP_OPT_COMPACT_FLOOR_SHARE × window, T*)`, with the share 0.5 by default.
+
+`window` is the Agent's context window: reported by the adapter where the host records it (an optional `context_window` on the usage sample, §11.1), otherwise the largest context MainSpace has seen for that model on that host immediately before a compaction the host did by itself, otherwise `MASP_OPT_WINDOW_DEFAULT` (200,000). Which hosts record it is to be verified by spike.
+
+What the floor costs, so the choice is informed: on a window near one million tokens the floor is about 480k to 500k, well above the cost-optimal `T*` of 170k to 195k. For the session of F4 a sawtooth to 500k would have read about 23% less than it did, against about 57% at `T*`. On a 200,000-token window the floor is 100k and `T*` governs. The share is a setting; the trade between cost and working room is the owner's.
 
 **When it happens (the task).** MainSpace does not read the conversation, but it has the broadest view of how the work is going of any component: every request of every Agent on every host, with its timing. From that it can judge the moment, not only the size:
 
@@ -209,15 +217,15 @@ The three moments that are safe by construction, and how each is used:
 | Moment | Why it is safe | How it is used |
 |---|---|---|
 | The Agent's own stopping point | Only the Agent knows it has finished a unit of work | The notice says "at your next stopping point", never "now" |
-| The end of a turn with the cache about to expire | The user is away and the next request will rewrite the whole context anyway, so compacting first turns a rewrite of `C` into a rewrite of `C0` | `cache_expiring` tells the owner; above `1.3 × C0` it is worth doing whatever `T*` says |
+| The end of a turn with the cache about to expire | The user is away and the next request will rewrite the whole context anyway, so compacting first turns a rewrite of `C` into a rewrite of `C0` | `cache_expiring` tells the owner, above the floor only |
 | A change of task | The old detail is no longer needed | The working rules ask the Agent to say so; a new session is better than a compaction here |
 
 **Guards against compacting too early or too often.**
 
-- No notice below `MASP_OPT_CONTEXT_MIN`, whatever the formula gives.
+- No notice below the floor, whatever the formula or the signals say. The Agent choosing to compact by itself is unaffected.
 - No second `large_context` notice within 40 requests of a compaction: an Agent that has just lost detail is left to rebuild it.
 - The Agent saves its task, state and next step first (below), so what it loses is transcript, not its place.
-- If the context reaches twice `T*` with no compaction, the next level's notice goes to the owner as well; nothing stronger is done (O7).
+- If the context reaches the next level above the floor with no compaction, the next level's notice goes to the owner as well; nothing stronger is done (O7).
 
 Whether reasoning degrades in very large contexts was not measured for this document; the case for `T*` rests on tokens alone, and §14 is where an effect on results would show.
 
@@ -303,7 +311,7 @@ The gate for keeping it on is a measured drop in input per Agent in a project th
 
 ### 11.1 Wire (`@masp/shared` `usage.ts`)
 
-`UsageSample` gains one optional field, `cache_ttl_s` (int): the lifetime of the cache this request wrote to, when the host records it. Claude Code records each request's cache writes by lifetime; the parser sends 3600 when the 1-hour count is the larger, else 300. Codex and OpenCode do not record it; the platform default applies. An older adapter sends nothing.
+`UsageSample` gains two optional fields: `cache_ttl_s` (int), the lifetime of the cache this request wrote to, and `context_window` (int), the model's context window, each sent only when the host records it. Claude Code records each request's cache writes by lifetime; the parser sends 3600 when the 1-hour count is the larger, else 300. Codex and OpenCode do not record it; the platform default applies. An older adapter sends nothing.
 
 `Dispatch` is unchanged. The `masp_subspace_say` result gains `delivery`; `masp_subspace_read` gains the argument `wait_s` and the result fields `waited_s` and `wait_budget_reached`.
 
@@ -462,7 +470,8 @@ Manual acceptance (M-numbered, to be assigned): one unattended exchange between 
 | Q10 | Hand a task from a large session to a new one. A self-space is private to its Agent, so the new session cannot read the old one's checkpoint | Not in this design. It needs its own document; compaction within the session is the route here |
 | Q11 | The unattended bound for waiting in turn (§9.4): 30 minutes and 20 exchanges per room since the last user prompt | As listed |
 | Q12 | The order of §17 | As listed |
-| Q13 | The compaction threshold of §8.1 needs relative weights for a cache-read, a cache-write and an output token. LLD 11 P5 says MASP holds no price. May MASP hold three unitless weights, set by the owner? | Yes, as settings with defaults 0.1, 1.25 (2 for a 1-hour cache) and 5 (`MASP_OPT_WEIGHT_READ`, `MASP_OPT_WEIGHT_WRITE`, `MASP_OPT_WEIGHT_OUTPUT`). They are used only inside this formula, never shown as a cost. Without approval the fixed 150,000 level stands |
+| Q14 | **Decided (owner, 2026-11-17):** MainSpace suggests no compaction before the context is half the model's window; below that only the model decides (§8.1) | Recorded. The share is `MASP_OPT_COMPACT_FLOOR_SHARE`, default 0.5 |
+| Q13 | The compaction threshold of §8.1 needs relative weights for a cache-read, a cache-write and an output token. LLD 11 P5 says MASP holds no price. May MASP hold three unitless weights, set by the owner? | Yes, as settings with defaults 0.1, 1.25 (2 for a 1-hour cache) and 5 (`MASP_OPT_WEIGHT_READ`, `MASP_OPT_WEIGHT_WRITE`, `MASP_OPT_WEIGHT_OUTPUT`). They are used only inside this formula, never shown as a cost. Without approval the floor is half the window alone |
 
 ## 17. Implementation notes
 
