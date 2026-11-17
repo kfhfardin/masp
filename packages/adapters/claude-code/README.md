@@ -5,11 +5,12 @@ The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). Clau
 This workspace (`@masp/host-claude-code`) is a private build input bundled into `@kfhfardin/masp-adapter`. The former standalone `@kfhfardin/claude-code-masp` package is retired.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.0 setup --platform claude-code
-npx --yes @kfhfardin/masp-adapter@0.12.0 doctor
+npx --yes @kfhfardin/masp-adapter@0.12.1 setup   # configures Claude Code and every other host it finds
 ```
 
-Omit `--platform` to configure every detected host.
+New sessions use MASP at once. In a session that was already open during setup, run `/mcp` and reconnect `masp` once; later upgrades need nothing. `--platform claude-code` limits setup to Claude Code.
+
+**Auto mode.** Claude Code's auto mode cannot review MASP tool calls, because the `PreToolUse` hook binds each call to its session after auto mode has checked it, so those calls are refused while it is on (observed on 2.1.325). Switch auto mode off (Shift+Tab) to use MASP tools in that session; registration, context, delivery and token usage keep working either way.
 
 ## What it installs
 

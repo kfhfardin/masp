@@ -1,6 +1,6 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { setCookie } from "hono/cookie"
-import { AuthError, type AuthService } from "../services/auth.js"
+import { AuthError, OWNER_SESSION_MS, type AuthService } from "../services/auth.js"
 import { SubspaceError } from "../services/subspace.js"
 import type { ApprovalService } from "../services/approval.js"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -11,12 +11,23 @@ export function approvalsRoutes(approvals: ApprovalService, auth: AuthService): 
     if (e instanceof AuthError || e instanceof SubspaceError) return c.json({ error: e.code }, e.status as ContentfulStatusCode)
     throw e
   })
+  // Browsers share cookies across localhost ports, so the cookie travels only to the API path and, over HTTPS, only securely.
+  const ownerCookie = (c: Context, token: string) => setCookie(c, "masp_owner", token, { httpOnly: true, sameSite: "Strict", path: "/v1", maxAge: OWNER_SESSION_MS / 1000, secure: auth.expectedOrigin(c.req.raw).startsWith("https:") })
   r.post("/auth/human", async c => {
     if (!auth.sameOrigin(c.req.raw)) throw new AuthError("SAME_ORIGIN_REQUIRED", 403)
     const body = await c.req.json() as { key?: unknown }
     if (typeof body.key !== "string") throw new AuthError()
-    // Browsers share cookies across localhost ports, so the cookie travels only to the API path and, over HTTPS, only securely.
-    setCookie(c, "masp_owner", auth.login(body.key), { httpOnly: true, sameSite: "Strict", path: "/v1", maxAge: 28800, secure: auth.expectedOrigin(c.req.raw).startsWith("https:") })
+    ownerCookie(c, auth.login(body.key))
+    return c.json({ signed_in: true })
+  })
+  // `masp-adapter dashboard`: the owner (by owner.key) gets a one-time code, opens the dashboard with it in the URL
+  // fragment, and the page trades it here for the owner cookie. A code works once, within a minute.
+  r.post("/auth/link", c => { auth.human(c.req.raw); return c.json(auth.loginLink()) })
+  r.post("/auth/link/redeem", async c => {
+    if (!auth.sameOrigin(c.req.raw)) throw new AuthError("SAME_ORIGIN_REQUIRED", 403)
+    const body = await c.req.json().catch(() => ({})) as { code?: unknown }
+    if (typeof body.code !== "string" || body.code.length > 100) throw new AuthError()
+    ownerCookie(c, auth.redeemLink(body.code))
     return c.json({ signed_in: true })
   })
   r.post("/auth/session", async c => {

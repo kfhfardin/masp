@@ -5,9 +5,10 @@ The Codex adapter for [MASP](https://github.com/kfhfardin/masp): lifecycle hooks
 Supported: the Codex desktop app on Windows with engine **0.165.0 or newer, 0.x only** (a newer major is refused until it is verified) (verified on 0.165.0-alpha.1.2, 0.166.0-alpha.5.1 and 0.166.0). Older engines fail the compatibility check; a newer engine is accepted, and each call is still checked for the exact reserved metadata; standalone Codex CLI/IDE UI, ordinary ChatGPT web and cloud sessions are not claimed.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.0 setup --platform codex
-npx --yes @kfhfardin/masp-adapter@0.12.0 doctor
+npx --yes @kfhfardin/masp-adapter@0.12.1 setup   # configures Codex and every other host it finds
 ```
+
+Then open Codex and, when it asks, review and trust the MASP hooks (or run `/hooks` in a thread). That is the one step only you can take; until then Codex runs without MASP and `doctor` shows `awaiting_hook_trust`. `--platform codex` limits setup to Codex.
 
 Setup finds Codex on PATH or in the Windows desktop bin directory; `CODEX_BIN` selects an explicit executable. It preserves TOML and unrelated hooks and adds seven MASP lifecycle hooks, a store enrollment and the relay entry. The human reviews and trusts the hooks through Codex's `/hooks`; setup never trusts hooks, approves participation or upgrades Codex. A cloned or missing store enrollment must be recovered explicitly rather than silently merged.
 
@@ -17,7 +18,7 @@ Each persisted Codex thread gets its own store-scoped MASP identity; user forks 
 
 Hooks report activity without prompt text and deliver roster context, dispatches, room messages and approval outcomes at the thread's next hook or through the bounded `Stop` continuation. An invitation arrives with the shared invitation frame, and the agent's `masp_subspace_accept` opens the native confirmation; only the human decides, and automatic-review mode leaves it pending. After a compaction (`SessionStart` with source `compact`) the next context carries the self-space recovery digest once. A completely idle thread is not woken; it receives pending work at its next turn.
 
-## Verify in isolation
+## Verify in isolation (developers)
 
 ```powershell
 npm run build

@@ -228,11 +228,17 @@ const PAGE = `<!doctype html>
     <button class="close" id="refresh">Refresh</button>
   </header>
   <form id="owner-signin" class="section" hidden>
-    <label for="owner-key">Local owner key (from your MainSpace data directory's owner.key)</label>
-    <input id="owner-key" type="password" autocomplete="off" required>
-    <button class="close" type="submit">Sign in</button>
+    <p><strong>Sign in once on this computer.</strong> In a terminal, run:</p>
+    <p><code id="signin-cmd">npx --yes @kfhfardin/masp-adapter dashboard</code> <button class="close" type="button" id="signin-copy">Copy</button></p>
+    <p class="muted">It opens this page signed in, and this browser stays signed in for 400 days. Agents on this machine cannot sign in as you.</p>
+    <details>
+      <summary class="muted">Or paste your owner key</summary>
+      <label for="owner-key">Owner key: the contents of owner.key in your MASP data directory (usually ~/.masp)</label>
+      <input id="owner-key" type="password" autocomplete="off" required>
+      <button class="close" type="submit">Sign in</button>
+    </details>
     <span id="owner-signin-status" role="status"></span>
-    <p class="muted">This unlocks your private dashboard. Agent participation is approved only inside each agent's thread.</p>
+    <p class="muted">Agent participation is approved only inside each agent's thread.</p>
   </form>
 
   <section class="view" id="view-overview">
@@ -849,11 +855,33 @@ $("owner-signin").onsubmit = async e => {
     const response = await fetch('/v1/auth/human', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: $("owner-key").value }) });
     $("owner-key").value = '';
     $("owner-signin-status").textContent = response.ok ? 'Signed in' : 'Sign-in failed';
-    if (response.ok) { $("owner-signin").hidden = true; await refresh(); }
+    if (response.ok) { $("owner-signin").hidden = true; await refresh(); await showSignInState(); }
   } catch { $("owner-signin-status").textContent = 'MainSpace unavailable'; }
 };
-showView();
-refresh();
+// masp-adapter dashboard opens this page with a one-time code in the fragment (never sent to the server in a URL).
+// Drop it from the address bar and history first, then trade it once for the owner sign-in.
+async function signInFromLink() {
+  const match = /^#login=([A-Za-z0-9_-]{20,100})$/.exec(location.hash);
+  if (!match) return;
+  history.replaceState(null, '', location.pathname + '#overview');
+  try {
+    const response = await fetch('/v1/auth/link/redeem', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: match[1] }) });
+    if (!response.ok) { $("owner-signin").hidden = false; $("owner-signin-status").textContent = 'That sign-in link has expired or was used; run masp-adapter dashboard again'; }
+  } catch { $("owner-signin-status").textContent = 'MainSpace unavailable'; }
+}
+// Not signed in: show how, without waiting for the owner to find the button. Signed in: the button says so.
+async function showSignInState() {
+  try {
+    const response = await fetch('/v1/events?limit=1');
+    const signedIn = response.ok;
+    $("owner-signin-toggle").textContent = signedIn ? 'Signed in' : 'Owner sign-in';
+    if (!signedIn && (response.status === 401 || response.status === 403)) $("owner-signin").hidden = false;
+  } catch { /* MainSpace unavailable; the connection chip says so */ }
+}
+$("signin-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("signin-cmd").textContent); $("signin-copy").textContent = 'Copied'; } catch { $("signin-copy").textContent = 'Select and copy'; }
+};
+signInFromLink().finally(() => { showView(); refresh(); showSignInState(); });
 setInterval(() => { if ($("auto").checked) refresh(); }, 2000);
 </script>
 </body>
