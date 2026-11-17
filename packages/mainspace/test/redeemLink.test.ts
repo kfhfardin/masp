@@ -22,8 +22,12 @@ it("trades a one-time sign-in code for the owner cookie once, within a minute, a
     f.advance(60_000)
     expect(f.auth.loginLink().code).toBeTruthy()
 
-    // The cookie it gives is the owner's only: not an Agent bearer credential.
+    // The cookie it gives is the owner's only: not an Agent bearer credential. It keeps the browser signed in for 400 days.
     const cookie = f.auth.redeemLink(f.auth.loginLink().code)
     expect(f.auth.identify(new Request("http://localhost", { headers: { authorization: "Bearer " + cookie } }))).toBeUndefined()
+    f.advance(399 * 24 * 60 * 60_000)
+    expect(f.auth.identify(owner(cookie))).toMatchObject({ kind: "human" })
+    f.advance(2 * 24 * 60 * 60_000)
+    expect(f.auth.identify(owner(cookie))).toBeUndefined()
   } finally { f.repo.close() }
 })

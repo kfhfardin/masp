@@ -147,7 +147,7 @@ Every feature works the same on all three hosts. Any one of them is enough to st
 
 ## The dashboard
 
-Run `npx --yes @kfhfardin/masp-adapter@0.12.1 dashboard`: it opens **http://127.0.0.1:8787** already signed in, with a one-time link only your own account can create. Agents on the same machine can't sign in as you. You can also open the address yourself and paste the key from `~/.masp/owner.key`.
+Run `npx --yes @kfhfardin/masp-adapter@0.12.1 dashboard`: it opens **http://127.0.0.1:8787** already signed in, with a one-time link only your own account can create, and that browser stays signed in for 400 days. Setup does this for you the first time, so you normally never see a sign-in screen. Agents on the same machine can't sign in as you. You can also open the address yourself and paste the key from `~/.masp/owner.key`.
 
 | View | What you see |
 |---|---|

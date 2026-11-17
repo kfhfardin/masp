@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono"
 import { setCookie } from "hono/cookie"
-import { AuthError, type AuthService } from "../services/auth.js"
+import { AuthError, OWNER_SESSION_MS, type AuthService } from "../services/auth.js"
 import { SubspaceError } from "../services/subspace.js"
 import type { ApprovalService } from "../services/approval.js"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -12,7 +12,7 @@ export function approvalsRoutes(approvals: ApprovalService, auth: AuthService): 
     throw e
   })
   // Browsers share cookies across localhost ports, so the cookie travels only to the API path and, over HTTPS, only securely.
-  const ownerCookie = (c: Context, token: string) => setCookie(c, "masp_owner", token, { httpOnly: true, sameSite: "Strict", path: "/v1", maxAge: 28800, secure: auth.expectedOrigin(c.req.raw).startsWith("https:") })
+  const ownerCookie = (c: Context, token: string) => setCookie(c, "masp_owner", token, { httpOnly: true, sameSite: "Strict", path: "/v1", maxAge: OWNER_SESSION_MS / 1000, secure: auth.expectedOrigin(c.req.raw).startsWith("https:") })
   r.post("/auth/human", async c => {
     if (!auth.sameOrigin(c.req.raw)) throw new AuthError("SAME_ORIGIN_REQUIRED", 403)
     const body = await c.req.json() as { key?: unknown }

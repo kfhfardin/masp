@@ -31,6 +31,7 @@ it("I53: the dashboard command opens a one-time owner sign-in that works once, f
   expect(signedIn.status).toBe(200)
   const cookie = /masp_owner=[^;]+/.exec(signedIn.headers.get("set-cookie") ?? "")?.[0]
   expect(signedIn.headers.get("set-cookie")).toMatch(/HttpOnly/i)
+  expect(signedIn.headers.get("set-cookie")).toMatch(/Max-Age=34560000/)               // signed in for 400 days
   expect((await fetch(server.baseUrl + "/v1/events?limit=1", { headers: { cookie: cookie! } })).status).toBe(200)
   expect((await redeem(code)).status).toBe(401)                                         // once only
 
@@ -54,5 +55,6 @@ it("I53: the dashboard command opens a one-time owner sign-in that works once, f
   const html = await (await fetch(server.baseUrl + "/")).text()
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
   expect(script).toContain("/v1/auth/link/redeem")
+  expect(html).toContain("npx --yes @kfhfardin/masp-adapter dashboard")                 // the page says how to sign in
   expect(() => new Function(script)).not.toThrow()
 })

@@ -11,6 +11,9 @@ export class AuthError extends Error {
 type Channel = "cookie" | "bearer"
 export const AGENT_TOKEN_MS = 2 * 60_000
 export const LOGIN_LINK_MS = 60_000
+// The owner's browser stays signed in for 400 days (the longest a browser keeps a cookie): signing in is a one-time
+// step per browser, not a daily one. Replacing owner.key signs every browser out.
+export const OWNER_SESSION_MS = 400 * 24 * 60 * 60_000
 const LOGIN_LINKS_MAX = 20
 const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
@@ -128,7 +131,7 @@ export class AuthService {
   }
   login(key: string): string {
     if (!equal(key, this.ownerKey)) throw new AuthError()
-    return this.token("cookie", { kind: "human", principalID: LOCAL_PRINCIPAL_ID, exp: this.now() + 8 * 60 * 60_000 })
+    return this.token("cookie", { kind: "human", principalID: LOCAL_PRINCIPAL_ID, exp: this.now() + OWNER_SESSION_MS })
   }
   // The owner, already authenticated by the caller, asks for a code a browser can trade once for the owner cookie.
   loginLink(): { code: string; expires_at: number } {
