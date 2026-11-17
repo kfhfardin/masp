@@ -7,16 +7,15 @@ This workspace (`@masp/host-opencode`) is a private build input bundled into `@k
 ## Install
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.0 setup --platform opencode
-npx --yes @kfhfardin/masp-adapter@0.12.0 doctor
+npx --yes @kfhfardin/masp-adapter@0.12.1 setup   # configures OpenCode and every other host it finds
 ```
 
-Omit `--platform` to configure every detected host. Setup preserves unrelated `opencode.jsonc` settings and installs the origin-bound credential at `$MASP_DATA_DIR/opencode/auth.json` after MainSpace starts; a plugin entry alone does not provision credentials. It writes an entry like:
+There is nothing to do in OpenCode afterwards: open a session and it joins MASP. `--platform opencode` limits setup to OpenCode. Setup preserves unrelated `opencode.jsonc` settings and installs the origin-bound credential at `$MASP_DATA_DIR/opencode/auth.json` after MainSpace starts; a plugin entry alone does not provision credentials. It writes an entry like:
 
 ```jsonc
 {
   "plugins": [{
-    "package": "C:/Users/ana/.masp/runtime/releases/0.12.0/node_modules/@kfhfardin/masp-adapter/dist/adapters/opencode",
+    "package": "C:/Users/ana/.masp/runtime/releases/0.12.1/node_modules/@kfhfardin/masp-adapter/dist/adapters/opencode",
     "options": { "server": "http://127.0.0.1:8787", "dataDir": "C:/Users/ana/.masp", "requestTimeoutMs": 5000 }
   }]
 }

@@ -10,9 +10,14 @@ export class AuthError extends Error {
 }
 type Channel = "cookie" | "bearer"
 export const AGENT_TOKEN_MS = 2 * 60_000
+export const LOGIN_LINK_MS = 60_000
+const LOGIN_LINKS_MAX = 20
 const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
 export class AuthService {
+  // One-time dashboard sign-in codes (`masp-adapter dashboard`), by digest, with their expiry. In memory only: a restart
+  // drops them, and a code is consumed by its first use, valid or not.
+  private readonly links = new Map<string, number>()
   constructor(private readonly repo: Repository, private readonly ownerKey: string, private readonly adapterKeys: Record<Platform, string>, private readonly now = Date.now, private readonly trustProxy = false) {}
 
   static load(repo: Repository, dataDir: string, trustProxy = false): AuthService {
@@ -124,6 +129,23 @@ export class AuthService {
   login(key: string): string {
     if (!equal(key, this.ownerKey)) throw new AuthError()
     return this.token("cookie", { kind: "human", principalID: LOCAL_PRINCIPAL_ID, exp: this.now() + 8 * 60 * 60_000 })
+  }
+  // The owner, already authenticated by the caller, asks for a code a browser can trade once for the owner cookie.
+  loginLink(): { code: string; expires_at: number } {
+    const now = this.now()
+    for (const [id, exp] of this.links) if (exp <= now) this.links.delete(id)
+    if (this.links.size >= LOGIN_LINKS_MAX) throw new AuthError("RATE_LIMITED", 429)
+    const code = randomBytes(32).toString("base64url")
+    const expires_at = now + LOGIN_LINK_MS
+    this.links.set(this.digest("link." + code), expires_at)
+    return { code, expires_at }
+  }
+  redeemLink(code: string): string {
+    const id = this.digest("link." + code)
+    const exp = this.links.get(id)
+    this.links.delete(id)
+    if (exp === undefined || exp <= this.now()) throw new AuthError()
+    return this.login(this.ownerKey)
   }
   digest(value: string): string { return createHmac("sha256", this.ownerKey).update(value).digest("hex") }
 }

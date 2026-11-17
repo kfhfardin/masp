@@ -7,11 +7,14 @@ import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
 import { checkInvitations, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
 import { showNotice } from "./notify/desktop.js"
+import { openDashboard } from "./dashboard.js"
 
-const usage = `masp-adapter [setup|upgrade|reconcile|doctor|watch|enable <platform>|disable <platform>|notify [on|off]]
+const usage = `masp-adapter [setup|upgrade|reconcile|doctor|dashboard|watch|enable <platform>|disable <platform>|notify [on|off]]
   --server <origin> --platform opencode|claude-code|codex --plan --no-service --no-watch|--watch
-  --claude-transport http|relay --resume --json
+  --claude-transport http|relay --resume --json --no-open
 Installation and credentials use MASP_DATA_DIR (default ~/.masp).
+dashboard opens the local dashboard already signed in (a one-time link; --no-open prints it instead). An interactive
+setup or upgrade opens it when it finishes; --no-open skips that.
 Claude uses the local recovery relay by default; --claude-transport http retains direct HTTP.
 notify checks once for new subspace invitations and token-usage warnings and shows a local desktop notice; the watcher
 does this every few seconds. notify on|off turns the notices on or off. A notice never answers an invitation.`
@@ -28,9 +31,13 @@ function printInstall(result: Awaited<ReturnType<typeof install>>, json: boolean
     const status = host.status === "configured_pending_activation" ? "configured" : host.status.replaceAll("_", " ")
     console.log(`  ${labels[platform] ?? platform}: ${status}`)
   }
-  console.log("\nNext: open your agent app. Reload an existing conversation's MCP connection if needed.")
-  if (state.hosts.codex?.status === "configured_pending_activation") console.log("In Codex, review and trust the MASP hooks when prompted.")
-  console.log('Then ask: "Which MASP agents are available?"')
+  console.log(`\nYour dashboard: ${state.server} (masp-adapter dashboard opens it signed in)`)
+  console.log("Next, once per host:")
+  const configured = (p: string) => { const s = state.hosts[p as keyof typeof state.hosts]?.status; return s === "configured_pending_activation" || s === "ready_to_configure" }
+  if (configured("opencode")) console.log("  OpenCode: open a session; the plugin reloads by itself.")
+  if (configured("claude-code")) console.log("  Claude Code: new sessions are ready; in a session that was already open, run /mcp and reconnect masp.")
+  if (configured("codex")) console.log("  Codex: when Codex asks, review and trust the MASP hooks (or run /hooks in a thread).")
+  console.log('Then ask any agent: "Which MASP agents are available?"')
   console.log("Your app will ask for participation consent when you first join a room. No per-host setup commands are needed.\n")
 }
 
@@ -41,7 +48,7 @@ async function main(args: string[]): Promise<number> {
   const values = new Map<string, string>()
   const switches = new Set<string>()
   const valueFlags = new Set(["--server", "--platform", "--claude-transport"])
-  const flagFlags = new Set(["--plan", "--no-service", "--no-watch", "--watch", "--resume", "--json"])
+  const flagFlags = new Set(["--plan", "--no-service", "--no-watch", "--watch", "--resume", "--json", "--no-open"])
   const positional: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
@@ -74,6 +81,7 @@ async function main(args: string[]): Promise<number> {
     return 0
   }
   if (command === "doctor") { const report = await doctor(data, catalog); console.log(JSON.stringify(report, null, 2)); return report.ok ? 0 : 3 }
+  if (command === "dashboard") return openDashboard(data, options.server, { open: !switches.has("--no-open") })
   if (command === "enable" || command === "disable") {
     const target = parsePlatform(positional[1])
     if (options.plan) throw new Error("Use setup --plan to inspect configuration")
@@ -138,6 +146,9 @@ async function main(args: string[]): Promise<number> {
   if (command !== "setup" && command !== "upgrade" && command !== "reconcile") { console.error(usage); return 2 }
   const result = await install({ ...options, command })
   printInstall(result, switches.has("--json"))
+  // A person at a terminal lands on their dashboard, signed in; scripts, CI and --json/--plan runs never open a browser.
+  if (result.code === 0 && !options.plan && command !== "reconcile" && result.state?.local && process.stdout.isTTY && !process.env.CI && !switches.has("--json") && !switches.has("--no-open"))
+    await openDashboard(data, result.state.server, { open: true })
   return result.code
 }
 

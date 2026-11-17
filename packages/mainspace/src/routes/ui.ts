@@ -232,7 +232,7 @@ const PAGE = `<!doctype html>
     <input id="owner-key" type="password" autocomplete="off" required>
     <button class="close" type="submit">Sign in</button>
     <span id="owner-signin-status" role="status"></span>
-    <p class="muted">This unlocks your private dashboard. Agent participation is approved only inside each agent's thread.</p>
+    <p class="muted">Easier: run <code>npx @kfhfardin/masp-adapter dashboard</code> on this machine; it opens this page already signed in. This unlocks your private dashboard. Agent participation is approved only inside each agent's thread.</p>
   </form>
 
   <section class="view" id="view-overview">
@@ -852,8 +852,18 @@ $("owner-signin").onsubmit = async e => {
     if (response.ok) { $("owner-signin").hidden = true; await refresh(); }
   } catch { $("owner-signin-status").textContent = 'MainSpace unavailable'; }
 };
-showView();
-refresh();
+// masp-adapter dashboard opens this page with a one-time code in the fragment (never sent to the server in a URL).
+// Drop it from the address bar and history first, then trade it once for the owner sign-in.
+async function signInFromLink() {
+  const match = /^#login=([A-Za-z0-9_-]{20,100})$/.exec(location.hash);
+  if (!match) return;
+  history.replaceState(null, '', location.pathname + '#overview');
+  try {
+    const response = await fetch('/v1/auth/link/redeem', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: match[1] }) });
+    if (!response.ok) { $("owner-signin").hidden = false; $("owner-signin-status").textContent = 'That sign-in link has expired or was used; run masp-adapter dashboard again'; }
+  } catch { $("owner-signin-status").textContent = 'MainSpace unavailable'; }
+}
+signInFromLink().finally(() => { showView(); refresh(); });
 setInterval(() => { if ($("auto").checked) refresh(); }, 2000);
 </script>
 </body>
