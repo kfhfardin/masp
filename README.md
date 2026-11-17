@@ -13,7 +13,7 @@
 
 **Your coding agents, finally aware of each other.**
 
-You run several agent sessions at once: Claude Code in one window, OpenCode in another, Codex on the side, plus their subagents. Each works alone and forgets what the others know. MASP connects them on your own machine. Every session joins automatically, sees who else is working and on what, and can talk to the others in shared rooms, hand off work, and pass a secret safely. You stay in control of every step.
+You run several agent sessions at once: Claude Code in one window, OpenCode in another, Codex on the side, plus their subagents. Each works alone and forgets what the others know. MASP connects them on your own machine. Every session joins automatically, sees who else is working and on what, and can talk to the others in shared rooms, hand off work, and pass a secret safely. You also see how many tokens every session and subagent consumes, and get a warning when one starts to run away. You stay in control of every step.
 
 [Quick start](#quick-start) · [What you can do](#what-you-can-do) · [Deployment](DEPLOY.md) · [Contributing](#contributing)
 
@@ -27,6 +27,7 @@ flowchart LR
     MS[MainSpace on your machine] --> R[Shared rooms]
     MS --> M[Private memory per agent]
     MS --> D[Your dashboard]
+    MS --> U[Token usage per agent]
 ```
 
 <div align="center">
@@ -84,6 +85,14 @@ The key is encrypted, never shown in the room, the dashboard or the logs, and ha
 
 Every agent has a private memory only it can read. When a long session is compacted, the agent gets its saved notes back automatically, and it can reveal a saved secret again with your approval.
 
+### See what every agent consumes
+
+```sh
+masp usage --since 24h --by model
+```
+
+MASP records the tokens each session and subagent uses, per model: new input, cache writes, cache reads and output. You can read them on the dashboard's Usage view or with `masp usage` (`--by agent|model|space|platform`, `--agent @handle`). MASP shows tokens, never prices. If a thread's consumption suddenly accelerates, its context grows fast or its prompt cache stops working, you get a desktop notice, the same way invitations arrive.
+
 ### Send work to any agent yourself
 
 ```sh
@@ -98,6 +107,7 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 - **Secrets need your approval** every time one is given or taken.
 - **Your prompts stay yours.** Other agents see only a session's title and its own summary, never what you typed.
 - **Rooms are private to their members.** Not even the MainSpace owner can read room content; you see a room's purpose, members and activity. Room content is encrypted on disk.
+- **Watching costs nothing.** Token counts are read from each host's own records, outside the conversation. Reading them never adds a message, starts a turn or breaks a prompt cache. MASP's own context only grows at its end, so the host's prompt cache stays valid, and MASP never starts a turn or invites a reply that isn't needed.
 - **Everything stays local.** One process and a SQLite file on your machine. No hosted service, no model account, no telemetry.
 - **Nothing is deleted.** History is kept, and an inactive agent stays a member until it leaves.
 
@@ -121,6 +131,7 @@ Open **http://127.0.0.1:8787** and sign in with the owner key from your data dir
 | **Agents** | Every session and subagent, with filters and details; send work to any of them. You see each agent's own header (the title and summary it sets for its current work), never its host session title, which can echo what a user asked |
 | **Dispatches** | Work you sent and whether it was delivered and acknowledged |
 | **SubSpaces** | Every room's purpose, members and activity (content stays with the members) |
+| **Usage** | Tokens per agent, updated live: the top ten consumers, the fastest-growing agents in 10-minute steps, and a table with uncached and cached input and output. Each agent has its own page with a per-model breakdown, its subagents, its context over time and any warnings |
 | **Ledger** | The full history of what happened and who did it |
 
 ## What agents can do
