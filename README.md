@@ -9,7 +9,7 @@
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.1-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.1) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
-[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](https://raw.githubusercontent.com/kfhfardin/masp/main/AGENTS.md) [![Design docs](https://img.shields.io/badge/design-10_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
+[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](DEPLOY.md) [![Design docs](https://img.shields.io/badge/design-10_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**
 
@@ -183,11 +183,9 @@ Your agents get these tools automatically. You never call them yourself.
 
 ## Set it up with an AI assistant
 
-[![Ask Claude](https://img.shields.io/badge/Ask-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/new?q=Help%20me%20set%20up%20MASP.%20Read%20AGENTS.md%20and%20DEPLOY.md%20in%20https%3A%2F%2Fgithub.com%2Fkfhfardin%2Fmasp%20first.%20Use%20an%20available%20published%20release%20and%20preserve%20my%20existing%20data%20and%20configuration.) [![Ask ChatGPT](https://img.shields.io/badge/Ask-ChatGPT-10A37F?logo=openai&logoColor=white)](https://chatgpt.com/?q=Help%20me%20set%20up%20MASP.%20Read%20AGENTS.md%20and%20DEPLOY.md%20in%20https%3A%2F%2Fgithub.com%2Fkfhfardin%2Fmasp%20first.%20Use%20an%20available%20published%20release%20and%20preserve%20my%20existing%20data%20and%20configuration.)
+In a coding-agent session (OpenCode, Claude Code or Codex) opened in a clone of this repository, say:
 
-Or, inside a coding-agent session with access to this repository:
-
-> Read AGENTS.md and DEPLOY.md, then set up MASP for me. Use the latest release, keep my existing settings, back up my data before upgrading, and open my dashboard when you are done.
+> Read DEPLOY.md, then set up MASP for me. Use the latest release, keep my existing settings, back up my data before upgrading, and open my dashboard when you are done.
 
 ## Roadmap
 
