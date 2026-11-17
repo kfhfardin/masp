@@ -175,6 +175,37 @@ A session that never received MASP's block (one resumed from before MASP was ins
 
 Early compaction is the largest single lever on both curves (F2, F9), and Agents and users put it off because the Agent loses its place. LLD 09 already provides what makes it safe: private notes and fields that survive compaction, and a recovery digest delivered once afterwards. Part C connects them; it adds no storage and no tool.
 
+### 8.1 When to compact
+
+Too early, and the Agent loses working detail and pays for a summary it did not need. Too late, and every request carries a context several times larger than necessary (F2). The design separates the two questions: **size says a compaction is due; the task says when it happens.**
+
+**Is it due (size).** A session that is compacted whenever its context reaches `T` and falls back to `C0` runs in a sawtooth. With `g` the context growth per request and `K` the one-time cost of a compaction, the average input per request is `r × (C0 + T) / 2 + K × g / (T − C0)`, which is lowest at
+
+> `T* = C0 + sqrt(2 × K × g / r)`
+
+where `K = r × T + o × S + w × C0`: one warm read of the context to summarise it, the summary `S` as output, and the rewrite of the smaller context. `r`, `w` and `o` are the relative weights of a cache-read, a cache-write and an output token (§16 Q13). All the other terms are the Agent's own recorded numbers: `g` from its newest samples, `C0` from the request after its last compaction (default 80,000 before it has had one), `S` from the compaction request's output (default 5,000).
+
+Worked on the measured session of F4 (`C0` 80k, `g` 2k to 3.3k, 1-hour cache): `T*` is about 170k to 195k. That session actually compacted at 353k to 968k. The first `large_context` level for an Agent is its `T*`, bounded to 120,000 to 250,000 (`MASP_OPT_CONTEXT_MIN`, `MASP_OPT_CONTEXT_MAX`); the fixed 150,000 of §6 is the value used until the Agent has enough samples.
+
+**When it happens (the task).** MainSpace cannot see where a task stands, so it never names a moment. It uses the three moments that are safe by construction:
+
+| Moment | Why it is safe | How it is used |
+|---|---|---|
+| The Agent's own stopping point | Only the Agent knows it has finished a unit of work | The notice says "at your next stopping point", never "now" |
+| The end of a turn with the cache about to expire | The user is away and the next request will rewrite the whole context anyway, so compacting first turns a rewrite of `C` into a rewrite of `C0` | `cache_expiring` tells the owner; above `1.3 × C0` it is worth doing whatever `T*` says |
+| A change of task | The old detail is no longer needed | The working rules ask the Agent to say so; a new session is better than a compaction here |
+
+**Guards against compacting too early or too often.**
+
+- No notice below `MASP_OPT_CONTEXT_MIN`, whatever the formula gives.
+- No second `large_context` notice within 40 requests of a compaction: an Agent that has just lost detail is left to rebuild it.
+- The Agent saves its task, state and next step first (below), so what it loses is transcript, not its place.
+- If the context reaches twice `T*` with no compaction, the next level's notice goes to the owner as well; nothing stronger is done (O7).
+
+Whether reasoning degrades in very large contexts was not measured for this document; the case for `T*` rests on tokens alone, and §14 is where an effect on results would show.
+
+### 8.2 Making it safe
+
 1. **The notice names the steps** (§7.2): save state to the self-space, then tell the user.
 2. **A checkpoint convention**, one sentence in the standing rules: before a compaction, set the self-space fields `task`, `state` and `next` and write decisions as notes. The recovery digest renders the self-space's fields and recent notes, so these come back after the compaction.
 3. **The owner can ask for it.** The Agent's page in the dashboard gets "Ask to checkpoint", an owner dispatch with fixed wording. An owner dispatch may wake, as today.
@@ -414,6 +445,7 @@ Manual acceptance (M-numbered, to be assigned): one unattended exchange between 
 | Q10 | Hand a task from a large session to a new one. A self-space is private to its Agent, so the new session cannot read the old one's checkpoint | Not in this design. It needs its own document; compaction within the session is the route here |
 | Q11 | The unattended bound for waiting in turn (§9.4): 30 minutes and 20 exchanges per room since the last user prompt | As listed |
 | Q12 | The order of §17 | As listed |
+| Q13 | The compaction threshold of §8.1 needs relative weights for a cache-read, a cache-write and an output token. LLD 11 P5 says MASP holds no price. May MASP hold three unitless weights, set by the owner? | Yes, as settings with defaults 0.1, 1.25 (2 for a 1-hour cache) and 5 (`MASP_OPT_WEIGHT_READ`, `MASP_OPT_WEIGHT_WRITE`, `MASP_OPT_WEIGHT_OUTPUT`). They are used only inside this formula, never shown as a cost. Without approval the fixed 150,000 level stands |
 
 ## 17. Implementation notes
 
