@@ -187,7 +187,24 @@ where `K = r × T + o × S + w × C0`: one warm read of the context to summarise
 
 Worked on the measured session of F4 (`C0` 80k, `g` 2k to 3.3k, 1-hour cache): `T*` is about 170k to 195k. That session actually compacted at 353k to 968k. The first `large_context` level for an Agent is its `T*`, bounded to 120,000 to 250,000 (`MASP_OPT_CONTEXT_MIN`, `MASP_OPT_CONTEXT_MAX`); the fixed 150,000 of §6 is the value used until the Agent has enough samples.
 
-**When it happens (the task).** MainSpace cannot see where a task stands, so it never names a moment. It uses the three moments that are safe by construction:
+**When it happens (the task).** MainSpace does not read the conversation, but it has the broadest view of how the work is going of any component: every request of every Agent on every host, with its timing. From that it can judge the moment, not only the size:
+
+| Signal MainSpace already has | What it tells |
+|---|---|
+| The end of a turn (the activity report at `Stop`) followed by no request | The Agent has finished what it was asked and is waiting: a natural pause |
+| A long run of requests ending | A unit of unattended work is over |
+| All of a thread's subagents finished | A fan-out has been gathered back; their detail is no longer needed in the parent |
+| A new user prompt after a long gap, or a new title from `masp_describe` | The task has probably changed |
+| The cache about to expire | The user is away |
+| Requests still arriving every few seconds | Mid-work: not now |
+
+So a `large_context` notice is **held until one of the pause signals** and is never created while requests are still arriving. This is the judgement the owner asked MainSpace to make; the Agent can still decline, because the notice asks and does not act (O7).
+
+**Learning whether the judgement was right.** After every compaction MainSpace measures the **regrowth**: the tokens the Agent adds to its context in the next 10 requests, against its own normal growth `g`. A compaction that came at a good moment is followed by ordinary growth. One that came too early is followed by a burst, because the Agent re-reads what it lost. Regrowth is an exact figure from the samples (O6) and is the feedback for the threshold: an Agent, model or host whose compactions are followed by regrowth over twice `g` has its `T*` raised by one step (`MASP_OPT_REGROWTH_FACTOR`, default 2; step 20,000) and its notices held for longer pauses; one with ordinary regrowth keeps its `T*`. The same figure is reported per host and model (§12.2), so the owner sees where compaction is costing work, including compactions the host did by itself.
+
+Measured on the owner's machine (2026-11-17, Claude Code, 31 days): of 38 automatic compactions with enough requests on both sides, the median regrowth was 1.2 times the session's normal growth, and 6 were over twice it. So most compactions, even ones the host forced in the middle of work at 350k to 990k tokens, were not followed by re-reading; the six that were are the cases the rule above would learn from. One session compacted 21 times at about 967k.
+
+The three moments that are safe by construction, and how each is used:
 
 | Moment | Why it is safe | How it is used |
 |---|---|---|
