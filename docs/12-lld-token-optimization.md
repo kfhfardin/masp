@@ -67,7 +67,7 @@ Each driver of §1, the lever that reduces it without removing work, and the mec
 | Cache read | Many small requests (F3) | Merge independent steps into one request | Working rules; `small_steps` rule | A, B |
 | Cache read | Requests made only to check for a reply | Wait inside one tool call instead | Waiting in turn | D |
 | Cache read | Cold resume after idle (F4) | Compact before leaving; avoid waking a cold, large session | `cache_expiring` and `cold_resume` rules; the hold decision | A, D |
-| Cache read | Model switch on a large context (F5) | Switch after a compaction | `model_switch` rule | A |
+| Cache read | Model switch on a large context (F5) | **None.** Which model does the work is the owner's performance decision (O1). MASP only records what a switch rewrote | `model_switch` in the report, with no notice and no advice | A, F |
 | Cache read | Parallel subagents reading widely (F6) | Narrow tasks; conclusions only back to the parent | Working rules; `fan_out` rule | A, B |
 | Cache read | A model that does not cache (F7) | Tell the owner which model | `partial_cache` rule | A |
 | Output | Whole-file rewrites (F8) | Edit in place | Working rules; `output_heavy` rule | A, B |
@@ -116,6 +116,8 @@ Evaluated where LLD 11's rules are (`UsageService.record`, on the Agent's newest
 `output_heavy` judges a thread against itself, so a thread that always writes long files does not trip it; one that starts rewriting large outputs does. Where the host reports reasoning separately, the warning's detail carries the reasoning share so the owner can tell rewriting from thinking; the rule never fires on reasoning alone (O1).
 
 Each rule fires at most once per Agent per 30 minutes (as LLD 11 §8); `large_context` once per level; `cache_expiring` once per idle period. `model_switch` and `cold_resume` have already happened when they are seen: they are recorded for the report and the usage page and raise no desktop notice.
+
+`model_switch` is a record, not a recommendation. Choosing a stronger or more suitable model for a piece of work is how the owner maintains performance, and the one-time rewrite is the price of that choice. MASP never advises against a switch, never suggests a model, and sends no notice about one to the owner or the Agent; the report shows the tokens a switch rewrote so the figure is not mistaken for a cache fault (`cache_miss` and `cold_resume` exclude a request that follows a model change for the same reason).
 
 Rules write `usage_warning` rows and the `usage.warning` ledger event as today and reach the owner by the existing local notice and dashboard banner.
 
@@ -356,7 +358,8 @@ O1 is a claim that has to be measured, not assumed. MainSpace cannot judge the q
 | Output per request | Lower or equal |
 | Requests per user prompt | Lower or equal |
 | **Requests and output per user prompt, together** | Not higher: an Agent that needs more turns to finish the same work would show here |
-| Cold resumes and model-switch rewrites | Lower |
+| Cold resumes | Lower |
+| Model switches | Not compared: they are the owner's choice and no channel addresses them |
 
 If a measure moves the wrong way for a host or model, that channel is switched off for it and the document is revised.
 
