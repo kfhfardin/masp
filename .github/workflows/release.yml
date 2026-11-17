@@ -4,6 +4,10 @@
 #     -> GHCR: ghcr.io/kfhfardin/masp:<version>, :<major.minor>, :latest
 #     -> a GitHub Release with both .tgz tarballs
 #
+# The macOS lanes run here and only here: what differs on macOS (launchd lifecycle I17/I36/I38, Codex engine discovery
+# I40, relay self-upgrade I47) is proved on Apple silicon and Intel before anything is published. Linux parity runs in
+# parity.yml on every relevant change.
+#
 # No secrets to configure: everything uses the built-in GITHUB_TOKEN. Nothing is published to the public npm
 # registry. Consumers need read access to this repository and a token with read:packages (see DEPLOY.md).
 # Public npm publication, scope or visibility changes require a separate owner decision; see DEPLOY.md.
@@ -35,10 +39,76 @@ jobs:
         run: node scripts/verify-release.mjs
       - run: npx vitest run --project integration --maxWorkers=3
 
+  macos:
+    name: macOS parity ${{ matrix.runner }} / ${{ matrix.arch }}
+    defaults:
+      run:
+        shell: bash
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify native architecture and record environment
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p parity-results
+          node -e 'if(process.arch!==process.env.EXPECTED_ARCH)throw Error("Wrong architecture"); console.log(JSON.stringify({platform:process.platform,arch:process.arch,node:process.version,sha:process.env.GITHUB_SHA,image:process.env.ImageVersion},null,2))' | tee parity-results/environment.json
+          uname -a
+      - run: npm ci
+      - run: npm run build
+        id: build
+      - name: Install pinned native Codex
+        run: |
+          npm install --prefix "$RUNNER_TEMP/masp-codex" --no-audit --no-fund @openai/codex@0.166.0
+          CODEX_BIN=$(find "$RUNNER_TEMP/masp-codex/node_modules" -type f -path '*/vendor/*/bin/codex' | head -1)
+          test -n "$CODEX_BIN"
+          "$CODEX_BIN" --version | tee parity-results/codex-version.txt
+          grep -Fx 'codex-cli 0.166.0' parity-results/codex-version.txt
+          echo "CODEX_BIN=$CODEX_BIN" >> "$GITHUB_ENV"
+      - name: Darwin-specific contract (Codex engine discovery, relay self-upgrade)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          MASP_HARNESSES: claude-code,codex
+          MASP_PARITY_EVIDENCE: parity-results
+        run: npx vitest run --project integration test-integration/codex/I40-onboarding.test.ts test-integration/adapters/I47-relay-self-upgrade.test.ts --reporter=default --reporter=json --outputFile=parity-results/darwin.json --maxWorkers=1
+      - name: Require real native manager and unused service identities
+        id: manager
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          launchctl list > parity-results/launchd-before.txt
+          ! grep -E 'dev\.masp\.(mainspace|adapters)' parity-results/launchd-before.txt
+      - name: Strict native lifecycle, one service scenario at a time
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
+        env:
+          MASP_NATIVE_SERVICES: "1"
+        run: npx vitest run --project integration test-integration/server/I17-service-lifecycle.test.ts test-integration/adapters/I36-universal-install.test.ts test-integration/server/I38-managed-upgrade.test.ts --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=json --outputFile=parity-results/lifecycle.json
+      - name: Require every enrolled case to execute
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; for(const name of ["darwin","lifecycle"]){const r=JSON.parse(fs.readFileSync(`parity-results/${name}.json`));if(!r.success||r.numPendingTests||r.numTodoTests||!r.numTotalTests||r.numPassedTests!==r.numTotalTests)throw Error(`${name}: failed or skipped cases`);console.log(`${name}: ${r.numPassedTests} passed`)}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-${{ matrix.runner }}-${{ matrix.arch }}
+          path: parity-results/
+
   packages:
     name: publish to GitHub Packages (private)
     runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, macos]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -66,7 +136,7 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, macos]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3

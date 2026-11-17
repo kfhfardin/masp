@@ -1,5 +1,8 @@
 name: native parity
 
+# Linux lanes run every contract on every relevant change. macOS minutes cost about ten times Linux's, so the macOS
+# lanes run only in the release workflow (release.yml), when a v* tag is pushed.
+
 on:
   workflow_dispatch:
   push:
@@ -19,7 +22,7 @@ defaults:
     shell: bash
 
 jobs:
-  native:
+  linux:
     name: ${{ matrix.runner }} / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -27,10 +30,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x64
           - runner: ubuntu-24.04
             arch: x64
           - runner: ubuntu-24.04-arm
@@ -80,7 +79,7 @@ jobs:
           MASP_PARITY_EVIDENCE: parity-results
         run: npx vitest run --project integration test-integration/adapters test-integration/codex --exclude '**/I16-*' --exclude '**/I36-*' --reporter=default --reporter=json --outputFile=parity-results/codex.json --maxWorkers=1
       - name: Prepare disposable Linux user manager
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           sudo loginctl enable-linger "$(id -un)"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
@@ -89,14 +88,9 @@ jobs:
         id: manager
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            systemctl --user show-environment
-            ! systemctl --user cat masp.service
-            ! systemctl --user cat masp-adapters.service
-          else
-            launchctl list > parity-results/launchd-before.txt
-            ! grep -E 'dev\.masp\.(mainspace|adapters)' parity-results/launchd-before.txt
-          fi
+          systemctl --user show-environment
+          ! systemctl --user cat masp.service
+          ! systemctl --user cat masp-adapters.service
       - name: Strict native lifecycle, one service scenario at a time
         if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         env:
