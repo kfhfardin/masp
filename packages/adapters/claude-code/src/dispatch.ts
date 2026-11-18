@@ -68,7 +68,7 @@ export class HookDispatcher {
       case "UserPromptSubmit": {
         await this.ensureSession(input)
         // A new user turn is fresh activity, reported at once; the prompt itself is never reported (LLD 09 §16).
-        await this.deps.reporter.report(input.session_id, undefined, { force: true })
+        await this.deps.reporter.report(input.session_id, undefined, { force: true, prompt: true })
         return this.context(input.session_id, { force: false })
       }
       case "Stop": {

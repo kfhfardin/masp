@@ -4,6 +4,7 @@ import { SqliteRepository } from "../src/db/sqlite.js"
 import { Ledger } from "../src/services/ledger.js"
 import { RegistryService } from "../src/services/registry.js"
 import { UsageService } from "../src/services/usage.js"
+import { DEFAULT_OPT_LIMITS } from "../src/config.js"
 
 const W = USAGE_BUCKET_MS
 let now = 1_800_000_000_000
@@ -81,5 +82,31 @@ describe("UsageService.record", () => {
     expect(usage.notified(warnings[0]!.warning_id, "claude-code")).toBe(true)
     expect(usage.notified(warnings[0]!.warning_id)).toBe(false)
     expect(usage.warnings({ unnotified: true })).toEqual([])
+  })
+
+  // LLD 12: conditions are counted per request, a notice reaches only the thread the rule fired for, and a compaction starts the
+  // per-context limits again.
+  it("counts conditions, sends one optimization notice to the thread and none to a subagent, and resets after a compaction", () => {
+    const { repo, registry, add, sample, row } = setup()
+    const sent: [string, string][] = []
+    const usage = new UsageService(repo, new Ledger(repo), () => now, undefined, { ...DEFAULT_OPT_LIMITS, rollout: "all" })
+    usage.sendNoticesTo({ create: (id, _text, rule) => { sent.push([id, rule]) } })
+    const thread = add("eeee")
+    const child = add("ffff", { host_parent_session_id: "eeee" })
+    const quick = (n: number) => Array.from({ length: n }, (_, i) => sample(now - (n - i) * 5_000, { cache_read: 150_000, cache_write: 200, input: 10 }))
+    usage.record(row(thread), { cursor: 0, next: 1, samples: quick(20) })
+    usage.record(row(child), { cursor: 0, next: 1, samples: quick(20) })
+    expect(sent).toEqual([[thread, "small_steps"]])
+    const page = usage.agent(row(thread), 3_600_000)
+    expect(page.conditions?.find(c => c.condition === "small_steps")).toEqual({ condition: "small_steps", requests: 1, tokens: 150_000 })
+    expect(page.conditions?.find(c => c.condition === "large_context")?.requests).toBe(20)
+    expect(usage.warnings({}).filter(w => w.rule === "small_steps").map(w => w.agent_id).sort()).toEqual([thread, child].sort())
+    // The same rule in the same context sends nothing more; after a compaction the per-context count starts again.
+    now += 31 * 60_000
+    usage.record(row(thread), { cursor: 1, next: 2, samples: quick(20) })
+    expect(sent).toHaveLength(1)
+    usage.compacted(thread)
+    expect(JSON.parse(repo.getUsageState(thread)!.opt!)).toMatchObject({ compactions: 1, since: 0, notices: { count: 0, rules: [] } })
+    expect(registry.get(thread)).toBeDefined()
   })
 })

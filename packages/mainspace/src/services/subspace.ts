@@ -29,7 +29,8 @@ import {
   type SubspaceView,
   type SharedFile,
 } from "@masp/shared"
-import type { AgentRow, FieldRow, InvitationRow, MemberRow, MessageRow, Repository, RequestRow, SecretRow, SubspaceRow } from "../db/repository.js"
+import { WAIT_MAX_S, WAIT_MIN_S } from "@masp/shared"
+import type { AgentRow, FieldRow, InvitationRow, MemberRow, MessageRow, Repository, RequestRow, SecretRow, SubspaceRow, SubspaceWaitRow } from "../db/repository.js"
 import type { DispatchService } from "./dispatch.js"
 import type { Ledger } from "./ledger.js"
 import type { SecretKey } from "./secret.js"
@@ -117,7 +118,7 @@ export class SubspaceService {
   // Without `sinceSeq` a member gets what it has not read yet (every message already returned to it, and its own, is skipped),
   // so reading a room twice does not return the thread twice; `sinceSeq` 0 is the whole thread. A self-space always starts at 0:
   // after a compaction the Agent re-reads all of its own notes.
-  read(id: string, callerID: string, sinceSeq?: number, limit = 50): SubspaceView {
+  read(id: string, callerID: string, sinceSeq?: number, limit = 50, via: "tool.read" | "tool.wait" = "tool.read"): SubspaceView {
     const row = this.visible(id, callerID)
     if (callerID === LOCAL_PRINCIPAL_ID) return { ...this.summary(row, undefined), fields: [], messages: [], secrets: [], invitations: [], requests: [], next_seq: this.repo.nextMessageSeq(id), shared_files: [], content_private: true }
     const m = this.repo.getMember(id, callerID)
@@ -132,7 +133,7 @@ export class SubspaceService {
           this.repo.advanceRead(id, callerID, last.seq)
           this.ledger.append({ type: "subspace.read", actor: callerID, subject_kind: "subspace", subject_id: id, now: this.clock(), payload: { through_seq: last.seq } })
         }
-        if (callerID !== LOCAL_PRINCIPAL_ID) this.dispatch.deliverPendingFor(callerID, id, "tool.read", messages.map((m) => m.id))
+        if (callerID !== LOCAL_PRINCIPAL_ID) this.dispatch.deliverPendingFor(callerID, id, via, messages.map((m) => m.id))
       })
     }
     return {
@@ -149,8 +150,8 @@ export class SubspaceService {
 
   // masp_subspace_read for an Agent: only the unread messages and what needs it to act, unless it asks for details. Its own
   // self-space is always whole: that is where it recovers its state after a compaction.
-  readForAgent(id: string, callerID: string, sinceSeq: number | undefined, limit: number, details: boolean): SubspaceView | SubspaceReadCompact {
-    const view = this.read(id, callerID, sinceSeq, limit)
+  readForAgent(id: string, callerID: string, sinceSeq: number | undefined, limit: number, details: boolean, via: "tool.read" | "tool.wait" = "tool.read"): SubspaceView | SubspaceReadCompact {
+    const view = this.read(id, callerID, sinceSeq, limit, via)
     if (details || view.kind === "self") return view
     const pending = <T extends { state: string }>(list: T[]) => list.filter((x) => x.state === "pending")
     const invitations = pending(view.invitations), requests = pending(view.requests)
@@ -753,6 +754,50 @@ export class SubspaceService {
   private requestView(r: RequestRow): AccessRequest {
     return { request_id: r.id, subspace_id: r.subspace_id, agent_id: r.agent_id, agent_handle: this.handleOf(r.agent_id), note: r.note, created_at: r.created_at, state: (r.answer ?? "pending") as AccessRequest["state"], answered_at: r.answered_at, reason: r.reason }
   }
+}
+
+// LLD 12 §9.4: waiting in turn. A read with `wait_s` that finds nothing unread holds the call until a message for the caller
+// arrives in that room or the time runs out: no tokens are spent while it waits, and the return is one warm request. The
+// messages it returns are claimed `tool.wait` and move the read cursor, so no hook delivers them again. Per Agent and room, the
+// waiting since its user's last prompt is bounded; past the bound the call returns `wait_budget_reached`.
+export class RoomWait {
+  constructor(
+    private readonly repo: Repository,
+    private readonly dispatch: DispatchService,
+    private readonly clock: () => number = Date.now,
+    private readonly bound: { seconds: number; reads: number } = { seconds: 1800, reads: 20 },
+    private readonly ttlOf: (agentID: string) => number = () => 300,
+  ) {}
+
+  // The length of one wait: what was asked, under the longest any host allows, within the caller's cache lifetime (a wait that
+  // outlived the cache would make its return a cold request), and within what is left of the bound. Pure.
+  static lengthS(askedS: number, ttlS: number, leftS: number): number {
+    return Math.max(0, Math.min(askedS, WAIT_MAX_S, Math.max(WAIT_MIN_S, ttlS - 60), leftS))
+  }
+
+  async wait<T extends { messages: unknown[] }>(room: string, agentID: string, askedS: number, read: (via: "tool.read" | "tool.wait") => T, signal?: AbortSignal): Promise<T & { waited_s?: number; wait_budget_reached?: boolean }> {
+    const row: SubspaceWaitRow = this.repo.getWait(room, agentID) ?? { subspace_id: room, agent_id: agentID, since: 0, waited_s: 0, reads: 0 }
+    const seconds = RoomWait.lengthS(askedS, this.ttlOf(agentID), this.bound.seconds - row.waited_s)
+    // Listening starts before the first read, so a message said in between is not missed.
+    const stop = new AbortController()
+    const arrival = seconds > 0 && row.reads < this.bound.reads ? this.dispatch.waitForRoom(room, agentID, seconds * 1000, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal) : undefined
+    const first = read("tool.read")
+    if (first.messages.length > 0 || !arrival) {
+      stop.abort()
+      return arrival ? first : { ...first, wait_budget_reached: true }
+    }
+    const start = this.clock()
+    const got = await arrival
+    // Interrupted by the user: the host dropped the call; nothing is claimed.
+    if (signal?.aborted) return { ...first, waited_s: 0 }
+    const waited = Math.round((this.clock() - start) / 1000)
+    const out = got ? read("tool.wait") : first
+    this.repo.putWait({ ...row, waited_s: row.waited_s + waited, reads: row.reads + (out.messages.length > 0 ? 1 : 0) })
+    return { ...out, waited_s: waited }
+  }
+
+  // A new prompt from the Agent's user ends the unattended stretch: the bound starts again.
+  userPrompt(agentID: string): void { this.repo.resetWaits(agentID, this.clock()) }
 }
 
 const hash = (s: string) => "sha256:" + createHash("sha256").update(s).digest("hex")

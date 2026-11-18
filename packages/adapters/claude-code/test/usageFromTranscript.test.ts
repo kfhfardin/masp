@@ -25,9 +25,18 @@ describe("usageFromTranscript", () => {
       "{not json",
     ].map((text, i) => ({ offset: i * 1000, text }))
     expect(usageFromTranscript(lines)).toEqual([
-      { key: "msg_1", start: 1000, sample: { at: Date.parse("2026-11-14T10:00:02.000Z"), provider: "anthropic", model: "claude-opus-5-5", input: 2, cache_write: 17_927, cache_read: 39_200, output: 347, reasoning: 40, kind: "turn" } },
-      { key: "msg_2", start: 4000, sample: { at: Date.parse("2026-11-14T10:00:05.000Z"), provider: "anthropic", model: "claude-haiku-5-5", input: 3, cache_write: 234, cache_read: 351_610, output: 3_020, reasoning: 1_007, kind: "turn" } },
+      { key: "msg_1", start: 1000, sample: { at: Date.parse("2026-11-14T10:00:02.000Z"), provider: "anthropic", model: "claude-opus-5-5", input: 2, cache_write: 17_927, cache_read: 39_200, output: 347, reasoning: 40, kind: "turn", cache_ttl_s: 3600 } },
+      { key: "msg_2", start: 4000, sample: { at: Date.parse("2026-11-14T10:00:05.000Z"), provider: "anthropic", model: "claude-haiku-5-5", input: 3, cache_write: 234, cache_read: 351_610, output: 3_020, reasoning: 1_007, kind: "turn", cache_ttl_s: 3600 } },
     ])
+  })
+
+  // LLD 12 §11.1: the lifetime of the larger part of the request's cache writes; none when it wrote nothing to the cache.
+  it("states the cache lifetime Claude Code recorded for the request", () => {
+    const with5m = { ...usage(1, 900, 10, 1), cache_creation: { ephemeral_1h_input_tokens: 100, ephemeral_5m_input_tokens: 800 } }
+    const lines = [assistant("a", "2026-11-14T10:00:01.000Z", with5m), assistant("b", "2026-11-14T10:00:02.000Z", usage(1, 0, 10, 1))].map((text, i) => ({ offset: i, text }))
+    const [a, b] = usageFromTranscript(lines)
+    expect(a!.sample.cache_ttl_s).toBe(300)
+    expect(b!.sample.cache_ttl_s).toBeUndefined()
   })
 
   it("over a file: a pass that may not have seen all of the last request leaves it for the next one, and nothing is counted twice", async () => {

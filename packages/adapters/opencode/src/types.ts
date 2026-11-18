@@ -83,6 +83,8 @@ export interface Registration {
 
 export interface ToolCallContext {
   readonly sessionID: string
+  // Aborted when the user interrupts the call (ends a waited read, LLD 12 §9.4); absent on runtimes that do not pass it.
+  readonly abort?: AbortSignal | undefined
 }
 
 export interface ToolInfoLike {

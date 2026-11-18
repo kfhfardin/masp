@@ -81,8 +81,20 @@ export const Message = z.object({
 export type Message = z.infer<typeof Message>
 
 // What masp_subspace_say returns: the model wrote the text itself, so it is not sent back.
-export const MessageReceipt = Message.pick({ message_id: true, subspace_id: true, seq: true, kind: true, created_at: true })
+// LLD 12 §9.5: where the message is now, per recipient. `delivered`: the recipient had a waiting read open; `will_wake`: its
+// host can start or continue a turn for it; `held`: it waits for the recipient's next turn, for the reason given.
+export const DeliveryState = z.enum(["delivered", "will_wake", "held"])
+export const HeldReason = z.enum(["idle_host", "cold", "wake_limit", "not_running"])
+export const Delivery = z.object({ to: z.string(), state: DeliveryState, reason: HeldReason.optional() })
+export type Delivery = z.infer<typeof Delivery>
+export const MessageReceipt = Message.pick({ message_id: true, subspace_id: true, seq: true, kind: true, created_at: true }).extend({ delivery: z.array(Delivery).optional() })
 export type MessageReceipt = z.infer<typeof MessageReceipt>
+
+// LLD 12 §9.4: waiting in turn. One wait lasts at most WAIT_MAX_S (under Codex's 600-second tool timeout); a shorter wait in a
+// loop is the costly pattern, so WAIT_MIN_S is the least.
+export const WAIT_MIN_S = 30
+export const WAIT_MAX_S = 540
+export const WAIT_DEFAULT_S = 120
 
 export const Field = z.object({
   name: z.string(),
@@ -186,6 +198,9 @@ export const SubspaceReadCompact = z.object({
   invitations: z.array(Invitation).optional(),
   requests: z.array(AccessRequest).optional(),
   more: z.string(),
+  // LLD 12 §9.4: present after a waited read.
+  waited_s: z.number().int().optional(),
+  wait_budget_reached: z.boolean().optional(),
 })
 export type SubspaceReadCompact = z.infer<typeof SubspaceReadCompact>
 export const READ_COMPACT_MORE = "Members, fields, secret names and shared files are left out; masp_subspace_read {details: true} returns them."
@@ -247,6 +262,7 @@ export const SubspaceReadQuery = z.object({
   since_seq: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   details: z.enum(["1", "true"]).optional(),
+  wait_s: z.coerce.number().int().min(WAIT_MIN_S).max(WAIT_MAX_S).optional(),
 })
 
 export const isHandle = (s: string): boolean => HANDLE_PATTERN.test(s)

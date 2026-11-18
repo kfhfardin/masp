@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { DispatchMode, LOCAL_PRINCIPAL_ID, PLATFORMS, Platform, UsageGroup } from "@masp/shared"
+import { DispatchMode, LOCAL_PRINCIPAL_ID, OPT_NOTICE_REF, PLATFORMS, Platform, UsageGroup } from "@masp/shared"
 import { listDispatches, listUsage, send } from "./send.js"
 import { configFromEnv, isLoopback, type LogLevel } from "./config.js"
 import { SqliteRepository } from "./db/sqlite.js"
@@ -15,7 +15,7 @@ import { DiscoveryService } from "./services/discovery.js"
 import { DispatchService } from "./services/dispatch.js"
 import { contentCipher, lazySecretKey } from "./services/secret.js"
 import { protectRooms } from "./protect.js"
-import { SubspaceService } from "./services/subspace.js"
+import { RoomWait, SubspaceService } from "./services/subspace.js"
 import { UsageService } from "./services/usage.js"
 import { AuthService } from "./services/auth.js"
 import { ApprovalService } from "./services/approval.js"
@@ -43,10 +43,10 @@ const USAGE = `masp ${VERSION}
       Read-only integrity and retained-record checks for the universal installer.
   masp protect-rooms --backup-dir <empty-dir>
       One-time, with the service stopped: back up, then encrypt existing room content and end the owner's
-      observer memberships (LLD 09 §15.6). MASP_DATA_DIR selects the data directory.
+      observer memberships (LLD 09 Â§15.6). MASP_DATA_DIR selects the data directory.
   masp service install|uninstall|status [--port N]
       Manage the login service on its own.
-  masp send <@handle|agent_id> <text…> [--mode queue|steer] [--wait S] [--server URL]
+  masp send <@handle|agent_id> <textâ€¦> [--mode queue|steer] [--wait S] [--server URL]
       Send work to one agent; it reaches the model inside its session. --wait follows it to delivered / acknowledged.
   masp dispatches [--pending] [--agent @handle] [--limit N] [--server URL]
       List dispatches, newest first.
@@ -104,8 +104,8 @@ async function main(argv: string[]): Promise<number> {
       return doctor({ server })
     case "service": {
       const sub = argv[1]
-      if (sub === "install") { const r = installService({ port }); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }
-      if (sub === "uninstall") { const r = uninstallService(); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }
+      if (sub === "install") { const r = installService({ port }); console.log((r.ok ? "âœ“ " : "âœ— ") + r.detail); return r.ok ? 0 : 1 }
+      if (sub === "uninstall") { const r = uninstallService(); console.log((r.ok ? "âœ“ " : "âœ— ") + r.detail); return r.ok ? 0 : 1 }
       if (sub === "status") { console.log(serviceStatus()); return 0 }
       console.error(USAGE)
       return 2
@@ -166,8 +166,15 @@ function serveForever(): number {
   const auth = AuthService.load(repo, config.dataDir, config.allowRemote)
   const approvals = new ApprovalService(repo, subspaces, ledger, cipher, auth, dispatch, Date.now, config.activeWindowMin * 60_000)
   dispatch.requireConsent((room, agent) => approvals.hasConsent(room, agent))
-  const usage = new UsageService(repo, ledger, Date.now, config.usage)
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const usage = new UsageService(repo, ledger, Date.now, config.usage, config.opt)
+  // LLD 12: notices go through the dispatch path; the hold decision and waiting in turn follow each Agent's cache model.
+  usage.sendNoticesTo({ create: (agentID, text, rule) => { dispatch.create(agentID, { text, mode: "queue" }, "system", { kind: "system", ref: `${OPT_NOTICE_REF}${rule}` }) } })
+  dispatch.useCacheModel((id) => usage.cacheOf(id), config.opt.coldWakeMaxContext)
+  const roomWait = new RoomWait(repo, dispatch, Date.now, { seconds: config.opt.waitBudgetS, reads: config.opt.waitBudgetReads }, (id) => usage.cacheOf(id).ttl_s)
+  approvals.waitWith(roomWait)
+  const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, 30_000)
+  sweep.unref()
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

@@ -16,6 +16,8 @@ import {
   MessageReceipt,
   SubspaceReadCompact,
   SubspaceView,
+  WAIT_MAX_S,
+  WAIT_MIN_S,
 } from "./subspace.js"
 
 // The sixteen subspace tools (LLD 07 §5.2): one definition, served over /mcp and in process. `agent_id` is the
@@ -39,8 +41,8 @@ export const SUBSPACE_TOOLS = {
     output: MessageReceipt,
   },
   masp_subspace_read: {
-    description: "Read a subspace: by default only the messages you have not read yet (since_seq 0 for the whole thread) and what needs you to act (waiting secrets, pending invitations and requests); details true adds the members, fields, secret names and shared files. Your own private memory (subspace_id \"self\") always returns everything. Reading marks the messages delivered to you. A non-member gets the existence view only. subspace_id \"self\" reads your private memory: your own notes, fields and vault names, which survive context compaction.",
-    input: z.object({ agent_id: id.optional(), subspace_id: sub, since_seq: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(200).default(50), details: z.boolean().optional() }),
+    description: "Read a subspace: by default only the messages you have not read yet (since_seq 0 for the whole thread) and what needs you to act (waiting secrets, pending invitations and requests); details true adds the members, fields, secret names and shared files. Your own private memory (subspace_id \"self\") always returns everything. Reading marks the messages delivered to you. A non-member gets the existence view only. subspace_id \"self\" reads your private memory: your own notes, fields and vault names, which survive context compaction. wait_s (30 to 540) waits inside this one call, when nothing is unread, until a message arrives or the time runs out; use it instead of reading again in a loop. If it returns wait_budget_reached, stop waiting and report to your user.",
+    input: z.object({ agent_id: id.optional(), subspace_id: sub, since_seq: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(200).default(50), details: z.boolean().optional(), wait_s: z.number().int().min(WAIT_MIN_S).max(WAIT_MAX_S).optional() }),
     output: z.union([SubspaceReadCompact, SubspaceView]),
   },
   masp_subspaces: {
@@ -131,7 +133,7 @@ const fieldTypeSchema = { type: "string", enum: [...FieldType.options], descript
 export const SUBSPACE_TOOL_JSON_SCHEMAS: Record<SubspaceToolName, Record<string, unknown>> = {
   masp_subspace_open: { type: "object", properties: { purpose: str("One line, visible to every agent on this MainSpace", { maxLength: SUBSPACE_PURPOSE_MAX }), members: { type: "array", items: agentArg, maxItems: SUBSPACE_MAX_MEMBERS, description: "Initial invitees; each thread confirms participation" }, fields: { type: "object", additionalProperties: { type: "object", properties: { type: fieldTypeSchema, value: {} }, required: ["type", "value"] }, description: "Typed fields to set at open" } }, required: ["purpose"], additionalProperties: false },
   masp_subspace_say: { type: "object", properties: { subspace_id: subspaceID, text: str("What you say; every other member receives it", { maxLength: MESSAGE_TEXT_MAX }), to: { type: "array", items: agentArg, description: "Deliver to these members only (still in the thread for all)" } }, required: ["subspace_id", "text"], additionalProperties: false },
-  masp_subspace_read: { type: "object", properties: { subspace_id: subspaceID, since_seq: { type: "integer", minimum: 0, description: "Messages after this seq. Omit for the messages you have not read yet; 0 for the whole thread" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50" }, details: { type: "boolean", description: "Also return members, fields, secret names and shared files (left out by default)" } }, required: ["subspace_id"], additionalProperties: false },
+  masp_subspace_read: { type: "object", properties: { subspace_id: subspaceID, since_seq: { type: "integer", minimum: 0, description: "Messages after this seq. Omit for the messages you have not read yet; 0 for the whole thread" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50" }, details: { type: "boolean", description: "Also return members, fields, secret names and shared files (left out by default)" }, wait_s: { type: "integer", minimum: WAIT_MIN_S, maximum: WAIT_MAX_S, description: "Wait in this call for a message when nothing is unread (seconds)" } }, required: ["subspace_id"], additionalProperties: false },
   masp_subspaces: { type: "object", properties: { scope: str("mine (default) or all", { enum: ["mine", "all"] }), state: str("open (default), closed or all", { enum: ["open", "closed", "all"] }) }, additionalProperties: false },
   masp_field_set: { type: "object", properties: { subspace_id: subspaceID, name: str("Field name: lowercase, digits, underscores", { pattern: FIELD_NAME_PATTERN.source }), type: fieldTypeSchema, value: { description: "The value, matching the type" } }, required: ["subspace_id", "name", "type", "value"], additionalProperties: false },
   masp_secret_put: { type: "object", properties: { subspace_id: subspaceID, name: str("Secret name", { pattern: FIELD_NAME_PATTERN.source }), value: str("The secret value; never shown anywhere", { maxLength: SECRET_VALUE_MAX }), for: str("@handle, agt_… id, or * for any member; omit for \"self\"") }, required: ["subspace_id", "name", "value"], additionalProperties: false },

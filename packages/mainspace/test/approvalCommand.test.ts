@@ -24,7 +24,7 @@ it("joins only after separate thread consent, then messages and fields run witho
     const count = f.repo.listApprovals("prn_local").length
     expect(f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room })).toMatchObject({ subspace_id: room })
     f.advance(86_400_000)
-    expect(f.approvals.command(f.actor(f.b), "masp_subspace_say", { subspace_id: room, text: "hello" })).toEqual({ message_id: expect.any(String), subspace_id: room, seq: expect.any(Number), kind: "say", created_at: expect.any(Number) })   // a receipt: the text is not sent back
+    expect(f.approvals.command(f.actor(f.b), "masp_subspace_say", { subspace_id: room, text: "hello" })).toEqual({ message_id: expect.any(String), subspace_id: room, seq: expect.any(Number), kind: "say", created_at: expect.any(Number), delivery: [expect.objectContaining({ to: expect.any(String), state: expect.any(String) })] })   // a receipt: the text is not sent back; where it went for the one other member
     expect(f.approvals.command(f.actor(f.b), "masp_field_set", { subspace_id: room, name: "status", type: "text", value: "ready" })).toMatchObject({ value: "ready" })
     expect(f.repo.listApprovals("prn_local")).toHaveLength(count)
     expect(f.approvals.command(f.actor(f.b), "masp_secret_put", { subspace_id: room, name: "token", value: "synthetic", for: f.a })).toMatchObject({ status: "approval_required" })

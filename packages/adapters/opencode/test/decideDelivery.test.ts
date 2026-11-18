@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Dispatch } from "@masp/shared"
 import { silentLogger, type DispatchClient } from "@masp/adapter-core"
-import { IDLE_HOLD_MS, SessionStatusMap, WAKE_WINDOW_MS, WakeBudget, decideDelivery, makeBatchDeliverer, makeDeliverer } from "../src/deliver.js"
+import { Coalescer, IDLE_HOLD_MS, SessionStatusMap, WAKE_WINDOW_MS, WakeBudget, decideDelivery, makeBatchDeliverer, makeDeliverer } from "../src/deliver.js"
 import type { PluginHost } from "../src/types.js"
 
 describe("decideDelivery", () => {
@@ -113,6 +113,21 @@ describe("decideDelivery: what may start a turn", () => {
   })
 })
 
+describe("decideDelivery: a burst of room messages is one turn (LLD 12 §9.3)", () => {
+  it("holds the first room message that would start a turn until the coalescing time has passed", () => {
+    let now = 0
+    const c = new Coalescer(15_000, () => now)
+    expect(c.ready("ses")).toBe(false)
+    expect(decideDelivery("idle", "queue", false, { kind: "message", coalescing: !c.ready("ses") })).toBe("hold")
+    now += 15_000
+    expect(c.ready("ses")).toBe(true)
+    c.done("ses")
+    expect(c.ready("ses")).toBe(false)                                       // the next burst waits again
+    expect(new Coalescer(0, () => now).ready("ses")).toBe(true)
+    expect(decideDelivery("idle", "queue", false, { kind: "owner", coalescing: true })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+  })
+})
+
 describe("decideDelivery: a session idle past the cache lifetime", () => {
   it("holds room messages and notices, lets an owner dispatch and an invitation through, and delivers once the session runs", () => {
     let now = 0
@@ -128,6 +143,9 @@ describe("decideDelivery: a session idle past the cache lifetime", () => {
     expect(decideDelivery("idle", "queue", false, { kind: "system", idleMs: long })).toBe("hold")
     expect(decideDelivery("idle", "queue", false, { kind: "owner", idleMs: long })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
     expect(decideDelivery("idle", "queue", false, { kind: "invitation", idleMs: long })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    // LLD 12 §9.2: when MainSpace knows the recipient's cache it has already decided; the fixed idle hold is the fallback.
+    expect(decideDelivery("idle", "queue", false, { kind: "message", idleMs: long, cache: "warm" })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    expect(decideDelivery("idle", "queue", false, { kind: "message", idleMs: long, cache: "cold" })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
     m.note("ses", "session.execution.started")
     expect(m.idleMs("ses")).toBeUndefined()
     expect(decideDelivery(m.get("ses"), "queue", false, { kind: "message", idleMs: m.idleMs("ses") })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })

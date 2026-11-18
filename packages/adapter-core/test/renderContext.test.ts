@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { RosterEntry, RosterView } from "@masp/shared"
-import { MASP_RULES, renderContext, RosterClient } from "../src/roster.js"
+import { MASP_RULES, WORKING_RULES, renderContext, RosterClient } from "../src/roster.js"
 
 const entry = (over: Partial<RosterEntry>): RosterEntry => ({
   agent_id: "agt_x", handle: "@opencode-xxxx", platform: "opencode", kind: "thread", parent_handle: null,
@@ -145,4 +145,16 @@ it("carries the MASP rules once, the same on every host, just before the provena
   expect(lines.at(-2)).toBe(MASP_RULES)
   expect(MASP_RULES).toContain("call masp_subspace_accept for it at once")
   expect(MASP_RULES).toContain("tell your user plainly what happened and how to let it through")
+})
+
+// LLD 12 §7.1: the working rules appear once, just before the MASP rules, only when MainSpace says this Agent has them.
+it("carries the working rules once when MainSpace says so, and never otherwise", () => {
+  const me = entry({ agent_id: "agt_me", handle: "@opencode-7f3a" })
+  const section = (working_rules?: boolean) => ({ ...view([me]), subspaces: { total: 0, mine: [], invited: [], ...(working_rules === undefined ? {} : { working_rules }) } })
+  const lines = renderContext(section(true), "agt_me").split("\n")
+  expect(lines.filter((line) => line === WORKING_RULES)).toHaveLength(1)
+  expect(lines.at(-3)).toBe(WORKING_RULES)
+  expect(WORKING_RULES).toMatch(/^Working efficiently \(this does not limit your reasoning or your checks\)/)
+  expect(renderContext(section(false), "agt_me")).not.toContain(WORKING_RULES)
+  expect(renderContext(section(), "agt_me")).not.toContain(WORKING_RULES)
 })

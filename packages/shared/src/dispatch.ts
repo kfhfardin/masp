@@ -10,6 +10,9 @@ export const ACK_NOTE_MAX = 1000
 export const ROOM_WAKE_LIMIT = 6
 export const ROOM_WAKE_WINDOW_MS = 10 * 60_000
 
+// LLD 12 §7.2: an optimization notice is a `system` dispatch with no room whose ref starts with this; it never wakes.
+export const OPT_NOTICE_REF = "opt_"
+
 export const DispatchMode = z.enum(["queue", "steer"])
 export type DispatchMode = z.infer<typeof DispatchMode>
 
@@ -22,7 +25,7 @@ export type DispatchState = z.infer<typeof DispatchState>
 export const DispatchKind = z.enum(["owner", "message", "invitation", "request", "system"])
 export type DispatchKind = z.infer<typeof DispatchKind>
 
-export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "tool.inbox", "tool.ack", "tool.read", "tool.approval"])
+export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "tool.inbox", "tool.ack", "tool.read", "tool.wait", "tool.approval"])
 export type DeliveredVia = z.infer<typeof DeliveredVia>
 
 export const Dispatch = z.object({
@@ -51,6 +54,9 @@ export const Dispatch = z.object({
   // false: deliver with the Agent's next turn, never start or continue a turn for it (room notices, field changes, messages
   // past the room's wake limit). Absent means it may wake.
   wake: z.boolean().optional(),
+  // LLD 12 §9.2: on a room message, whether the recipient's cache is warm, when its usage is reported. Present means MainSpace
+  // decided `wake` from the cache model, so an adapter's fixed idle rule no longer applies.
+  cache: z.enum(["warm", "cold"]).optional(),
 })
 export type Dispatch = z.infer<typeof Dispatch>
 

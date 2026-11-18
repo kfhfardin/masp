@@ -48,6 +48,8 @@ export const RosterView = z.object({
       // The compaction the digest belongs to; the receipt that it reached the model names it (POST /v1/agents/{id}/recovery).
       recovery_id: z.number().int().optional(),
     }).optional(),
+    // LLD 12 §7.1: the working rules are in this Agent's context block (false only for group 0 of a measured rollout).
+    working_rules: z.boolean().optional(),
   }).optional(),
 })
 export type RosterView = z.infer<typeof RosterView>

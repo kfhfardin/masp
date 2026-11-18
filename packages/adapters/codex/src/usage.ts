@@ -18,8 +18,12 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
   const out: UsageRecord[] = []
   const models = new Map<string, string>()
   let provider = fallback.provider, model = fallback.model
+  // LLD 12 §11.1: Codex states the model's context window on each turn's start and token count (`model_context_window`).
+  let window: number | undefined
   for (const { offset, text } of lines) {
     if (!text.startsWith("{")) continue
+    const stated = text.includes('"model_context_window"') ? /"model_context_window":(\d+)/.exec(text) : null
+    if (stated) window = Number(stated[1])
     const kind = text.includes('"token_usage_record"') ? "usage" : text.includes('"turn_context"') ? "turn" : text.includes('"session_meta"') ? "meta" : undefined
     if (!kind) continue
     let r: Rec
@@ -37,6 +41,7 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
           at: Number.isFinite(at) ? at : 0, provider: provider.slice(0, 64), model: (models.get(str(p.turn_id) ?? "") ?? model).slice(0, 128),
           input: Math.max(0, n(u.input_tokens) - cached - written), cache_write: written, cache_read: cached,
           output: n(u.output_tokens), reasoning: n(u.reasoning_output_tokens), kind: "turn",
+          ...(window && window > 0 && window <= 1e8 ? { context_window: window } : {}),
         },
       })
     }

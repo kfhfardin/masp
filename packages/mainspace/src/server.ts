@@ -15,7 +15,7 @@ import type { ApprovalService } from "./services/approval.js"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import type { DiscoveryService } from "./services/discovery.js"
 import type { DispatchService } from "./services/dispatch.js"
-import type { SubspaceService } from "./services/subspace.js"
+import type { RoomWait, SubspaceService } from "./services/subspace.js"
 import type { RegistryService } from "./services/registry.js"
 import type { UsageService } from "./services/usage.js"
 
@@ -35,6 +35,8 @@ export interface AppDeps {
   log?: (line: Record<string, unknown>) => void
   // Box 2: the MCP server, mounted at /mcp when given (routes/mcp.ts); absent when MASP_MCP=0.
   mcp?: Hono | undefined
+  // LLD 12 §9.4: waiting in turn; its bound is reset by a user prompt.
+  roomWait?: RoomWait | undefined
 }
 
 export const MAX_BODY_BYTES = 256 * 1024
@@ -45,7 +47,7 @@ const hostnameOf = (host: string | undefined): string => {
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, version, log, mcp, dispatchWaitMaxS, allowRemote }: AppDeps): Hono {
+export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
@@ -94,7 +96,16 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
         auth.agent(c.req.raw, usagePath[1])
       } else auth.human(c.req.raw)
     }
-    if (path === "/v1/usage" || path === "/v1/usage/metrics") auth.human(c.req.raw)
+    if (path === "/v1/usage" || path === "/v1/usage/metrics" || path === "/v1/usage/conditions") auth.human(c.req.raw)
+    // LLD 12: the cache model and the held-message counts. The owner, or the adapter credential of the Agent's own platform;
+    // never an Agent, so no usage figure can reach a model.
+    const cachePath = path.match(/^\/v1\/agents\/([^/]+)\/cache$/)
+    if (cachePath || path === "/v1/usage/held") {
+      if (!who) throw new AuthError()
+      if (who.kind === "agent") throw new AuthError("FORBIDDEN", 403)
+      if (who.kind === "human") auth.human(c.req.raw)
+      else if (cachePath ? registry.get(cachePath[1]!)?.platform !== who.platform : c.req.query("platform") !== who.platform) throw new AuthError("FORBIDDEN", 403)
+    }
     // `masp-adapter doctor`: the owner, or a platform's adapter credential asking about that platform only.
     if (path === "/v1/usage/status") {
       if (!who) throw new AuthError()
@@ -144,9 +155,9 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     await next()
   })
 
-  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth))
+  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, prompt: roomWait ? (id) => roomWait.userPrompt(id) : undefined }))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
-  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth))
+  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))

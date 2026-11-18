@@ -1,15 +1,22 @@
 import {
-  USAGE_BUCKET_MS, ZERO_USAGE, contextOf, measureOf, spaceOf, uncachedOf, usageWarningID,
-  type AgentUsage, type UsageGroup, type UsageMeasure, type UsageMetrics, type UsageReport, type UsageRows, type UsageRule,
-  type UsageTotals, type UsageWarning, type Platform, type UsageStatus,
+  RECORD_ONLY_RULES, USAGE_BUCKET_MS, UsageCondition, ZERO_USAGE, contextOf, measureOf, spaceOf, uncachedOf, usageWarningID,
+  type AgentCache, type AgentUsage, type HeldMessages, type UsageConditionGroup, type UsageConditions, type UsageGroup,
+  type UsageMeasure, type UsageMetrics, type UsageReport, type UsageRows, type UsageRule, type UsageTotals, type UsageWarning,
+  type Platform, type UsageStatus,
 } from "@masp/shared"
-import { DEFAULT_USAGE_LIMITS, type UsageLimits } from "../config.js"
-import type { AgentRow, Repository, UsageWarningRow } from "../db/repository.js"
+import { DEFAULT_OPT_LIMITS, DEFAULT_USAGE_LIMITS, type OptLimits, type UsageLimits } from "../config.js"
+import type { AgentRow, Repository, UsageStateRow, UsageWarningRow } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
+import {
+  cacheState, compactionFloor, conditionsAt, growthOf, noticeText, optChannels, optGroup, optRules, parseOpt, planOptNotice, regrowthOf,
+  type OptState, type RecentSample,
+} from "./optimize.js"
+
+export type { RecentSample } from "./optimize.js"
 
 // LLD 11: the tokens each Agent consumed, from the samples its adapter read out of the host's own record. Everything here is
-// for the owner. Nothing here writes to an Agent row, a dispatch, a room or the roster, so no Agent's conversation can change
-// because of it (LLD 11 §7).
+// for the owner, with one exception from LLD 12 §7.2: an optimization notice, a `system` dispatch with `wake: false`, to the
+// Agent a rule fired for, with that Agent's own numbers only. Nothing here writes to an Agent row, a room or the roster.
 
 const W = USAGE_BUCKET_MS
 const RECENT_MAX = 20
@@ -19,10 +26,15 @@ const RULE_HORIZON_MS = 30 * 60_000
 const REPEAT_MS = 30 * 60_000
 // Samples older than the session itself (history a host copied into a forked or resumed session's record) are not counted.
 const COPIED_MARGIN_MS = 60_000
+// §8.1 defaults before an Agent's first compaction: the context it would fall back to, and the summary's size.
+const C0_DEFAULT = 80_000
+const SUMMARY_DEFAULT = 5_000
 
-export interface RecentSample { at: number; input: number; cache_write: number; cache_read: number; output: number; kind: "turn" | "compaction" }
-export interface BucketTotals { bucket: number; uncached: number; output: number; requests: number }
+export interface BucketTotals { bucket: number; uncached: number; output: number; reasoning: number; requests: number }
 export interface FiredRule { rule: UsageRule; detail: Record<string, number | string> }
+
+// An optimization notice reaches the Agent through the ordinary dispatch path (LLD 12 §7.2).
+export interface NoticeSink { create(agentID: string, text: string, rule: UsageRule): void }
 
 const bucketOf = (at: number) => Math.floor(at / W) * W
 const add = (a: UsageTotals, b: UsageTotals): UsageTotals => ({ requests: a.requests + b.requests, input: a.input + b.input, cache_write: a.cache_write + b.cache_write, cache_read: a.cache_read + b.cache_read, output: a.output + b.output, reasoning: a.reasoning + b.reasoning })
@@ -60,13 +72,15 @@ export function usageWarnings(recent: readonly RecentSample[], buckets: readonly
   }
 
   // cache_miss: twice in the window, a request read less than half of the previous prompt from the cache although the prompt
-  // did not shrink, came within five minutes, and the cache had been working before.
+  // did not shrink, came within five minutes, and the cache had been working before. A request on another model than the one
+  // before it is a model switch (LLD 12), not a cache fault.
   if (due("cache_miss")) {
     let misses = 0, worked = false, uncached = 0, context = 0
     for (let i = 1; i < live.length; i++) {
       const prev = live[i - 1]!, cur = live[i]!
       worked ||= prev.cache_read > 0
       if (!worked || prev.kind !== "turn" || cur.kind !== "turn" || cur.at - prev.at >= 5 * 60_000) continue
+      if (prev.model && cur.model && prev.model !== cur.model) continue
       if (contextOf(cur) >= contextOf(prev) && cur.cache_read < 0.5 * contextOf(prev)) { misses++; uncached = uncachedOf(cur); context = contextOf(cur) }
     }
     if (misses >= 2) fired.push({ rule: "cache_miss", detail: { misses, uncached, context } })
@@ -102,19 +116,68 @@ export function usageMetrics(rows: readonly MetricsRow[], current: number, bucke
   }
 }
 
+export interface ConditionInput { agent_id: string; condition: string; requests: number; tokens: number }
+export interface GroupInput { agent_id: string; platform: Platform; group: number; totals: UsageTotals; cold_resumes: number }
+
+// LLD 12 §12.1 and §14: the condition rows grouped by one key, and the two rollout groups compared per host. Exact sums of
+// recorded tokens; conditions are shown side by side and never added into one total. Pure.
+export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: ConditionInput) => [string, string], groups: readonly GroupInput[] = []): { rows: UsageConditions["rows"]; groups: NonNullable<UsageConditions["groups"]> } {
+  const out = new Map<string, UsageConditions["rows"][number]>()
+  for (const r of rows) {
+    const parsed = UsageCondition.safeParse(r.condition)
+    if (!parsed.success) continue
+    const [key, label] = keyOf(r)
+    const id = `${key}|${parsed.data}`
+    const row = out.get(id) ?? { key, label, condition: parsed.data, requests: 0, tokens: 0 }
+    row.requests += r.requests; row.tokens += r.tokens
+    out.set(id, row)
+  }
+  const byGroup = new Map<string, { platform: Platform; group: number; agents: Set<string>; totals: UsageTotals; cold: number }>()
+  for (const g of groups) {
+    const id = `${g.platform}|${g.group}`
+    const row = byGroup.get(id) ?? { platform: g.platform, group: g.group, agents: new Set<string>(), totals: ZERO_USAGE, cold: 0 }
+    row.agents.add(g.agent_id); row.totals = add(row.totals, g.totals); row.cold += g.cold_resumes
+    byGroup.set(id, row)
+  }
+  return {
+    rows: [...out.values()].sort((a, b) => b.tokens - a.tokens || a.key.localeCompare(b.key)),
+    groups: [...byGroup.values()].sort((a, b) => a.platform.localeCompare(b.platform) || a.group - b.group).map(g => ({
+      platform: g.platform, group: g.group, agents: g.agents.size, requests: g.totals.requests,
+      reread_per_new: uncachedOf(g.totals) > 0 ? Math.round((10 * g.totals.cache_read) / uncachedOf(g.totals)) / 10 : null,
+      average_context: g.totals.requests ? Math.round(contextOf(g.totals) / g.totals.requests) : 0,
+      output_per_request: g.totals.requests ? Math.round(g.totals.output / g.totals.requests) : 0,
+      cold_resumes: g.cold,
+    })),
+  }
+}
+
 export type RecordOutcome = { cursor: number } | { conflict: number }
 
 export class UsageService {
   private cache: { key: string; at: number; value: UsageMetrics } | undefined
+  private notices: NoticeSink | undefined
 
   constructor(
     private readonly repo: Repository,
     private readonly ledger: Ledger,
     private readonly clock: () => number = Date.now,
     private readonly limits: UsageLimits = DEFAULT_USAGE_LIMITS,
+    private readonly opt: OptLimits = DEFAULT_OPT_LIMITS,
   ) {}
 
+  // LLD 12 §7.2: where optimization notices go. Without a sink the rules still write their warnings.
+  sendNoticesTo(sink: NoticeSink): void { this.notices = sink }
+
   agentRow(id: string): AgentRow | undefined { return this.repo.getAgent(id) }
+
+  // Whether this Agent's context block carries the working rules (LLD 12 §7.1, §14).
+  workingRules(agentID: string): boolean { return optChannels(agentID, this.opt.rollout) }
+
+  // The cache model of one Agent (LLD 12 §9.1). Derived, never stored.
+  cacheOf(agentID: string): AgentCache {
+    const s = this.repo.getUsageState(agentID)
+    return cacheState(s ? { last_at: s.last_at, last_context: s.last_context, cache_ttl_s: s.cache_ttl_s ?? null } : undefined, this.clock(), this.opt.cacheTtlDefaultS)
+  }
 
   // A report from the Agent's adapter. Counted only when it starts at the cursor MainSpace holds, so the same request is never
   // counted twice, whoever read it and however often. Touches no Agent column: presence, titles and rosters stay as they are.
@@ -130,39 +193,183 @@ export class UsageService {
         this.repo.addUsage({ agent_id: agent.id, bucket: bucketOf(s.at), provider: s.provider || "unknown", model: s.model || "unknown", requests: 1, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, reasoning: s.reasoning })
       }
       const previous = state ? JSON.parse(state.recent) as RecentSample[] : []
-      const recent = [...previous, ...accepted.map(s => ({ at: s.at, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, kind: s.kind }))]
-        .sort((a, b) => a.at - b.at).slice(-RECENT_MAX)
+      const fresh: RecentSample[] = accepted.map(s => ({ at: s.at, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, kind: s.kind, reasoning: s.reasoning, model: s.model || undefined, ttl: s.cache_ttl_s }))
+      const all = [...previous, ...fresh].sort((a, b) => a.at - b.at)
+      const recent = all.slice(-RECENT_MAX)
       const newest = recent.at(-1)
       const warned = state ? JSON.parse(state.warned) as Record<string, number> : {}
       const ats = accepted.map(s => s.at)
-      const next = {
+      const stated = accepted.map(s => s.context_window).filter((w): w is number => w !== undefined)
+      const ttl = [...accepted].reverse().find(s => s.cache_ttl_s !== undefined)?.cache_ttl_s
+      const next: UsageStateRow = {
         agent_id: agent.id, cursor: report.next,
         first_at: ats.length ? Math.min(state?.first_at ?? Infinity, ...ats) : state?.first_at ?? null,
         last_at: ats.length ? Math.max(state?.last_at ?? 0, ...ats) : state?.last_at ?? null,
         last_context: newest ? contextOf(newest) : 0,
         peak_context: Math.max(state?.peak_context ?? 0, ...accepted.map(contextOf)),
         recent: JSON.stringify(recent), warned: JSON.stringify(warned),
+        cache_ttl_s: ttl ?? state?.cache_ttl_s ?? null,
+        context_window: stated.length ? Math.max(state?.context_window ?? 0, ...stated) : state?.context_window ?? null,
+        model: [...accepted].reverse().find(s => s.model)?.model ?? state?.model ?? null,
+        opt: state?.opt ?? "{}",
       }
-      if (this.limits.warnings && accepted.length > 0) {
-        for (const fired of usageWarnings(recent, this.bucketsOf(agent.id, now), this.limits, now, warned)) {
-          const row: UsageWarningRow = { id: usageWarningID(), agent_id: agent.id, rule: fired.rule, detail: JSON.stringify(fired.detail), created_at: now, notified_at: null }
-          this.repo.insertUsageWarning(row)
-          this.ledger.append({ type: "usage.warning", actor: "system", subject_kind: "agent", subject_id: agent.id, now, payload: { warning_id: row.id, rule: fired.rule, ...fired.detail } })
-          warned[fired.rule] = now
+      const opt = parseOpt(next.opt)
+      if (accepted.length > 0) {
+        const turns = fresh.filter(s => s.kind === "turn")
+        if (opt.c0 === null && turns[0]) opt.c0 = contextOf(turns[0])
+        opt.since += turns.length
+        // §8.1: the regrowth after the latest compaction, once its next 10 requests are in.
+        if (opt.regrowth_due) {
+          const ratio = regrowthOf(recent.slice(-Math.min(recent.length, opt.since)), opt.growth)
+          if (ratio !== null) {
+            opt.regrowth = [...opt.regrowth, Math.round(ratio * 100) / 100].slice(-10)
+            if (ratio > this.opt.regrowthFactor) opt.raise += this.opt.regrowthStep
+            opt.regrowth_due = false
+          }
         }
-        next.warned = JSON.stringify(warned)
+        const ctx = { limits: this.opt, floor: this.floorOf(agent, next, opt, recent), ttlS: next.cache_ttl_s ?? this.opt.cacheTtlDefaultS, usualOutput: this.usualOutput(agent.id, recent, now) }
+        // §12.1: every newly accepted request is counted under each condition it falls under.
+        const firstNew = recent.findIndex(s => fresh.includes(s))
+        if (firstNew >= 0) for (let i = firstNew; i < recent.length; i++) {
+          if (!fresh.includes(recent[i]!)) continue
+          for (const h of conditionsAt(recent, i, ctx)) this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(recent[i]!.at), condition: h.condition, requests: 1, tokens: h.tokens })
+        }
+        if (this.limits.warnings) {
+          const fired = [...usageWarnings(recent, this.bucketsOf(agent.id, now), this.limits, now, warned), ...optRules(recent, Math.max(0, firstNew), ctx, now, warned, opt, RULE_HORIZON_MS)]
+          for (const f of fired) {
+            if (f.rule === "large_context") opt.level = Number(f.detail.level)
+            this.warn(agent, f, now, warned)
+            this.planNotice(agent, f, opt, now)
+          }
+          if (agent.parent_agent_id) this.fanOut(agent.parent_agent_id, now)
+        }
       }
+      next.warned = JSON.stringify(warned)
+      next.opt = JSON.stringify(opt)
       this.repo.putUsageState(next)
       return { cursor: report.next }
     })
   }
 
-  // The Agent's buckets of the last hour and the one before, summed over models.
-  private bucketsOf(agentID: string, now: number): BucketTotals[] {
+  // The host compacted this Agent's context (LLD 09 activity report). The per-context parts of the optimization state start
+  // again; the size the context had reached teaches MainSpace the window when the host did not state it (§8.1).
+  compacted(agentID: string): void {
+    this.repo.transaction(() => {
+      const state = this.repo.getUsageState(agentID)
+      if (!state) return
+      const opt = parseOpt(state.opt)
+      const recent = JSON.parse(state.recent) as RecentSample[]
+      opt.growth = growthOf(recent) ?? opt.growth
+      opt.compactions++; opt.since = 0; opt.c0 = null; opt.level = 0; opt.pending = null; opt.regrowth_due = opt.growth !== null
+      opt.notices = { count: 0, at: opt.notices.at, rules: [] }
+      const marker: RecentSample = { at: this.clock(), input: 0, cache_write: 0, cache_read: 0, output: 0, kind: "compaction" }
+      this.repo.putUsageState({ ...state, recent: JSON.stringify([...recent, marker].slice(-RECENT_MAX)), context_window: Math.max(state.context_window ?? 0, state.last_context) || null, opt: JSON.stringify(opt) })
+    })
+  }
+
+  // The timer of LLD 12 §6 and §8.1: a large_context notice held for a pause is sent once requests have stopped, and
+  // cache_expiring is raised for an Agent whose long cache is about to run out with a large context. Owner channels only,
+  // apart from the held notice, which is the Agent's own.
+  sweep(): number {
+    const now = this.clock()
+    let changed = 0
+    for (const state of this.repo.listUsageStatesSince(now - 4 * 3_600_000)) {
+      const agent = this.repo.getAgent(state.agent_id)
+      if (!agent || state.last_at === null) continue
+      const lastAt = state.last_at
+      this.repo.transaction(() => {
+        const current = this.repo.getUsageState(state.agent_id) ?? state
+        const opt = parseOpt(current.opt), warned = JSON.parse(current.warned) as Record<string, number>
+        const before = JSON.stringify(opt)
+        if (opt.pending && now - lastAt >= this.opt.pauseS * 1000) {
+          const pending = opt.pending
+          opt.pending = null
+          this.sendNotice(agent, pending.rule, pending.detail, opt, now)
+        }
+        const ttl = current.cache_ttl_s ?? this.opt.cacheTtlDefaultS
+        const expires = lastAt + ttl * 1000
+        if (this.limits.warnings && ttl >= this.opt.expiryMinTtlS && now >= expires - this.opt.expiryLeadS * 1000 && now < expires && opt.expiring_for !== lastAt
+          && current.last_context >= this.floorOf(agent, current, opt, JSON.parse(current.recent) as RecentSample[])) {
+          opt.expiring_for = lastAt
+          this.warn(agent, { rule: "cache_expiring", detail: { context: current.last_context, expires_in_s: Math.round((expires - now) / 1000), ttl_s: ttl } }, now, warned)
+        }
+        if (JSON.stringify(opt) === before) return
+        this.repo.putUsageState({ ...current, warned: JSON.stringify(warned), opt: JSON.stringify(opt) })
+        changed++
+      })
+    }
+    return changed
+  }
+
+  private warn(agent: AgentRow, fired: FiredRule, now: number, warned: Record<string, number>): void {
+    const row: UsageWarningRow = { id: usageWarningID(), agent_id: agent.id, rule: fired.rule, detail: JSON.stringify(fired.detail), created_at: now, notified_at: null }
+    this.repo.insertUsageWarning(row)
+    this.ledger.append({ type: "usage.warning", actor: "system", subject_kind: "agent", subject_id: agent.id, now, payload: { warning_id: row.id, rule: fired.rule, ...fired.detail } })
+    warned[fired.rule] = now
+  }
+
+  // §7.2 and §8.1: whether the rule's notice goes to the Agent, now or (large_context) at the next pause.
+  private planNotice(agent: AgentRow, fired: FiredRule, opt: OptState, now: number): void {
+    if (!this.allowed(agent, opt, fired.rule, now)) return
+    if (fired.rule === "large_context") opt.pending = { rule: fired.rule, detail: fired.detail }
+    else this.sendNotice(agent, fired.rule, fired.detail, opt, now)
+  }
+
+  private allowed(agent: AgentRow, opt: OptState, rule: UsageRule, now: number): boolean {
+    return planOptNotice(opt, rule, { subagent: agent.parent_agent_id !== null || agent.kind === "subagent", channels: this.workingRules(agent.id), enabled: this.opt.notices && this.notices !== undefined, now })
+  }
+
+  private sendNotice(agent: AgentRow, rule: UsageRule, detail: Record<string, number | string>, opt: OptState, now: number): void {
+    if (!this.notices || !this.allowed(agent, opt, rule, now)) return
+    this.notices.create(agent.id, noticeText(rule, detail), rule)
+    opt.notices = { count: opt.notices.count + 1, at: now, rules: [...opt.notices.rules, rule] }
+  }
+
+  // fan_out (§6): a thread whose subagents, at least the count of them, made requests in the same 10 minutes and together read
+  // more than the floor. Raised on the parent thread, once per 30 minutes; the notice goes to the parent.
+  private fanOut(parentID: string, now: number): void {
+    const parent = this.repo.getAgent(parentID)
+    const parentState = parent ? this.repo.getUsageState(parentID) : undefined
+    if (!parent || !parentState) return
+    const warned = JSON.parse(parentState.warned) as Record<string, number>
+    if (now - (warned.fan_out ?? -Infinity) < REPEAT_MS) return
+    const children = this.repo.listChildAgents(parentID)
+    const since = now - 10 * 60_000
+    const running = children.filter(c => (this.repo.getUsageState(c.id)?.last_at ?? 0) >= since)
+    if (running.length < this.opt.fanoutCount) return
+    const input = this.repo.listUsage({ from: bucketOf(since), to: bucketOf(now) + W, agentIDs: running.map(c => c.id) }).reduce((t, r) => t + contextOf(r), 0)
+    if (input <= this.opt.fanoutFloor) return
+    const opt = parseOpt(parentState.opt)
+    const fired: FiredRule = { rule: "fan_out", detail: { subagents: running.length, input } }
+    this.warn(parent, fired, now, warned)
+    this.planNotice(parent, fired, opt, now)
+    this.repo.putUsageState({ ...parentState, warned: JSON.stringify(warned), opt: JSON.stringify(opt) })
+  }
+
+  // §8.1: the Agent's compaction floor, from its window (stated by the host, else learned from the host's own compactions of
+  // that model, else the default) and its own growth.
+  private floorOf(agent: AgentRow, state: Pick<UsageStateRow, "context_window" | "model" | "cache_ttl_s">, opt: OptState, recent: readonly RecentSample[]): number {
+    const window = state.context_window ?? (state.model ? this.repo.maxContextWindow(agent.platform, state.model) : null) ?? this.opt.windowDefault
+    const w = this.opt.weights
+    const weights = w ? { read: w.read, write: (state.cache_ttl_s ?? 0) >= 3600 ? w.write1h : w.write, output: w.output } : null
+    return compactionFloor({ window, share: this.opt.compactFloorShare, c0: opt.c0 ?? C0_DEFAULT, growth: growthOf(recent), summary: SUMMARY_DEFAULT, weights, raise: opt.raise }).floor
+  }
+
+  // output_heavy's baseline: what the Agent wrote beyond its reasoning per request, over up to six earlier 10-minute buckets
+  // before its newest 20 requests, at least two of them with requests.
+  private usualOutput(agentID: string, recent: readonly RecentSample[], now: number): number | null {
+    const start = bucketOf(recent[0]?.at ?? now)
+    const earlier = this.bucketsOf(agentID, start, 6).filter(b => b.bucket < start && b.requests > 0)
+    if (earlier.length < 2) return null
+    return earlier.reduce((t, b) => t + (b.output - b.reasoning) / b.requests, 0) / earlier.length
+  }
+
+  // The Agent's buckets of the last hour and the one before (or the `count` before `end`), summed over models.
+  private bucketsOf(agentID: string, end: number, count = 8): BucketTotals[] {
     const map = new Map<number, BucketTotals>()
-    for (const r of this.repo.listUsage({ from: bucketOf(now) - 8 * W, to: bucketOf(now) + W, agentIDs: [agentID] })) {
-      const b = map.get(r.bucket) ?? { bucket: r.bucket, uncached: 0, output: 0, requests: 0 }
-      b.uncached += uncachedOf(r); b.output += r.output; b.requests += r.requests
+    for (const r of this.repo.listUsage({ from: bucketOf(end) - count * W, to: bucketOf(end) + W, agentIDs: [agentID] })) {
+      const b = map.get(r.bucket) ?? { bucket: r.bucket, uncached: 0, output: 0, reasoning: 0, requests: 0 }
+      b.uncached += uncachedOf(r); b.output += r.output; b.reasoning += r.reasoning; b.requests += r.requests
       map.set(r.bucket, b)
     }
     return [...map.values()]
@@ -243,25 +450,91 @@ export class UsageService {
     return { from, to, group, rows, totals: sum(rows) }
   }
 
-  // GET /v1/agents/{id}/usage: one Agent's page. The series covers `periodMs` back from now in 10-minute buckets.
+  // GET /v1/usage/conditions (LLD 12 §12.3): what each condition counted over the period, the per-model figures, and the two
+  // rollout groups compared per host while a rollout runs.
+  conditions(periodMs: number, group: UsageConditionGroup): UsageConditions {
+    const now = this.clock(), from = bucketOf(now - periodMs) + W, to = bucketOf(now) + W
+    const agents = new Map<string, AgentRow | undefined>()
+    const agentOf = (id: string) => { if (!agents.has(id)) agents.set(id, this.repo.getAgent(id)); return agents.get(id) }
+    const states = new Map<string, UsageStateRow | undefined>()
+    const stateOf = (id: string) => { if (!states.has(id)) states.set(id, this.repo.getUsageState(id)); return states.get(id) }
+    const rows = this.repo.listUsageConditions({ from, to })
+    const keyOf = (r: ConditionInput): [string, string] => {
+      const a = agentOf(r.agent_id)
+      if (group === "agent") return [r.agent_id, a?.handle ?? r.agent_id]
+      if (group === "space") return a ? [spaceOf(a.directory).key, spaceOf(a.directory).name] : ["unknown", "unknown"]
+      if (group === "model") { const m = stateOf(r.agent_id)?.model ?? "unknown"; return [`${a?.platform ?? "unknown"}/${m}`, `${m} (${a?.platform ?? "unknown"})`] }
+      return [r.condition, r.condition]
+    }
+    const usage = this.repo.listUsage({ from, to })
+    const models = new Map<string, { platform: Platform; provider: string; model: string; totals: UsageTotals }>()
+    const perAgent = new Map<string, UsageTotals>()
+    for (const r of usage) {
+      const a = agentOf(r.agent_id)
+      if (!a) continue
+      const id = `${a.platform}|${r.provider}|${r.model}`
+      const m = models.get(id) ?? { platform: a.platform, provider: r.provider, model: r.model, totals: ZERO_USAGE }
+      m.totals = add(m.totals, totalsOf(r))
+      models.set(id, m)
+      perAgent.set(r.agent_id, add(perAgent.get(r.agent_id) ?? ZERO_USAGE, totalsOf(r)))
+    }
+    const cold = new Map<string, number>()
+    for (const r of rows) if (r.condition === "cold_resume") cold.set(r.agent_id, (cold.get(r.agent_id) ?? 0) + r.requests)
+    const groups: GroupInput[] = this.opt.rollout === "half" ? [...perAgent].flatMap(([id, totals]) => {
+      const a = agentOf(id)
+      return a && !a.parent_agent_id ? [{ agent_id: id, platform: a.platform, group: optGroup(id), totals, cold_resumes: cold.get(id) ?? 0 }] : []
+    }) : []
+    const out = conditionsOf(rows, keyOf, groups)
+    return {
+      from, to, group, rows: out.rows,
+      models: [...models.values()].sort((a, b) => b.totals.requests - a.totals.requests).map(m => ({
+        platform: m.platform, provider: m.provider, model: m.model, requests: m.totals.requests,
+        average_context: m.totals.requests ? Math.round(contextOf(m.totals) / m.totals.requests) : 0,
+        output_per_request: m.totals.requests ? Math.round(m.totals.output / m.totals.requests) : 0,
+        reasoning_share: m.totals.output ? Math.round((100 * m.totals.reasoning) / m.totals.output) / 100 : null,
+      })),
+      ...(this.opt.rollout === "half" ? { groups: out.groups } : {}),
+    }
+  }
+
+  // GET /v1/usage/held?platform= (LLD 12 §9.6): recipients on one host with a room message held longer than the notice delay.
+  held(platform: Platform): HeldMessages {
+    const now = this.clock()
+    return { held: this.repo.listHeldRoomMessages(platform, now - this.opt.heldNoticeS * 1000).flatMap(h => {
+      const a = this.repo.getAgent(h.agent_id)
+      return a ? [{ agent_id: a.id, agent_handle: a.handle, count: h.count, oldest_at: h.oldest_at }] : []
+    }) }
+  }
+
+  // GET /v1/agents/{id}/usage: one Agent's page. Totals, models and the series all cover `periodMs` back from now (0: all).
   agent(agent: AgentRow, periodMs: number): AgentUsage {
     const now = this.clock(), current = bucketOf(now)
-    const all = this.repo.listUsage({ from: 0, to: Number.MAX_SAFE_INTEGER, agentIDs: [agent.id] })
+    const first = this.repo.listUsage({ from: 0, to: Number.MAX_SAFE_INTEGER, agentIDs: [agent.id] })[0]?.bucket ?? current
+    const from = periodMs > 0 ? bucketOf(now - periodMs) + W : first
+    const inPeriod = (ids: string[]) => this.repo.listUsage({ from, to: Number.MAX_SAFE_INTEGER, agentIDs: ids })
+    const own = inPeriod([agent.id])
     const models = new Map<string, UsageTotals & { provider: string; model: string }>()
-    for (const r of all) {
+    for (const r of own) {
       const key = `${r.provider}/${r.model}`
       const m = models.get(key) ?? { provider: r.provider, model: r.model, ...ZERO_USAGE }
       models.set(key, { ...m, ...add(m, totalsOf(r)) })
     }
-    const from = periodMs > 0 ? bucketOf(now - periodMs) + W : (all[0]?.bucket ?? current)
     const byBucket = new Map<number, UsageTotals>()
-    for (const r of all) if (r.bucket >= from) byBucket.set(r.bucket, add(byBucket.get(r.bucket) ?? ZERO_USAGE, totalsOf(r)))
+    for (const r of own) byBucket.set(r.bucket, add(byBucket.get(r.bucket) ?? ZERO_USAGE, totalsOf(r)))
     const dense = (current - from) / W <= 7 * 24 * 6
     const starts = dense ? Array.from({ length: (current - from) / W + 1 }, (_, i) => from + i * W) : [...byBucket.keys()].sort((a, b) => a - b)
     const state = this.repo.getUsageState(agent.id)
-    const totals = sum(all)
+    const totals = sum(own)
     const children = this.repo.listChildAgents(agent.id)
     const family = this.family(agent.id)
+    const conditions = new Map<string, { condition: UsageCondition; requests: number; tokens: number }>()
+    for (const r of this.repo.listUsageConditions({ from, to: Number.MAX_SAFE_INTEGER, agentIDs: [agent.id] })) {
+      const c = UsageCondition.safeParse(r.condition)
+      if (!c.success) continue
+      const row = conditions.get(c.data) ?? { condition: c.data, requests: 0, tokens: 0 }
+      row.requests += r.requests; row.tokens += r.tokens
+      conditions.set(c.data, row)
+    }
     return {
       ...this.label(agent),
       first_at: state?.first_at ?? null,
@@ -269,19 +542,23 @@ export class UsageService {
       totals,
       models: [...models.values()].sort((a, b) => measureOf(b, "total") - measureOf(a, "total")),
       series: starts.map(bucket => ({ bucket, partial: bucket === current, ...(byBucket.get(bucket) ?? ZERO_USAGE) })),
-      recent: state ? JSON.parse(state.recent) as RecentSample[] : [],
+      recent: state ? (JSON.parse(state.recent) as RecentSample[]).map(s => ({ at: s.at, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, kind: s.kind })) : [],
       last_context: state?.last_context ?? 0,
       peak_context: state?.peak_context ?? 0,
-      subagents: children.map(c => ({ ...this.label(c), totals: sum(this.repo.listUsage({ from: 0, to: Number.MAX_SAFE_INTEGER, agentIDs: this.family(c.id) })) })),
-      with_subagents: family.length > 1 ? sum(this.repo.listUsage({ from: 0, to: Number.MAX_SAFE_INTEGER, agentIDs: family })) : totals,
+      subagents: children.map(c => ({ ...this.label(c), totals: sum(inPeriod(this.family(c.id))) })),
+      with_subagents: family.length > 1 ? sum(inPeriod(family)) : totals,
       warnings: this.repo.listUsageWarnings({ agentID: agent.id, limit: 50 }).map(w => this.warning(w, agent)),
+      cache: this.cacheOf(agent.id),
+      conditions: [...conditions.values()].sort((a, b) => b.tokens - a.tokens),
     }
   }
 
-  // Warnings, newest first. `platform` limits them to that host's Agents (an adapter's notice worker).
+  // Warnings, newest first. `platform` limits them to that host's Agents (an adapter's notice worker). A notice worker asking
+  // for the unnotified ones is not given the record-only rules (model_switch, cold_resume): they raise no desktop notice.
   warnings(opts: { unnotified?: boolean; platform?: string; limit?: number }): UsageWarning[] {
     const out: UsageWarning[] = []
     for (const w of this.repo.listUsageWarnings({ unnotified: opts.unnotified, limit: opts.limit ?? 100 })) {
+      if (opts.unnotified && RECORD_ONLY_RULES.includes(w.rule as UsageRule)) continue
       const agent = this.repo.getAgent(w.agent_id)
       if (!agent || (opts.platform && agent.platform !== opts.platform)) continue
       out.push(this.warning(w, agent))
@@ -309,4 +586,3 @@ export class UsageService {
     return { warning_id: w.id, agent_id: w.agent_id, agent_handle: agent.handle, platform: agent.platform, rule: w.rule as UsageRule, detail: JSON.parse(w.detail) as Record<string, number | string>, created_at: w.created_at, notified_at: w.notified_at }
   }
 }
-

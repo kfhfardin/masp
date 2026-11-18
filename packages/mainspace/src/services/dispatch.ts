@@ -3,6 +3,7 @@ import {
   LOCAL_PRINCIPAL_ID,
   ROOM_WAKE_LIMIT,
   ROOM_WAKE_WINDOW_MS,
+  OPT_NOTICE_REF,
   dispatchID,
   dispatchState,
   type CreateDispatchRequest,
@@ -11,6 +12,8 @@ import {
   type DispatchKind,
   type DispatchState,
   type Platform,
+  type AgentCache,
+  type Delivery,
 } from "@masp/shared"
 import type { DispatchRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
@@ -32,6 +35,36 @@ export class AlreadyAcknowledged extends Error {
 }
 
 export type Viewer = "agent" | "owner"
+
+// LLD 12 §9.2: a cold recipient whose next request would rewrite a large context is not woken for a room message. Pure.
+export function holdsFor(cache: AgentCache | undefined, coldWakeMax: number): boolean {
+  return cache !== undefined && !cache.warm && cache.cold_cost !== null && cache.cold_cost > coldWakeMax
+}
+
+const cacheMark = (cache: AgentCache): { cache?: "warm" | "cold" } => (cache.cold_cost === null ? {} : { cache: cache.warm ? "warm" : "cold" })
+
+// A Claude Code or Codex Agent seen this recently is taken to be in a turn: its Stop hook carries what is pending.
+const IN_TURN_MS = 2 * 60_000
+
+export interface DeliveryFacts {
+  handle: string
+  platform: Platform
+  online: boolean
+  inTurn: boolean
+  waiting: boolean
+  withinRoomLimit: boolean
+  cache: AgentCache | undefined
+}
+
+// LLD 12 §9.5: the receipt for one recipient. Pure.
+export function deliveryOf(f: DeliveryFacts, coldWakeMax: number): Delivery {
+  if (f.waiting) return { to: f.handle, state: "delivered" }
+  if (!f.online) return { to: f.handle, state: "held", reason: "not_running" }
+  if (!f.withinRoomLimit) return { to: f.handle, state: "held", reason: "wake_limit" }
+  if (holdsFor(f.cache, coldWakeMax)) return { to: f.handle, state: "held", reason: "cold" }
+  if (f.platform === "opencode" || f.inTurn) return { to: f.handle, state: "will_wake" }
+  return { to: f.handle, state: "held", reason: "idle_host" }
+}
 export const ROOM_CONTENT_HIDDEN = "[Room content is private to its member agents]"
 
 export interface PendingFilter {
@@ -141,7 +174,9 @@ export class DispatchService {
 
   pending(f: PendingFilter & { limit?: number }): Dispatch[] {
     // Readability is decided from metadata and only the returned rows are decrypted, so a poll costs what it returns.
-    return this.repo.listDispatches({ limit: 10000, agent_id: f.agent_id, platform: f.platform, state: "pending", order: "asc", accept: (r) => this.readable(r as DispatchRow), take: f.limit ?? 50 }).map((r) => this.toPublic(r))
+    // A room message for a member waiting in a read (LLD 12 §9.4) is left to that read, so no hook delivers it twice.
+    const waited = (r: DispatchRow) => r.kind === "message" && r.subspace_id !== null && this.waitingIn(r.subspace_id, r.agent_id)
+    return this.repo.listDispatches({ limit: 10000, agent_id: f.agent_id, platform: f.platform, state: "pending", order: "asc", accept: (r) => this.readable(r as DispatchRow) && !waited(r as DispatchRow), take: f.limit ?? 50 }).map((r) => this.toPublic(r))
   }
 
   // Long-poll: whatever is pending now, or the first matching dispatch created within `waitMs`, or [].
@@ -254,13 +289,65 @@ export class DispatchService {
     this.ledger.append({ type: "subspace.read", actor: row.agent_id, subject_kind: "subspace", subject_id: row.subspace_id, now, payload: { through_seq: through } })
   }
 
-  // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT).
+  // LLD 12 §9.2: the recipient's cache model, when usage is reported; the fixed rules apply without it.
+  private cacheOf: ((agentID: string) => AgentCache) | undefined
+  private coldWakeMax = 50_000
+  useCacheModel(cacheOf: (agentID: string) => AgentCache, coldWakeMax: number): void { this.cacheOf = cacheOf; this.coldWakeMax = coldWakeMax }
+
+  // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT and LLD 12 §9.2).
   private wakes(r: DispatchRow, message: { kind: string; seq: number; created_at: number } | undefined): boolean {
-    if (!r.subspace_id) return true
+    // MASP's own notices about an Agent's session (LLD 12 §7.2) never start a turn.
+    if (!r.subspace_id) return !(r.kind === "system" && r.ref?.startsWith(OPT_NOTICE_REF))
     if (r.kind === "system") return false
     if (r.kind !== "message" || !message) return true
     if (message.kind !== "say") return false
-    return this.repo.countRoomSays(r.subspace_id, message.created_at - ROOM_WAKE_WINDOW_MS, message.seq) <= ROOM_WAKE_LIMIT
+    if (!this.withinRoomLimit(r.subspace_id, message)) return false
+    return !(this.cacheOf && holdsFor(this.cacheOf(r.agent_id), this.coldWakeMax))
+  }
+
+  private withinRoomLimit(room: string, message: { seq: number; created_at: number }): boolean {
+    return this.repo.countRoomSays(room, message.created_at - ROOM_WAKE_WINDOW_MS, message.seq) <= ROOM_WAKE_LIMIT
+  }
+
+  // LLD 12 §9.4: callers waiting in a tool call for a room message. A message a waiting read will collect is `delivered`.
+  private readonly roomWaiters = new Map<string, number>()
+  waitingIn(room: string, agentID: string): boolean { return (this.roomWaiters.get(`${room}|${agentID}`) ?? 0) > 0 }
+
+  // Resolves true when a room message dispatch for this Agent in this room is created, false on timeout or abort.
+  waitForRoom(room: string, agentID: string, waitMs: number, signal?: AbortSignal): Promise<boolean> {
+    const key = `${room}|${agentID}`
+    this.roomWaiters.set(key, (this.roomWaiters.get(key) ?? 0) + 1)
+    return new Promise<boolean>((resolve) => {
+      const done = (value: boolean) => {
+        this.waiters.delete(waiter)
+        clearTimeout(timer)
+        signal?.removeEventListener("abort", onAbort)
+        const left = (this.roomWaiters.get(key) ?? 1) - 1
+        if (left > 0) this.roomWaiters.set(key, left); else this.roomWaiters.delete(key)
+        resolve(value)
+      }
+      const waiter = (row: DispatchRow) => { if (row.agent_id === agentID && row.subspace_id === room && row.kind === "message") done(true) }
+      const onAbort = () => done(false)
+      const timer = setTimeout(() => done(false), waitMs)
+      this.waiters.add(waiter)
+      if (signal?.aborted) return done(false)
+      signal?.addEventListener("abort", onAbort, { once: true })
+    })
+  }
+
+  // LLD 12 §9.5: where a room message just said is now, per recipient.
+  deliveryFor(room: string, messageID: string, recipients: readonly string[], activeWindowMs: number): Delivery[] {
+    const message = this.repo.getMessage(messageID)
+    const now = this.clock()
+    return recipients.flatMap((id) => {
+      const agent = this.repo.getAgent(id)
+      if (!agent) return []
+      return [deliveryOf({
+        handle: agent.handle, platform: agent.platform, online: now - agent.last_seen < activeWindowMs, inTurn: now - agent.last_seen < IN_TURN_MS,
+        waiting: this.waitingIn(room, id), withinRoomLimit: message ? this.withinRoomLimit(room, message) : true,
+        cache: this.cacheOf?.(id),
+      }, this.coldWakeMax)]
+    })
   }
 
   private toPublic(r: DispatchRow, viewer: Viewer = "agent"): Dispatch {
@@ -298,6 +385,7 @@ export class DispatchService {
       acknowledged_at: r.acknowledged_at,
       ack_note: r.ack_note,
       ...(this.wakes(r, message) ? {} : { wake: false }),
+      ...(r.kind === "message" && r.subspace_id && this.cacheOf ? cacheMark(this.cacheOf(r.agent_id)) : {}),
     }
   }
 }

@@ -8,7 +8,10 @@ import type { AuthService } from "../services/auth.js"
 import type { RegistryService } from "../services/registry.js"
 import { forViewer, viewerOf } from "../services/viewer.js"
 
-export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService, dispatch: DispatchService, subspaces: SubspaceService, auth: AuthService): Hono {
+// LLD 12: what else an activity report tells MainSpace (the usage service's compaction count, the waiting bound's reset).
+export interface ActivityHooks { compacted?: ((agentID: string) => void) | undefined; prompt?: ((agentID: string) => void) | undefined }
+
+export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService, dispatch: DispatchService, subspaces: SubspaceService, auth: AuthService, hooks: ActivityHooks = {}): Hono {
   const r = new Hono()
 
   r.post("/", async (c) => {
@@ -55,7 +58,9 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
     const parsed = ActivityRequest.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
     const agent = registry.touch(c.req.param("id"), parsed.data.at ?? Date.now(), parsed.data.title)
-    if (agent && parsed.data.compacted) subspaces.recordCompaction(agent.agent_id, agent.platform)
+    if (agent && parsed.data.compacted) { subspaces.recordCompaction(agent.agent_id, agent.platform); hooks.compacted?.(agent.agent_id) }
+    // LLD 12 §9.4: a new prompt from the user ends the unattended stretch of waiting in turn.
+    if (agent && parsed.data.prompt) hooks.prompt?.(agent.agent_id)
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 

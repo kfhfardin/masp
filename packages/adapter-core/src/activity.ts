@@ -29,14 +29,15 @@ export class ActivityReporter {
   // Returns true when a report was sent. `force` bypasses the throttle for one-off signals (a session ending);
   // a title and a compaction (LLD 09: the next context carries the recovery digest) are never throttled either.
   // The user's own prompt text is never reported (LLD 09 §16).
-  async report(hostSessionID: string, title?: string, opts: { force?: boolean; compacted?: boolean } = {}): Promise<boolean> {
+  // `prompt` (LLD 12 §9.4): this activity is a new prompt from the user, which resets the waiting bound; never throttled.
+  async report(hostSessionID: string, title?: string, opts: { force?: boolean; compacted?: boolean; prompt?: boolean } = {}): Promise<boolean> {
     const at = this.now()
     const agent = await this.deps.store.getAgent(hostSessionID)
     if (!agent) return false
     const last = await this.deps.store.getLastReported(hostSessionID)
-    if (title === undefined && !opts.compacted && !opts.force && last !== undefined && at - last < this.throttleMs) return false
+    if (title === undefined && !opts.compacted && !opts.prompt && !opts.force && last !== undefined && at - last < this.throttleMs) return false
     await this.deps.store.setLastReported(hostSessionID, at)
-    const ok = await this.deps.client.activity(agent.agentID, at, title, opts.compacted)
+    const ok = await this.deps.client.activity(agent.agentID, at, title, opts.compacted, opts.prompt)
     if (!ok) {
       await this.deps.store.setLastReported(hostSessionID, undefined)
       this.deps.log.debug(`activity report for ${hostSessionID} not delivered; will retry on the next event`)

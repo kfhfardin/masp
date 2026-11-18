@@ -1,5 +1,5 @@
 import { Hono } from "hono"
-import { Platform, UsageGroup, UsageMeasure, UsageReport } from "@masp/shared"
+import { Platform, UsageConditionGroup, UsageGroup, UsageMeasure, UsageReport } from "@masp/shared"
 import type { AuthService } from "../services/auth.js"
 import type { UsageService } from "../services/usage.js"
 
@@ -47,6 +47,27 @@ export function usageRoutes(usage: UsageService, auth: AuthService): Hono {
     const who = auth.identify(c.req.raw)
     const changed = usage.notified(c.req.param("id"), who?.kind === "adapter" ? who.platform : undefined)
     return changed === undefined ? c.json({ error: "NOT_FOUND" }, 404) : c.json({ notified: changed })
+  })
+
+  // LLD 12 §12.3: what each condition counted, for the owner.
+  r.get("/usage/conditions", (c) => {
+    const period = PERIODS[c.req.query("period") ?? "24h"]
+    const group = UsageConditionGroup.safeParse(c.req.query("group") ?? "condition")
+    if (!period || !group.success) return c.json({ error: "VALIDATION", issues: [{ path: ["period", "group"] }] }, 400)
+    return c.json(usage.conditions(period, group.data))
+  })
+
+  // LLD 12 §9.6: recipients of one host with a held room message; for that host's notice worker or the owner. Metadata only.
+  r.get("/usage/held", (c) => {
+    const platform = Platform.safeParse(c.req.query("platform"))
+    if (!platform.success) return c.json({ error: "VALIDATION", issues: [{ path: ["platform"] }] }, 400)
+    return c.json(usage.held(platform.data))
+  })
+
+  // LLD 12 §9.1: one Agent's cache model, for the owner and that host's adapter.
+  r.get("/agents/:id/cache", (c) => {
+    if (!usage.agentRow(c.req.param("id"))) return c.json({ error: "NOT_FOUND" }, 404)
+    return c.json(usage.cacheOf(c.req.param("id")))
   })
 
   r.get("/usage/status", (c) => {

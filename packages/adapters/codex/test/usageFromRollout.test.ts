@@ -21,6 +21,9 @@ describe("usageFromRollout", () => {
       { key: "resp_1", start: 200, sample: { at: Date.parse("2026-11-15T06:10:56.826Z"), provider: "openai", model: "gpt-6.1-sol", input: 1_304, cache_write: 0, cache_read: 26_880, output: 231, reasoning: 161, kind: "turn" } },
       { key: "resp_2", start: 500, sample: { at: Date.parse("2026-11-15T06:10:56.826Z"), provider: "openai", model: "gpt-6.1-mini", input: 1_000, cache_write: 0, cache_read: 0, output: 50, reasoning: 0, kind: "turn" } },
     ])
+    // LLD 12 §11.1: the context window Codex states for the turn goes with each later sample.
+    const started = JSON.stringify({ timestamp: "2026-11-15T06:10:52.000Z", type: "event_msg", payload: { type: "task_started", turn_id: "turn_1", model_context_window: 258_400 } })
+    expect(usageFromRollout([meta, started, usage("resp_1", "turn_1", 10, 0, 5, 0)].map((text, i) => ({ offset: i, text })), { provider: "openai", model: "m" })[0]!.sample.context_window).toBe(258_400)
     // A pass that starts after the thread's first lines uses what the registration knew.
     expect(usageFromRollout([{ offset: 0, text: usage("resp_3", "turn_9", 10, 0, 5, 0) }], { provider: "openai", model: "gpt-6.1" })[0]!.sample).toMatchObject({ provider: "openai", model: "gpt-6.1" })
   })

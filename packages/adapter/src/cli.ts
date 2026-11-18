@@ -5,7 +5,7 @@ import { loadCatalog, Platform } from "./catalog.js"
 import { doctor, install, setEnabled, type Options } from "./install/coordinator.js"
 import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
-import { checkInvitations, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
+import { checkHeldMessages, checkInvitations, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
 import { showNotice } from "./notify/desktop.js"
 import { openDashboard } from "./dashboard.js"
 
@@ -77,7 +77,7 @@ async function main(args: string[]): Promise<number> {
     if (toggle === "on" || toggle === "off") { setNotify(data, toggle === "on"); console.log(`MASP invitation notices ${toggle}`); return 0 }
     if (toggle !== undefined) throw new UsageError("notify takes on or off")
     // A one-shot check keeps running until its notice windows are closed, or they would close with it (see notify/desktop.ts).
-    console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkInvitations(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkUsageWarnings(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
+    console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkInvitations(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkUsageWarnings(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkHeldMessages(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
     return 0
   }
   if (command === "doctor") { const report = await doctor(data, catalog); console.log(JSON.stringify(report, null, 2)); return report.ok ? 0 : 3 }
@@ -109,8 +109,8 @@ async function main(args: string[]): Promise<number> {
       const current = readState(data)
       if (checking || !current) return
       checking = true
-      // LLD 11 §8: usage warnings travel the same path, in the same round.
-      void checkInvitations(data, current.server).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).finally(() => { checking = false })
+      // LLD 11 §8 and LLD 12 §9.6: usage warnings and held-message notices travel the same path, in the same round.
+      void checkInvitations(data, current.server).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).then(() => checkHeldMessages(data, current.server)).catch(() => 0).finally(() => { checking = false })
     }, 5_000)
     // LLD 11 §6.2: token usage written during long turns, read every 30 seconds, one pass at a time.
     let sweeping = false

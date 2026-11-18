@@ -101,7 +101,13 @@ export function summarize(head: readonly string[], tail: readonly string[], fact
 interface UsageRec {
   type?: unknown
   timestamp?: unknown
-  message?: { id?: unknown; model?: unknown; usage?: { input_tokens?: unknown; cache_creation_input_tokens?: unknown; cache_read_input_tokens?: unknown; output_tokens?: unknown; output_tokens_details?: { thinking_tokens?: unknown } } }
+  message?: { id?: unknown; model?: unknown; usage?: { input_tokens?: unknown; cache_creation_input_tokens?: unknown; cache_read_input_tokens?: unknown; output_tokens?: unknown; output_tokens_details?: { thinking_tokens?: unknown }; cache_creation?: { ephemeral_5m_input_tokens?: unknown; ephemeral_1h_input_tokens?: unknown } } }
+}
+// LLD 12 §11.1: Claude Code records each request's cache writes by lifetime. The lifetime of the larger part is the cache's;
+// none is stated when the request wrote nothing to the cache or the record has no breakdown.
+const lifetimeOf = (c: { ephemeral_5m_input_tokens?: unknown; ephemeral_1h_input_tokens?: unknown } | undefined): number | undefined => {
+  const short = tokens(c?.ephemeral_5m_input_tokens), long = tokens(c?.ephemeral_1h_input_tokens)
+  return short === 0 && long === 0 ? undefined : long > short ? 3600 : 300
 }
 const tokens = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0)
 
@@ -117,6 +123,7 @@ export function usageFromTranscript(lines: readonly LineAt[]): UsageRecord[] {
       at: ms(r.timestamp) ?? 0, provider: "anthropic", model: m.model.slice(0, 128),
       input: tokens(u.input_tokens), cache_write: tokens(u.cache_creation_input_tokens), cache_read: tokens(u.cache_read_input_tokens),
       output: tokens(u.output_tokens), reasoning: tokens(u.output_tokens_details?.thinking_tokens), kind: "turn" as const,
+      ...(lifetimeOf(u.cache_creation) ? { cache_ttl_s: lifetimeOf(u.cache_creation) } : {}),
     }
     byID.set(m.id, { key: m.id, start: byID.get(m.id)?.start ?? offset, sample })
   }
