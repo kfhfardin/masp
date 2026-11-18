@@ -241,12 +241,13 @@ export class UsageService {
             this.warn(agent, f, now, warned)
             this.planNotice(agent, f, opt, now)
           }
-          if (agent.parent_agent_id) this.fanOut(agent.parent_agent_id, now)
         }
       }
       next.warned = JSON.stringify(warned)
       next.opt = JSON.stringify(opt)
       this.repo.putUsageState(next)
+      // After this subagent's own state is stored, so it counts among its parent's running subagents.
+      if (accepted.length > 0 && this.limits.warnings && agent.parent_agent_id) this.fanOut(agent.parent_agent_id, now)
       return { cursor: report.next }
     })
   }
@@ -316,7 +317,7 @@ export class UsageService {
   }
 
   private allowed(agent: AgentRow, opt: OptState, rule: UsageRule, now: number): boolean {
-    return planOptNotice(opt, rule, { subagent: agent.parent_agent_id !== null || agent.kind === "subagent", channels: this.workingRules(agent.id), enabled: this.opt.notices && this.notices !== undefined, now })
+    return planOptNotice(opt, rule, { subagent: agent.parent_agent_id !== null || agent.kind === "subagent", channels: this.workingRules(agent.id), enabled: this.opt.notices && this.notices !== undefined, now, gapMs: this.opt.repeatS * 1000 })
   }
 
   private sendNotice(agent: AgentRow, rule: UsageRule, detail: Record<string, number | string>, opt: OptState, now: number): void {
@@ -332,7 +333,7 @@ export class UsageService {
     const parentState = parent ? this.repo.getUsageState(parentID) : undefined
     if (!parent || !parentState) return
     const warned = JSON.parse(parentState.warned) as Record<string, number>
-    if (now - (warned.fan_out ?? -Infinity) < REPEAT_MS) return
+    if (now - (warned.fan_out ?? -Infinity) < this.opt.repeatS * 1000) return
     const children = this.repo.listChildAgents(parentID)
     const since = now - 10 * 60_000
     const running = children.filter(c => (this.repo.getUsageState(c.id)?.last_at ?? 0) >= since)
@@ -453,7 +454,7 @@ export class UsageService {
   // GET /v1/usage/conditions (LLD 12 §12.3): what each condition counted over the period, the per-model figures, and the two
   // rollout groups compared per host while a rollout runs.
   conditions(periodMs: number, group: UsageConditionGroup): UsageConditions {
-    const now = this.clock(), from = bucketOf(now - periodMs) + W, to = bucketOf(now) + W
+    const now = this.clock(), from = periodMs > 0 ? bucketOf(now - periodMs) + W : 0, to = bucketOf(now) + W
     const agents = new Map<string, AgentRow | undefined>()
     const agentOf = (id: string) => { if (!agents.has(id)) agents.set(id, this.repo.getAgent(id)); return agents.get(id) }
     const states = new Map<string, UsageStateRow | undefined>()

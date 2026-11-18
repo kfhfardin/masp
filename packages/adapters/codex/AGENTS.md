@@ -11,7 +11,7 @@ Shared behavior (platform uniformity): the active table is added once per contex
 ## Core functions (the only unit-test targets)
 - `normalizeThread` (store-scoped identity, parents, timestamp units) → `test/normalizeThread.test.ts`
 - `callerThread` (reserved native call metadata validation) → `test/callerThread.test.ts`
-- `usageFromRollout` (with `findRollout`, `src/usage.ts`) → `test/usageFromRollout.test.ts`
+- `usageFromRollout` (with `findRollout`, `src/usage.ts`) → `test/usageFromRollout.test.ts` (LLD 12: `context_window` from the turn's `model_context_window`)
 - `CodexAdapter.handle` (lifecycle/context) is core but has no unit file; it is covered by I40/I41 and the shared `test-integration/adapters/` duties on the Codex harness.
 
 ## Boundaries

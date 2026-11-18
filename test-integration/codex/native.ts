@@ -148,7 +148,7 @@ export class NativeHost {
     await waitFor(async () => {
       item = (this.messages.find(m => m.method === "item/completed" && (m.params as Json)?.threadId === threadId && ((m.params as Json).item as Json)?.id === marker)?.params as Json)?.item as Json | undefined
       return Boolean(item)
-    }, 25000, "native tool " + name)
+    }, 25000 + (typeof args.wait_s === "number" ? args.wait_s * 1000 : 0), "native tool " + name)   // a waited read (LLD 12 §9.4) takes its wait
     await waitFor(async () => this.messages.some(m => m.method === "turn/completed" && ((m.params as Json)?.turn as Json)?.id === turn.id), 20000, "native tool turn completion")
     this.calls.delete(marker)
     if (item!.error) throw new Error(JSON.stringify(item!.error))

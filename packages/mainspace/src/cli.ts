@@ -5,8 +5,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { DispatchMode, LOCAL_PRINCIPAL_ID, OPT_NOTICE_REF, PLATFORMS, Platform, UsageGroup } from "@masp/shared"
-import { listDispatches, listUsage, send } from "./send.js"
+import { DispatchMode, LOCAL_PRINCIPAL_ID, OPT_NOTICE_REF, PLATFORMS, Platform, UsageConditionGroup, UsageGroup } from "@masp/shared"
+import { listConditions, listDispatches, listUsage, send } from "./send.js"
 import { configFromEnv, isLoopback, type LogLevel } from "./config.js"
 import { SqliteRepository } from "./db/sqlite.js"
 import { mcpRoutes } from "./routes/mcp.js"
@@ -52,6 +52,8 @@ const USAGE = `masp ${VERSION}
       List dispatches, newest first.
   masp usage [--since 24h] [--by agent|model|space|platform] [--agent @handle] [--json] [--server URL]
       Tokens each agent consumed (uncached input, cache write, cache read, output), as their hosts recorded them.
+  masp usage conditions [--since 1h|6h|24h|7d|all] [--by agent|condition|model|space] [--json] [--server URL]
+      What each token condition counted (never added into one total), then requests, context and output per model.
   masp --version
 `
 
@@ -120,6 +122,11 @@ async function main(argv: string[]): Promise<number> {
       return send({ server, target, text: words.join(" "), mode: mode.data, waitS: Number(flag(argv, "--wait") ?? 0) || 0 })
     }
     case "usage": {
+      if (argv[1] === "conditions") {
+        const group = UsageConditionGroup.safeParse(flag(argv, "--by") ?? "condition")
+        if (!group.success) { console.error(USAGE); return 2 }
+        return listConditions({ server, since: flag(argv, "--since") ?? "24h", by: group.data, json: argv.includes("--json") })
+      }
       const by = UsageGroup.safeParse(flag(argv, "--by") ?? "agent")
       if (!by.success) { console.error(USAGE); return 2 }
       return listUsage({ server, since: flag(argv, "--since") ?? "24h", by: by.data, agent: flag(argv, "--agent"), json: argv.includes("--json") })
@@ -172,7 +179,7 @@ function serveForever(): number {
   dispatch.useCacheModel((id) => usage.cacheOf(id), config.opt.coldWakeMaxContext)
   const roomWait = new RoomWait(repo, dispatch, Date.now, { seconds: config.opt.waitBudgetS, reads: config.opt.waitBudgetReads }, (id) => usage.cacheOf(id).ttl_s)
   approvals.waitWith(roomWait)
-  const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, 30_000)
+  const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
   sweep.unref()
   const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 

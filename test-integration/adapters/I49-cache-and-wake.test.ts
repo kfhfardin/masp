@@ -71,7 +71,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I49 [${h.platform}]: conte
       expect(stop?.blocked).toBe(true)                         // a message may continue the turn, and the held ones ride along
       expect(stop?.reason).toContain("I49-first-message")
     } else {
-      await waitFor(async () => (await rig.modelInputs(b)).some(t => t.includes("I49-first-message")), 15000, "the message in the session")
+      await waitFor(async () => (await rig.modelInputs(b)).some(t => t.includes("I49-first-message")), 30000, "the message in the session")   // OpenCode coalesces a burst for 15 s (LLD 12 §9.3)
     }
     expect(j(await rig.modelInputs(b))).toContain("only if you have something the others need")
 

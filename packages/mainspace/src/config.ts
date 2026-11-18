@@ -65,6 +65,8 @@ export interface OptLimits {
   heldNoticeS: number
   waitBudgetS: number
   waitBudgetReads: number
+  sweepMs: number                      // how often the timer rules run (cache_expiring, a held large_context notice)
+  repeatS: number                      // a rule fires, and a notice goes to an Agent, at most once in this time
 }
 
 export const DEFAULT_OPT_LIMITS: OptLimits = {
@@ -73,7 +75,7 @@ export const DEFAULT_OPT_LIMITS: OptLimits = {
   switchFloor: 50_000, coldFloor: 50_000, expiryLeadS: 300, expiryMinTtlS: 1800, partialFloor: 2000, partialShare: 0.1,
   outputFloor: 3000, outputFactor: 2, compactFloorShare: 0.5, windowDefault: 200_000,
   weights: { read: 0.1, write: 1.25, write1h: 2, output: 5 }, regrowthFactor: 2, regrowthStep: 20_000, pauseS: 60,
-  cacheTtlDefaultS: 300, coldWakeMaxContext: 50_000, heldNoticeS: 120, waitBudgetS: 1800, waitBudgetReads: 20,
+  cacheTtlDefaultS: 300, coldWakeMaxContext: 50_000, heldNoticeS: 120, waitBudgetS: 1800, waitBudgetReads: 20, sweepMs: 30_000, repeatS: 1800,
 }
 
 export function optLimitsFromEnv(env: NodeJS.ProcessEnv): OptLimits {
@@ -98,6 +100,8 @@ export function optLimitsFromEnv(env: NodeJS.ProcessEnv): OptLimits {
     regrowthFactor: num("MASP_OPT_REGROWTH_FACTOR", D.regrowthFactor), regrowthStep: num("MASP_OPT_REGROWTH_STEP", D.regrowthStep), pauseS: num("MASP_OPT_PAUSE_S", D.pauseS),
     cacheTtlDefaultS: num("MASP_CACHE_TTL_DEFAULT_S", D.cacheTtlDefaultS), coldWakeMaxContext: num("MASP_COLD_WAKE_MAX_CONTEXT", D.coldWakeMaxContext),
     heldNoticeS: num("MASP_HELD_NOTICE_S", D.heldNoticeS), waitBudgetS: num("MASP_WAIT_BUDGET_S", D.waitBudgetS), waitBudgetReads: num("MASP_WAIT_BUDGET_READS", D.waitBudgetReads),
+    sweepMs: num("MASP_OPT_SWEEP_MS", D.sweepMs, (v) => v >= 100),
+    repeatS: num("MASP_OPT_REPEAT_S", D.repeatS),
   }
 }
 

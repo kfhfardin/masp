@@ -53,7 +53,7 @@ export function usageRoutes(usage: UsageService, auth: AuthService): Hono {
   r.get("/usage/conditions", (c) => {
     const period = PERIODS[c.req.query("period") ?? "24h"]
     const group = UsageConditionGroup.safeParse(c.req.query("group") ?? "condition")
-    if (!period || !group.success) return c.json({ error: "VALIDATION", issues: [{ path: ["period", "group"] }] }, 400)
+    if (period === undefined || !group.success) return c.json({ error: "VALIDATION", issues: [{ path: ["period", "group"] }] }, 400)
     return c.json(usage.conditions(period, group.data))
   })
 

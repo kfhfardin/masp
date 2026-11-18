@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Token Optimization
 
-**Document 12** · proposed 2026-11-17 · **not approved, not implemented**. Decisions for the owner in §16; proposed tests in §15. Nothing here may be built until the owner approves the design and each integration test (T6).
+**Document 12** · proposed 2026-11-17 · **approved and implemented 2026-11-17** (owner: "Implement 12 LLD including integration test"), unreleased. The §16 proposals were taken as the decisions; §18 records what was built and where it differs from the text. Integration tests I54–I60 were approved with that instruction; I61 is deferred with Q9.
 
 This document specifies how MainSpace reduces the two things that make token consumption grow, **cache-read growth** and **output growth**, for every Agent on OpenCode, Claude Code and Codex, without lowering the quality of the Agents' work. It builds on registration (LLD 04), the cost rules for context and delivery (LLD 05 §6.1, LLD 06 "Cost rules"), SubSpaces (LLD 07), self-spaces and the recovery digest (LLD 09), the local notice (LLD 10 §10) and usage metering (LLD 11).
 
@@ -490,3 +490,27 @@ Other notes:
 - Host formats are not a contract (LLD 11 §14). The Claude Code parser reads the cache lifetime from the same record it reads token counts from and ignores it when absent.
 - `DEPLOY.md` gains the settings of §6, §7, §9, §10 and §14; the root `AGENTS.md` and the directory `AGENTS.md` files gain the new core functions and allowed mutations; `TESTING.md` gains the unit rows and the approved integration rows, in the same change as the code (T7, T8).
 - LLD 06 "Cost rules" items 2 and 3 and LLD 11 P3 and §13 Q5 are amended by reference when the corresponding step ships, not before.
+
+## 18. Implementation record (2026-11-17)
+
+Built in one change on all three hosts, in the order of §17 steps 1 to 5. Step 6 (the project board) is not built (Q9 deferred).
+
+**Decisions as taken.** Q1, Q2, Q3, Q4, Q5, Q6, Q8, Q11, Q12 and Q13 as proposed; Q7, Q9 and Q10 as proposed, so nothing was built for them; Q14 as decided by the owner.
+
+**Where the build differs from the text, and why.**
+
+| Text | Built | Why |
+|---|---|---|
+| §11.2 columns `opt_notices` and `opt_group` | One JSON column `agent_usage_state.opt` (compactions, requests since, the context after compaction, normal growth, regrowth ratios, the T* raise, the level announced, the notice counts, a held notice, the expiring mark), plus `model` and `context_window` | One state object written with the row it belongs to; the rollout group is derived, not stored |
+| §14 group "assigned by its Agent id" and stored | `optGroup`: the low bit of SHA-256 of the Agent id | Deterministic and stateless; the same Agent is always in the same group |
+| §14 the rollout ends after `MASP_OPT_ROLLOUT_DAYS` | `MASP_OPT_ROLLOUT=half` stays until the owner sets `all` (DEPLOY.md) | Nothing switches the behaviour of every thread without the owner |
+| §8.1 window "for that model on that host" learned from host compactions | The largest context any Agent of that host and model had when it reported a compaction, or the window the host stated (Codex) | As specified; Claude Code states no window, so its floor is learned from its own compactions and starts at the default |
+| §8.1 pause signals | The held `large_context` notice is sent when no request has arrived for `MASP_OPT_PAUSE_S` (60 s), checked by the timer | The end-of-requests signal covers the end of a turn and of an unattended run; the others need host events MASP does not yet receive |
+| §8.1 regrowth reported per host and model in §12.2 | Measured and stored per Agent (it raises that Agent's T*); not yet shown in the report | Left for the report's next revision |
+| §9.5 `will_wake` on Claude Code and Codex | When the recipient was seen in the last two minutes (its Stop hook will carry the message) | MainSpace has no direct signal of a turn in progress on those hosts |
+| §7.2 and §6 "30 minutes" | `MASP_OPT_REPEAT_S`, default 1800 | So the tests can show "after a compaction it may send again" without waiting half an hour |
+| §12.3 `masp usage conditions --since` | `1h`, `6h`, `24h`, `7d`, `all` | As the other usage reads |
+
+**Also changed.** The Agent usage page's totals, models and subagent totals now follow the selected period (the §12.4 prerequisite). `cache_miss` no longer counts a request on another model than the one before it. The notice worker is never given `model_switch` or `cold_resume`. A room message for a member waiting in a read is left to that read, so no hook delivers it as well.
+
+**Verification.** Unit tests for every new core function (TESTING.md). I54–I60 passed on the OpenCode, Claude Code and Codex harnesses on Windows (Codex through `CODEX_BIN` pointing at the installed 0.167 engine, since the harness otherwise picks an older 0.146 engine that MASP refuses). LLD 06 "Cost rules" items 2 and 3 and LLD 11 P3 and §13 Q5 are amended by this document as of this change.

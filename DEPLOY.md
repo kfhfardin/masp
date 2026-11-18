@@ -185,6 +185,28 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_USAGE_ACCEL_FACTOR` | `3` | How many times an Agent's own recent pace its newest 10 minutes must reach to warn |
 | `MASP_USAGE_ACCEL_FLOOR_UNCACHED` / `MASP_USAGE_ACCEL_FLOOR_OUTPUT` | `200000` / `50000` | The least uncached input or output tokens in 10 minutes that can warn |
 | `MASP_USAGE_GROWTH_TOKENS` | `60000` | Context growth over ten requests that warns |
+| `MASP_OPT_ROLLOUT` | `half` | LLD 12 §14. Which threads get the working rules and optimization notices: `half` (group 1 by Agent id; the report compares the groups), `all` or `off`. Set `all` once the comparison has run for 14 days |
+| `MASP_OPT_NOTICES` | on | `off` sends no optimization notice to any Agent; the warnings continue |
+| `MASP_OPT_COMPACT_FLOOR_SHARE` | `0.5` | No compaction is suggested below this share of the model's context window (owner decision) |
+| `MASP_OPT_WINDOW_DEFAULT` | `200000` | The window when the host states none and MainSpace has not learned one from the host's own compactions |
+| `MASP_OPT_WEIGHTS` / `MASP_OPT_WEIGHT_READ` / `_WRITE` / `_WRITE_1H` / `_OUTPUT` | on / `0.1` / `1.25` / `2` / `5` | Unitless weights used only inside the compaction threshold T* (never shown as a cost); `MASP_OPT_WEIGHTS=off` leaves the floor at the share alone |
+| `MASP_OPT_CONTEXT_STEP` | `100000` | `large_context` fires again every this many tokens above the floor |
+| `MASP_OPT_STEP_FLOOR` / `MASP_OPT_STEP_RATIO` | `100000` / `100` | `small_steps`: the least context, and tokens re-read per new token, over 20 requests in 10 minutes |
+| `MASP_OPT_FANOUT_COUNT` / `MASP_OPT_FANOUT_FLOOR` | `4` / `10000000` | `fan_out`: subagents with a request in 10 minutes, and their combined input |
+| `MASP_OPT_SWITCH_FLOOR` / `MASP_OPT_COLD_FLOOR` | `50000` / `50000` | The least rewritten tokens recorded as `model_switch` or `cold_resume` |
+| `MASP_OPT_PARTIAL_FLOOR` / `MASP_OPT_PARTIAL_SHARE` | `2000` / `0.1` | `partial_cache`: uncached input per request, absolute and as a share of the context, over 10 requests |
+| `MASP_OPT_OUTPUT_FLOOR` / `MASP_OPT_OUTPUT_FACTOR` | `3000` / `2` | `output_heavy`: output beyond reasoning per request, absolute and against the Agent's own usual |
+| `MASP_OPT_EXPIRY_LEAD_S` / `MASP_OPT_EXPIRY_MIN_TTL_S` | `300` / `1800` | `cache_expiring`: how long before a cache runs out, and only for caches at least this long |
+| `MASP_OPT_REGROWTH_FACTOR` / `MASP_OPT_REGROWTH_STEP` | `2` / `20000` | A compaction followed by more than this times normal growth raises that Agent's T* by the step |
+| `MASP_OPT_PAUSE_S` | `60` | A held `large_context` notice is sent once requests have stopped this long |
+| `MASP_OPT_REPEAT_S` | `1800` | A rule fires, and a notice goes to an Agent, at most once in this time |
+| `MASP_OPT_SWEEP_MS` | `30000` | How often the timer rules run |
+| `MASP_CACHE_TTL_DEFAULT_S` | `300` | An Agent's cache lifetime when its host states none |
+| `MASP_COLD_WAKE_MAX_CONTEXT` | `50000` | A room message does not wake a cold recipient whose context is larger |
+| `MASP_HELD_NOTICE_S` | `120` | A room message held this long produces the local held-message notice |
+| `MASP_WAIT_BUDGET_S` / `MASP_WAIT_BUDGET_READS` | `1800` / `20` | Waiting in turn: per Agent and room, the waiting and the waited reads that returned messages allowed between two user prompts |
+
+Token optimization (LLD 12) uses the same usage records. Nothing it does compacts, stops, slows or re-routes an Agent, and it holds no price. What reaches a model: a fixed working-rules paragraph in the context block once per context, and at most three short optimization notices per context, each delivered with the Agent's next turn and never starting one. The owner sees the conditions under Usage ("Where tokens went"), on each Agent's page (its cache line and "Ask to checkpoint") and through `masp usage conditions`. The OpenCode plugin's `dispatch.coalesceMs` (default 15000) gathers a burst of room messages into one started turn.
 
 Token usage (LLD 11, since 0.12.0) is read by each host's adapter from the host's own records and shown only to the owner: the dashboard's Usage view, `masp usage` and local notices. It never adds anything to a conversation. To stop collecting it, set `usage.enabled: false` in the Claude Code adapter's `meta.json` or the OpenCode plugin options; the Codex adapter has no switch of its own yet. `masp-adapter doctor` reports per host whether its Agents are reporting usage (`silent` when sessions were active in the last day and none reported) and any transcript or rollout the host replaced; this never changes its `ok`.
 

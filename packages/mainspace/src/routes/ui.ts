@@ -195,6 +195,13 @@ const PAGE = `<!doctype html>
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   tr.child td:first-child { padding-left: 1.6rem; }
   .flag { color: var(--bad); margin-left: .3rem; }
+  /* One row per condition, each scaled on its own maximum: conditions overlap, so the page never adds them up. */
+  .cond { display: grid; grid-template-columns: 10rem minmax(0, 1fr) 11rem; grid-template-areas: "l b v" ". w w"; gap: .1rem .7rem; align-items: center; font-size: .85rem; margin-bottom: .45rem; }
+  .cond .lbl { grid-area: l; } .cond .val { grid-area: v; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  .cond .track { grid-area: b; height: .8rem; } .cond .bar { height: 100%; min-width: 2px; border-radius: .2rem; background: var(--accent); }
+  .cond .behind { grid-area: w; overflow-wrap: anywhere; }
+  .badge.held { border-color: rgba(210,153,34,.6); color: #e3b341; }
+  @media (max-width: 600px) { .cond { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "l v" "b b" "w w"; } }
   @media (max-width: 800px) { body { grid-template-columns: 1fr; } nav { flex-direction: row; flex-wrap: wrap; } nav .group, nav .foot { display: none; } }
 </style>
 </head>
@@ -300,6 +307,13 @@ const PAGE = `<!doctype html>
       <div class="empty" id="u-empty" hidden>No usage reported in this period.</div>
     </div>
     <div class="section">
+      <h2>Where tokens went <span class="muted">tokens each condition counted in the Metrics period; a request can count under several, so they are never added up</span></h2>
+      <div id="u-cond"></div>
+      <h2 style="margin-top:1rem">Per model <span class="muted">output and the reasoning part of it, where the host reports it</span></h2>
+      <div class="tbl"><table><thead><tr><th>Model</th><th>Host</th><th class="num">Requests</th><th class="num">Average context</th><th class="num">Output per request</th><th class="num">Reasoning share</th></tr></thead><tbody id="u-models"></tbody></table></div>
+      <div id="u-groups"></div>
+    </div>
+    <div class="section">
       <h2>Totals <span class="muted">threads with their subagents</span></h2>
       <div class="controls">
         <select id="u-span" aria-label="Span"><option value="3600000">last hour</option><option value="86400000" selected>last day</option><option value="604800000">last 7 days</option><option value="0">all time</option></select>
@@ -316,12 +330,15 @@ const PAGE = `<!doctype html>
       <p class="muted" id="ua-meta"></p>
       <div class="controls"><select id="ua-period" aria-label="Period"><option value="1h">last hour</option><option value="6h">last 6 hours</option><option value="24h" selected>last 24 hours</option><option value="7d">last 7 days</option><option value="all">all time</option></select><a href="#usage">back to usage</a></div>
       <div class="cards" id="ua-cards"></div>
+      <p id="ua-cache"></p>
+      <div class="controls"><button id="ua-checkpoint" title="Sends this agent an owner dispatch asking it to save its task, state and next step in its private memory">Ask to checkpoint</button><span class="muted" id="ua-checkpoint-status" role="status"></span></div>
       <div id="ua-warn"></div>
       <div class="usage-grid">
         <div><h2>Over time <span class="muted">four classes per 10 minutes</span></h2><div id="ua-series"></div><div class="legend" id="ua-series-legend"></div></div>
         <div><h2>Context per request <span class="muted">newest 20; when the lines meet, the cache is not working</span></h2><div id="ua-context"></div><div class="legend"><span><i style="background:#8b7cf6"></i>context</span><span><i style="background:#f85149"></i>uncached input</span></div></div>
       </div>
     </div>
+    <div class="section"><h2>Conditions <span class="muted">tokens each condition counted in this period, side by side</span></h2><div id="ua-conds"></div></div>
     <div class="section"><h2>Per model</h2><div class="tbl"><table><thead><tr><th>Model</th><th class="num">Requests</th><th class="num">Uncached input</th><th class="num">Cache write</th><th class="num">Cache read</th><th class="num">Output</th><th class="num">Reasoning</th><th class="num">Cache hit</th></tr></thead><tbody id="ua-models"></tbody></table></div></div>
     <div class="section"><h2>Subagents</h2><div class="tbl"><table><thead><tr><th>Agent</th><th class="num">Requests</th><th class="num">Uncached input</th><th class="num">Cache write</th><th class="num">Cache read</th><th class="num">Output</th></tr></thead><tbody id="ua-subs"></tbody></table></div><div class="empty" id="ua-subs-empty" hidden>No subagents.</div></div>
     <div class="section"><h2>Warnings</h2><div id="ua-warnings"></div></div>
@@ -392,6 +409,12 @@ const when = (ms) => {
 const $ = (id) => document.getElementById(id);
 let agents = [], events = [], owner = null, roster = null, dispatches = [], selected = null, cardFilter = null;
 let subspaces = [], selectedSubspace = null, roomLoading = false;
+// LLD 12 §9.6: per Agent, how many room messages are held for it. A count only, never room content.
+let held = new Map();
+async function fetchHeld() {
+  const lists = await Promise.all(Object.keys(PLATFORM_LABEL).map((p) => fetch("/v1/usage/held?platform=" + p).then((r) => r.ok ? r.json() : null).catch(() => null)));
+  return new Map(lists.flatMap((l) => l ? l.held.map((h) => [h.agent_id, h.count]) : []));
+}
 const byId = (id) => agents.find((a) => a.agent_id === id);
 // Platforms the dashboard knows how to label; an unknown value still renders (as itself), it just has no label.
 const PLATFORM_LABEL = { "opencode": "OpenCode", "claude-code": "Claude Code", "codex": "Codex" };
@@ -425,6 +448,62 @@ const warnText = (w) => {
 };
 let usageAt = 0, usageBusy = false;
 const usageLink = (id, label) => '<a data-usage="' + esc(id) + '">' + esc(label) + "</a>";
+
+// LLD 12 §12: what each condition counted. Each bar is scaled on the largest condition shown; no bar is a share of a total.
+const COND = {
+  large_context: ["large context", "context above the first level, per request"],
+  small_steps: ["small steps", "cache read by many short requests"],
+  partial_cache: ["partial cache", "uncached input while the cache only partly worked"],
+  cold_resume: ["cold resume", "input rewritten when a cold session resumed"],
+  model_switch: ["model switch", "input rewritten on the first request after a model change"],
+  output_heavy: ["output heavy", "output while output dominated"],
+};
+const condName = (c) => (COND[c] || [c])[0];
+function condBars(rows, behind) {
+  if (!rows.length) return '<div class="empty">No condition counted in this period.</div>';
+  const max = Math.max(1, ...rows.map((r) => r.tokens));
+  return rows.map((r) => '<div class="cond"><span class="lbl" title="' + esc((COND[r.condition] || [, ""])[1]) + '">' + esc(condName(r.condition)) + '</span><div class="track"><div class="bar" style="width:' + (100 * r.tokens / max).toFixed(1) + '%"></div></div><span class="val" title="' + num(r.tokens) + ' tokens">' + tok(r.tokens) + ' <span class="muted">· ' + num(r.requests) + ' req</span></span>'
+    + (behind && behind[r.condition] ? '<span class="behind muted">' + behind[r.condition] + "</span>" : "") + "</div>").join("");
+}
+const pct = (s) => s == null ? "-" : Math.round(s * 100) + "%";
+
+async function renderConditions() {
+  const period = $("u-period").value;
+  const [byCond, byAgent] = await Promise.all(["condition", "agent"].map((g) => fetch("/v1/usage/conditions?period=" + period + "&group=" + g).then((r) => r.ok ? r.json() : null).catch(() => null)));
+  if (!byCond) { $("u-cond").innerHTML = '<div class="empty">Conditions unavailable.</div>'; $("u-models").innerHTML = ""; $("u-groups").innerHTML = ""; return; }
+  // The Agents behind each condition: the three that counted most under it.
+  const behind = {};
+  for (const r of byAgent ? byAgent.rows : []) (behind[r.condition] = behind[r.condition] || []).push(r);
+  for (const c of Object.keys(behind)) behind[c] = behind[c].slice(0, 3).map((r) => usageLink(r.key, r.label) + " " + tok(r.tokens)).join(" · ");
+  $("u-cond").innerHTML = condBars(byCond.rows, behind);
+  $("u-models").innerHTML = byCond.models.map((m) => "<tr><td>" + esc(m.model) + ' <span class="muted">' + esc(m.provider) + "</span></td><td>" + esc(platformLabel(m.platform)) + '</td><td class="num">' + num(m.requests) + '</td><td class="num">' + tok(m.average_context) + '</td><td class="num">' + num(m.output_per_request) + '</td><td class="num">' + pct(m.reasoning_share) + "</td></tr>").join("") || '<tr><td colspan="6" class="muted">No requests in this period.</td></tr>';
+  const groups = byCond.groups;
+  $("u-groups").innerHTML = groups && groups.length ? '<h2 style="margin-top:1rem">Rollout groups <span class="muted">(1 receives the working rules and notices)</span></h2><div class="tbl"><table><thead><tr><th>Host</th><th class="num">Group</th><th class="num">Agents</th><th class="num">Requests</th><th class="num">Re-read per new token</th><th class="num">Average context</th><th class="num">Output per request</th><th class="num">Cold resumes</th></tr></thead><tbody>'
+    + groups.map((g) => "<tr><td>" + esc(platformLabel(g.platform)) + '</td><td class="num">' + esc(g.group) + '</td><td class="num">' + num(g.agents) + '</td><td class="num">' + num(g.requests) + '</td><td class="num">' + (g.reread_per_new == null ? "-" : esc(g.reread_per_new)) + '</td><td class="num">' + tok(g.average_context) + '</td><td class="num">' + num(g.output_per_request) + '</td><td class="num">' + num(g.cold_resumes) + "</td></tr>").join("") + "</tbody></table></div>" : "";
+}
+
+// The cache line of an Agent's usage page (LLD 12 §9.1), derived by MainSpace from what the host reported.
+function cacheLine(u) {
+  const c = u.cache;
+  if (!c || !u.first_at) return "Cache: no usage reported yet";
+  const life = c.ttl_s % 3600 === 0 ? c.ttl_s / 3600 + "-hour" : Math.round(c.ttl_s / 60) + "-minute";
+  if (c.warm && c.warm_until) return "Cache: warm until " + new Date(c.warm_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " (" + life + ")";
+  return c.cold_cost == null ? "Cache: cold (" + life + ")" : "Cache: cold; the next request rewrites about " + tok(c.cold_cost) + " tokens";
+}
+const CHECKPOINT = 'Please checkpoint now: set the fields task, state and next in your private memory (masp_field_set with subspace_id "self") and save any decisions there as notes, then tell me the session is ready to compact.';
+let checkpointAgent = null;
+async function askCheckpoint() {
+  const id = view().startsWith("usage/") ? view().slice(6) : null;
+  if (!id) return;
+  $("ua-checkpoint").disabled = true; $("ua-checkpoint-status").textContent = "sending…";
+  try {
+    const r = await fetch("/v1/agents/" + encodeURIComponent(id) + "/dispatches", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: CHECKPOINT, mode: "queue" }) });
+    const d = await r.json().catch(() => null);
+    if (checkpointAgent !== id) return;
+    $("ua-checkpoint-status").textContent = r.ok && d ? "asked: dispatch " + d.dispatch_id + " is " + d.state + "; see Dispatches" : "failed: HTTP " + r.status + (d && d.error ? " " + d.error : "");
+  } catch { $("ua-checkpoint-status").textContent = "failed: MainSpace unavailable"; }
+  finally { $("ua-checkpoint").disabled = false; }
+}
 
 function barChart(rows) {
   if (!rows.length) return '<div class="empty">Nothing reported yet.</div>';
@@ -519,6 +598,7 @@ async function renderUsage(warnings) {
     return "<tr><td>" + usageLink(a.agent_id, a.handle) + (a.title ? ' <span class="muted">' + esc(a.title) + "</span>" : "") + (flagged ? '<span class="flag" title="warning">●</span>' : "") + "</td>" + totalsRow("", a.totals) + '<td class="num">' + hit(a.totals) + '</td><td class="num">' + tok(a.last_context) + '</td><td class="num">' + (g ? tok(g.latest) : "-") + '</td><td class="num">' + (g ? "+" + tok(g.growth) : "-") + "</td></tr>";
   }).join("");
   $("u-empty").hidden = m.top.length > 0;
+  await renderConditions();
   const span = Number($("u-span").value), from = span ? Date.now() - span : 0;
   const rows = await fetch("/v1/usage?group=" + $("u-by").value + "&from=" + from).then((r) => r.ok ? r.json() : null).catch(() => null);
   if (!rows) return;
@@ -542,6 +622,9 @@ async function renderAgentUsage(id) {
   $("ua-meta").innerHTML = (parent ? "subagent of " + usageLink(parent.agent_id, parent.handle) + " · " : "") + (u.first_at ? "first request " + when(u.first_at) + " · last " + when(u.last_at) : "no usage reported yet");
   const t = u.totals;
   $("ua-cards").innerHTML = [["requests", t.requests], ["uncached input", t.input], ["cache write", t.cache_write], ["cache read", t.cache_read], ["output", t.output], ["context now", u.last_context], ["peak context", u.peak_context]].map(([k, n]) => '<div class="card"><span class="muted">' + k + "</span><b>" + tok(n) + "</b></div>").join("") + '<div class="card"><span class="muted">cache hit</span><b>' + hit(t) + "</b></div>" + (u.subagents.length ? '<div class="card"><span class="muted">with subagents</span><b>' + tok(sumOf(u.with_subagents)) + "</b></div>" : "");
+  if (checkpointAgent !== id) { checkpointAgent = id; $("ua-checkpoint-status").textContent = ""; $("ua-checkpoint").disabled = false; }
+  $("ua-cache").textContent = cacheLine(u);
+  $("ua-conds").innerHTML = condBars(u.conditions || [], null);
   const fresh = u.warnings.filter((w) => Date.now() - w.created_at < 3600000);
   $("ua-warn").innerHTML = fresh.length ? '<div class="warnbar">' + fresh.map((w) => "<div>" + warnText(w) + " · " + when(w.created_at) + "</div>").join("") + "</div>" : "";
   $("ua-series").innerHTML = stackedSeries(u.series); $("ua-series-legend").innerHTML = legend();
@@ -643,7 +726,8 @@ function row(a, rel) {
     + (a.kind === "subagent" ? '<span class="badge">subagent</span>' : "")
     + (a.origin === "backfill" ? '<span class="badge">history</span>' : "")
     + (rel === "pending" ? '<span class="badge">parent pending</span>' : "")
-    + (rel === "hidden" ? '<span class="badge">parent filtered out</span>' : "");
+    + (rel === "hidden" ? '<span class="badge">parent filtered out</span>' : "")
+    + (held.get(a.agent_id) ? '<span class="badge held" title="room messages waiting until this agent can take them; content stays private to the room">' + esc(held.get(a.agent_id)) + " held</span>" : "");
   const model = a.model ? esc(a.model.providerID + "/" + a.model.id) : "";
   return '<tr class="' + cls + '" data-id="' + esc(a.agent_id) + '"><td class="who">' + avatar(a) + esc(a.handle) + badges + '</td>' + workCell(a)
     + dirCell(a) + '<td class="c-model">' + model + '</td><td class="when c-opened">' + when(a.host_created_at) + '</td><td class="when">' + when(a.last_seen)
@@ -792,7 +876,7 @@ function renderAll() { renderOverview(); renderAgents(); renderDispatches(); ren
 
 async function refresh() {
   try {
-    const [h, p, list, ev, ro, di, spaces] = await Promise.all([
+    const [h, p, list, ev, ro, di, spaces, hd] = await Promise.all([
       fetch("/healthz").then((r) => r.json()),
       fetch("/v1/principal").then((r) => r.ok ? r.json() : null),
       fetch("/v1/agents?limit=200").then((r) => r.json()),
@@ -800,8 +884,9 @@ async function refresh() {
       fetch("/v1/roster").then((r) => r.ok ? r.json() : null).catch(() => null),
       fetch("/v1/dispatches?limit=200").then((r) => r.ok ? r.json() : null).catch(() => null),
       fetchSubspaces().catch(() => null),
+      fetchHeld().catch(() => new Map()),
     ]);
-    owner = p; agents = list.agents; events = ev.events || []; roster = ro; dispatches = di?.dispatches || [];
+    owner = p; agents = list.agents; events = ev.events || []; roster = ro; dispatches = di?.dispatches || []; held = hd;
     subspaces = spaces ? spaces.subspaces : [];
     const pendingN = dispatches.filter((d) => d.state === "pending").length;
     $("nav-dispatches").textContent = pendingN ? pendingN + " pending" : (dispatches.length || "");
@@ -848,6 +933,7 @@ $("chat-back").onclick = () => {
   $("chat-layout").classList.remove('has-room'); showChatInfo(false); renderSubspaces();
 };
 $("refresh").onclick = refresh;
+$("ua-checkpoint").onclick = askCheckpoint;
 $("owner-signin-toggle").onclick = () => { $("owner-signin").hidden = !$("owner-signin").hidden; };
 $("owner-signin").onsubmit = async e => {
   e.preventDefault();

@@ -105,7 +105,7 @@ export function conditionsAt(s: readonly RecentSample[], i: number, ctx: AssessC
 // `large_context` fires once per level (the floor, then every MASP_OPT_CONTEXT_STEP above it) with no compaction between.
 export function optRules(s: readonly RecentSample[], fromIndex: number, ctx: AssessContext, now: number, warned: Readonly<Record<string, number>>, opt: OptState, horizonMs = 30 * 60_000): { rule: UsageRule; detail: Record<string, number | string> }[] {
   const fired = new Map<UsageRule, Record<string, number | string>>()
-  const due = (rule: UsageRule) => !fired.has(rule) && !(now - (warned[rule] ?? -Infinity) < 30 * 60_000)
+  const due = (rule: UsageRule) => !fired.has(rule) && !(now - (warned[rule] ?? -Infinity) < ctx.limits.repeatS * 1000)
   for (let i = Math.max(0, fromIndex); i < s.length; i++) {
     if (now - s[i]!.at > horizonMs) continue
     for (const h of conditionsAt(s, i, ctx)) {
@@ -163,10 +163,10 @@ export const NOTICE_RULES: readonly UsageRule[] = ["large_context", "small_steps
 
 // §7.2: whether a notice for `rule` may go to this Agent now. At most one per rule and three per context, 30 minutes apart;
 // never to a subagent (its context is discarded); none in group 0 of a rollout; none when notices are off. Pure.
-export function planOptNotice(opt: OptState, rule: UsageRule, a: { subagent: boolean; channels: boolean; enabled: boolean; now: number }): boolean {
+export function planOptNotice(opt: OptState, rule: UsageRule, a: { subagent: boolean; channels: boolean; enabled: boolean; now: number; gapMs?: number }): boolean {
   if (!a.enabled || !a.channels || a.subagent || !NOTICE_RULES.includes(rule)) return false
   if (opt.notices.rules.includes(rule) || opt.notices.count >= 3) return false
-  if (a.now - opt.notices.at < 30 * 60_000) return false
+  if (a.now - opt.notices.at < (a.gapMs ?? 30 * 60_000)) return false
   // An Agent that has just lost detail to a compaction is left to rebuild it (§8.1).
   if (rule === "large_context" && opt.compactions > 0 && opt.since < 40) return false
   return true
