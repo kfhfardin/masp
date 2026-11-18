@@ -11,6 +11,11 @@ export const USAGE_BATCH_MAX = 500
 
 const count = z.number().int().nonnegative().max(1e10)
 
+// What a request was. LLD 13 §8: `keepalive` and `closeout` mark the requests of turns MASP itself caused (a keep-alive, a
+// close-out's checkpoint, a `Stop` checkpoint), so the report counts them apart and the added-token budget can be kept.
+export const SampleKind = z.enum(["turn", "compaction", "keepalive", "closeout"])
+export type SampleKind = z.infer<typeof SampleKind>
+
 // One model request. `input` is the uncached input only: input neither read from nor written to the cache.
 export const UsageSample = z.object({
   at: z.number().int().nonnegative(),
@@ -21,7 +26,7 @@ export const UsageSample = z.object({
   cache_read: count,
   output: count,                // reasoning included
   reasoning: count,             // the reasoning part of output; 0 when the host does not say
-  kind: z.enum(["turn", "compaction"]).default("turn"),
+  kind: SampleKind.default("turn"),
   // LLD 12 §11.1: sent only when the host records it. The lifetime of the cache this request wrote to, and the model's window.
   cache_ttl_s: z.number().int().positive().max(86_400).optional(),
   context_window: z.number().int().positive().max(1e8).optional(),
@@ -76,8 +81,13 @@ export type UsageRule = z.infer<typeof UsageRule>
 export const RECORD_ONLY_RULES: readonly UsageRule[] = ["model_switch", "cold_resume"]
 
 // LLD 12 §12.1: what a request counted under while a condition held. Exact sums of recorded tokens, never an estimate.
-export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy"])
+// LLD 13 §8: `keepalive` and `closeout` count MASP's own requests; `pause_return` and `pause_late` count the first request
+// after a pause long enough for a keep-alive, by whether it came inside the warm window. Their share is how often returns
+// inside the window happen (§5.1), measured from recorded requests only.
+export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "pause_return", "pause_late"])
 export type UsageCondition = z.infer<typeof UsageCondition>
+// The conditions that count MASP's own requests: the added tokens of the budget (LLD 13 §5.2).
+export const ADDED_CONDITIONS: readonly UsageCondition[] = ["keepalive", "closeout"]
 
 // GET /v1/usage/conditions (LLD 12 §12.3).
 export const UsageConditionGroup = z.enum(["agent", "condition", "model", "space"])
@@ -102,6 +112,47 @@ export const AgentCache = z.object({
   cold_cost: z.number().int().nullable(),
 })
 export type AgentCache = z.infer<typeof AgentCache>
+
+// LLD 13 §5. The settings of the idle plan, held by MainSpace and given to every adapter, so every host plans alike.
+export const IdleSettings = z.object({
+  window_s: z.number().int().positive(),          // MASP_WARM_WINDOW_S
+  margin_s: z.number().int().positive(),          // MASP_KEEPALIVE_MARGIN_S
+  min_context: z.number().int().nonnegative(),    // MASP_IDLE_MIN_CONTEXT
+  keepalive: z.boolean(),                         // MASP_KEEPALIVE
+  closeout: z.boolean(),                          // MASP_CLOSEOUT
+  budget_pct: z.number().nonnegative().max(100),  // MASP_ADDED_BUDGET_PCT
+})
+export type IdleSettings = z.infer<typeof IdleSettings>
+
+// GET /v1/agents/{id}/idle (LLD 13 §5): what an adapter needs to plan one Agent's idle period. The owner, or the adapter
+// credential of the Agent's own host; never an Agent. Tokens only. `returns` and `late` are the Agent's own counts of
+// requests after a pause, inside and after the window; `host_returns` and `host_late` the same for its host.
+export const AgentIdle = z.object({
+  // What the newest request was: after a compaction or a request MASP caused, the session is not eligible again (A1c).
+  last_kind: SampleKind,
+  cache: AgentCache,
+  context: count,
+  window: count,
+  floor: count,
+  subagent: z.boolean(),
+  consumed: count,
+  added: count,
+  returns: count,
+  late: count,
+  host_returns: count,
+  host_late: count,
+  weights: z.object({ read: z.number(), write: z.number(), output: z.number() }).nullable(),
+  settings: IdleSettings,
+})
+export type AgentIdle = z.infer<typeof AgentIdle>
+
+// POST /v1/agents/{id}/idle (LLD 13 §9): one idle action and how it ended, for the ledger. The adapter only; no content.
+export const IdleAction = z.object({
+  action: z.enum(["keepalive", "closeout"]),
+  outcome: z.enum(["done", "skipped", "aborted", "failed"]),
+  reason: z.string().max(40).regex(/^[a-z_]+$/).optional(),
+})
+export type IdleAction = z.infer<typeof IdleAction>
 
 // GET /v1/usage/held?platform= (LLD 12 §9.6): recipients on one host with a room message held longer than the notice delay.
 // Metadata only: a handle and a count, never room content.
@@ -167,7 +218,7 @@ export const AgentUsage = z.object({
   totals: UsageTotals,
   models: z.array(UsageTotals.extend({ provider: z.string(), model: z.string() })),
   series: z.array(UsageBucket),
-  recent: z.array(z.object({ at: z.number().int(), input: count, cache_write: count, cache_read: count, output: count, kind: z.enum(["turn", "compaction"]) })),
+  recent: z.array(z.object({ at: z.number().int(), input: count, cache_write: count, cache_read: count, output: count, kind: SampleKind })),
   last_context: z.number().int(),
   peak_context: z.number().int(),
   subagents: z.array(z.object({ ...AgentLabel, totals: UsageTotals })),

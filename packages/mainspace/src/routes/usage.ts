@@ -1,5 +1,5 @@
 import { Hono } from "hono"
-import { Platform, UsageConditionGroup, UsageGroup, UsageMeasure, UsageReport } from "@masp/shared"
+import { IdleAction, Platform, UsageConditionGroup, UsageGroup, UsageMeasure, UsageReport } from "@masp/shared"
 import type { AuthService } from "../services/auth.js"
 import type { UsageService } from "../services/usage.js"
 
@@ -68,6 +68,22 @@ export function usageRoutes(usage: UsageService, auth: AuthService): Hono {
   r.get("/agents/:id/cache", (c) => {
     if (!usage.agentRow(c.req.param("id"))) return c.json({ error: "NOT_FOUND" }, 404)
     return c.json(usage.cacheOf(c.req.param("id")))
+  })
+
+  // LLD 13 §5 and §9: the idle plan's inputs, for the owner and that host's adapter; the record of an idle action, for the
+  // adapter only. Access is decided in server.ts.
+  r.get("/agents/:id/idle", (c) => {
+    const agent = usage.agentRow(c.req.param("id"))
+    return agent ? c.json(usage.idleOf(agent)) : c.json({ error: "NOT_FOUND" }, 404)
+  })
+
+  r.post("/agents/:id/idle", async (c) => {
+    const parsed = IdleAction.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
+    const agent = usage.agentRow(c.req.param("id"))
+    if (!agent) return c.json({ error: "NOT_FOUND" }, 404)
+    usage.idleAction(agent, parsed.data)
+    return c.json({ recorded: true })
   })
 
   r.get("/usage/status", (c) => {

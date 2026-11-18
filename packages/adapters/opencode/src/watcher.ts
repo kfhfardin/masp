@@ -17,7 +17,12 @@ export const ACTIVITY_EVENTS = [
   "session.status",
 ]
 
+// LLD 13 §6: what the idle controller also needs to see of a turn MASP started (its tool calls and its reply). Not activity.
+export const IDLE_EVENTS = ["session.tool.input.started", "session.text.ended"]
+
 export interface WatcherHandlers {
+  // Every event of a session, as it came (LLD 13: the idle controller).
+  onEvent?(sessionID: string, type: string, data: Record<string, unknown>): void
   onCreated(data: SessionCreatedEvent["data"]): void
   onRenamed(sessionID: string, title: string): void
   onActivity(sessionID: string, type: string): void
@@ -40,10 +45,12 @@ export class SessionWatcher {
     const loop = async () => {
       while (!signal.aborted) {
         try {
-          for await (const event of this.host.event.subscribe({ types: ["session.created", "session.renamed", "session.compaction.ended", ...ACTIVITY_EVENTS], signal })) {
+          for await (const event of this.host.event.subscribe({ types: ["session.created", "session.renamed", "session.compaction.ended", ...ACTIVITY_EVENTS, ...(handlers.onEvent ? IDLE_EVENTS : [])], signal })) {
             const sessionID = event.data?.sessionID
             if (!sessionID) continue
             if (event.type === "session.step.ended" || event.type === "session.compaction.ended") handlers.onUsage?.(sessionID, event)
+            handlers.onEvent?.(sessionID, event.type, (event.data ?? {}) as Record<string, unknown>)
+            if (IDLE_EVENTS.includes(event.type)) continue
             if (event.type === "session.created") handlers.onCreated((event as SessionCreatedEvent).data)
             else if (event.type === "session.renamed") handlers.onRenamed(sessionID, (event as SessionRenamedEvent).data.title)
             else if (event.type === "session.compaction.ended") handlers.onCompacted?.(sessionID)

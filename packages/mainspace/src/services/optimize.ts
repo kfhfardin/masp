@@ -31,9 +31,10 @@ export interface OptState {
   pending: { rule: UsageRule; detail: Record<string, number | string> } | null
   expiring_for: number | null   // the last request a cache_expiring warning was raised for (once per idle period)
   regrowth_due: boolean         // a compaction's regrowth is still to be measured
+  masp: { at: number; kind: "keepalive" | "closeout" } | null   // LLD 13: the newest request MASP caused
 }
 
-export const NEW_OPT_STATE: OptState = { compactions: 0, since: 0, c0: null, growth: null, regrowth: [], raise: 0, level: 0, notices: { count: 0, at: 0, rules: [] }, pending: null, expiring_for: null, regrowth_due: false }
+export const NEW_OPT_STATE: OptState = { compactions: 0, since: 0, c0: null, growth: null, regrowth: [], raise: 0, level: 0, notices: { count: 0, at: 0, rules: [] }, pending: null, expiring_for: null, regrowth_due: false, masp: null }
 
 // §8.1: after a compaction, the growth over the next requests against the Agent's own normal growth. A compaction at a good
 // moment is followed by ordinary growth; one too early by a burst of re-reading. Pure; null until 10 requests are in.
@@ -55,7 +56,9 @@ const lastCompactionBefore = (s: readonly RecentSample[], i: number): number => 
 }
 const sameModel = (a: RecentSample, b: RecentSample) => !a.model || !b.model || a.model === b.model
 
-export interface Held { condition: UsageCondition; tokens: number; detail: Record<string, number | string> }
+// The conditions a rule judges; LLD 13's counts of MASP's own requests and of pauses are not among them.
+export type RuleCondition = Exclude<UsageCondition, "keepalive" | "closeout" | "pause_return" | "pause_late">
+export interface Held { condition: RuleCondition; tokens: number; detail: Record<string, number | string> }
 export interface AssessContext { limits: OptLimits; floor: number; ttlS: number; usualOutput: number | null }
 
 // The conditions that hold for request `i` of an Agent's requests in time order, judged against that Agent's own earlier

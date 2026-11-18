@@ -99,7 +99,13 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     if (path === "/v1/usage" || path === "/v1/usage/metrics" || path === "/v1/usage/conditions") auth.human(c.req.raw)
     // LLD 12: the cache model and the held-message counts. The owner, or the adapter credential of the Agent's own platform;
     // never an Agent, so no usage figure can reach a model.
-    const cachePath = path.match(/^\/v1\/agents\/([^/]+)\/cache$/)
+    // LLD 13 §5 and §9: the idle plan's inputs read the same way; the record of an idle action is the adapter's alone.
+    const idlePath = path.match(/^\/v1\/agents\/([^/]+)\/idle$/)
+    if (idlePath && method === "POST") {
+      if (!who) throw new AuthError()
+      if (who.kind !== "adapter") throw new AuthError("FORBIDDEN", 403)
+    }
+    const cachePath = path.match(/^\/v1\/agents\/([^/]+)\/(cache|idle)$/)
     if (cachePath || path === "/v1/usage/held") {
       if (!who) throw new AuthError()
       if (who.kind === "agent") throw new AuthError("FORBIDDEN", 403)

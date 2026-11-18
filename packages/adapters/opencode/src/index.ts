@@ -6,6 +6,7 @@ import { appendText, buildSystemPart, userTurns } from "./context.js"
 import { confirmParticipation } from "./consent.js"
 import { Coalescer, SessionStatusMap, WakeBudget, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
+import { IdleController } from "./idle.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
 import { PluginStore } from "./store.js"
@@ -71,11 +72,24 @@ export default Plugin.define({
       if (!models.has(sessionID)) models.set(sessionID, host.session.get({ sessionID }).then(s => s.model).catch(() => undefined))
       return models.get(sessionID)!
     }
+    // LLD 13 §6: keep a stopped session's cache warm through a short break, then close it out while it is still warm. Needs the
+    // host's synthetic turns and the usage the plan is computed from.
+    const idle = options.dispatch.enabled && options.usage.enabled && typeof host.session.synthetic === "function"
+      ? new IdleController({ host, client, agentOf: (id) => store.getAgent(id).then(r => r?.agentID), isIdle: (id) => statuses.get(id) === "idle", log })
+      : undefined
     watcher.start({
+      onEvent: (sessionID, type, data) => {
+        if (!idle) return
+        // The plan reads the Agent's usage, so the turn that just ended is reported first.
+        if (type === "session.idle") void (usage ? usage.flush(sessionID) : Promise.resolve()).then(() => idle.onEvent(sessionID, type, data))
+        else idle.onEvent(sessionID, type, data)
+      },
       onUsage: (sessionID, event) => {
         if (!usage) return
+        const kind = idle?.kindOf(sessionID)
         void modelOf(sessionID).then(model => {
           const item = usageFromEvent(event, model)
+          if (item && kind && item.sample.kind === "turn") item.sample.kind = kind
           if (item) usage.add(sessionID, item)
           if (statuses.get(sessionID) === "idle") void usage.flush(sessionID)
         })
@@ -187,6 +201,7 @@ export default Plugin.define({
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
     return () => {
       deliveryLifetime.abort()
+      idle?.stop()
       watcher.stop()
       void usage?.stop()
       queue.stop()

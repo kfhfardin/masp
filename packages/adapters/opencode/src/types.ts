@@ -121,6 +121,9 @@ export interface PluginHost {
     synthetic?:
       | ((input: { sessionID: string; text: string; description?: string; delivery?: "queue" | "steer"; metadata?: Record<string, unknown> }) => Promise<unknown>)
       | undefined
+    // LLD 13 §6: the host's own compaction of a session, and stopping its running turn. Present on OpenCode 2.2.0.
+    compact?: ((input: { sessionID: string }) => Promise<unknown>) | undefined
+    interrupt?: ((input: { sessionID: string; resume?: boolean }) => Promise<unknown>) | undefined
   }
   event: {
     subscribe(options: { types: string[]; signal?: AbortSignal }): AsyncIterable<SessionEvent>

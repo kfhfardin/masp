@@ -97,6 +97,7 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       rosterMaxLines: meta.roster?.maxLines,
       dispatch: meta.dispatch?.enabled === false ? undefined : client,
       wakeBudget: meta.dispatch?.wakeBudget,
+      idle: client,
     })
     const out = await dispatcher.handle(input)
     if (input.hook_event_name === "PreToolUse") {
@@ -112,8 +113,14 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     }
     await queue.idle(5_000)
     // The only stdout this script ever produces: documented hook JSON, on the events Claude Code reads it from.
-    if (out?.additionalContext && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: out.additionalContext } }) + "\n")
+    if ((out?.additionalContext || out?.systemMessage) && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
+      // `systemMessage` is shown to the user only (LLD 13 §7.2); `additionalContext` reaches the model.
+      const system = input.hook_event_name === "SessionStart" && out.systemMessage ? { systemMessage: out.systemMessage } : {}
+      const context = out.additionalContext ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: out.additionalContext } } : {}
+      process.stdout.write(JSON.stringify({ ...system, ...context }) + "\n")
+    } else if (out?.compactInstructions && input.hook_event_name === "PreCompact") {
+      // PreCompact: plain stdout becomes instructions for the summary (under the host's 10,000-character cap).
+      process.stdout.write(out.compactInstructions + "\n")
     } else if (out?.decision === "block" && input.hook_event_name === "Stop") {
       process.stdout.write(JSON.stringify({ decision: "block", reason: out.reason }) + "\n")
     }

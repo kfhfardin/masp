@@ -31,6 +31,7 @@ Invitations (I43, I46, I48): the universal adapter's watcher also shows the same
 - `RegistrationBuilder.build` → `test/build.test.ts`
 - `Backfill.run` → `test/backfillRun.test.ts` (including the HTTP fallback for runtimes without `session.list`)
 - `usageFromEvent` (`src/usage.ts`) → `test/usageFromEvent.test.ts`
+- `IdleController` (`src/idle.ts`) → `test/idleController.test.ts`: LLD 13 §6, runs `idlePlan` for a session that stopped: the keep-alive and the close-out through `session.synthetic`, the compaction through `session.compact` only after the Agent replied `saved`, `session.interrupt` for a MASP turn the user overtakes or one that calls a tool it may not. It sees the session's events through the watcher (`onEvent`, with `session.tool.input.started` and `session.text.ended`) and marks the requests of its turns `keepalive` or `closeout`. A plugin restart drops a pending plan (the next idle plans again); nothing is planned after a close-out until the user's next turn.
 - `buildSystemPart` → `test/buildSystemPart.test.ts`
 - `decideDelivery` (with `SessionStatusMap`, `makeDeliverer`, `makeBatchDeliverer`) → `test/decideDelivery.test.ts`: native invitation tasks do not block other delivery, claim deduplication, exact recipient routing, location ownership and unload guards.
 

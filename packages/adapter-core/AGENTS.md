@@ -30,6 +30,7 @@ Reusable adapter mechanics shared by every host: durable registration queue, act
 - `nextContext` (with `rebuildsContext`, `src/roster.ts`) → `test/nextContext.test.ts`: the whole block once per context and nothing afterwards; the cost rule behind it is in LLD 05 §6.1
 - `renderContext` → `test/renderContext.test.ts` (also per-Agent `RosterClient` isolation of SubSpace sections; LLD 12 `WORKING_RULES` once, when the roster section says `working_rules`). `frameDispatch` frames an LLD 12 optimization notice (`system`, ref `opt_`) as MASP's own words; `ActivityReporter.report` sends `prompt` on a user prompt, unthrottled, so MainSpace resets the waiting bound; `subspaceCall` extends its timeout by `wait_s` and passes the host's abort signal.
 - `planInviteNotices` (with `inviteNotice`) → `test/planInviteNotices.test.ts`
+- `idlePlan` (with `returnShare` and `withinBudget`, `src/idle.ts`) → `test/idlePlan.test.ts`: LLD 13 §5, when a stopped session gets a keep-alive and a close-out, identical for every host; the cost check (§5.1) and the 1% added-token budget (§5.2). `src/idle.ts` also holds the fixed wording of both turns, the `PreCompact` keep-instructions and the cold-resume line. `MainSpaceClient.idle` and `idleAction` read the plan's inputs and record an action under the adapter credential with no Agent.
 - `FileStore.setAgent` (with `getAgent`) → `test/setAgent.test.ts`: one file per session, so concurrent hooks never drop another session's record; the old shared file is still read
 
 ## Boundaries
