@@ -368,3 +368,17 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - The Codex long-stop notice (`planIdleNotices`) and the report's keep-alive/close-out rows on the dashboard.
 
 **Integration tests** I62–I66 (approved 2026-11-18): I62, I63 and I64 pass on OpenCode 2.2.0, I65 on Claude Code and Codex 0.167, I66 on the server. TESTING.md records the run.
+
+## 16. Spike results (2026-11-18)
+
+Run on the owner's approval ("yes") in throwaway host folders with the owner's login copied in and no MASP hooks or MCP, so nothing reached the live MainSpace or the owner's host history. Codex 0.167.0-alpha.3.2 (the owner's default model, low reasoning effort), Claude Code 2.1.325 (Haiku), OpenCode 2.2.0 (loopback model, no tokens).
+
+| # | Host | Result |
+|---|---|---|
+| S1 | Codex | `model_post_turn_compact_threshold_percent` compacts **inside the same turn**, after the `Stop` hooks and before `turn/completed` (`contextCompaction` item, hook `trigger: "auto"`). On this account the compaction runs on the server: the rollout's `compacted` record keeps the user messages verbatim and replaces the rest with one encrypted `compaction` item. |
+| S2 | Codex | `PreCompact` receives `session_id`, `turn_id`, `transcript_path`, `cwd`, `model`, `trigger` (`auto` or `manual`), and nothing else. Its stdout is not recorded and has no output field for summary instructions; exit 2 is reported as a failed hook and **does not block** the compaction. `compact_prompt` does not reach the server-side compaction either (a required marker was absent afterwards). Nothing MASP sends can shape a Codex summary. |
+| S3 | Codex | A `Stop` block (`{"decision":"block","reason":…}`) continues the turn exactly once with the reason as a `hookPrompt` item; the follow-up `Stop` has `stop_hook_active: true`. Order: `Stop` → `Stop` (active) → `PreCompact` → compaction → `PostCompact` → `turn/completed`. A `Stop` checkpoint therefore runs before a post-turn compaction. |
+| S3 | Claude Code | The same: one continuation, the follow-up `Stop` has `stop_hook_active: true`. |
+| — | Claude Code | `PreCompact` stdout **does** reach the summary (a manual `/compact`: the required marker was in `compact_summary`), so the shipped keep-instructions work. `PreCompact` input: `trigger`, `custom_instructions`; `PostCompact` carries `compact_summary`. A resume's `SessionStart` carries `seconds_since_last_response`, `context_tokens`, `prompt_cache_likely_expired` and an estimated cost (ignored: tokens only). |
+| S4 | Claude Code | Idle compaction runs only in an interactive session, on the one-hour cache, at or above `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` (default 200,000, floor 100,000), about an hour after the last request (documented). Observation: see below. Haiku 5.5's window is 1,000,000 tokens, so one absolute minimum covers very different windows (Q8). |
+| — | OpenCode | `session.generate` (`POST /api/session/{id}/generate {prompt}`) sends the session's last request byte for byte (system, 12 tools, messages) with the reply and the prompt appended, returns only text, and adds nothing to the transcript. A provider cache would serve it and the conversation stays untouched: a better keep-alive than `session.synthetic`. The host records no message for it, so the plugin would report its tokens itself. |
