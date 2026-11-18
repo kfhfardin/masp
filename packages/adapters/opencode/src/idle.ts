@@ -1,5 +1,5 @@
 import type { AgentIdle, IdleAction, SampleKind } from "@masp/shared"
-import { CLOSEOUT_TEXT, KEEPALIVE_TEXT, idlePlan, type IdleStep, type Logger } from "@masp/adapter-core"
+import { CLOSEOUT_TEXT, KEEPALIVE_TEXT, idlePlan, savedSince, type IdleStep, type Logger } from "@masp/adapter-core"
 import type { PluginHost } from "./types.js"
 
 // LLD 13 §6 on OpenCode: when work in a session stops, keep its cache warm through a short break with one keep-alive per
@@ -46,7 +46,6 @@ const allowedInCheckpoint = (name: string) => CHECKPOINT_TOOLS.some(t => name ==
 // with code calling `tools.masp.<name>(…)`. Such code is allowed in a checkpoint only when it does nothing but call those two
 // tools (and `search`): no other tool, no HTTP, no way to reach `tools` indirectly.
 const CODE_TOOL = "execute"
-const SAVED_FIELDS = ["task", "state", "next"]
 export function checkpointCode(input: string): boolean {
   let code: unknown
   try { code = (JSON.parse(input) as { code?: unknown }).code } catch { return false }
@@ -184,7 +183,7 @@ export class IdleController {
     }
     // §6.2 A4: nothing is compacted unless the Agent said it saved and its self-space shows it did: `task`, `state` and `next`
     // all written during this checkpoint. A reply alone is not trusted (I63: a model can say "saved" after its saves failed).
-    if (!/\bsaved\b/i.test(turn.text.trim().split(/\s+/).slice(-3).join(" ")) || !(await this.savedSince(turn.agentID, turn.at))) {
+    if (!/\bsaved\b/i.test(turn.text.trim().split(/\s+/).slice(-3).join(" ")) || !(await savedSince(this.deps.client, turn.agentID, turn.at))) {
       s.steps = []
       void this.deps.client.idleAction(turn.agentID, { action, outcome: "failed", reason: "not_saved" })
       return
@@ -198,14 +197,6 @@ export class IdleController {
     } catch {
       void this.deps.client.idleAction(turn.agentID, { action, outcome: "failed", reason: "compact" })
     } finally { s.compacting = false; s.steps = [] }
-  }
-
-  private async savedSince(agentID: string, at: number): Promise<boolean> {
-    try {
-      const out = await this.deps.client.subspaceCall("masp_subspace_read", { subspace_id: "self" }, agentID) as { fields?: { name?: unknown; set_at?: unknown }[] }
-      // The same machine's clock on both sides; a little slack for the request in flight.
-      return SAVED_FIELDS.every(n => (out.fields ?? []).some(f => f.name === n && typeof f.set_at === "number" && f.set_at >= at - 5_000))
-    } catch { return false }
   }
 
   private abortTurn(sessionID: string, s: State, reason: string): void {

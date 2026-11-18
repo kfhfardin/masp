@@ -15,6 +15,20 @@ export interface UsageRecord { key: string; start: number; sample: UsageSample }
 
 // The complete lines appended to `path` since byte `cursor`, at most `maxBytes` of them. Opened read-only and closed at once.
 // Undefined when the file is missing or shorter than the cursor (the host replaced it): nothing is read then.
+// LLD 13 §7.2: the last `bytes` of a host's record, for the size of its newest request at a `Stop`. A first line cut in half is
+// not JSON and every parser skips it.
+export function readTail(path: string, bytes = 512 * 1024): LineAt[] {
+  let size: number
+  try { size = statSync(path).size } catch { return [] }
+  return readAppended(path, Math.max(0, size - bytes), bytes)?.lines ?? []
+}
+
+// The context of the newest request among `records`: everything it sent, cached or not.
+export function newestContext(records: readonly UsageRecord[]): { context: number; window?: number | undefined } | undefined {
+  const s = records.at(-1)?.sample
+  return s ? { context: s.input + s.cache_read + s.cache_write, window: s.context_window } : undefined
+}
+
 export function readAppended(path: string, cursor: number, maxBytes = USAGE_PASS_BYTES): { lines: LineAt[]; end: number; eof: boolean; full: boolean } | undefined {
   let fd: number
   try { fd = openSync(path, "r") } catch { return undefined }

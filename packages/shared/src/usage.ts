@@ -13,7 +13,8 @@ const count = z.number().int().nonnegative().max(1e10)
 
 // What a request was. LLD 13 §8: `keepalive` and `closeout` mark the requests of turns MASP itself caused (a keep-alive, a
 // close-out's checkpoint, a `Stop` checkpoint), so the report counts them apart and the added-token budget can be kept.
-export const SampleKind = z.enum(["turn", "compaction", "keepalive", "closeout"])
+// `checkpoint`: the requests of a Stop checkpoint on Claude Code or Codex (LLD 13 §7.2).
+export const SampleKind = z.enum(["turn", "compaction", "keepalive", "closeout", "checkpoint"])
 export type SampleKind = z.infer<typeof SampleKind>
 
 // One model request. `input` is the uncached input only: input neither read from nor written to the cache.
@@ -81,13 +82,13 @@ export type UsageRule = z.infer<typeof UsageRule>
 export const RECORD_ONLY_RULES: readonly UsageRule[] = ["model_switch", "cold_resume"]
 
 // LLD 12 §12.1: what a request counted under while a condition held. Exact sums of recorded tokens, never an estimate.
-// LLD 13 §8: `keepalive` and `closeout` count MASP's own requests; `pause_return` and `pause_late` count the first request
+// LLD 13 §8: `keepalive`, `closeout` and `checkpoint` count MASP's own requests; `pause_return` and `pause_late` count the first request
 // after a pause long enough for a keep-alive, by whether it came inside the warm window. Their share is how often returns
 // inside the window happen (§5.1), measured from recorded requests only.
-export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "pause_return", "pause_late"])
+export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "checkpoint", "pause_return", "pause_late"])
 export type UsageCondition = z.infer<typeof UsageCondition>
 // The conditions that count MASP's own requests: the added tokens of the budget (LLD 13 §5.2).
-export const ADDED_CONDITIONS: readonly UsageCondition[] = ["keepalive", "closeout"]
+export const ADDED_CONDITIONS: readonly UsageCondition[] = ["keepalive", "closeout", "checkpoint"]
 
 // GET /v1/usage/conditions (LLD 12 §12.3).
 export const UsageConditionGroup = z.enum(["agent", "condition", "model", "space"])
@@ -120,6 +121,7 @@ export const IdleSettings = z.object({
   min_context: z.number().int().nonnegative(),    // MASP_IDLE_MIN_CONTEXT
   keepalive: z.boolean(),                         // MASP_KEEPALIVE
   closeout: z.boolean(),                          // MASP_CLOSEOUT
+  checkpoint: z.boolean(),                        // MASP_CHECKPOINT
   budget_pct: z.number().nonnegative().max(100),  // MASP_ADDED_BUDGET_PCT
 })
 export type IdleSettings = z.infer<typeof IdleSettings>
@@ -148,7 +150,7 @@ export type AgentIdle = z.infer<typeof AgentIdle>
 
 // POST /v1/agents/{id}/idle (LLD 13 §9): one idle action and how it ended, for the ledger. The adapter only; no content.
 export const IdleAction = z.object({
-  action: z.enum(["keepalive", "closeout"]),
+  action: z.enum(["keepalive", "closeout", "checkpoint"]),
   outcome: z.enum(["done", "skipped", "aborted", "failed"]),
   reason: z.string().max(40).regex(/^[a-z_]+$/).optional(),
 })

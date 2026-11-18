@@ -78,7 +78,7 @@ export const DEFAULT_OPT_LIMITS: OptLimits = {
   outputFloor: 3000, outputFactor: 2, compactFloorShare: 0.5, windowDefault: 200_000,
   weights: { read: 0.1, write: 1.25, write1h: 2, output: 5 }, regrowthFactor: 2, regrowthStep: 20_000, pauseS: 60,
   cacheTtlDefaultS: 300, coldWakeMaxContext: 50_000, heldNoticeS: 120, waitBudgetS: 1800, waitBudgetReads: 20, sweepMs: 30_000, repeatS: 1800,
-  idle: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, budget_pct: 1 },
+  idle: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, checkpoint: true, budget_pct: 1 },
 }
 
 export function optLimitsFromEnv(env: NodeJS.ProcessEnv): OptLimits {
@@ -108,7 +108,7 @@ export function optLimitsFromEnv(env: NodeJS.ProcessEnv): OptLimits {
     idle: {
       window_s: num("MASP_WARM_WINDOW_S", D.idle.window_s, Number.isInteger), margin_s: num("MASP_KEEPALIVE_MARGIN_S", D.idle.margin_s, Number.isInteger),
       min_context: num("MASP_IDLE_MIN_CONTEXT", D.idle.min_context, (v) => Number.isInteger(v) && v >= 0),
-      keepalive: env.MASP_KEEPALIVE !== "off", closeout: env.MASP_CLOSEOUT !== "off",
+      keepalive: env.MASP_KEEPALIVE !== "off", closeout: env.MASP_CLOSEOUT !== "off", checkpoint: env.MASP_CHECKPOINT !== "off",
       budget_pct: num("MASP_ADDED_BUDGET_PCT", D.idle.budget_pct, (v) => v >= 0 && v <= 100),
     },
   }

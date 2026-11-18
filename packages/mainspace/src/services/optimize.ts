@@ -31,7 +31,7 @@ export interface OptState {
   pending: { rule: UsageRule; detail: Record<string, number | string> } | null
   expiring_for: number | null   // the last request a cache_expiring warning was raised for (once per idle period)
   regrowth_due: boolean         // a compaction's regrowth is still to be measured
-  masp: { at: number; kind: "keepalive" | "closeout" } | null   // LLD 13: the newest request MASP caused
+  masp: { at: number; kind: "keepalive" | "closeout" | "checkpoint" } | null   // LLD 13: the newest request MASP caused
 }
 
 export const NEW_OPT_STATE: OptState = { compactions: 0, since: 0, c0: null, growth: null, regrowth: [], raise: 0, level: 0, notices: { count: 0, at: 0, rules: [] }, pending: null, expiring_for: null, regrowth_due: false, masp: null }
@@ -57,7 +57,7 @@ const lastCompactionBefore = (s: readonly RecentSample[], i: number): number => 
 const sameModel = (a: RecentSample, b: RecentSample) => !a.model || !b.model || a.model === b.model
 
 // The conditions a rule judges; LLD 13's counts of MASP's own requests and of pauses are not among them.
-export type RuleCondition = Exclude<UsageCondition, "keepalive" | "closeout" | "pause_return" | "pause_late">
+export type RuleCondition = Exclude<UsageCondition, "keepalive" | "closeout" | "checkpoint" | "pause_return" | "pause_late">
 export interface Held { condition: RuleCondition; tokens: number; detail: Record<string, number | string> }
 export interface AssessContext { limits: OptLimits; floor: number; ttlS: number; usualOutput: number | null }
 

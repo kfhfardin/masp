@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import type { AgentIdle } from "@masp/shared"
-import { KEEP_INSTRUCTIONS, coldResumeLine } from "@masp/adapter-core"
+import { CHECKPOINT_TEXT, KEEP_INSTRUCTIONS, coldResumeLine } from "@masp/adapter-core"
 import { harnesses } from "../harness/index.js"
 import { startServer, waitFor } from "../helpers/server.js"
 import { ok } from "../helpers/subspaces.js"
@@ -10,8 +10,9 @@ import { idleEnv, sleep } from "../helpers/idle.js"
 // and does not. With the timers that give an OpenCode session a keep-alive and a close-out within 25 s, a large session here
 // goes idle and nothing happens: no turn, no idle action in the ledger. Where the host has the mechanism (Claude Code), the
 // built hook answers PreCompact with the keep-instructions and nothing else, and a resume the host reports as cold at or
-// above the Agent's floor shows the user one line and gives the model nothing. Codex PreCompact, post-turn compaction and the
-// Stop checkpoint wait for spikes S1–S3 (TESTING.md); OpenCode is I62–I64.
+// above the Agent's floor shows the user one line and gives the model nothing. On both hosts, a turn ending close to the host's
+// own compaction is continued once with the checkpoint, the Agent's saves are checked, and the next turn's end continues nothing
+// (§7.2; no host setting is changed, owner decision 2026-11-18). Codex has no summary instructions (S2); OpenCode is I62–I64.
 const U = { input: 2_000, cacheRead: 60_000, output: 50 }
 
 for (const h of harnesses.filter(x => x.platform !== "opencode")) it.skipIf(!h.available())(`I65 [${h.platform}]: no MASP-started turn; the host's own compaction and resume carry the outcome`, async () => {
@@ -36,6 +37,20 @@ for (const h of harnesses.filter(x => x.platform !== "opencode")) it.skipIf(!h.a
     const events = (await ok<{ events: { type: string; subject_id: string }[] }>(server.baseUrl, `/v1/events?limit=1000&subject_id=${id}`)).events
     expect(events.filter(e => e.type === "agent.kept_warm" || e.type === "agent.closed_out")).toEqual([])
     expect((await idle()).added).toBe(0)
+
+    // §7.2: a turn ends with the context past 85% of any window the host states or MainSpace knows: one continuation to save.
+    const near = { input: 2_000, cacheRead: 4_000_000, output: 50 }
+    await rig.respond(s, near)
+    expect(await rig.finishTurn(s)).toEqual({ blocked: true, reason: CHECKPOINT_TEXT })
+    for (const name of ["task", "state", "next"]) await rig.callTool(s, "masp_field_set", { subspace_id: "self", name, type: "text", value: "I65 " + name })
+    expect((await rig.finishTurn(s, true))?.blocked ?? false).toBe(false)
+    const checkpoints = async () => (await ok<{ events: { type: string; payload: { outcome?: string } }[] }>(server.baseUrl, `/v1/events?limit=1000&subject_id=${id}`)).events.filter(e => e.type === "agent.checkpointed")
+    await waitFor(async () => (await checkpoints()).length === 1, 10_000, "the checkpoint recorded")
+    expect((await checkpoints())[0]!.payload.outcome).toBe("done")
+    // At most one per compaction: the next turn ending as close continues nothing.
+    await rig.respond(s, near)
+    expect((await rig.finishTurn(s))?.blocked ?? false).toBe(false)
+    expect(await checkpoints()).toHaveLength(1)
 
     if (h.platform === "claude-code") {
       // PreCompact: exactly the keep-instructions on stdout, no JSON, nothing for the model.

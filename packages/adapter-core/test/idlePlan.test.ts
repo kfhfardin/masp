@@ -1,6 +1,7 @@
 import { expect, it } from "vitest"
-import type { AgentIdle } from "@masp/shared"
+import type { AgentIdle, IdleAction } from "@masp/shared"
 import { idlePlan, withinBudget, type IdleInput } from "../src/idle.js"
+import { CHECKPOINT_TEXT, CURRENT_MS, afterCompaction, checkpointStep, type CheckpointClient, type CheckpointInput } from "../src/checkpoint.js"
 
 const T0 = 1_000_000
 const idle = (over: Partial<AgentIdle> = {}, settings: Partial<AgentIdle["settings"]> = {}): AgentIdle => ({
@@ -9,7 +10,7 @@ const idle = (over: Partial<AgentIdle> = {}, settings: Partial<AgentIdle["settin
   context: 480_000, window: 1_000_000, floor: 500_000 - 20_000, subagent: false,
   consumed: 400_000_000, added: 0, returns: 6, late: 4, host_returns: 0, host_late: 0,
   weights: { read: 0.1, write: 1.25, output: 5 },
-  settings: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, budget_pct: 1, ...settings },
+  settings: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, checkpoint: true, budget_pct: 1, ...settings },
   ...over,
 })
 const input = (i: AgentIdle, over: Partial<IdleInput> = {}): IdleInput => ({ ended_at: T0, outcome: "ok", masp_turn: false, idle: i, ...over })
@@ -64,4 +65,71 @@ it("counts MASP's own tokens in what was consumed when it checks the budget, and
 it("with keep-alives off closes out at the cache's own last warm moment; with close-outs off only keeps warm", () => {
   expect(actions(idlePlan(input(idle({}, { keepalive: false }))))).toEqual([["closeout", 270]])
   expect(actions(idlePlan(input(idle({}, { closeout: false }))))).toEqual([["keepalive", 270]])
+})
+
+// LLD 13 §7.2: the Stop checkpoint on Claude Code and Codex (checkpointStep, with checkpointDue, savedSince and afterCompaction).
+const NOW = 10_000_000
+const cpIdle = (over: Partial<AgentIdle> = {}, settings: Partial<AgentIdle["settings"]> = {}): AgentIdle => ({
+  last_kind: "turn", cache: { warm: true, warm_until: NOW + 3_000_000, ttl_s: 3600, cold_cost: 0 },
+  context: 400_000, window: 1_000_000, floor: 500_000, subagent: false,
+  consumed: 400_000_000, added: 0, returns: 0, late: 0, host_returns: 0, host_late: 0, weights: null,
+  settings: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, checkpoint: true, budget_pct: 1, ...settings },
+  ...over,
+})
+
+function client(i: AgentIdle | undefined, savedAt: number | null) {
+  const actions: IdleAction[] = []
+  const c: CheckpointClient = {
+    idle: async () => i,
+    idleAction: async (_id, a) => { actions.push(a); return true },
+    subspaceCall: async () => ({ fields: savedAt === null ? [] : ["task", "state", "next"].map(name => ({ name, set_at: savedAt })) }),
+  }
+  return { c, actions }
+}
+const step = (c: CheckpointClient, over: Partial<CheckpointInput> = {}) =>
+  checkpointStep(c, { agentID: "agt_1", active: false, meta: {}, now: NOW, context: () => ({ context: 900_000 }), ...over })
+
+it("continues a turn ending close to the host's compaction once, and records it done when the Agent saved", async () => {
+  const { c, actions } = client(cpIdle(), null)
+  const first = await step(c)
+  expect(first).toEqual({ block: CHECKPOINT_TEXT, meta: { checkpoint: NOW } })
+  const saved = client(cpIdle(), NOW + 2_000)
+  const second = await step(saved.c, { active: true, meta: first.meta, now: NOW + 5_000 })
+  expect(second).toEqual({ meta: { checkpointed: true } })
+  expect(saved.actions).toEqual([{ action: "checkpoint", outcome: "done" }])
+  // At most one per compaction; the host's compaction clears the mark.
+  expect(await step(c, { meta: second.meta })).toEqual({})
+  expect(afterCompaction(second.meta)).toEqual({})
+  expect(actions).toEqual([])
+})
+
+it("records a checkpoint whose saves did not land as failed, and one cut short as aborted", async () => {
+  const notSaved = client(cpIdle(), null)
+  expect(await step(notSaved.c, { active: true, meta: { checkpoint: NOW } })).toEqual({ meta: { checkpointed: true } })
+  expect(notSaved.actions).toEqual([{ action: "checkpoint", outcome: "failed", reason: "not_saved" }])
+  const cut = client(cpIdle(), null)
+  await step(cut.c, { active: false, meta: { checkpoint: NOW } })
+  expect(cut.actions).toEqual([{ action: "checkpoint", outcome: "aborted", reason: "interrupted" }])
+})
+
+it("does nothing far from the window, for a subagent, when switched off, after another block, or when the self-space is current", async () => {
+  const none = async (i: AgentIdle, over: Partial<CheckpointInput> = {}, savedAt: number | null = null) => {
+    const { c, actions } = client(i, savedAt)
+    expect(await step(c, over)).toEqual({})
+    expect(actions).toEqual([])
+  }
+  await none(cpIdle(), { context: () => ({ context: 800_000 }) })
+  await none(cpIdle(), { context: () => ({ context: 450_000, window: 475_000 }) }, NOW - CURRENT_MS + 1_000)
+  await none(cpIdle({ subagent: true }))
+  await none(cpIdle({}, { checkpoint: false }))
+  await none(cpIdle(), { active: true })
+  await none(cpIdle(), {}, NOW - 60_000)
+})
+
+it("uses the window the host states over MainSpace's, and skips once, recorded, when the budget does not allow it", async () => {
+  const stated = client(cpIdle({ window: 2_000_000 }), null)
+  expect((await step(stated.c, { context: () => ({ context: 450_000, window: 475_000 }) })).block).toBe(CHECKPOINT_TEXT)
+  const poor = client(cpIdle({ consumed: 10_000_000 }), null)
+  expect(await step(poor.c)).toEqual({ meta: { checkpointed: true } })
+  expect(poor.actions).toEqual([{ action: "checkpoint", outcome: "skipped", reason: "budget" }])
 })

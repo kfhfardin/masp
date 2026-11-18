@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
+import { CHECKPOINT_TEXT } from "@masp/adapter-core"
 import { findRollout, usageFromRollout } from "../src/usage.js"
 
 // Record shapes as Codex 0.16x writes them (checked on the owner's rollouts, 2026-11-14), text removed.
@@ -26,6 +27,14 @@ describe("usageFromRollout", () => {
     expect(usageFromRollout([meta, started, usage("resp_1", "turn_1", 10, 0, 5, 0)].map((text, i) => ({ offset: i, text })), { provider: "openai", model: "m" })[0]!.sample.context_window).toBe(258_400)
     // A pass that starts after the thread's first lines uses what the registration knew.
     expect(usageFromRollout([{ offset: 0, text: usage("resp_3", "turn_9", 10, 0, 5, 0) }], { provider: "openai", model: "gpt-6.1" })[0]!.sample).toMatchObject({ provider: "openai", model: "gpt-6.1" })
+  })
+
+  // LLD 13 §7.2 (S3): a Stop continuation is a user message wrapping the hook's reason; the responses after a checkpoint's are MASP's.
+  it("counts the responses after a checkpoint's hook prompt as checkpoint, up to the next user message", () => {
+    const said = (text: string) => JSON.stringify({ timestamp: "2026-11-15T06:10:58.000Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } })
+    const lines = [turn("turn_1", "m"), said("hi"), usage("r1", "turn_1", 10, 0, 5, 0), said('<hook_prompt hook_run_id="stop:2">' + CHECKPOINT_TEXT + "</hook_prompt>"), usage("r2", "turn_1", 10, 0, 5, 0), usage("r3", "turn_1", 10, 0, 5, 0), said("next"), usage("r4", "turn_1", 10, 0, 5, 0)]
+      .map((text, i) => ({ offset: i, text }))
+    expect(usageFromRollout(lines, { provider: "openai", model: "m" }).map(r => r.sample.kind)).toEqual(["turn", "checkpoint", "checkpoint", "turn"])
   })
 
   it("finds a thread's rollout in the day folders around its start", () => {

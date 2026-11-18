@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { UsageCursors, reportFile, type LineAt, type UsageClient, type UsageRecord } from "@masp/adapter-core"
+import { CHECKPOINT_MARK, UsageCursors, reportFile, type LineAt, type UsageClient, type UsageRecord } from "@masp/adapter-core"
 import { Thread, hostID } from "./identity.js"
 import { clientFor, threadDir, threadStore, type Enrollment } from "./state.js"
 
@@ -20,8 +20,12 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
   let provider = fallback.provider, model = fallback.model
   // LLD 12 §11.1: Codex states the model's context window on each turn's start and token count (`model_context_window`).
   let window: number | undefined
+  // LLD 13 §7.2: a Stop continuation is recorded as a user message "<hook_prompt …>reason</hook_prompt>" (S3, Codex 0.167). The
+  // responses after the checkpoint's, up to the next user message, are the checkpoint's (kind `checkpoint`).
+  let checkpoint = false
   for (const { offset, text } of lines) {
     if (!text.startsWith("{")) continue
+    if (text.includes('"type":"response_item"') && text.includes('"role":"user"')) { checkpoint = text.includes(CHECKPOINT_MARK); continue }
     const stated = text.includes('"model_context_window"') ? /"model_context_window":(\d+)/.exec(text) : null
     if (stated) window = Number(stated[1])
     const kind = text.includes('"token_usage_record"') ? "usage" : text.includes('"turn_context"') ? "turn" : text.includes('"session_meta"') ? "meta" : undefined
@@ -40,7 +44,7 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
         sample: {
           at: Number.isFinite(at) ? at : 0, provider: provider.slice(0, 64), model: (models.get(str(p.turn_id) ?? "") ?? model).slice(0, 128),
           input: Math.max(0, n(u.input_tokens) - cached - written), cache_write: written, cache_read: cached,
-          output: n(u.output_tokens), reasoning: n(u.reasoning_output_tokens), kind: "turn",
+          output: n(u.output_tokens), reasoning: n(u.reasoning_output_tokens), kind: checkpoint ? "checkpoint" : "turn",
           ...(window && window > 0 && window <= 1e8 ? { context_window: window } : {}),
         },
       })

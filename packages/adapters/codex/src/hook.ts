@@ -1,3 +1,4 @@
+import { CHECKPOINT_TEXT } from "@masp/adapter-core"
 import { CodexAdapter } from "./adapter.js"
 import { enrollment } from "./state.js"
 import { writeJson, dataDir } from "./state.js"
@@ -22,7 +23,8 @@ async function main(): Promise<void> {
   process.stdout.write(JSON.stringify(output) + "\n")
   // LLD 11: the turn's token counts, read from the rollout after the output above is written. Prints nothing; a failure
   // only leaves usage to be read next time (LLD 11 §7 A3, A5).
-  if (typeof input.session_id === "string") await meterEvent(store, input).catch(() => {})
+  // Not after a checkpoint block: the Stop that ends the checkpoint reads both, so its responses are seen after its prompt.
+  if (typeof input.session_id === "string" && output.reason !== CHECKPOINT_TEXT) await meterEvent(store, input).catch(() => {})
 }
 const timeout = setTimeout(() => process.exit(0), process.argv.includes("--backfill") ? 120_000 : 12_000)
 main().catch(() => { process.stderr.write("[masp] Codex hook unavailable; identity/context deferred\n") }).finally(() => { clearTimeout(timeout); process.exit(0) })

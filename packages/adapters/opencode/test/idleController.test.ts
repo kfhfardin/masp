@@ -8,7 +8,7 @@ const idle = (over: Partial<AgentIdle> = {}): AgentIdle => ({
   last_kind: "turn", cache: { warm: true, warm_until: T0 + 270_000, ttl_s: 300, cold_cost: 480_000 },
   context: 480_000, window: 1_000_000, floor: 480_000, subagent: false, consumed: 400_000_000, added: 0,
   returns: 6, late: 4, host_returns: 0, host_late: 0, weights: { read: 0.1, write: 1.25, output: 5 },
-  settings: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, budget_pct: 1 }, ...over,
+  settings: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, checkpoint: true, budget_pct: 1 }, ...over,
 })
 
 function setup(over: Partial<AgentIdle> = {}, saved = true) {

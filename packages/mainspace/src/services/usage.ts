@@ -196,7 +196,7 @@ export class UsageService {
       // LLD 13 §8: MASP's own requests are counted in the totals and renew the cache model, but the rules judge the Agent's own
       // work only, so they stay out of the recent requests.
       const own = accepted.filter((s): s is typeof s & { kind: RecentSample["kind"] } => s.kind === "turn" || s.kind === "compaction")
-      for (const s of accepted) if (s.kind === "keepalive" || s.kind === "closeout") this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(s.at), condition: s.kind, requests: 1, tokens: contextOf(s) + s.output })
+      for (const s of accepted) if (s.kind === "keepalive" || s.kind === "closeout" || s.kind === "checkpoint") this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(s.at), condition: s.kind, requests: 1, tokens: contextOf(s) + s.output })
       const fresh: RecentSample[] = own.map(s => ({ at: s.at, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, kind: s.kind, reasoning: s.reasoning, model: s.model || undefined, ttl: s.cache_ttl_s }))
       this.countPauses(agent.id, previous, fresh, state?.cache_ttl_s ?? null)
       const all = [...previous, ...fresh].sort((a, b) => a.at - b.at)
@@ -219,7 +219,7 @@ export class UsageService {
         opt: state?.opt ?? "{}",
       }
       const opt = parseOpt(next.opt)
-      for (const s of accepted) if ((s.kind === "keepalive" || s.kind === "closeout") && s.at >= (opt.masp?.at ?? 0)) opt.masp = { at: s.at, kind: s.kind }
+      for (const s of accepted) if ((s.kind === "keepalive" || s.kind === "closeout" || s.kind === "checkpoint") && s.at >= (opt.masp?.at ?? 0)) opt.masp = { at: s.at, kind: s.kind }
       if (fresh.length > 0) {
         const turns = fresh.filter(s => s.kind === "turn")
         if (opt.c0 === null && turns[0]) opt.c0 = contextOf(turns[0])
@@ -308,7 +308,7 @@ export class UsageService {
 
   // POST /v1/agents/{id}/idle (LLD 13 §9): one idle action for the ledger, with its outcome and no content.
   idleAction(agent: AgentRow, action: IdleAction): void {
-    this.ledger.append({ type: action.action === "keepalive" ? "agent.kept_warm" : "agent.closed_out", actor: "system", subject_kind: "agent", subject_id: agent.id, now: this.clock(), payload: { outcome: action.outcome, ...(action.reason ? { reason: action.reason } : {}) } })
+    this.ledger.append({ type: action.action === "keepalive" ? "agent.kept_warm" : action.action === "checkpoint" ? "agent.checkpointed" : "agent.closed_out", actor: "system", subject_kind: "agent", subject_id: agent.id, now: this.clock(), payload: { outcome: action.outcome, ...(action.reason ? { reason: action.reason } : {}) } })
   }
 
   // The host compacted this Agent's context (LLD 09 activity report). The per-context parts of the optimization state start

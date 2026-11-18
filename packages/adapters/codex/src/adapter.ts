@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, claimAndDeliver, nextContext, rebuildsContext, silentLogger, type ContextMark } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, rebuildsContext, silentLogger, type ContextMark } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
+import { findRollout, usageFromRollout } from "./usage.js"
 import { clientFor, dataDir, nativeThreads, threadDir, withThread, writeJson, type Enrollment } from "./state.js"
 
 export class CodexAdapter {
@@ -71,9 +72,26 @@ export class CodexAdapter {
       // The prompt is never reported (LLD 09 §16). A compaction marks the next context for the recovery digest.
       await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact", prompt: input.hook_event_name === "UserPromptSubmit" })
       if (input.hook_event_name === "SessionEnd" || input.hook_event_name === "Interrupt") return {}
+      // LLD 13 §7.2: after the host compacted, the next compaction may have its own checkpoint.
+      if (input.hook_event_name === "SessionStart" && input.source === "compact" && (record.meta?.checkpoint !== undefined || record.meta?.checkpointed !== undefined)) await files.setAgent(key, { ...record, meta: afterCompaction(record.meta) })
       const stop = input.hook_event_name === "Stop" || input.hook_event_name === "SubagentStop"
+      // LLD 13 §7.2 Codex step 3: a turn ending close to the host's compaction is continued once for the Agent to save its place.
+      // Only when no dispatch continues it; read from the rollout's tail, which states the window.
+      const checkpoint = async (): Promise<Record<string, unknown>> => {
+        if (input.hook_event_name !== "Stop") return {}
+        const current = await files.getAgent(key) ?? record
+        const out = await checkpointStep(client, {
+          agentID: record.agentID, active: input.stop_hook_active === true, meta: current.meta, now: Date.now(),
+          context: () => {
+            const path = findRollout(this.store.home, id, thread!.createdAt * 1000)
+            return path ? newestContext(usageFromRollout(readTail(path), { provider: thread!.modelProvider, model: thread!.model ?? "unknown" })) : undefined
+          },
+        })
+        if (out.meta) await files.setAgent(key, { ...current, meta: out.meta })
+        return out.block ? { decision: "block", reason: out.block } : {}
+      }
       const wakes = Array.isArray(record.meta?.wakes) ? record.meta.wakes.filter((v): v is number => typeof v === "number" && Date.now() - v < 600_000) : []
-      if (stop && (input.stop_hook_active || wakes.length >= 3)) return {}
+      if (stop && (input.stop_hook_active || wakes.length >= 3)) return checkpoint()
       const parts: string[] = []
       if (!stop) {
         const roster = new RosterClient({ base: this.store.server, timeoutMs: 2000, log: silentLogger, cacheMs: 0, authHeaders: adapterHeaders("codex", dataDir(), this.store.server) })
@@ -87,9 +105,9 @@ export class CodexAdapter {
       }
       const pending = await client.pending({ agentID: record.agentID }) ?? []
       // A dispatch marked wake: false never continues a turn on its own; it rides along with one that does, or the next prompt.
-      if (stop && !pending.some(d => d.wake !== false)) return {}
+      if (stop && !pending.some(d => d.wake !== false)) return checkpoint()
       for (const dispatch of pending) await claimAndDeliver(client, dispatch, stop ? "codex.stop" : "codex.context", async text => { parts.push(text) }, silentLogger)
-      if (!parts.length) return {}
+      if (!parts.length) return stop ? checkpoint() : {}
       if (stop) {
         await files.setAgent(key, { ...record, meta: { ...record.meta, wakes: [...wakes, Date.now()] } })
         return { decision: "block", reason: parts.join("\n\n") }

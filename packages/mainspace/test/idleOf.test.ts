@@ -35,7 +35,7 @@ it("counts returns inside the warm window and after it, and MASP's own requests 
   expect(i.consumed).toBe(6 * 301_500)
   expect(i.last_kind).toBe("closeout")
   expect(i.context).toBe(301_000)
-  expect(i.settings).toEqual({ window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, budget_pct: 1 })
+  expect(i.settings).toEqual({ window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, checkpoint: true, budget_pct: 1 })
   // The Agent's next own request makes it eligible again.
   report(sample(t + 60 * 60_000))
   expect(usage.idleOf(agent()).last_kind).toBe("turn")

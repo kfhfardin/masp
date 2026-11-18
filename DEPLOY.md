@@ -208,6 +208,7 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_WARM_WINDOW_S` | `600` | LLD 13 §5. How long after work stops a session's cache is kept warm before it is closed out |
 | `MASP_KEEPALIVE_MARGIN_S` | `30` | A keep-alive (or a close-out) is sent this long before the cache would expire |
 | `MASP_IDLE_MIN_CONTEXT` | `100000` | Below this context neither a keep-alive nor a close-out is sent |
+| `MASP_CHECKPOINT` | `on` | `off` stops the Claude Code and Codex `Stop` checkpoint (one continuation of a turn ending close to the host's compaction, for the Agent to save its place) |
 | `MASP_KEEPALIVE` / `MASP_CLOSEOUT` | `on` / `on` | `off` drops keep-alives (the close-out then comes at the cache's own last warm moment) or close-outs. Both `off` restore the earlier behavior exactly |
 | `MASP_ADDED_BUDGET_PCT` | `1` | The most MASP's own requests may add, as a share of everything the Agent has consumed (owner decision) |
 

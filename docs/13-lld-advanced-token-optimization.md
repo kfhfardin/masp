@@ -95,6 +95,7 @@ cancelled by           a user prompt, a new turn for any reason, the session end
 | `MASP_CLOSEOUT` | on | `off` keeps the warm window and drops the close-out |
 | `MASP_ADDED_BUDGET_PCT` | 1 | The most that MASP's own actions may add, as a share of the tokens the Agent has consumed (§5.2; **owner decision, 2026-11-17**) |
 | `MASP_KEEPALIVE` | on | `off` drops keep-alives; the close-out then happens at the last warm moment of the Agent's own cache |
+| `MASP_CHECKPOINT` | on | `off` drops the Claude Code and Codex `Stop` checkpoint (§7.2) |
 
 Worked for a five-minute cache: the last request is at 0:00; one keep-alive at 4:30 keeps the cache warm to 9:30; the close-out starts at 9:30, inside the window and still warm. So a ten-minute window costs **one keep-alive and one close-out**.
 
@@ -245,10 +246,10 @@ Early returns with high regrowth are the signal that the ten-minute window is co
 
 ## 9. Data design
 
-- **Wire** (`@masp/shared`): `UsageSample.kind` gains `keepalive` and `closeout`. No new tool; the catalog stays at 22.
-- **Server**: `POST /v1/agents/{id}/idle` (adapter only) records an idle action for the ledger: `{ action: "keepalive" | "closeout", outcome: "done" | "skipped" | "aborted" | "failed", reason? }`. It writes one ledger event, `agent.kept_warm` or `agent.closed_out`, with the outcome and no content. No new table: the counts come from the usage samples and the ledger.
+- **Wire** (`@masp/shared`): `UsageSample.kind` gains `keepalive`, `closeout` and `checkpoint`. No new tool; the catalog stays at 22.
+- **Server**: `POST /v1/agents/{id}/idle` (adapter only) records an idle action for the ledger: `{ action: "keepalive" | "closeout" | "checkpoint", outcome: "done" | "skipped" | "aborted" | "failed", reason? }`. It writes one ledger event, `agent.kept_warm`, `agent.closed_out` or `agent.checkpointed`, with the outcome and no content. No new table: the counts come from the usage samples and the ledger.
 - **Adapter state**: the pending plan (timers) lives in the long-lived OpenCode plugin's memory and is rebuilt from the session's last activity on restart; the watcher keeps the notice mark in the store, as for other notices.
-- **Optimization report**: two more rows per Agent in `usage_condition` (`keepalive`, `closeout`), additive counters as in LLD 12 §11.2.
+- **Optimization report**: three more rows per Agent in `usage_condition` (`keepalive`, `closeout`, `checkpoint`), additive counters as in LLD 12 §11.2.
 
 Allowed mutations: unchanged from LLD 12 (additive counters). Nothing is deleted. A compaction is the host's operation on the host's own conversation; MASP's domain records are untouched by it.
 
@@ -325,7 +326,7 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 | Q5 | May the OpenCode adapter compact a session? | Yes if the host offers a supported API; spike first. Without one, OpenCode gets the checkpoint turn and a notice asking the user to compact |
 | Q6 | May MainSpace lengthen or shorten the window by itself from the early-return and regrowth figures? | Not in this design. It reports them; the owner changes the setting |
 | Q7 | Keep-alive and close-out for a model whose cache is unreliable | Neither. The owner is told which model it is (LLD 12) |
-| Q8 | May the installer set the hosts' own compaction settings (§7.2): `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` in Claude Code's settings; `model_post_turn_compact_threshold_percent` and, if S2 needs it, `compact_prompt` in Codex's `config.toml`? They apply to every session of that host on the machine. At what share? | Yes, in the MASP-managed block, shown in the plan first. The larger of 50% and T*. On Codex this compacts only at a pause; on Claude Code it can be mid-work, so raise Claude Code's share if the regrowth figure shows mid-work compactions costing work |
+| Q8 | **Decided (owner, 2026-11-18): no.** The installer changes none of the hosts' own compaction settings; revisit if needed. Codex's post-turn threshold is one percentage for every thread on the machine and every model, and Claude Code's idle-compaction minimum one token count for windows from 200k to 1M; the host defaults stand, and the `Stop` checkpoint saves the Agent's place before whichever compaction the host makes. The original question: may the installer set the hosts' own compaction settings (§7.2): `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` in Claude Code's settings; `model_post_turn_compact_threshold_percent` and, if S2 needs it, `compact_prompt` in Codex's `config.toml`? They apply to every session of that host on the machine. At what share? | Yes, in the MASP-managed block, shown in the plan first. The larger of 50% and T*. On Codex this compacts only at a pause; on Claude Code it can be mid-work, so raise Claude Code's share if the regrowth figure shows mid-work compactions costing work |
 | Q9 | Use `asyncRewake` on either host for a keep-alive or a checkpoint turn in an idle session? | No (§7.4): it adds a cached read per turn, and the keep-instructions with the host's own compactions reach the same outcomes at no cost. S5 records whether it would work, for LLD 06 "Part 3" |
 | Q10 | Set `promptCacheTtl: "1h"` for a Claude Code user on an API key? | Not by default (§7.4): it makes every cache write 60% heavier. The report shows, per host, the share of 5-to-60-minute pauses followed by a rewrite; the owner turns it on where that figure pays for it |
 | Q11 | May a `Stop` hook continue an Agent's turn once to checkpoint before a compaction (§7.2)? | Yes, only under the cost check and within the added-token budget, at most once per compaction, never when the self-space is current |
@@ -334,7 +335,7 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 ## 14. Implementation notes
 
 - Requires LLD 12 steps 2 (the cache model and report) and 5 (the checkpoint convention) to be in place first.
-- A `Stop` continuation (§7.2) extends a turn the user started; it is not a MASP-started turn under A1, but it is bounded the same way (A1c) and counted as a `closeout` sample.
+- A `Stop` continuation (§7.2) extends a turn the user started; it is not a MASP-started turn under A1, but it is bounded the same way (A1c) and counted as a `checkpoint` sample.
 - Order: the spikes of §6.1, §6.2 and §12.1; `idlePlan` and the sample kinds; the keep-alive; the close-out; the notices; the report rows. Each ships on all three hosts together, with the host limits of §7.
 - The OpenCode adapter already tracks session status and starts synthetic turns (LLD 06); both turns reuse that path and its abort handling.
 - `DEPLOY.md` gains the settings of §5; the root and directory `AGENTS.md` files gain the new core functions; `TESTING.md` gains the unit rows and the approved integration rows, in the same change as the code (T7, T8). LLD 06 "Cost rules" and LLD 12 O4 are amended by reference when this ships, not before.
@@ -361,13 +362,20 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - **A plugin restart** drops a pending plan instead of rebuilding it; the next idle period plans again. The safe direction.
 - **The keep-alive uses `session.synthetic`**, which appends. OpenCode also has `session.generate` (a request on the session's context that appends nothing); whether it reads the same cache, and whether its tokens are recorded, is a spike before it replaces the synthetic keep-alive.
 
+**The `Stop` checkpoint on Claude Code and Codex (after S1–S4; owner decision Q8, 2026-11-18)**
+
+- `checkpointStep` in `@masp/adapter-core`, the same on both hosts. A turn ending with the newest request's context at 85% or more of the window (the one the host states, as Codex does, else MainSpace's) is continued once with `CHECKPOINT_TEXT` (§6.2 wording, marked `[MASP checkpoint]`), when no dispatch continues it. The follow-up `Stop` checks the saves (`savedSince`, the same check as the OpenCode close-out) and records `agent.checkpointed` done, failed (`not_saved`), aborted (`interrupted`) or skipped (`budget`). At most one per compaction (the mark clears on `SessionStart` with source `compact`).
+- **No host setting is changed** (Q8): neither Codex's post-turn threshold nor Claude Code's auto-compaction or idle-compaction minimum. The host compacts when it always does; the save is already there. So Codex step 1 and Claude Code steps 2 and 3 of §7.2 are not built, and the checkpoint is keyed on the host's own compaction point (Codex about 95%, Claude Code near the top), not on a MASP threshold.
+- **Codex takes no summary instructions** (S2): `PreCompact` output and `compact_prompt` are both ignored, so Codex step 2 is dropped. The checkpoint and the recovery digest carry the Agent's place.
+- **The cost check is the budget alone.** §7.2 step 4 asks also that this Agent's regrowth after unsaved compactions exceed one cached read; MainSpace does not record that figure yet, so only the 1% budget (two cached reads of the context) gates the checkpoint, plus the 85% share and the once-per-compaction rule.
+- **"Current" is ten minutes.** The self-space counts as current, and no checkpoint is made, when `task`, `state` and `next` were all set in the last ten minutes.
+- **Its requests are recorded as `checkpoint`** (a new sample kind and condition, counted in the added tokens): Claude Code records the continuation as a `Stop hook feedback` user record, Codex as a `<hook_prompt>` user message (S3); the requests after the checkpoint's, up to the next user message, are its own. The `Stop` that blocks does not read usage, so the next one reads the continuation and its requests together.
+
 **Not built yet**
 
-- Codex: `PreCompact` (S2), post-turn compaction (S1) and the `Stop` checkpoint (S3) wait for their spikes; until then Codex has the LLD 12 behavior only.
-- Claude Code: the `Stop` checkpoint (S3) and the installer's host settings (Q8: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`). The idle-compaction minimum is a token count for every session of the host, while windows differ per model; its value is to be set from S4.
 - The Codex long-stop notice (`planIdleNotices`) and the report's keep-alive/close-out rows on the dashboard.
 
-**Integration tests** I62–I66 (approved 2026-11-18): I62, I63 and I64 pass on OpenCode 2.2.0, I65 on Claude Code and Codex 0.167, I66 on the server. TESTING.md records the run.
+**Integration tests** I62–I66 (approved 2026-11-18): I62, I63 and I64 pass on OpenCode 2.2.0, I65 on Claude Code and Codex 0.167 (with the `Stop` checkpoint on both since Q8), I66 on the server. TESTING.md records the run.
 
 ## 16. Spike results (2026-11-18)
 

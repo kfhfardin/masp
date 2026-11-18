@@ -51,7 +51,7 @@ export function idlePlan(input: IdleInput): IdlePlan {
   const { idle } = input, s = idle.settings, C = idle.context
   // §5.1 "Not eligible" (A5).
   if (idle.subagent) return { steps: [], ineligible: "subagent" }
-  if (input.masp_turn || idle.last_kind === "keepalive" || idle.last_kind === "closeout") return { steps: [], ineligible: "masp_turn" }
+  if (input.masp_turn || idle.last_kind === "keepalive" || idle.last_kind === "closeout" || idle.last_kind === "checkpoint") return { steps: [], ineligible: "masp_turn" }
   if (idle.last_kind === "compaction") return { steps: [], ineligible: "compacted" }
   if (input.outcome !== "ok") return { steps: [], ineligible: "last_turn_failed" }
   if (C < s.min_context) return { steps: [], ineligible: "small_context" }

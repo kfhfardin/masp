@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { UsageCursors, reportFile, usagePass, type UsageAnswer } from "@masp/adapter-core"
+import { CHECKPOINT_TEXT, UsageCursors, reportFile, usagePass, type UsageAnswer } from "@masp/adapter-core"
 import type { UsageReport } from "@masp/shared"
 import { usageFromTranscript } from "../src/transcript.js"
 
@@ -28,6 +28,15 @@ describe("usageFromTranscript", () => {
       { key: "msg_1", start: 1000, sample: { at: Date.parse("2026-11-14T10:00:02.000Z"), provider: "anthropic", model: "claude-opus-5-5", input: 2, cache_write: 17_927, cache_read: 39_200, output: 347, reasoning: 40, kind: "turn", cache_ttl_s: 3600 } },
       { key: "msg_2", start: 4000, sample: { at: Date.parse("2026-11-14T10:00:05.000Z"), provider: "anthropic", model: "claude-haiku-5-5", input: 3, cache_write: 234, cache_read: 351_610, output: 3_020, reasoning: 1_007, kind: "turn", cache_ttl_s: 3600 } },
     ])
+  })
+
+  // LLD 13 §7.2: the requests after a checkpoint's Stop feedback are MASP's, up to the next prompt; tool results do not end them.
+  it("counts the requests of a Stop checkpoint as checkpoint, up to the next user prompt", () => {
+    const feedback = JSON.stringify({ type: "user", message: { role: "user", content: "Stop hook feedback:\n" + CHECKPOINT_TEXT } })
+    const result = JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] } })
+    const lines = [user(), assistant("a", "2026-11-14T10:00:01.000Z", usage(1, 0, 10, 1)), feedback, assistant("b", "2026-11-14T10:00:02.000Z", usage(1, 0, 10, 1)), result,
+      assistant("c", "2026-11-14T10:00:03.000Z", usage(1, 0, 10, 1)), user(), assistant("d", "2026-11-14T10:00:04.000Z", usage(1, 0, 10, 1))].map((text, i) => ({ offset: i, text }))
+    expect(usageFromTranscript(lines).map(r => r.sample.kind)).toEqual(["turn", "checkpoint", "checkpoint", "turn"])
   })
 
   // LLD 12 §11.1: the lifetime of the larger part of the request's cache writes; none when it wrote nothing to the cache.

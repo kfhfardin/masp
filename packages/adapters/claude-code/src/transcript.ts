@@ -1,4 +1,4 @@
-import type { LineAt, UsageRecord } from "@masp/adapter-core"
+import { CHECKPOINT_MARK, type LineAt, type UsageRecord } from "@masp/adapter-core"
 import type { TranscriptSummary } from "./types.js"
 
 // Pure parsing of Claude Code transcript records (one JSON object per line). Record shapes verified on
@@ -111,9 +111,18 @@ const lifetimeOf = (c: { ephemeral_5m_input_tokens?: unknown; ephemeral_1h_input
 }
 const tokens = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0)
 
+// LLD 13 §7.2: a blocked Stop is recorded as a user record "Stop hook feedback:" followed by the reason; the requests
+// after the checkpoint's reason, up to the next user record that is not a tool result, are the checkpoint's (kind `checkpoint`). Only that mark is
+// looked for; no other text is read.
 export function usageFromTranscript(lines: readonly LineAt[]): UsageRecord[] {
   const byID = new Map<string, UsageRecord>()
+  let checkpoint = false
   for (const { offset, text } of lines) {
+    if (text.startsWith("{") && text.includes('"type":"user"')) {
+      if (text.includes(CHECKPOINT_MARK)) checkpoint = true
+      else if (!text.includes('"tool_result"')) checkpoint = false
+      continue
+    }
     if (!text.startsWith("{") || !text.includes('"usage"')) continue
     let r: UsageRec
     try { r = JSON.parse(text) as UsageRec } catch { continue }
@@ -122,7 +131,7 @@ export function usageFromTranscript(lines: readonly LineAt[]): UsageRecord[] {
     const sample = {
       at: ms(r.timestamp) ?? 0, provider: "anthropic", model: m.model.slice(0, 128),
       input: tokens(u.input_tokens), cache_write: tokens(u.cache_creation_input_tokens), cache_read: tokens(u.cache_read_input_tokens),
-      output: tokens(u.output_tokens), reasoning: tokens(u.output_tokens_details?.thinking_tokens), kind: "turn" as const,
+      output: tokens(u.output_tokens), reasoning: tokens(u.output_tokens_details?.thinking_tokens), kind: checkpoint ? "checkpoint" as const : "turn" as const,
       ...(lifetimeOf(u.cache_creation) ? { cache_ttl_s: lifetimeOf(u.cache_creation) } : {}),
     }
     byID.set(m.id, { key: m.id, start: byID.get(m.id)?.start ?? offset, sample })

@@ -3,7 +3,7 @@
 ## Purpose
 - `identity.ts`: validates concrete native identities and normalizes hook/API metadata (`normalizeThread`, `callerThread`).
 - `state.ts`: validates installer-owned enrollment and isolates one `FileStore` per concrete thread; never mints an enrollment at runtime.
-- `adapter.ts`: `CodexAdapter.handle`, lifecycle/context through adapter-core and the bounded Stop continuation.
+- `adapter.ts`: `CodexAdapter.handle`, lifecycle/context through adapter-core and the bounded Stop continuation, and the LLD 13 Stop checkpoint (`checkpointStep`).
 - `discovery.ts`: calls only supported metadata APIs against the enrolled local store; never resumes or starts a turn.
 - `hook.ts`: emits documented hook JSON.
 - `binding.ts`: bundled export loaded by the universal relay; discards model auth selectors and injects a session credential upstream.
