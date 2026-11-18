@@ -72,10 +72,19 @@ export interface RunningOpenCode {
   stop(): Promise<void>
   logText(): string
   modelRequests(): readonly string[]
-  holdModel(text: string): () => void
+  // Holds every model request whose body contains all of `texts` until the returned function is called.
+  holdModel(...texts: string[]): () => void
+  // LLD 13: requests whose body contains all of `texts` get these replies in turn (the last one repeats): text, or tool calls.
+  script(texts: string[], replies: ModelReply[]): void
+  // LLD 13: requests whose body contains all of `texts` fail with HTTP 400, which the host does not retry.
+  failModel(...texts: string[]): void
   // LLD 11: the usage the loopback model reports from now on (OpenAI chat completions: cached tokens inside prompt_tokens).
-  setUsage(usage: { prompt_tokens: number; completion_tokens: number; cached_tokens: number } | undefined): void
+  // A function chooses per request from its body (LLD 13 gives sessions of different sizes).
+  setUsage(usage: ModelUsage | ((body: string) => ModelUsage | undefined) | undefined): void
 }
+
+export type ModelUsage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number }
+export type ModelReply =string | { tools: { name: string; args: Record<string, unknown> }[] }
 
 export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.ProcessEnv = {}): Promise<RunningOpenCode> {
   const bin = findOpenCode()
@@ -84,21 +93,36 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
   // Keep model traffic local and deterministic. A real/free default model can consume invitations and
   // issue tool calls before the test does; isolation of HOME alone does not disable hosted free models.
   const requests: string[] = []
-  const holds = new Map<string, { wait: Promise<void>; release: () => void }>()
-  let usage: { prompt_tokens: number; completion_tokens: number; cached_tokens: number } | undefined
+  const holds = new Map<string, { texts: string[]; wait: Promise<void>; release: () => void }>()
+  const scripts: { texts: string[]; replies: ModelReply[]; next: number }[] = []
+  const failures: string[][] = []
+  const all = (body: string, texts: string[]) => texts.every(t => body.includes(t))
+  let usageOf: ModelUsage | ((body: string) => ModelUsage | undefined) | undefined
   const model = httpServer(async (req, res) => {
     const parts: Buffer[] = []
     for await (const part of req) parts.push(Buffer.from(part))
     const body = Buffer.concat(parts).toString("utf8")
     requests.push(body)
-    for (const [text, hold] of holds) if (body.includes(text)) await hold.wait
+    for (const hold of [...holds.values()]) if (all(body, hold.texts)) await hold.wait
+    if (failures.some(f => all(body, f))) {
+      res.writeHead(400, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: { message: "fixture failure", type: "invalid_request_error" } }))
+      return
+    }
     res.writeHead(200, { "content-type": "text/event-stream" })
     const chunk = (delta: object, finish_reason: string | null) => ({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test", choices: [{ index: 0, delta, finish_reason }] })
     // A compaction request asks for OpenCode's summary template; answer with one of its headings so the real
     // compaction completes (I45). Every other request gets the plain deterministic reply.
-    const content = body.includes("<template>") && body.includes("## Objective") ? ["## Objective", "Continue the fixture task.", "## Work State", "Compacted by the test."].join("\n") : "OK"
+    const compaction = body.includes("<template>") && body.includes("## Objective")
+    const script = compaction ? undefined : scripts.find(s => all(body, s.texts))
+    const reply: ModelReply = compaction ? ["## Objective", "Continue the fixture task.", "## Work State", "Compacted by the test."].join("\n")
+      : script ? script.replies[Math.min(script.next++, script.replies.length - 1)]! : "OK"
+    const usage = typeof usageOf === "function" ? usageOf(body) : usageOf
     const tail = usage ? `data: ${JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test", choices: [], usage: { prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens, total_tokens: usage.prompt_tokens + usage.completion_tokens, prompt_tokens_details: { cached_tokens: usage.cached_tokens } } })}\n\n` : ""
-    res.end(`data: ${JSON.stringify(chunk({ role: "assistant", content }, null))}\n\ndata: ${JSON.stringify(chunk({}, "stop"))}\n\n${tail}data: [DONE]\n\n`)
+    const head = typeof reply === "string"
+      ? `data: ${JSON.stringify(chunk({ role: "assistant", content: reply }, null))}\n\ndata: ${JSON.stringify(chunk({}, "stop"))}\n\n`
+      : `data: ${JSON.stringify(chunk({ role: "assistant", tool_calls: reply.tools.map((c, index) => ({ index, id: `call_${requests.length}_${index}`, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args) } })) }, null))}\n\ndata: ${JSON.stringify(chunk({}, "tool_calls"))}\n\n`
+    res.end(`${head}${tail}data: [DONE]\n\n`)
   })
   await new Promise<void>(resolve => model.listen(0, "127.0.0.1", resolve))
   const address = model.address()
@@ -140,13 +164,16 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     baseUrl,
     headers,
     modelRequests: () => requests,
-    setUsage(next) { usage = next },
-    holdModel(text) {
+    setUsage(next) { usageOf = next },
+    holdModel(...texts) {
       let release!: () => void
       const wait = new Promise<void>(resolve => { release = resolve })
-      holds.set(text, { wait, release })
-      return () => { holds.delete(text); release() }
+      const key = texts.join("\u0000")
+      holds.set(key, { texts, wait, release })
+      return () => { holds.delete(key); release() }
     },
+    script(texts, replies) { scripts.push({ texts, replies, next: 0 }) },
+    failModel(...texts) { failures.push(texts) },
     proc,
     async createSession(title, parentID, directory = homeDir.project) {
       const res = await fetch(`${baseUrl}/api/session`, {

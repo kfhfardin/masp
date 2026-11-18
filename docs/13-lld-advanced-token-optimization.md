@@ -355,7 +355,9 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - **The keep-alive / close-out boundary.** On a five-minute cache, the close-out comes at the second warm deadline (9:00), not at 9:30: a deadline whose renewal would outlast the window is used for the close-out instead of one more keep-alive.
 - **The close-out's cost** in the plan is two cached reads of the context (checkpoint and compaction) plus the summary; only the checkpoint's requests are recorded as `closeout`, since the host records its compaction as `compaction`.
 - **Eligibility after a close-out** uses the newest request's kind from MainSpace (`last_kind`): after a compaction or a MASP request no plan starts until the Agent's own next request.
-- **A checkpoint's tools** are allowed by name (`masp_field_set`, `masp_subspace_say`); the event does not carry the input, so the room is not checked.
+- **A checkpoint's tools** are allowed by name (`masp_field_set`, `masp_subspace_say`); the event does not carry the input, so the room is not checked. OpenCode 2.2.0 offers plugin tools only through Code Mode (the model calls `execute` with code such as `await tools.masp.masp_field_set({…})`, observed in I63), so an `execute` call is judged by its complete input (`session.tool.input.ended`): allowed only when the code calls nothing but those two tools.
+- **"Saved" is checked, not taken on trust (A4).** Before compacting, the plugin reads the Agent's self-space and requires `task`, `state` and `next` to have been written during the checkpoint. I63 showed why: a model can reply `saved` after its saves failed.
+- **When the idle period starts.** OpenCode 2.2.0 sends no `session.idle` after a turn (I62); the plan starts at the turn's end (`session.execution.succeeded`, `.failed` or `.interrupted`), after the turn's usage has been reported, so the plan reads the context that turn left.
 - **A plugin restart** drops a pending plan instead of rebuilding it; the next idle period plans again. The safe direction.
 - **The keep-alive uses `session.synthetic`**, which appends. OpenCode also has `session.generate` (a request on the session's context that appends nothing); whether it reads the same cache, and whether its tokens are recorded, is a spike before it replaces the synthetic keep-alive.
 
@@ -364,4 +366,5 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - Codex: `PreCompact` (S2), post-turn compaction (S1) and the `Stop` checkpoint (S3) wait for their spikes; until then Codex has the LLD 12 behavior only.
 - Claude Code: the `Stop` checkpoint (S3) and the installer's host settings (Q8: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`). The idle-compaction minimum is a token count for every session of the host, while windows differ per model; its value is to be set from S4.
 - The Codex long-stop notice (`planIdleNotices`) and the report's keep-alive/close-out rows on the dashboard.
-- Integration tests I62 to I66: proposed in TESTING.md, pending approval (T6).
+
+**Integration tests** I62–I66 (approved 2026-11-18): I62, I63 and I64 pass on OpenCode 2.2.0, I65 on Claude Code and Codex 0.167, I66 on the server. TESTING.md records the run.

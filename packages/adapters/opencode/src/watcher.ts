@@ -18,7 +18,7 @@ export const ACTIVITY_EVENTS = [
 ]
 
 // LLD 13 §6: what the idle controller also needs to see of a turn MASP started (its tool calls and its reply). Not activity.
-export const IDLE_EVENTS = ["session.tool.input.started", "session.text.ended"]
+export const IDLE_EVENTS = ["session.tool.input.started", "session.tool.input.ended", "session.text.ended"]
 
 export interface WatcherHandlers {
   // Every event of a session, as it came (LLD 13: the idle controller).

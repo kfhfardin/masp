@@ -32,7 +32,7 @@ export function usageFromEvent(value: unknown, model: { providerID: string; id: 
 export class UsageSender {
   private readonly pending = new Map<string, { seq: number; sample: UsageSample }[]>()
   private readonly cursors = new Map<string, number>()
-  private readonly busy = new Set<string>()
+  private readonly busy = new Map<string, Promise<void>>()
   private readonly timer: ReturnType<typeof setInterval>
 
   constructor(private readonly client: UsageClient, private readonly store: Pick<AdapterStore, "getAgent">, private readonly log: Logger, everyMs = 30_000) {
@@ -47,9 +47,16 @@ export class UsageSender {
     this.pending.set(sessionID, list)
   }
 
-  async flush(sessionID: string): Promise<void> {
-    if (this.busy.has(sessionID)) return
-    this.busy.add(sessionID)
+  // Sends are serialized per session, and a flush asked for while one is running runs after it, so a caller that awaits a
+  // flush (LLD 13: the idle plan reads what was sent) never resumes before its samples went out.
+  flush(sessionID: string): Promise<void> {
+    const next = (this.busy.get(sessionID) ?? Promise.resolve()).then(() => this.send(sessionID))
+    this.busy.set(sessionID, next)
+    void next.finally(() => { if (this.busy.get(sessionID) === next) this.busy.delete(sessionID) })
+    return next
+  }
+
+  private async send(sessionID: string): Promise<void> {
     try {
       const rec = await this.store.getAgent(sessionID)
       if (!rec) return
@@ -64,7 +71,6 @@ export class UsageSender {
         this.pending.set(sessionID, items)
       }
     } catch (e) { this.log.debug(`usage for ${sessionID} not reported`, e) }
-    finally { this.busy.delete(sessionID) }
   }
 
   async stop(): Promise<void> {

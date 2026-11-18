@@ -11,7 +11,12 @@ export type TurnOutcome = "ok" | "error" | "aborted"
 
 export interface IdleDeps {
   host: { session: Pick<PluginHost["session"], "synthetic" | "compact" | "interrupt"> }
-  client: { idle(agentID: string): Promise<AgentIdle | undefined>; idleAction(agentID: string, action: IdleAction): Promise<boolean> }
+  client: {
+    idle(agentID: string): Promise<AgentIdle | undefined>
+    idleAction(agentID: string, action: IdleAction): Promise<boolean>
+    // The Agent's own self-space, read to confirm the checkpoint saved (§6.2 A4).
+    subspaceCall(name: string, input: Record<string, unknown>, agentID: string): Promise<unknown>
+  }
   agentOf(sessionID: string): Promise<string | undefined>
   isIdle(sessionID: string): boolean
   log: Logger
@@ -20,8 +25,9 @@ export interface IdleDeps {
   clearTimer?: (handle: unknown) => void
 }
 
-// A turn MASP started: which action, what the model has written, whether it called a tool it may not.
-interface MaspTurn { step: IdleStep; agentID: string; started: boolean; enqueued: boolean; text: string; refused?: string }
+// A turn MASP started: which action, when, what the model has written, the tools it called (by call id), whether it called
+// one it may not.
+interface MaspTurn { step: IdleStep; agentID: string; at: number; started: boolean; enqueued: boolean; text: string; calls: Map<string, string>; refused?: string }
 
 interface State {
   outcome: TurnOutcome
@@ -30,11 +36,24 @@ interface State {
   turn?: MaspTurn | undefined
   lastWasMasp: boolean
   compacting: boolean
+  planning?: boolean
 }
 
 // The only tools a checkpoint may call: the Agent's own self-space (§6.2). OpenCode may prefix a namespace.
 const CHECKPOINT_TOOLS = ["masp_field_set", "masp_subspace_say"]
 const allowedInCheckpoint = (name: string) => CHECKPOINT_TOOLS.some(t => name === t || name.endsWith("." + t) || name.endsWith("_" + t))
+// OpenCode 2.2.0 Code Mode (observed in I63): plugin tools are not offered directly; the model reaches them through `execute`
+// with code calling `tools.masp.<name>(…)`. Such code is allowed in a checkpoint only when it does nothing but call those two
+// tools (and `search`): no other tool, no HTTP, no way to reach `tools` indirectly.
+const CODE_TOOL = "execute"
+const SAVED_FIELDS = ["task", "state", "next"]
+export function checkpointCode(input: string): boolean {
+  let code: unknown
+  try { code = (JSON.parse(input) as { code?: unknown }).code } catch { return false }
+  if (typeof code !== "string") return false
+  const rest = code.replace(/\btools\s*\.\s*masp\s*\.\s*(masp_field_set|masp_subspace_say)\b/g, "")
+  return !/\b(tools|fetch|import|require|eval|Function|globalThis|process|Deno|Bun)\b/.test(rest)
+}
 
 export class IdleController {
   private readonly states = new Map<string, State>()
@@ -61,7 +80,7 @@ export class IdleController {
   }
 
   // One event of the session, as the watcher received it. `data` is the event's data object.
-  onEvent(sessionID: string, type: string, data?: { name?: unknown; text?: unknown }): void {
+  onEvent(sessionID: string, type: string, data?: { id?: unknown; name?: unknown; text?: unknown }): void {
     const s = this.state(sessionID)
     // The first message queued after MASP's own is the user's (or a dispatch): a running keep-alive or checkpoint stops.
     if (type === "session.inbox.enqueued" && s.turn) {
@@ -79,31 +98,50 @@ export class IdleController {
     }
     if (type === "session.tool.input.started" && s.turn?.started && typeof data?.name === "string") {
       const name = data.name
-      if (s.turn.step.action === "keepalive" || !allowedInCheckpoint(name)) this.abortTurn(sessionID, s, s.turn.step.action === "keepalive" ? "tool_call" : "foreign_tool")
+      if (typeof data.id === "string") s.turn.calls.set(data.id, name)
+      if (s.turn.step.action === "keepalive") this.abortTurn(sessionID, s, "tool_call")
+      else if (name !== CODE_TOOL && !allowedInCheckpoint(name)) this.abortTurn(sessionID, s, "foreign_tool")
+      return
+    }
+    // A Code Mode call is judged by its code, once its input is complete and before it runs.
+    if (type === "session.tool.input.ended" && s.turn?.started && typeof data?.id === "string" && s.turn.calls.get(data.id) === CODE_TOOL) {
+      if (typeof data.text !== "string" || !checkpointCode(data.text)) this.abortTurn(sessionID, s, "foreign_tool")
       return
     }
     if (type === "session.text.ended" && s.turn?.started && typeof data?.text === "string") { s.turn.text += data.text; return }
+    // OpenCode 2.2.0 ends a turn with one of these and sends no `session.idle` after it (observed in I62): the end of a turn
+    // starts its idle period. `session.idle` is still honoured for a runtime that sends it.
     if (type === "session.execution.succeeded" || type === "session.execution.failed" || type === "session.execution.interrupted") {
       const outcome: TurnOutcome = type === "session.execution.succeeded" ? "ok" : type === "session.execution.failed" ? "error" : "aborted"
-      if (s.turn?.started) void this.finish(sessionID, s, outcome)
-      else if (!s.turn) s.outcome = outcome
+      if (s.compacting) return
+      if (s.turn?.started) { void this.finish(sessionID, s, outcome); return }
+      if (s.turn) return
+      s.outcome = outcome
+      this.stopped(sessionID, s)
       return
     }
-    if (type === "session.idle" && !s.turn && !s.compacting && !s.timer) void this.plan(sessionID, s)
+    if (type === "session.idle" && !s.turn && !s.compacting) this.stopped(sessionID, s)
   }
 
-  // The session went idle after a turn of its own: plan the idle period. After a MASP turn the rest of the plan continues.
+  private stopped(sessionID: string, s: State): void {
+    if (s.timer === undefined && !s.planning) void this.plan(sessionID, s)
+  }
+
+  // Work in the session stopped after a turn of its own: plan the idle period. After a MASP turn the rest of the plan continues.
   private async plan(sessionID: string, s: State): Promise<void> {
     if (s.lastWasMasp) { this.schedule(sessionID, s); return }
-    const agentID = await this.deps.agentOf(sessionID)
-    if (!agentID) return
-    const idle = await this.deps.client.idle(agentID)
-    if (!idle || s.turn || s.timer || !this.deps.isIdle(sessionID)) return
-    const plan = idlePlan({ ended_at: this.now(), outcome: s.outcome, masp_turn: false, idle })
-    if ("ineligible" in plan) return
-    for (const k of plan.skipped) void this.deps.client.idleAction(agentID, { action: k.action, outcome: "skipped", reason: k.reason })
-    s.steps = plan.steps
-    this.schedule(sessionID, s)
+    s.planning = true
+    try {
+      const agentID = await this.deps.agentOf(sessionID)
+      if (!agentID) return
+      const idle = await this.deps.client.idle(agentID)
+      if (!idle || s.turn || s.timer !== undefined || !this.deps.isIdle(sessionID)) return
+      const plan = idlePlan({ ended_at: this.now(), outcome: s.outcome, masp_turn: false, idle })
+      if ("ineligible" in plan) return
+      for (const k of plan.skipped) void this.deps.client.idleAction(agentID, { action: k.action, outcome: "skipped", reason: k.reason })
+      s.steps = plan.steps
+      this.schedule(sessionID, s)
+    } finally { s.planning = false }
   }
 
   private schedule(sessionID: string, s: State): void {
@@ -120,7 +158,7 @@ export class IdleController {
       void this.deps.client.idleAction(agentID, { action: "closeout", outcome: "skipped", reason: "no_compact" })
       return
     }
-    s.turn = { step, agentID, started: false, enqueued: false, text: "" }
+    s.turn = { step, agentID, at: this.now(), started: false, enqueued: false, text: "", calls: new Map() }
     s.lastWasMasp = true
     try {
       await this.deps.host.session.synthetic({ sessionID, text: step.action === "keepalive" ? KEEPALIVE_TEXT : CLOSEOUT_TEXT, description: step.action === "keepalive" ? "MASP keep-alive" : "MASP close-out", delivery: "queue", metadata: { masp: { idle: step.action } } })
@@ -141,10 +179,12 @@ export class IdleController {
     }
     if (action === "keepalive") {
       void this.deps.client.idleAction(turn.agentID, { action, outcome: "done" })
+      this.schedule(sessionID, s)
       return
     }
-    // §6.2 A4: nothing is compacted unless the Agent said it saved.
-    if (!/\bsaved\b/i.test(turn.text.trim().split(/\s+/).slice(-3).join(" "))) {
+    // §6.2 A4: nothing is compacted unless the Agent said it saved and its self-space shows it did: `task`, `state` and `next`
+    // all written during this checkpoint. A reply alone is not trusted (I63: a model can say "saved" after its saves failed).
+    if (!/\bsaved\b/i.test(turn.text.trim().split(/\s+/).slice(-3).join(" ")) || !(await this.savedSince(turn.agentID, turn.at))) {
       s.steps = []
       void this.deps.client.idleAction(turn.agentID, { action, outcome: "failed", reason: "not_saved" })
       return
@@ -158,6 +198,14 @@ export class IdleController {
     } catch {
       void this.deps.client.idleAction(turn.agentID, { action, outcome: "failed", reason: "compact" })
     } finally { s.compacting = false; s.steps = [] }
+  }
+
+  private async savedSince(agentID: string, at: number): Promise<boolean> {
+    try {
+      const out = await this.deps.client.subspaceCall("masp_subspace_read", { subspace_id: "self" }, agentID) as { fields?: { name?: unknown; set_at?: unknown }[] }
+      // The same machine's clock on both sides; a little slack for the request in flight.
+      return SAVED_FIELDS.every(n => (out.fields ?? []).some(f => f.name === n && typeof f.set_at === "number" && f.set_at >= at - 5_000))
+    } catch { return false }
   }
 
   private abortTurn(sessionID: string, s: State, reason: string): void {

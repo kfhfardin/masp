@@ -14,6 +14,7 @@ import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./to
 
 
 const log = consoleLogger("[masp]")
+const TURN_ENDS = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"])
 import type { PluginHost, Registration, SessionInfo } from "./types.js"
 import { SessionWatcher } from "./watcher.js"
 import { UsageSender, usageFromEvent } from "./usage.js"
@@ -67,6 +68,7 @@ export default Plugin.define({
     // LLD 11: each step's tokens, from the event OpenCode already sends, kept per session and sent when it goes idle or every
     // 30 seconds. Out of band: nothing here is in a request path and nothing is added to any request (LLD 11 §7 A10).
     const usage = options.usage.enabled ? new UsageSender(client, store, log) : undefined
+    const adding = new Map<string, Promise<void>>()   // per session, the samples still being added, in event order
     const models = new Map<string, Promise<SessionInfo["model"]>>()
     const modelOf = (sessionID: string) => {
       if (!models.has(sessionID)) models.set(sessionID, host.session.get({ sessionID }).then(s => s.model).catch(() => undefined))
@@ -80,19 +82,21 @@ export default Plugin.define({
     watcher.start({
       onEvent: (sessionID, type, data) => {
         if (!idle) return
-        // The plan reads the Agent's usage, so the turn that just ended is reported first.
-        if (type === "session.idle") void (usage ? usage.flush(sessionID) : Promise.resolve()).then(() => idle.onEvent(sessionID, type, data))
+        // The plan reads the Agent's usage, so the turn that just ended is reported first, including a sample still waiting
+        // for its model lookup (the end of the turn can arrive before it).
+        if (type === "session.idle" || TURN_ENDS.has(type)) void (adding.get(sessionID) ?? Promise.resolve()).then(() => usage?.flush(sessionID)).then(() => idle.onEvent(sessionID, type, data))
         else idle.onEvent(sessionID, type, data)
       },
       onUsage: (sessionID, event) => {
         if (!usage) return
         const kind = idle?.kindOf(sessionID)
-        void modelOf(sessionID).then(model => {
-          const item = usageFromEvent(event, model)
+        const added = Promise.all([adding.get(sessionID), modelOf(sessionID)]).then(([, model]) => {          const item = usageFromEvent(event, model)
           if (item && kind && item.sample.kind === "turn") item.sample.kind = kind
           if (item) usage.add(sessionID, item)
           if (statuses.get(sessionID) === "idle") void usage.flush(sessionID)
-        })
+        }).catch((e) => log.debug(`usage sample for ${sessionID} dropped`, e))
+        adding.set(sessionID, added)
+        void added.finally(() => { if (adding.get(sessionID) === added) adding.delete(sessionID) })
       },
       onCreated: (data) => void considerLive(data.sessionID).catch((e) => log.warn(`could not consider ${data.sessionID}`, e)),
       onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),

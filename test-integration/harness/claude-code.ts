@@ -17,7 +17,7 @@ import { recordOutcome } from "../helpers/approval-outcome.js"
 import { configureHarnessAdapter, harnessCommand, runNode, runtime, versionExecutable } from "../helpers/universal.js"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
-const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse"]
+const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse", "PreCompact"]
 const FAKE_VERSION = "2.1.316"
 
 // Claude Code's project directory name: every non-alphanumeric character of the cwd becomes "-".
@@ -129,6 +129,18 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     const ctx = ClaudeCodeRig.context(this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "SessionStart", source: "compact" }))
     if (ctx) this.lastContext.set(s.id, ctx)
     return ctx
+  }
+
+  // LLD 13 §7.2: the host's PreCompact (plain stdout is the summary's instructions) and a resume the host reports as cold.
+  async preCompact(s: HostSession): Promise<string> {
+    return this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "PreCompact", trigger: "auto", custom_instructions: "" })
+  }
+
+  async resume(s: HostSession, contextTokens: number, expired: boolean): Promise<{ systemMessage?: string | undefined; context?: string | undefined }> {
+    const out = this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "SessionStart", source: "resume", context_tokens: contextTokens, prompt_cache_likely_expired: expired })
+    const line = out.split("\n").find((l) => l.startsWith("{"))
+    const parsed = line ? JSON.parse(line) as { systemMessage?: string; hookSpecificOutput?: { additionalContext?: string } } : {}
+    return { systemMessage: parsed.systemMessage, context: parsed.hookSpecificOutput?.additionalContext }
   }
 
   async lastModelInput(s: HostSession): Promise<string | undefined> {

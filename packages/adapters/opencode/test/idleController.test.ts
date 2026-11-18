@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest"
 import type { AgentIdle, IdleAction } from "@masp/shared"
 import { CLOSEOUT_TEXT, KEEPALIVE_TEXT } from "@masp/adapter-core"
-import { IdleController } from "../src/idle.js"
+import { IdleController, checkpointCode } from "../src/idle.js"
 
 const T0 = 1_000_000
 const idle = (over: Partial<AgentIdle> = {}): AgentIdle => ({
@@ -11,7 +11,7 @@ const idle = (over: Partial<AgentIdle> = {}): AgentIdle => ({
   settings: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, budget_pct: 1 }, ...over,
 })
 
-function setup(over: Partial<AgentIdle> = {}) {
+function setup(over: Partial<AgentIdle> = {}, saved = true) {
   let now = T0
   const timers: { fn: () => void; at: number }[] = []
   const actions: IdleAction[] = []
@@ -24,7 +24,8 @@ function setup(over: Partial<AgentIdle> = {}) {
   } }
   const c = new IdleController({
     host, log: { debug() {}, info() {}, warn() {}, error() {} },
-    client: { idle: async () => idle(over), idleAction: async (_id, a) => { actions.push(a); return true } },
+    client: { idle: async () => idle(over), idleAction: async (_id, a) => { actions.push(a); return true },
+      subspaceCall: async () => ({ fields: saved ? ["task", "state", "next"].map(name => ({ name, set_at: now })) : [] }) },
     agentOf: async () => "agt_1", isIdle: () => idleNow,
     now: () => now, setTimer: (fn, ms) => { const t = { fn, at: now + ms }; timers.push(t); return t }, clearTimer: (h) => { timers.splice(timers.indexOf(h as never), 1) },
   })
@@ -55,12 +56,18 @@ it("keeps the cache warm once, then checkpoints and compacts while warm, and mar
   expect(t.timers).toEqual([])
 })
 
-it("compacts nothing unless the Agent says it saved (A4)", async () => {
+it("compacts nothing unless the Agent says it saved and its self-space shows it (A4)", async () => {
   const t = setup({ returns: 0, late: 10 })
-  await t.ev("session.execution.succeeded"); await t.ev("session.idle"); await t.fire()
+  await t.ev("session.execution.succeeded"); await t.fire()
   await turnOf(t, "I could not save")
   expect(t.calls).toEqual(["closeout"])
   expect(t.actions).toEqual([{ action: "keepalive", outcome: "skipped", reason: "no_saving" }, { action: "closeout", outcome: "failed", reason: "not_saved" }])
+  // "saved" with nothing written during the checkpoint is not trusted.
+  const u = setup({ returns: 0, late: 10 }, false)
+  await u.ev("session.execution.succeeded"); await u.fire()
+  await turnOf(u, "saved")
+  expect(u.calls).toEqual(["closeout"])
+  expect(u.actions.at(-1)).toEqual({ action: "closeout", outcome: "failed", reason: "not_saved" })
 })
 
 it("cancels the pending step on the user's prompt, and stops a running keep-alive when the user's message is queued", async () => {
@@ -85,7 +92,14 @@ it("stops a keep-alive that calls a tool, and a checkpoint that calls anything b
   await u.ev("session.execution.succeeded"); await u.ev("session.idle"); await u.fire()
   await u.ev("session.inbox.enqueued"); await u.ev("session.execution.started")
   await u.ev("session.tool.input.started", { name: "masp_field_set" })
-  await u.ev("session.tool.input.started", { name: "edit" })
+  // OpenCode Code Mode: `execute` is judged by its code. Saving only passes; anything else stops the checkpoint.
+  await u.ev("session.tool.input.started", { id: "c1", name: "execute" })
+  await u.ev("session.tool.input.ended", { id: "c1", text: JSON.stringify({ code: "await tools.masp.masp_field_set({ subspace_id: 'self', name: 'task', type: 'text', value: 'x' })" }) })
+  expect(u.calls).toEqual(["closeout"])
+  expect(checkpointCode(JSON.stringify({ code: "const t = tools; await t.shell.run({})" }))).toBe(false)
+  expect(checkpointCode(JSON.stringify({ code: "await fetch('http://x')" }))).toBe(false)
+  await u.ev("session.tool.input.started", { id: "c2", name: "execute" })
+  await u.ev("session.tool.input.ended", { id: "c2", text: JSON.stringify({ code: "await tools.masp.masp_field_set({}); await tools.fs.write({})" }) })
   await u.ev("session.execution.interrupted")
   expect(u.calls).toEqual(["closeout", "interrupt"])
   expect(u.actions.at(-1)).toEqual({ action: "closeout", outcome: "failed", reason: "foreign_tool" })
