@@ -121,9 +121,13 @@ export interface GroupInput { agent_id: string; platform: Platform; group: numbe
 
 // LLD 12 §12.1 and §14: the condition rows grouped by one key, and the two rollout groups compared per host. Exact sums of
 // recorded tokens; conditions are shown side by side and never added into one total. Pure.
-export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: ConditionInput) => [string, string], groups: readonly GroupInput[] = []): { rows: UsageConditions["rows"]; groups: NonNullable<UsageConditions["groups"]> } {
+export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: ConditionInput) => [string, string], groups: readonly GroupInput[] = []): { rows: UsageConditions["rows"]; groups: NonNullable<UsageConditions["groups"]>; masp: { added: number; returns: number; late: number } } {
   const out = new Map<string, UsageConditions["rows"][number]>()
+  const masp = { added: 0, returns: 0, late: 0 }
   for (const r of rows) {
+    if (ADDED_CONDITIONS.includes(r.condition as UsageCondition)) masp.added += r.tokens
+    if (r.condition === "pause_return") masp.returns += r.requests
+    if (r.condition === "pause_late") masp.late += r.requests
     const parsed = UsageCondition.safeParse(r.condition)
     if (!parsed.success) continue
     const [key, label] = keyOf(r)
@@ -140,6 +144,7 @@ export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: Conditi
     byGroup.set(id, row)
   }
   return {
+    masp,
     rows: [...out.values()].sort((a, b) => b.tokens - a.tokens || a.key.localeCompare(b.key)),
     groups: [...byGroup.values()].sort((a, b) => a.platform.localeCompare(b.platform) || a.group - b.group).map(g => ({
       platform: g.platform, group: g.group, agents: g.agents.size, requests: g.totals.requests,
@@ -569,6 +574,7 @@ export class UsageService {
         reasoning_share: m.totals.output ? Math.round((100 * m.totals.reasoning) / m.totals.output) / 100 : null,
       })),
       ...(this.opt.rollout === "half" ? { groups: out.groups } : {}),
+      masp: { ...out.masp, consumed: [...perAgent.values()].reduce((t, x) => t + contextOf(x) + x.output, 0), budget_pct: this.opt.idle.budget_pct },
     }
   }
 

@@ -458,11 +458,29 @@ const COND = {
   model_switch: ["model switch", "input rewritten on the first request after a model change"],
   output_heavy: ["output heavy", "output while output dominated"],
 };
-const condName = (c) => (COND[c] || [c])[0];
+// LLD 13 §8: MASP's own requests, shown apart from the conditions: they are what MASP added, not where the Agent's work went.
+const MASP_OWN = {
+  keepalive: ["keep-alives", "requests MASP sent to keep an idle OpenCode session's cache warm"],
+  closeout: ["close-outs", "the turn in which an idle OpenCode session saved its place before MASP compacted it"],
+  checkpoint: ["checkpoints", "a turn continued once on Claude Code or Codex so the agent saved its place before the host compacted"],
+};
+const PAUSES = ["pause_return", "pause_late"];
+const condInfo = (c) => COND[c] || MASP_OWN[c] || [c, ""];
+const condName = (c) => condInfo(c)[0];
+const ownConds = (rows) => rows.filter((r) => !MASP_OWN[r.condition] && !PAUSES.includes(r.condition));
+function maspBlock(rows, behind, s) {
+  const m = rows.filter((r) => MASP_OWN[r.condition]);
+  const share = s && s.consumed ? 100 * s.added / s.consumed : null;
+  const pauses = s ? s.returns + s.late : 0;
+  const line = s ? '<p class="muted">Added ' + tok(s.added) + " tokens" + (share == null ? "" : ", " + share.toFixed(share < 0.1 ? 3 : 2) + "% of the " + tok(s.consumed) + " consumed") + (s.budget_pct == null ? "" : " (budget " + esc(s.budget_pct) + "%)")
+    + (pauses ? " · after " + num(pauses) + " pauses the user came back inside the warm window " + num(s.returns) + " times" : "") + ".</p>" : "";
+  return '<h2 style="margin-top:1rem">MASP&#39;s own requests <span class="muted">keep-alives, close-outs and checkpoints; in the totals, kept out of the conditions</span></h2>'
+    + (m.length ? condBars(m, behind) : '<div class="empty">MASP sent nothing in this period.</div>') + line;
+}
 function condBars(rows, behind) {
   if (!rows.length) return '<div class="empty">No condition counted in this period.</div>';
   const max = Math.max(1, ...rows.map((r) => r.tokens));
-  return rows.map((r) => '<div class="cond"><span class="lbl" title="' + esc((COND[r.condition] || [, ""])[1]) + '">' + esc(condName(r.condition)) + '</span><div class="track"><div class="bar" style="width:' + (100 * r.tokens / max).toFixed(1) + '%"></div></div><span class="val" title="' + num(r.tokens) + ' tokens">' + tok(r.tokens) + ' <span class="muted">· ' + num(r.requests) + ' req</span></span>'
+  return rows.map((r) => '<div class="cond"><span class="lbl" title="' + esc(condInfo(r.condition)[1]) + '">' + esc(condName(r.condition)) + '</span><div class="track"><div class="bar" style="width:' + (100 * r.tokens / max).toFixed(1) + '%"></div></div><span class="val" title="' + num(r.tokens) + ' tokens">' + tok(r.tokens) + ' <span class="muted">· ' + num(r.requests) + ' req</span></span>'
     + (behind && behind[r.condition] ? '<span class="behind muted">' + behind[r.condition] + "</span>" : "") + "</div>").join("");
 }
 const pct = (s) => s == null ? "-" : Math.round(s * 100) + "%";
@@ -475,7 +493,7 @@ async function renderConditions() {
   const behind = {};
   for (const r of byAgent ? byAgent.rows : []) (behind[r.condition] = behind[r.condition] || []).push(r);
   for (const c of Object.keys(behind)) behind[c] = behind[c].slice(0, 3).map((r) => usageLink(r.key, r.label) + " " + tok(r.tokens)).join(" · ");
-  $("u-cond").innerHTML = condBars(byCond.rows, behind);
+  $("u-cond").innerHTML = condBars(ownConds(byCond.rows), behind) + maspBlock(byCond.rows, behind, byCond.masp || null);
   $("u-models").innerHTML = byCond.models.map((m) => "<tr><td>" + esc(m.model) + ' <span class="muted">' + esc(m.provider) + "</span></td><td>" + esc(platformLabel(m.platform)) + '</td><td class="num">' + num(m.requests) + '</td><td class="num">' + tok(m.average_context) + '</td><td class="num">' + num(m.output_per_request) + '</td><td class="num">' + pct(m.reasoning_share) + "</td></tr>").join("") || '<tr><td colspan="6" class="muted">No requests in this period.</td></tr>';
   const groups = byCond.groups;
   $("u-groups").innerHTML = groups && groups.length ? '<h2 style="margin-top:1rem">Rollout groups <span class="muted">(1 receives the working rules and notices)</span></h2><div class="tbl"><table><thead><tr><th>Host</th><th class="num">Group</th><th class="num">Agents</th><th class="num">Requests</th><th class="num">Re-read per new token</th><th class="num">Average context</th><th class="num">Output per request</th><th class="num">Cold resumes</th></tr></thead><tbody>'
@@ -624,7 +642,8 @@ async function renderAgentUsage(id) {
   $("ua-cards").innerHTML = [["requests", t.requests], ["uncached input", t.input], ["cache write", t.cache_write], ["cache read", t.cache_read], ["output", t.output], ["context now", u.last_context], ["peak context", u.peak_context]].map(([k, n]) => '<div class="card"><span class="muted">' + k + "</span><b>" + tok(n) + "</b></div>").join("") + '<div class="card"><span class="muted">cache hit</span><b>' + hit(t) + "</b></div>" + (u.subagents.length ? '<div class="card"><span class="muted">with subagents</span><b>' + tok(sumOf(u.with_subagents)) + "</b></div>" : "");
   if (checkpointAgent !== id) { checkpointAgent = id; $("ua-checkpoint-status").textContent = ""; $("ua-checkpoint").disabled = false; }
   $("ua-cache").textContent = cacheLine(u);
-  $("ua-conds").innerHTML = condBars(u.conditions || [], null);
+  const conds = u.conditions || [], count = (c, f) => conds.filter((r) => r.condition === c).reduce((n, r) => n + r[f], 0);
+  $("ua-conds").innerHTML = condBars(ownConds(conds), null) + maspBlock(conds, null, { added: ["keepalive", "closeout", "checkpoint"].reduce((n, c) => n + count(c, "tokens"), 0), consumed: sumOf(t), budget_pct: null, returns: count("pause_return", "requests"), late: count("pause_late", "requests") });
   const fresh = u.warnings.filter((w) => Date.now() - w.created_at < 3600000);
   $("ua-warn").innerHTML = fresh.length ? '<div class="warnbar">' + fresh.map((w) => "<div>" + warnText(w) + " · " + when(w.created_at) + "</div>").join("") + "</div>" : "";
   $("ua-series").innerHTML = stackedSeries(u.series); $("ua-series-legend").innerHTML = legend();

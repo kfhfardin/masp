@@ -34,6 +34,9 @@ it("I66: keep-alive and close-out samples counted apart, returns counted, the id
   expect(mine.closeout).toEqual([1, TOKENS])
   expect(mine.pause_return?.[0]).toBe(1)
   expect(mine.pause_late?.[0]).toBe(1)
+  // The dashboard's MASP block (LLD 13 §8): MASP's tokens against everything consumed, and the pauses, over the period. This
+  // server holds only this Agent's samples.
+  expect(byCondition.masp).toEqual({ added: 2 * TOKENS, consumed: 6 * TOKENS, budget_pct: 1, returns: 1, late: 1 })
   // The Agent's own requests are what the page's recent list and the rules see.
   const page = await owner<AgentUsage>(`/v1/agents/${a}/usage?period=all`)
   expect(page.totals.requests).toBe(6)

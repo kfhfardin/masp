@@ -104,6 +104,9 @@ export const UsageConditions = z.object({
   models: z.array(z.object({ platform: Platform, provider: z.string(), model: z.string(), requests: count, average_context: count, output_per_request: count, reasoning_share: z.number().nullable() })),
   // §14: the two rollout groups compared, per host; absent when no rollout is running.
   groups: z.array(z.object({ platform: Platform, group: z.number().int(), agents: count, requests: count, reread_per_new: z.number().nullable(), average_context: count, output_per_request: count, cold_resumes: count })).optional(),
+  // LLD 13 §8: over the period, the tokens of MASP's own requests against everything consumed (the budget's share, §5.2), and
+  // the pauses after which the user came back inside the warm window or after it. Exact sums of recorded tokens.
+  masp: z.object({ added: count, consumed: count, budget_pct: z.number().nonnegative(), returns: count, late: count }).optional(),
 })
 export type UsageConditions = z.infer<typeof UsageConditions>
 
