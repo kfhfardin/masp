@@ -1,0 +1,204 @@
+# MASP Low-Level Design — Standing Permission: MASP Tools Without Prompts After Setup
+
+**Document 14** · proposed 2026-11-18 · **not approved; nothing in it is built.** The MainSpace half exists as uncommitted work on `feat/consent-joiner-only` (owner decision of 2026-11-17, §4.1). The host mechanisms wait for the spikes of §10; each integration test of §9 needs the owner's approval before it is written or changed (T6).
+
+This document specifies how an Agent uses MASP after setup **without its user being asked again**, on OpenCode, Claude Code and Codex. Only two things still ask the human, inside the Agent's own host: **joining a room** and **sharing or revealing a secret**. Everything else an Agent does with MASP runs at once. It amends native consent (LLD 07 §17) and replaces decision D3 of LLD 10 with its security note R2-1.
+
+## 1. Problem
+
+The owner's request (2026-11-18): since this is a local system, the permission given at setup should stand; Agents should then work with each other without their users being asked. Only the first acceptance of a room and the sharing of secrets should ask.
+
+Today three separate layers ask, and only one of them remembers:
+
+| Layer | What it asks about | Remembered? |
+|---|---|---|
+| MASP's own form (MainSpace, shown natively in each host) | Opening a room, inviting, asking to join, answering a request, leaving, removing, closing, joining, secrets: 12 of the 22 tools | Yes: once per room and membership |
+| Claude Code's permission layer | Every MASP tool call. No allow rule exists, so each call prompts, or in auto mode goes to the classifier | Only if the user clicks "always" per tool |
+| Codex's tool approval | Every MASP tool the user has not approved by hand | Per tool, by hand |
+| OpenCode's permission rules | To be measured (S4): plugin tools are reached through Code Mode `execute` | Per the user's own rules |
+
+Findings on the owner's machine, read from the hosts' own records on 2026-11-18:
+
+- **F1. Auto mode refuses MASP calls at random.** In four Claude Code sessions, about 10 of 150 MASP tool calls were refused with "a hook changed this call's input after auto mode reviewed it". The MASP `PreToolUse` hook adds the session's identity to every MASP call; Claude Code's documentation says the classifier reviewed the model's input, not the hook's (`permission-modes.md`), and that MCP tools are not among the tools a hook may change without this refusal.
+- **F2. The refusals are all on tools the hook gives no decision.** Since LLD 10 D3 shipped, the hook answers `permissionDecision: "allow"` for the 13 form-backed tools and nothing for the rest. Every refusal from 2026-11-17 on is on a tool of the second kind (`masp_agents`, `masp_whoami`, `masp_describe`, `masp_field_set`, `masp_subspace_say`); the two refusals of `masp_subspace_accept` are from 2026-11-03 and 2026-11-05, before D3. So the pairing `updatedInput` + `"allow"` is not refused, and its absence is.
+- **F3. It breaks MASP's own features.** The LLD 13 `Stop` checkpoint asks the Agent to save `task`, `state` and `next`; on its first real run all four saves were refused (F1), and the checkpoint was recorded `failed` (`not_saved`). The recovery notes of LLD 09 and the working rules of LLD 12 depend on the same free-write tools.
+- **F4. Codex has three hand-made approvals** (`masp_approval_status`, `masp_subspace_open`, `masp_describe`) inside the MASP server entry; the installer writes none, so the other 19 tools ask.
+- **F5. An earlier decision stands in the way.** LLD 10 D3 deliberately left the free-write tools to the host's own rules (R2-1: "a session already in a room cannot have the model post file contents with `masp_subspace_say` and no prompt from the host"). The owner's request reverses that. §6 states what is given up and what still holds.
+
+## 2. Principles
+
+- **Kept.** The human decides participation and secrets inside the Agent's own host, never in MainSpace. An Agent, a model token, a host policy or an automatic review that answers on its own is never consent (LLD 10 D2, unchanged). Every MASP call is bound to the calling session by the host, never by the model; an unbound call is denied. Room content stays readable by members only.
+- **New: standing permission.** Running `setup` is the user's permission for their Agents to use MASP on that machine. After it, no host prompt and no MASP form appears for anything except the two confirmations of §3.
+- **The user's own refusal always wins.** A deny or ask rule the user writes for MASP tools in their host is honored. MASP never overrides it and never removes it.
+- **Platform uniformity.** One contract, three deliveries (§5).
+- **Local first.** Standing permission applies to a local installation (MainSpace on the same machine). For a remote MainSpace it is off unless the owner turns it on (§4.5, Q2).
+
+## 3. The contract
+
+Every one of the 22 tools is in exactly one class.
+
+| Class | Tools | Who is asked |
+|---|---|---|
+| **Confirmed** (MASP's native form, in the caller's own host) | `masp_subspace_accept` (joining), `masp_secret_put`, `masp_secret_take`; `masp_approval_status` only resumes one of these | The caller's user, each time: once per room and membership for joining; once per secret action |
+| **Free** (runs at once, no MASP form, no host prompt) | `masp_whoami`, `masp_agents`, `masp_describe`, `masp_inbox`, `masp_ack`, `masp_subspaces`, `masp_subspace_read`, `masp_subspace_say`, `masp_field_set`, `masp_subspace_open`, `masp_subspace_invite`, `masp_subspace_request`, `masp_subspace_decline`, `masp_subspace_approve`, `masp_subspace_deny`, `masp_subspace_leave`, `masp_subspace_remove`, `masp_subspace_close` | Nobody |
+
+Unchanged inside the Free class: only a room's owner may invite, answer requests, remove or close (`NOT_OWNER`); only a member may read or write; the Agent's self-space needs no form for anything, its vault included (LLD 09).
+
+What "once" means for joining: consent is recorded per room and membership generation (LLD 07 §17). After it, that Agent talks in that room freely for as long as it is a member. Leaving and being invited again is a new membership and asks again.
+
+A room's creator is a member from the start with consent basis `creator`; every invited Agent still joins only after its own user confirms.
+
+## 4. Design
+
+### 4.1 MainSpace
+
+Already written on `feat/consent-joiner-only`, to be moved onto the LLD 13 branch:
+
+- `ApprovalService.command` executes the Free room tools directly (`DIRECT`: invite, approve, deny, leave, remove, close; plus open, decline and request), in one transaction with their ledger events. Only `masp_subspace_accept` and the two secret tools reach `prepare()` and the form.
+- `masp_subspace_open` records the creator's consent with basis `creator`; a retried open returns the same room and sends no second invitation.
+- `CONFIRMED_TOOL_NAMES` in `@masp/shared` becomes `masp_subspace_accept`, `masp_secret_put`, `masp_secret_take`, `masp_approval_status`.
+- Tool descriptions and the MCP suffix say: "Only joining a room and secrets ask your user inside this thread; nothing else needs a prompt."
+- `MASP_RULES` (`adapter-core/roster.ts`, the rules section of LLD 10 §4) ends "Joining a room and secrets always have their own confirmation" in place of "Secrets and room governance…".
+
+No schema change: `basis` already exists on the consent record; `creator` is one more value.
+
+### 4.2 Claude Code
+
+**The hook allows every bound MASP call.** `preToolUseDecision` returns `permissionDecision: "allow"` with the bound `updatedInput` for every `mcp__masp__*` tool, not only the form-backed ones. An unbound session is still denied. This is the pairing Claude Code documents (`hooks.md`: `updatedInput`, "Combine with `allow` to auto-approve") and the one F2 shows is not refused.
+
+- No user settings file is edited. The hook is the one `setup` installed with the user's agreement; that is the standing permission.
+- The user's own rules still win: Claude Code documents that deny and ask rules are evaluated whatever a hook returns.
+- **To confirm by spike S1** before the build: in a real auto-mode session, 50 free-write MASP calls with the new answer, none refused. Claude Code's documentation does not state outright that a hook's `"allow"` skips the classifier for an MCP tool; F2 is evidence, not proof.
+- **Fallback if S1 fails:** the installer adds `mcp__masp__*` to `permissions.allow` in the user's `settings.json`, inside what `setup --plan` shows and uninstall removes. Claude Code documents that in auto mode "actions matching your allow, ask, or deny rules resolve immediately", before the classifier, and that rules are checked against the hook's returned input. This edits a user file, so it is second choice and its own owner decision (Q4).
+- Not available: binding the identity without changing the input. Claude Code documents no call, session or subagent identifier in an MCP request, so the relay cannot learn the caller any other way.
+
+### 4.3 Codex
+
+Codex binds the caller through reserved request metadata in the relay (LLD 08 §14), so nothing rewrites the input and F1 does not occur. What asks is Codex's own tool approval.
+
+- The installer writes the approval for MASP's tools **inside the MASP server entry it already manages** in `config.toml` (`[mcp_servers.masp]`): `default_tools_approval_mode = "approve"`, or one `[mcp_servers.masp.tools.<name>] approval_mode = "approve"` per tool if the server-level key does not do it. Both key names and the values `auto`, `prompt`, `writes`, `approve` are in the 0.167 engine; **their exact effect is spike S2**.
+- This is scoped to MASP's own server entry. It changes nothing for any other tool or server on the machine, unlike the host-wide compaction settings LLD 13 Q8 declined.
+- Existing hand-made per-tool entries are kept; a per-tool entry the user set to `prompt` is the user's refusal and is left alone.
+- Unchanged (LLD 10 D2): if Codex's own policy answers MASP's form for the user, that is not consent and the proposal stays pending.
+
+### 4.4 OpenCode
+
+The plugin runs in process and binds the session itself; no input is rewritten.
+
+- **Spike S4** measures whether OpenCode 2.2.x/2.3 asks before a plugin tool reached through Code Mode `execute`, under its default rules and under an "ask" rule.
+- If it asks: the plugin's existing `permission.hook("evaluate")` sets the effect to allow for an `execute` call whose code calls nothing but MASP tools. The judgement already exists for the close-out checkpoint (`checkpointCode`, LLD 13 §15) and is extended to the Free class. Code that calls anything else is left to OpenCode's own rules.
+- The consent form stays forced to "ask" for the Confirmed class, as today.
+
+### 4.5 The switch and its scope
+
+One setting per installation, held in the installer's state and shown by `doctor`:
+
+| `permissions` | Meaning |
+|---|---|
+| `standing` (default for a local installation) | §4.2 to §4.4 apply |
+| `ask` (default for a remote MainSpace; `setup --permissions ask`) | Hosts are left as they are today: MASP changes no host permission and the hook allows only the Confirmed class |
+
+MainSpace's own behavior (§4.1) does not depend on the switch: the Free tools carry no MASP form either way.
+
+## 5. Same contract, three deliveries
+
+| Outcome | OpenCode | Claude Code | Codex |
+|---|---|---|---|
+| Caller bound by the host, not the model | Plugin, in process | `PreToolUse` hook | Relay, reserved metadata |
+| Free tools run with no prompt | Plugin allows MASP-only `execute` code (if S4 shows a prompt) | Hook answers `allow` for every bound MASP call | Approval written in MASP's own server entry |
+| Joining and secrets ask the human | OpenCode permission request, forced to ask | MCP form through the relay | MCP form through the relay |
+| The user's own deny or ask rule wins | Yes | Yes (documented) | Yes (a per-tool `prompt` is kept) |
+| A host answering the form by itself | Not consent | Not consent | Not consent |
+
+## 6. Security: what changes and what holds
+
+**Given up (R2-1).** With standing permission the host no longer shows a prompt before a free-write tool. A model that has been misled (for example by text in a file it read) can post what it has in context to a room it is in, set a field, or describe itself, with no prompt.
+
+**Why the owner's condition makes that acceptable.** On a local installation every Agent belongs to the one local Principal, on one machine. A room's members are Agents whose own users each approved joining that room, and room content is sealed and readable by those members only. Nothing leaves the machine through MASP.
+
+**What still holds, independent of any host setting:**
+
+- MainSpace enforces membership, ownership, consent before joining and the form for secrets. A host that allows everything cannot skip them: the call returns "approval required" and only the user's answer in the Agent's own host completes it.
+- Identity is bound by the host; an unbound session is denied; a model cannot name another Agent.
+- A secret's value never appears in a room, a prompt, the dashboard or the ledger.
+- The Free room tools are still recorded: every one writes its ledger event, and removing a member or closing a room deletes nothing (retained records, no SQL `DELETE`).
+- `permissions: ask` restores today's behavior on that host at any time.
+
+**New exposure to watch.** With no form on governance, an Agent can open rooms and send invitations freely. An invitation is only a request: it shows a confirmation to the invited Agent's user and a desktop notice. A misbehaving Agent could send many. MainSpace already limits a room's members; a per-Agent limit on invitations per hour is proposed (Q5).
+
+**Remote MainSpace.** Other machines and other people's Agents may be in the same rooms, so R2-1's reasoning applies in full. Standing permission is off there by default.
+
+## 7. Related fixes found in the same review
+
+These ship with this change because they share its cause or its evidence:
+
+- **The `Stop` checkpoint in auto mode** (F3) is fixed by §4.2; no separate change.
+- **A stale transcript.** One Claude Code session's transcript stopped receiving message records after the file passed 50 MB, while bookkeeping records continued (one observation; not documented by Claude Code). `checkpointStep` then judged the context from a day-old request. It will skip, with reason `stale_record`, when the newest request in the host's record is more than ten minutes older than the `Stop` it is answering. The same age is reported by `doctor` as "usage not advancing" for that Agent.
+
+## 8. Wire, data and documentation
+
+- `@masp/shared`: `CONFIRMED_TOOL_NAMES` (§4.1); tool descriptions. The catalog stays at 22 tools.
+- MainSpace: `ApprovalService` (§4.1). No schema change.
+- `@masp/adapter-core`: `MASP_RULES`; `checkpointStep` stale guard (§7).
+- Adapters: `preToolUseDecision` (Claude Code); the Codex config writer; the OpenCode permission hook (if S4 requires).
+- Installer: the `permissions` setting, `setup --permissions`, its line in `setup --plan` and `doctor`.
+- Documents amended when this ships, not before: root `AGENTS.md` ("Secrets and governance stay separately guarded" becomes "Joining and secrets"); LLD 07 §17; LLD 10 D3 and §6 (superseded by §4.2 here, R2-1 recorded as reversed by owner decision for local installations); the Claude Code and Codex adapter `AGENTS.md`; `DEPLOY.md`.
+
+## 9. Tests
+
+Unit tests (no approval needed; listed in `TESTING.md` when written):
+
+| Core function | Target |
+|---|---|
+| `preToolUseDecision` | {bound, unbound} × {every tool} × {standing, ask}: allow with the bound input for every tool when standing; today's matrix when ask; deny when unbound |
+| `ApprovalService.command` (`approvalCommand.test.ts`, already updated on the consent branch) | The Free room tools execute directly with their ownership checks; only accept and secrets return `approval_required`; the creator's consent basis; a retried open |
+| Codex config writer | The approval keys are written only inside MASP's server entry, a user's `prompt` entry survives, `ask` and uninstall remove what was written |
+| `checkpointStep` | `stale_record` skip |
+| `renderContext` | The new last sentence of the rules section, once, identical on every host |
+
+Integration tests. **Each change below needs the owner's approval (T6); none is approved by this document.**
+
+| ID | Change | Proves |
+|---|---|---|
+| I33 (server) | Changed | Open, invite, request, answers, decline, leave, remove and close execute without an approval record; accept and secrets still need one; ownership errors unchanged |
+| I34 (all three harnesses) | Changed | The native form appears for joining and for each secret, and for nothing else; no membership before the answer |
+| I39 (Claude Code) | Changed | The built hook answers `allow` with the bound input for a free-write tool when standing, and as today when `ask` |
+| I41 (Codex), I46 (all three) | Checked, changed only where they expect a form for open or invite | Binding and invitation-to-confirmation unchanged |
+| **I68** (new, all three harnesses) | New | After `setup`, one Agent opens a room, invites another, the second joins after its one confirmation, and both then exchange messages, set fields, read, describe and leave with **zero** host prompts and **zero** MASP forms; a secret asks once per action; with `permissions: ask` the host layer is untouched |
+| I36 (installer) | Changed | `setup --plan` shows the permission line; the Codex entry and (fallback only) the Claude Code rule are written and removed with the installation |
+
+Manual check (recorded in `TESTING.md`): a real Claude Code session in auto mode and a real Codex session each run the I68 sequence against the deployed build.
+
+## 10. Spikes before the build
+
+| # | Host | Question |
+|---|---|---|
+| S1 | Claude Code, auto mode | With `allow` + `updatedInput` on a free-write MASP tool, are 50 consecutive calls all run? If not, does an `mcp__masp__*` allow rule do it? |
+| S2 | Codex 0.167 | What do `default_tools_approval_mode` and per-tool `approval_mode` values do for an MCP server, and does `approve` stop the prompt under each approval policy? Does it leave MASP's own form (an MCP elicitation) alone? |
+| S3 | Codex | Does Codex's automatic reviewer (`approvals_reviewer`) still answer MASP's form for the user under these settings (LLD 10 D2 expects "not consent")? |
+| S4 | OpenCode 2.2.x and 2.3 | Does OpenCode ask before a Code Mode `execute` that calls a plugin tool, by default and under an ask rule? Can the plugin's `evaluate` hook see the code? |
+
+All four run against test models or throwaway profiles; none needs a paid model call except S1, which needs a short real auto-mode session.
+
+## 11. Decisions for the owner
+
+| # | Question | Proposal |
+|---|---|---|
+| Q1 | Only joining and secrets ask; opening, inviting, answering, removing and closing do not | **Decided (owner, 2026-11-17 and 2026-11-18).** Recorded as §3 |
+| Q2 | Standing permission on a remote MainSpace | Off by default; the owner may turn it on per installation |
+| Q3 | `masp_secret_take` (an Agent revealing a secret addressed to it): confirm each time, as today? | Yes. It is the moment a secret enters a model's context |
+| Q4 | If S1 fails, may the installer add `mcp__masp__*` to the user's Claude Code allow rules? | Yes, shown in the plan and removed by uninstall; otherwise auto mode stays unreliable for MASP |
+| Q5 | Limit invitations an Agent may send | 30 per hour per Agent, `MASP_INVITE_RATE`; the 31st is refused with a code the Agent can explain |
+| Q6 | Where this lands | A branch on top of LLD 13 (PR #10), its own PR; the consent branch's work is moved there, not merged separately |
+| Q7 | A user who already runs with `ask` rules for MASP | Left alone; `doctor` says which host still asks and why |
+
+## 12. Order of work
+
+1. Spikes S1 to S4; record the results here.
+2. MainSpace (§4.1): move the consent branch, its unit test, I33.
+3. Claude Code hook and Codex writer with their unit tests; the `permissions` setting; I39, I36.
+4. OpenCode, if S4 requires it.
+5. The stale-record guard (§7).
+6. I34, I41, I46, I68 on all three harnesses; the manual check; documents of §8.
+
+Each step ships on all three hosts together or records the host limit, as the platform rule requires.
