@@ -30,11 +30,37 @@ export interface OptState {
   notices: { count: number; at: number; rules: string[] }
   pending: { rule: UsageRule; detail: Record<string, number | string> } | null
   expiring_for: number | null   // the last request a cache_expiring warning was raised for (once per idle period)
+  long_stop_for: number | null  // LLD 13: the last request a long_stop warning was raised for (once per idle period)
   regrowth_due: boolean         // a compaction's regrowth is still to be measured
   masp: { at: number; kind: "keepalive" | "closeout" | "checkpoint" } | null   // LLD 13: the newest request MASP caused
 }
 
-export const NEW_OPT_STATE: OptState = { compactions: 0, since: 0, c0: null, growth: null, regrowth: [], raise: 0, level: 0, notices: { count: 0, at: 0, rules: [] }, pending: null, expiring_for: null, regrowth_due: false, masp: null }
+export const NEW_OPT_STATE: OptState = { compactions: 0, since: 0, c0: null, growth: null, regrowth: [], raise: 0, level: 0, notices: { count: 0, at: 0, rules: [] }, pending: null, expiring_for: null, long_stop_for: null, regrowth_due: false, masp: null }
+
+// LLD 13 §7.2 (Codex step 5, the same rule on every host): the notice for a long stop. Work stopped for longer than the warm window
+// (MASP_WARM_WINDOW_S), the newest request was the Agent's own turn (not a compaction and nothing MASP caused, so neither an
+// OpenCode close-out nor anything else already made it small), its context is at or above the compaction floor, and the cache
+// MainSpace knows is short: a long one (Claude Code's hour) gets cache_expiring before it expires instead. Once per idle period;
+// a period noticed by a worker started more than 30 minutes late is passed over, as for any usage warning. It decides nothing.
+export interface LongStopInput {
+  now: number
+  last_at: number               // the newest request, the Agent's or MASP's
+  last_own: RecentSample | undefined
+  masp_at: number | null
+  context: number
+  floor: number
+  ttl_s: number
+  long_ttl_s: number            // MASP_OPT_EXPIRY_MIN_TTL_S: from here on cache_expiring applies
+  window_s: number
+  subagent: boolean
+  done_for: number | null
+}
+const LONG_STOP_LATE_MS = 30 * 60_000
+export function longStopDue(i: LongStopInput): boolean {
+  const due = i.last_at + i.window_s * 1000
+  return !i.subagent && i.done_for !== i.last_at && i.last_own?.kind === "turn" && i.last_own.at >= i.last_at && (i.masp_at ?? 0) < i.last_at
+    && i.ttl_s < i.long_ttl_s && i.context >= i.floor && i.now >= due && i.now < due + LONG_STOP_LATE_MS
+}
 
 // §8.1: after a compaction, the growth over the next requests against the Agent's own normal growth. A compaction at a good
 // moment is followed by ordinary growth; one too early by a burst of re-reading. Pure; null until 10 requests are in.

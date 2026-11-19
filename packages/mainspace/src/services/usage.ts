@@ -8,7 +8,7 @@ import { DEFAULT_OPT_LIMITS, DEFAULT_USAGE_LIMITS, type OptLimits, type UsageLim
 import type { AgentRow, Repository, UsageStateRow, UsageWarningRow } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import {
-  cacheState, compactionFloor, conditionsAt, growthOf, noticeText, optChannels, optGroup, optRules, parseOpt, planOptNotice, regrowthOf,
+  cacheState, compactionFloor, conditionsAt, growthOf, longStopDue, noticeText, optChannels, optGroup, optRules, parseOpt, planOptNotice, regrowthOf,
   type OptState, type RecentSample,
 } from "./optimize.js"
 
@@ -352,6 +352,14 @@ export class UsageService {
           && current.last_context >= this.floorOf(agent, current, opt, JSON.parse(current.recent) as RecentSample[])) {
           opt.expiring_for = lastAt
           this.warn(agent, { rule: "cache_expiring", detail: { context: current.last_context, expires_in_s: Math.round((expires - now) / 1000), ttl_s: ttl } }, now, warned)
+        }
+        const recent = JSON.parse(current.recent) as RecentSample[]
+        if (this.limits.warnings && longStopDue({
+          now, last_at: lastAt, last_own: recent.at(-1), masp_at: opt.masp?.at ?? null, context: current.last_context, floor: this.floorOf(agent, current, opt, recent),
+          ttl_s: ttl, long_ttl_s: this.opt.expiryMinTtlS, window_s: this.opt.idle.window_s, subagent: agent.parent_agent_id !== null || agent.kind === "subagent", done_for: opt.long_stop_for,
+        })) {
+          opt.long_stop_for = lastAt
+          this.warn(agent, { rule: "long_stop", detail: { context: current.last_context, idle_s: Math.round((now - lastAt) / 1000) } }, now, warned)
         }
         if (JSON.stringify(opt) === before) return
         this.repo.putUsageState({ ...current, warned: JSON.stringify(warned), opt: JSON.stringify(opt) })

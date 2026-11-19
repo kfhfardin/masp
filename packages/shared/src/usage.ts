@@ -76,6 +76,8 @@ export const cacheHitOf = (t: UsageTotals): number | null => (contextOf(t) === 0
 export const UsageRule = z.enum([
   "consumption_acceleration", "context_growth", "cache_miss",
   "large_context", "small_steps", "fan_out", "model_switch", "cold_resume", "cache_expiring", "partial_cache", "output_heavy",
+  // LLD 13 §7.2 Codex step 5: the user stopped for longer than the warm window and nothing compacted the large conversation.
+  "long_stop",
 ])
 export type UsageRule = z.infer<typeof UsageRule>
 // The rules whose warning is only a record for the report and the usage page: no desktop notice.

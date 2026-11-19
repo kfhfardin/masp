@@ -371,9 +371,15 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - **"Current" is ten minutes.** The self-space counts as current, and no checkpoint is made, when `task`, `state` and `next` were all set in the last ten minutes.
 - **Its requests are recorded as `checkpoint`** (a new sample kind and condition, counted in the added tokens): Claude Code records the continuation as a `Stop hook feedback` user record, Codex as a `<hook_prompt>` user message (S3); the requests after the checkpoint's, up to the next user message, are its own. The `Stop` that blocks does not read usage, so the next one reads the continuation and its requests together.
 
+**The long-stop notice (Codex step 5, 2026-11-18)**
+
+- Built in MainSpace, not as `planIdleNotices` in the watcher: the sweep that raises `cache_expiring` already holds each Agent's last request, context, floor and cache lifetime, and the watcher already shows every usage warning as a local notice, so the long stop is one more warning rule, `long_stop` (`longStopDue`), with no per-Agent polling by the watcher.
+- The same rule on every host: once per idle period, when work stopped for longer than the warm window after the Agent's own turn (not a compaction, nothing MASP caused after it), at or above the compaction floor, on a cache shorter than 30 minutes (a longer one gets `cache_expiring` before it expires). In practice Codex always (it records no cache lifetime and has no close-out or idle compaction), OpenCode only when its close-out did not run, Claude Code only on a five-minute cache. Owner channels only; it reaches no model and decides nothing. Off with `MASP_USAGE_WARNINGS=off`, as every usage warning.
+- Integration test I67 is proposed in TESTING.md, pending the owner's approval.
+
 **Not built yet**
 
-- The Codex long-stop notice (`planIdleNotices`) and the report's keep-alive/close-out rows on the dashboard.
+- The report's keep-alive/close-out/checkpoint rows on the dashboard.
 
 **Integration tests** I62–I66 (approved 2026-11-18): I62, I63 and I64 pass on OpenCode 2.2.0, I65 on Claude Code and Codex 0.167 (with the `Stop` checkpoint on both since Q8), I66 on the server. TESTING.md records the run.
 
