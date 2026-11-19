@@ -30,9 +30,13 @@ describe("usageFromRollout", () => {
   })
 
   // LLD 13 §7.2 (S3): a Stop continuation is a user message wrapping the hook's reason; the responses after a checkpoint's are MASP's.
-  it("counts the responses after a checkpoint's hook prompt as checkpoint, up to the next user message", () => {
+  it("counts the responses after a checkpoint's hook prompt as checkpoint, up to the end of that turn", () => {
     const said = (text: string) => JSON.stringify({ timestamp: "2026-11-15T06:10:58.000Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } })
-    const lines = [turn("turn_1", "m"), said("hi"), usage("r1", "turn_1", 10, 0, 5, 0), said('<hook_prompt hook_run_id="stop:2">' + CHECKPOINT_TEXT + "</hook_prompt>"), usage("r2", "turn_1", 10, 0, 5, 0), usage("r3", "turn_1", 10, 0, 5, 0), said("next"), usage("r4", "turn_1", 10, 0, 5, 0)]
+    // As Codex 0.167 records it: the turn ends with task_complete, and the user's next prompt starts one with task_started and
+    // no user message record.
+    const done = JSON.stringify({ timestamp: "2026-11-15T06:10:59.000Z", type: "event_msg", payload: { type: "task_complete", turn_id: "turn_1" } })
+    const started = JSON.stringify({ timestamp: "2026-11-15T06:11:30.000Z", type: "event_msg", payload: { type: "task_started", turn_id: "turn_2", model_context_window: 475_000 } })
+    const lines = [turn("turn_1", "m"), said("hi"), usage("r1", "turn_1", 10, 0, 5, 0), said('<hook_prompt hook_run_id="stop:2">' + CHECKPOINT_TEXT + "</hook_prompt>"), usage("r2", "turn_1", 10, 0, 5, 0), usage("r3", "turn_1", 10, 0, 5, 0), done, started, usage("r4", "turn_2", 10, 0, 5, 0)]
       .map((text, i) => ({ offset: i, text }))
     expect(usageFromRollout(lines, { provider: "openai", model: "m" }).map(r => r.sample.kind)).toEqual(["turn", "checkpoint", "checkpoint", "turn"])
   })

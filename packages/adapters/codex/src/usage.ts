@@ -21,11 +21,14 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
   // LLD 12 §11.1: Codex states the model's context window on each turn's start and token count (`model_context_window`).
   let window: number | undefined
   // LLD 13 §7.2: a Stop continuation is recorded as a user message "<hook_prompt …>reason</hook_prompt>" (S3, Codex 0.167). The
-  // responses after the checkpoint's, up to the next user message, are the checkpoint's (kind `checkpoint`).
+  // responses after the checkpoint's, up to the end of that turn, are the checkpoint's (kind `checkpoint`). The turn's end is
+  // what closes it: a user's own prompt is not recorded as such a message, so waiting for one counted the next turn's
+  // requests as the checkpoint's (observed 2026-11-19: 8 requests counted for a checkpoint of 3).
   let checkpoint = false
   for (const { offset, text } of lines) {
     if (!text.startsWith("{")) continue
     if (text.includes('"type":"response_item"') && text.includes('"role":"user"')) { checkpoint = text.includes(CHECKPOINT_MARK); continue }
+    if (checkpoint && text.includes('"type":"event_msg"') && (text.includes('"type":"task_complete"') || text.includes('"type":"task_started"'))) checkpoint = false
     const stated = text.includes('"model_context_window"') ? /"model_context_window":(\d+)/.exec(text) : null
     if (stated) window = Number(stated[1])
     const kind = text.includes('"token_usage_record"') ? "usage" : text.includes('"turn_context"') ? "turn" : text.includes('"session_meta"') ? "meta" : undefined
