@@ -374,7 +374,7 @@ export class UsageService {
         }
         const recent = JSON.parse(current.recent) as RecentSample[]
         if (this.limits.warnings && longStopDue({
-          now, last_at: lastAt, last_own: recent.at(-1), masp_at: opt.masp?.at ?? null, context: current.last_context, floor: this.floorOf(agent, current, opt, recent),
+          now, last_at: lastAt, last_own: recent.at(-1), seen_at: agent.last_seen, masp_at: opt.masp?.at ?? null, context: current.last_context, floor: this.floorOf(agent, current, opt, recent),
           ttl_s: ttl, long_ttl_s: this.opt.expiryMinTtlS, window_s: this.opt.idle.window_s, subagent: agent.parent_agent_id !== null || agent.kind === "subagent", done_for: opt.long_stop_for,
         })) {
           opt.long_stop_for = lastAt

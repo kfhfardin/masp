@@ -46,6 +46,7 @@ export interface LongStopInput {
   now: number
   last_at: number               // the newest request, the Agent's or MASP's
   last_own: RecentSample | undefined
+  seen_at: number               // the Agent's newest activity report (a prompt, a turn's end)
   masp_at: number | null
   context: number
   floor: number
@@ -56,9 +57,11 @@ export interface LongStopInput {
   done_for: number | null
 }
 const LONG_STOP_LATE_MS = 30 * 60_000
+// Activity this long after the newest recorded request means a turn is running or its usage has not arrived: not a stop.
+const ACTIVE_AFTER_MS = 2 * 60_000
 export function longStopDue(i: LongStopInput): boolean {
   const due = i.last_at + i.window_s * 1000
-  return !i.subagent && i.done_for !== i.last_at && i.last_own?.kind === "turn" && i.last_own.at >= i.last_at && (i.masp_at ?? 0) < i.last_at
+  return !i.subagent && i.done_for !== i.last_at && i.seen_at <= i.last_at + ACTIVE_AFTER_MS && i.last_own?.kind === "turn" && i.last_own.at >= i.last_at && (i.masp_at ?? 0) < i.last_at
     && i.ttl_s < i.long_ttl_s && i.context >= i.floor && i.now >= due && i.now < due + LONG_STOP_LATE_MS
 }
 
