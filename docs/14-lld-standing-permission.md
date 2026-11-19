@@ -46,7 +46,9 @@ Unchanged inside the Free class: only a room's owner may invite, answer requests
 
 What "once" means for joining: consent is recorded per room and membership generation (LLD 07 §17). After it, that Agent talks in that room freely for as long as it is a member. Leaving and being invited again is a new membership and asks again.
 
-A room's creator is a member from the start with consent basis `creator`; every invited Agent still joins only after its own user confirms.
+**The side that asks is not asked (owner decision, 2026-11-19: "the very fact of asking for the connection is the permission").** A room's creator is a member from the start with consent basis `creator`, and no form is shown for opening it. Only the side that is *invited* confirms: every invited Agent joins only after its own user confirms.
+
+Proposed by the same rule (Q8): an Agent that asked to join (`masp_subspace_request`) becomes a member when the room's owner approves, with consent basis `requester` and no form. Today an approved request becomes an invitation, and the requester's user is asked to confirm what its own Agent asked for.
 
 ## 4. Design
 
@@ -56,6 +58,7 @@ Already written on `feat/consent-joiner-only`, to be moved onto the LLD 13 branc
 
 - `ApprovalService.command` executes the Free room tools directly (`DIRECT`: invite, approve, deny, leave, remove, close; plus open, decline and request), in one transaction with their ledger events. Only `masp_subspace_accept` and the two secret tools reach `prepare()` and the form.
 - `masp_subspace_open` records the creator's consent with basis `creator`; a retried open returns the same room and sends no second invitation.
+- If Q8's extension is approved: `masp_subspace_approve` makes the requester a member and records its consent with basis `requester`, in place of sending it an invitation. Not yet written.
 - `CONFIRMED_TOOL_NAMES` in `@masp/shared` becomes `masp_subspace_accept`, `masp_secret_put`, `masp_secret_take`, `masp_approval_status`.
 - Tool descriptions and the MCP suffix say: "Only joining a room and secrets ask your user inside this thread; nothing else needs a prompt."
 - `MASP_RULES` (`adapter-core/roster.ts`, the rules section of LLD 10 §4) ends "Joining a room and secrets always have their own confirmation" in place of "Secrets and room governance…".
@@ -190,6 +193,7 @@ All four run against test models or throwaway profiles; none needs a paid model 
 | Q4 | If S1 fails, may the installer add `mcp__masp__*` to the user's Claude Code allow rules? | Yes, shown in the plan and removed by uninstall; otherwise auto mode stays unreliable for MASP |
 | Q5 | Limit invitations an Agent may send | 30 per hour per Agent, `MASP_INVITE_RATE`; the 31st is refused with a code the Agent can explain |
 | Q6 | Where this lands | A branch on top of LLD 13 (PR #10), its own PR; the consent branch's work is moved there, not merged separately |
+| Q8 | The creator of a room needs no confirmation | **Decided (owner, 2026-11-19).** Recorded in §3. Proposed extension by the same rule: an approved request to join makes the requester a member with no form (consent basis `requester`); the owner's approval is the other side's agreement |
 | Q7 | A user who already runs with `ask` rules for MASP | Left alone; `doctor` says which host still asks and why |
 
 ## 12. Order of work
