@@ -144,7 +144,11 @@ export function optRules(s: readonly RecentSample[], fromIndex: number, ctx: Ass
   }
   const newest = s.at(-1)
   if (newest && newest.kind === "turn" && now - newest.at <= horizonMs) {
-    const level = nextLevel(contextOf(newest), ctx.floor, ctx.limits.contextStep)
+    // The floor moves with the Agent's growth (T* is recomputed on every request), so levels are counted from the floor only for
+    // the first announcement in a context; after it, the next one is a full step above the level already announced. Counting
+    // every level from the moving floor announced seven in eight minutes for one session (observed 2026-11-19).
+    const c = contextOf(newest), step = ctx.limits.contextStep
+    const level = opt.level === 0 ? nextLevel(c, ctx.floor, step) : c >= opt.level + step ? opt.level + Math.floor((c - opt.level) / step) * step : opt.level
     if (level > opt.level) fired.set("large_context", { context: contextOf(newest), level, floor: ctx.floor })
   }
   return [...fired].map(([rule, detail]) => ({ rule, detail }))

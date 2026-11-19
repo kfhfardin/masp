@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin"
 import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
-import { appendText, buildSystemPart, userTurns } from "./context.js"
+import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
 import { confirmParticipation } from "./consent.js"
 import { Coalescer, SessionStatusMap, WakeBudget, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
@@ -15,7 +15,7 @@ import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./to
 
 const log = consoleLogger("[masp]")
 const TURN_ENDS = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"])
-import type { PluginHost, Registration, SessionInfo } from "./types.js"
+import type { PluginHost, Registration, SessionContextLike, SessionInfo } from "./types.js"
 import { SessionWatcher } from "./watcher.js"
 import { UsageSender, usageFromEvent } from "./usage.js"
 
@@ -135,7 +135,7 @@ export default Plugin.define({
           const saved = rec.meta?.contextAnchor as { turn: number; text: string } | undefined
           const anchor = primary && !pending ? saved : undefined
           let injected = false
-          if (anchor && anchor.turn <= users.length) { appendText(users[anchor.turn - 1]!, anchor.text); injected = true }
+          if (anchor && repeatAnchor(c.messages, anchor)) injected = true
           else if (primary && users.length > 0) {
             const view = await roster.get({ agentID: rec.agentID, force: true })
             const part = buildSystemPart(c, rec.agentID, view, { maxLines: options.roster.maxLines }).part
@@ -155,6 +155,17 @@ export default Plugin.define({
           }
         }),
       )
+      // OpenCode builds its compaction request, and a `session.generate` request, without the context hook (observed on the real
+      // host, 2026-11-19): the conversation is identical but for this block, so the provider's cache missed from the first user
+      // turn on and the whole conversation was written again (670k tokens in one compaction). The same text on the same turn
+      // keeps those requests byte-identical to the conversation's. Nothing new is rendered here and nothing is stored.
+      const repeat = async (c: SessionContextLike) => {
+        const saved = (await store.getAgent(c.sessionID))?.meta?.contextAnchor as { turn: number; text: string } | undefined
+        if (saved) repeatAnchor(c.messages, saved)
+      }
+      for (const kind of ["compaction", "generate"] as const) {
+        try { registrations.push(await host.session.hook(kind, repeat)) } catch (e) { log.debug(`no session ${kind} hook on this OpenCode`, e) }
+      }
     } else if (options.roster.enabled) log.warn("this OpenCode has no session.hook; the active table is not injected (OpenCode 2.2.0+ needed)")
 
     // 5. Box 2, D7: the discovery tools in process; the calling session is the agent (LLD 05 §7.2).

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { RosterView } from "@masp/shared"
-import { buildSystemPart } from "../src/context.js"
+import { buildSystemPart, repeatAnchor } from "../src/context.js"
 
 const view: RosterView = {
   etag: 'W/"1"', generated_at: 0, window_min: 10, total_agents: 2,
@@ -25,5 +25,19 @@ describe("buildSystemPart", () => {
   it("auxiliary requests (no tools) get nothing; no table means no part", () => {
     expect(buildSystemPart({ tools: {}, messages: [user("title me")] }, "agt_me", view)).toEqual({})
     expect(buildSystemPart({ tools, messages: [user("hello")] }, "agt_me", undefined)).toEqual({})
+  })
+})
+
+// The block repeated on the turn that first carried it (the host's compaction and generate requests are built without the
+// context hook): the same bytes on the same turn, once, and nothing when the request does not reach that turn.
+describe("repeatAnchor", () => {
+  const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] })
+  it("puts the anchor text on its user turn, once, and reports a request that does not reach it", () => {
+    const messages = [user("first"), { role: "assistant", content: [] }, user("second")]
+    expect(repeatAnchor(messages as never, { turn: 1, text: "[MASP] block" })).toBe(true)
+    expect(repeatAnchor(messages as never, { turn: 1, text: "[MASP] block" })).toBe(true)
+    expect(messages[0]!.content).toEqual([{ type: "text", text: "first" }, { type: "text", text: "[MASP] block" }])
+    expect(messages[2]!.content).toEqual([{ type: "text", text: "second" }])
+    expect(repeatAnchor(messages as never, { turn: 3, text: "[MASP] block" })).toBe(false)
   })
 })

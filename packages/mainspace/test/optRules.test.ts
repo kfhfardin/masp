@@ -23,6 +23,10 @@ describe("optRules", () => {
     const fired = optRules([s(now - 1000, { cache_read: 230_000 })], 0, ctx, now, {}, NEW_OPT_STATE).find(r => r.rule === "large_context")
     expect(fired?.detail).toMatchObject({ level: 200_000, floor: 100_000 })
     expect(rules([s(now - 1000, { cache_read: 250_000 })], ctx, {}, { ...NEW_OPT_STATE, level: 200_000 })).not.toContain("large_context")
+    // A floor that has moved up under a growing context announces nothing new: the next level is a full step above the last.
+    const moved = { ...ctx, floor: 637_712 }, announced = { ...NEW_OPT_STATE, level: 636_922 }
+    expect(rules([s(now - 1000, { cache_read: 654_000 })], moved, {}, announced)).not.toContain("large_context")
+    expect(optRules([s(now - 1000, { cache_read: 740_000 })], 0, moved, now, {}, announced).find(r => r.rule === "large_context")?.detail).toMatchObject({ level: 736_922 })
   })
 
   it("output_heavy: what the model wrote beyond its reasoning, against its own usual; never on reasoning alone", () => {

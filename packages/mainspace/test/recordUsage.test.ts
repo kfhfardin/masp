@@ -109,4 +109,23 @@ describe("UsageService.record", () => {
     expect(JSON.parse(repo.getUsageState(thread)!.opt!)).toMatchObject({ compactions: 1, since: 0, notices: { count: 0, rules: [] } })
     expect(registry.get(thread)).toBeDefined()
   })
+
+  // A host that records its compaction request (OpenCode) also reports the compaction as activity. One compaction, one record,
+  // whichever arrives first; the context afterwards is unknown (0), never the size the compaction read; the window is learned.
+  it("keeps one record of a compaction the host both recorded and reported, in either order", () => {
+    const { repo, usage, add, sample, row } = setup()
+    const recent = (id: string) => (JSON.parse(repo.getUsageState(id)!.recent) as { kind: string; cache_read: number }[]).filter(s => s.kind === "compaction")
+    const first = add("cmp1"), second = add("cmp2")
+    const turn = sample(now - 60_000, { cache_read: 600_000 }), compaction = sample(now - 5_000, { cache_read: 610_000, kind: "compaction" })
+    usage.record(row(first), { cursor: 0, next: 1, samples: [turn, compaction] })
+    usage.compacted(first)
+    usage.record(row(second), { cursor: 0, next: 1, samples: [turn] })
+    usage.compacted(second)
+    usage.record(row(second), { cursor: 1, next: 2, samples: [compaction] })
+    for (const id of [first, second]) {
+      expect(recent(id).map(s => s.cache_read), id).toEqual([610_000])
+      expect(repo.getUsageState(id)!.last_context, id).toBe(0)
+      expect(repo.getUsageState(id)!.context_window, id).toBeGreaterThanOrEqual(600_000)
+    }
+  })
 })

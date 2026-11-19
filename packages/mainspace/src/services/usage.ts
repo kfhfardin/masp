@@ -156,6 +156,14 @@ export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: Conditi
   }
 }
 
+// A compaction marker (no tokens) within two minutes of a compaction request the host recorded is the same compaction.
+const DOUBLED_MS = 120_000
+const isMarker = (x: RecentSample) => x.kind === "compaction" && contextOf(x) + x.output === 0
+export function withoutDoubledMarkers(s: readonly RecentSample[]): RecentSample[] {
+  const real = s.filter(x => x.kind === "compaction" && !isMarker(x))
+  return s.filter(x => !isMarker(x) || !real.some(r => Math.abs(r.at - x.at) <= DOUBLED_MS))
+}
+
 export type RecordOutcome = { cursor: number } | { conflict: number }
 
 export class UsageService {
@@ -204,7 +212,9 @@ export class UsageService {
       for (const s of accepted) if (s.kind === "keepalive" || s.kind === "closeout" || s.kind === "checkpoint") this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(s.at), condition: s.kind, requests: 1, tokens: contextOf(s) + s.output })
       const fresh: RecentSample[] = own.map(s => ({ at: s.at, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, kind: s.kind, reasoning: s.reasoning, model: s.model || undefined, ttl: s.cache_ttl_s }))
       this.countPauses(agent.id, previous, fresh, state?.cache_ttl_s ?? null)
-      const all = [...previous, ...fresh].sort((a, b) => a.at - b.at)
+      // A host that records its compaction request (OpenCode) also reports the compaction as activity, which leaves a marker
+      // (`compacted`); the marker beside the recorded request is the same compaction and is dropped.
+      const all = withoutDoubledMarkers([...previous, ...fresh].sort((a, b) => a.at - b.at))
       const recent = all.slice(-RECENT_MAX)
       const newest = recent.at(-1)
       const warned = state ? JSON.parse(state.warned) as Record<string, number> : {}
@@ -215,7 +225,8 @@ export class UsageService {
         agent_id: agent.id, cursor: report.next,
         first_at: ats.length ? Math.min(state?.first_at ?? Infinity, ...ats) : state?.first_at ?? null,
         last_at: ats.length ? Math.max(state?.last_at ?? 0, ...ats) : state?.last_at ?? null,
-        last_context: newest ? contextOf(newest) : 0,
+        // After a compaction the context is small and not yet known: 0 until the next request, never the size the compaction read.
+        last_context: newest && newest.kind === "turn" ? contextOf(newest) : 0,
         peak_context: Math.max(state?.peak_context ?? 0, ...accepted.map(contextOf)),
         recent: JSON.stringify(recent), warned: JSON.stringify(warned),
         cache_ttl_s: ttl ?? state?.cache_ttl_s ?? null,
@@ -328,7 +339,10 @@ export class UsageService {
       opt.compactions++; opt.since = 0; opt.c0 = null; opt.level = 0; opt.pending = null; opt.regrowth_due = opt.growth !== null
       opt.notices = { count: 0, at: opt.notices.at, rules: [] }
       const marker: RecentSample = { at: this.clock(), input: 0, cache_write: 0, cache_read: 0, output: 0, kind: "compaction" }
-      this.repo.putUsageState({ ...state, recent: JSON.stringify([...recent, marker].slice(-RECENT_MAX)), context_window: Math.max(state.context_window ?? 0, state.last_context) || null, opt: JSON.stringify(opt) })
+      // The size the context had reached teaches the window: the largest of the recent requests, as the newest may already be
+      // the host's own compaction request.
+      const reached = Math.max(state.last_context, ...recent.map(contextOf))
+      this.repo.putUsageState({ ...state, recent: JSON.stringify(withoutDoubledMarkers([...recent, marker]).slice(-RECENT_MAX)), last_context: 0, context_window: Math.max(state.context_window ?? 0, reached) || null, opt: JSON.stringify(opt) })
     })
   }
 

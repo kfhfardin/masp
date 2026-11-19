@@ -377,6 +377,12 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - The same rule on every host: once per idle period, when work stopped for longer than the warm window after the Agent's own turn (not a compaction, nothing MASP caused after it), at or above the compaction floor, on a cache shorter than 30 minutes (a longer one gets `cache_expiring` before it expires). In practice Codex always (it records no cache lifetime and has no close-out or idle compaction), OpenCode only when its close-out did not run, Claude Code only on a five-minute cache. Owner channels only; it reaches no model and decides nothing. Off with `MASP_USAGE_WARNINGS=off`, as every usage warning.
 - Integration test I67 (approved 2026-11-18) passes: one `long_stop` warning and notice per idle period, in tokens only, nothing reaching the Agent, none after a compaction or on a one-hour cache.
 
+**Found on the live deployment (2026-11-19)**
+
+- **OpenCode's compaction request left out the MASP context block.** OpenCode 2.2.0 builds a compaction request (and a `session.generate` request) without calling the plugin's `context` hook. The request was the conversation byte for byte except for the block on its first user turn, so the provider's cache missed there and the whole conversation was written again: 670k tokens in the first real close-out, against the cached read §5.1 assumes. This held for every compaction of a MASP session on OpenCode, the host's own included, and broke A7a. The plugin now repeats the stored block on its turn through OpenCode's `compaction` and `generate` hooks; the request is then the conversation plus the appended messages. The cost model stands as written.
+- **`large_context` fired at every request** once the context passed the floor, because levels were counted from a floor (T*) that is recomputed on each request. A level is announced once; the next is a full step above it.
+- **A compaction was recorded twice** on OpenCode (its request, and a zero-token marker from the activity report). One record is kept.
+
 **The dashboard rows (2026-11-18)**
 
 - `GET /v1/usage/conditions` gains `masp`: over the period, the tokens of MASP's own requests, everything consumed, the budget, and the pauses after which the user came back inside the warm window or after it. Exact sums of recorded tokens.

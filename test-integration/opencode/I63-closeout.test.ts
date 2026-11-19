@@ -32,6 +32,14 @@ it.skipIf(skip)("I63: the checkpoint saves task, state and next, then the sessio
   // `session.compact` returns once the host has started the compaction.
   await waitFor(async () => (await rig.messages(saver.id)).some(m => m.type === "compaction" && m.status === "completed"), 30_000, "the compaction to complete")
 
+  // The compaction request repeats the conversation byte for byte and only appends, so the provider's cache serves it (A7a).
+  // OpenCode builds it without the context hook; the plugin repeats the MASP block on its turn (found on the live host,
+  // 2026-11-19: without it the whole conversation was written to the cache again).
+  const sent = rig.requestsOf(saver.agentID, CLOSEOUT_MARK).map(b => (JSON.parse(b) as { messages: unknown[] }).messages)
+  const compaction = sent.at(-1)!, before = sent.at(-2)!
+  expect(compaction.length).toBeGreaterThan(before.length)
+  expect(compaction.slice(0, before.length)).toEqual(before)
+
   // The next context carries the recovery digest with the saved fields, once.
   await rig.prompt(saver.id, "I63 after compaction")
   const after = rig.requestsOf(saver.agentID, "I63 after compaction").at(-1)!
