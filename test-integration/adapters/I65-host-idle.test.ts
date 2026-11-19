@@ -15,6 +15,31 @@ import { idleEnv, sleep } from "../helpers/idle.js"
 // (§7.2; no host setting is changed, owner decision 2026-11-18). Codex has no summary instructions (S2); OpenCode is I62–I64.
 const U = { input: 2_000, cacheRead: 60_000, output: 50 }
 
+// OpenCode: the `Stop` checkpoint is not its mechanism (the close-out is, I63). With both of MASP's own turns switched off, a
+// turn that ends past any window gets no continuation and no idle action of any kind: the checkpoint never runs here.
+for (const h of harnesses.filter(x => x.platform === "opencode")) it.skipIf(!h.available())(`I65 [${h.platform}]: no Stop checkpoint; with keep-alive and close-out off, nothing of MASP's runs`, async () => {
+  const server = await startServer({ env: idleEnv({ MASP_KEEPALIVE: "off", MASP_CLOSEOUT: "off" }) })
+  const rig = await h.open()
+  try {
+    await rig.install(server.baseUrl)
+    const s = await rig.openSession("I65 idle thread")
+    const rows = async () => (await ok<{ agents: { agent_id: string; host_session_id: string }[] }>(server.baseUrl, "/v1/agents?limit=100")).agents
+    await waitFor(async () => (await rows()).some(a => a.host_session_id === s.id), 20_000, "registered")
+    const id = (await rows()).find(a => a.host_session_id === s.id)!.agent_id
+    await rig.prompt(s, "I65 work")
+    await rig.respond(s, { input: 2_000, cacheRead: 4_000_000, output: 50 })
+    expect((await rig.finishTurn(s))?.blocked ?? false).toBe(false)
+    await waitFor(async () => (await ok<AgentIdle>(server.baseUrl, `/v1/agents/${id}/idle`)).context >= 20_000, 30_000, "the large context reported")
+    await sleep(15_000)                                                         // past the warm deadline of these timers
+    const events = (await ok<{ events: { type: string }[] }>(server.baseUrl, `/v1/events?limit=1000&subject_id=${id}`)).events
+    expect(events.filter(e => e.type === "agent.checkpointed" || e.type === "agent.kept_warm" || e.type === "agent.closed_out")).toEqual([])
+    expect((await ok<AgentIdle>(server.baseUrl, `/v1/agents/${id}/idle`)).added).toBe(0)
+  } finally {
+    await rig.close()
+    await server.stop()
+  }
+}, 120_000)
+
 for (const h of harnesses.filter(x => x.platform !== "opencode")) it.skipIf(!h.available())(`I65 [${h.platform}]: no MASP-started turn; the host's own compaction and resume carry the outcome`, async () => {
   const server = await startServer({ env: idleEnv() })
   const rig = await h.open()
