@@ -17,7 +17,7 @@ export function edit(text: string, path: (string | number)[], value: unknown): s
   if (JSON.stringify(current) === JSON.stringify(value)) return text
   return applyEdits(text, modify(text, path, value, { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } }))
 }
-export interface HostConfigOptions { data: string; server: string; plugin: string; launcher: string; node: string; transport: "http" | "relay"; remove?: boolean; previousPlugin?: string; codex?: CodexEnrollment }
+export interface HostConfigOptions { data: string; server: string; plugin: string; launcher: string; node: string; transport: "http" | "relay"; remove?: boolean; previousPlugin?: string; codex?: CodexEnrollment; codexCompact?: number }
 export function patchHostConfig(platform: Platform, text: string | undefined, options: HostConfigOptions, kind: "settings" | "mcp" | "hooks" = "settings"): string {
   if (platform === "codex") return patchCodex(text ?? "", options, kind === "hooks")
   const source = text?.trim() ? text : "{}\n"

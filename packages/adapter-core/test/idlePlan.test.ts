@@ -133,3 +133,12 @@ it("uses the window the host states over MainSpace's, and skips once, recorded, 
   expect(await step(poor.c)).toEqual({ meta: { checkpointed: true } })
   expect(poor.actions).toEqual([{ action: "checkpoint", outcome: "skipped", reason: "budget" }])
 })
+
+// LLD 13 §7.2 Codex step 1: where the host compacts after a turn above a share of the window, the checkpoint comes at that share.
+it("comes at the host's post-turn compaction share when the host has one, never later than its own share", async () => {
+  const at = (context: number, share?: number) => step(client(cpIdle(), null).c, { context: () => ({ context, window: 475_000 }), share })
+  expect((await at(250_000, 0.5)).block).toBe(CHECKPOINT_TEXT)
+  expect(await at(230_000, 0.5)).toEqual({})
+  expect(await at(250_000)).toEqual({})                       // no share set: its own, 85% of the window
+  expect((await at(410_000, 0.95)).block).toBe(CHECKPOINT_TEXT) // a share above its own does not delay it
+})

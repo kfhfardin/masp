@@ -78,6 +78,7 @@ Setup never restarts a host application, trusts hooks for you or approves SubSpa
 | `--no-service` | Configure adapters without installing or starting MainSpace; a matching authenticated server must already be running |
 | `--plan` | Show the proposed runtime and configuration changes without writing |
 | `--no-watch` / `--watch` | Disable or enable future-host reconciliation |
+| `--codex-compact <percent|off>` | Codex only. The share of the context window above which Codex compacts after a turn has ended (default 50, from 20 to 95). MASP writes `model_post_turn_compact_threshold_percent` in its own block at the head of `config.toml`; it applies to every Codex thread on the machine. A value you set yourself is left alone. `off` removes MASP's block |
 | `--claude-transport relay\|http` | Claude Code transport: the local stdio relay (default for new installs) or direct HTTP. Existing installs keep their selected transport |
 | `--resume` | Resume the same interrupted operation after inspecting its journal |
 | `--json` | Machine-readable output |

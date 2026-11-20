@@ -18,6 +18,8 @@ import { ClaudeMeta, CodexEnrollment, codexStoreFile } from "@masp/adapter-core"
 export interface Options {
   data: string; server: string; catalog: Catalog; command: "setup" | "upgrade" | "reconcile"
   platform?: Platform; plan: boolean; service: boolean; watch: boolean; transport: "http" | "relay"; resume: boolean
+  // LLD 13 §7.2 Codex step 1: the share of the window above which Codex compacts after a turn has ended; 0 leaves Codex as it is.
+  codexCompact: number
 }
 interface Change { file: string; before: string | undefined; after: string }
 interface Journal { version: string; server: string; phase: string; startedAt: number; backup?: string; previousCli?: string; error?: string }
@@ -45,7 +47,7 @@ async function plans(options: Options, state: InstallState | undefined, runtime:
   const targets = options.platform ? [options.platform] : ["opencode", "claude-code", "codex"] as const
   const config: HostConfigOptions = {
     data: options.data, server: options.server, plugin: join(adapterRoot(runtime), "dist", "adapters", "opencode"),
-    launcher: join(options.data, "runtime", "adapter-launcher.cjs"), node: process.execPath, transport: options.transport, remove,
+    launcher: join(options.data, "runtime", "adapter-launcher.cjs"), node: process.execPath, transport: options.transport, remove, codexCompact: options.codexCompact,
     ...(state ? { previousPlugin: join(adapterRoot(state.runtime), "dist", "adapters", "opencode") } : {}),
   }
   for (const platform of targets) {
@@ -102,7 +104,7 @@ export async function install(options: Options): Promise<{ code: number; state?:
   const initialPlan = await plans(options, old, expectedRuntime)
   const current = await health(options.server)
   if ((current && isDowngrade(current.version, catalog.serverVersion)) || (old && isDowngrade(old.version, catalog.version))) throw new Error("Downgrades require explicit backup restoration; no runtime replaced")
-  if (options.plan) return { code: 0, plan: { version: catalog.version, local, server: options.server, currentServer: current?.version ?? null, hosts: initialPlan.hosts, files: initialPlan.changes.map(c => c.file), runtime: expectedRuntime } }
+  if (options.plan) return { code: 0, plan: { version: catalog.version, local, server: options.server, currentServer: current?.version ?? null, hosts: initialPlan.hosts, files: initialPlan.changes.map(c => c.file), runtime: expectedRuntime, codexCompact: options.codexCompact } }
   if (options.command === "reconcile" && !current) return { code: 3, plan: { status: "mainspace_unavailable", retry: "next_reconciliation" } }
   if (options.command === "upgrade" && options.platform) throw new Error("Paired upgrades apply to all managed hosts; omit --platform")
   const release = lock(data)
@@ -159,7 +161,7 @@ export async function install(options: Options): Promise<{ code: number; state?:
     }
     checkpoint("server_ready")
     const launcher = installLauncher(data)
-    const next: InstallState = { version: catalog.version, server: options.server, runtime: expectedRuntime, node: process.execPath, local, managedAll: Boolean(old?.managedAll || !options.platform), watch: options.watch, transport: options.transport, excluded: old?.excluded ?? [], hosts: initialPlan.hosts, updatedAt: Date.now() }
+    const next: InstallState = { version: catalog.version, server: options.server, runtime: expectedRuntime, node: process.execPath, local, managedAll: Boolean(old?.managedAll || !options.platform), watch: options.watch, transport: options.transport, codexCompact: options.codexCompact, excluded: old?.excluded ?? [], hosts: initialPlan.hosts, updatedAt: Date.now() }
     for (const [platform, result] of Object.entries(next.hosts)) {
       if (!['ready_to_configure', 'configured_pending_activation'].includes(result.status)) continue
       credentials(data, options.server, platform, local)
@@ -204,7 +206,7 @@ export async function setEnabled(data: string, catalog: Catalog, platform: Platf
     const state = readState(data)
     if (!state) throw new Error("Run setup first")
     if (state.version !== catalog.version) throw new Error("Use the installed adapter version to change host policy")
-    const options: Options = { data, server: state.server, catalog, command: "setup", platform, plan: false, service: false, watch: state.watch, transport: state.transport, resume: false }
+    const options: Options = { data, server: state.server, catalog, command: "setup", platform, plan: false, service: false, watch: state.watch, transport: state.transport, codexCompact: state.codexCompact, resume: false }
     if (!enabled) {
       const planned = await plans(options, state, state.runtime, true)
       backupConfig(data, planned.changes)
@@ -222,7 +224,7 @@ export async function doctor(data: string, catalog: Catalog): Promise<Record<str
   if (!state) return { ok: false, status: "not_installed", version: catalog.version }
   let runtime = "verified"
   try { verifyRuntime(state.runtime, catalog, state.local) } catch { runtime = "invalid" }
-  const result = await plans({ data, server: state.server, catalog, command: "reconcile", plan: true, service: false, watch: state.watch, transport: state.transport, resume: false }, state, state.runtime)
+  const result = await plans({ data, server: state.server, catalog, command: "reconcile", plan: true, service: false, watch: state.watch, transport: state.transport, codexCompact: state.codexCompact, resume: false }, state, state.runtime)
   const server = await health(state.server)
   const auth = Object.fromEntries(Object.entries(state.hosts).filter(([, h]) => h.status === "configured_pending_activation").map(([platform]) => {
     try {

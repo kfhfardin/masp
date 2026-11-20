@@ -6,6 +6,16 @@ import { readThread, listThreads } from "./discovery.js"
 import { findRollout, usageFromRollout } from "./usage.js"
 import { clientFor, dataDir, nativeThreads, threadDir, withThread, writeJson, type Enrollment } from "./state.js"
 
+// LLD 13 §7.2: the share of the window above which this Codex compacts after a turn (`config.toml`, set by the installer or by
+// the user), so the checkpoint comes just before that compaction. Undefined when the key is absent or unreadable.
+export function postTurnShare(home: string): number | undefined {
+  try {
+    const m = /^model_post_turn_compact_threshold_percent\s*=\s*(\d+)\s*$/m.exec(readFileSync(join(home, "config.toml"), "utf8"))
+    const pct = m ? Number(m[1]) : 0
+    return pct > 0 && pct < 100 ? pct / 100 : undefined
+  } catch { return undefined }
+}
+
 export class CodexAdapter {
   constructor(private readonly store: Enrollment) {}
   async register(thread: Thread, origin: "backfill" | "live"): Promise<void> {
@@ -81,7 +91,7 @@ export class CodexAdapter {
         if (input.hook_event_name !== "Stop") return {}
         const current = await files.getAgent(key) ?? record
         const out = await checkpointStep(client, {
-          agentID: record.agentID, active: input.stop_hook_active === true, meta: current.meta, now: Date.now(),
+          agentID: record.agentID, active: input.stop_hook_active === true, meta: current.meta, now: Date.now(), share: postTurnShare(this.store.home),
           context: () => {
             const path = findRollout(this.store.home, id, thread!.createdAt * 1000)
             return path ? newestContext(usageFromRollout(readTail(path), { provider: thread!.modelProvider, model: thread!.model ?? "unknown" })) : undefined

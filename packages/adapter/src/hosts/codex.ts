@@ -55,7 +55,21 @@ export function prepareCodex(data: string, server: string): CodexEnrollment {
 
 const begin = "# BEGIN MASP MANAGED MCP\n", end = "# END MASP MANAGED MCP\n"
 const table = (v: unknown): TomlTable => v && typeof v === "object" && !Array.isArray(v) ? v as TomlTable : {}
-export function patchCodex(text: string, options: HostConfigOptions, hooks: boolean): string {
+// LLD 13 §7.2 Codex step 1 (owner decision 2026-11-19, revisiting Q8 for Codex): Codex compacts after a turn has ended once the
+// context is over this share of the window, so a thread stops re-reading a nearly full conversation on every step. A top-level
+// key, so its block leads the file (TOML keys after a table header belong to that table). It applies to every Codex thread on
+// the machine; a value the user set themselves is left alone and nothing is written beside it.
+const settingsBegin = "# BEGIN MASP MANAGED SETTINGS\n", settingsEnd = "# END MASP MANAGED SETTINGS\n"
+export const CODEX_COMPACT_KEY = "model_post_turn_compact_threshold_percent"
+export function patchCodexSettings(text: string, percent: number): string {
+  const a = text.indexOf(settingsBegin), b = text.indexOf(settingsEnd)
+  if ((a < 0) !== (b < 0) || (a >= 0 && b < a)) throw new Error("Invalid MASP managed settings block")
+  const bare = a < 0 ? text : text.slice(0, a) + text.slice(b + settingsEnd.length)
+  if (percent <= 0 || parse(bare)[CODEX_COMPACT_KEY] !== undefined) return bare
+  return settingsBegin + CODEX_COMPACT_KEY + " = " + percent + "\n" + settingsEnd + bare
+}
+export function patchCodex(source: string, options: HostConfigOptions, hooks: boolean): string {
+  let text = source
   const store = options.codex
   if (!store) throw new Error("Codex store enrollment required")
   if (hooks) {
@@ -78,6 +92,7 @@ export function patchCodex(text: string, options: HostConfigOptions, hooks: bool
     }
     return result
   }
+  text = patchCodexSettings(text, options.remove ? 0 : options.codexCompact ?? 0)
   const doc = parse(text)
   if (Object.keys(table(doc.hooks)).some(key => key !== "state")) throw new Error("Codex inline hooks present; select one hook representation before setup")
   const old = table(table(doc.mcp_servers).masp)

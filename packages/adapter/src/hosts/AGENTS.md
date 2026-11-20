@@ -3,7 +3,7 @@
 ## Purpose
 - `opencode.ts`: OpenCode discovery and `opencode.jsonc` configuration.
 - `claude.ts`: Claude Code hooks and MCP entry (relay or HTTP transport).
-- `codex.ts`: Codex desktop/PATH detection, version gating by the shared host policy (`hostSupport`: from the floor on is accepted, older is `incompatible`, unreadable is `version_unknown`), canonical store enrollment, a lossless marked TOML MCP block and exactly owned JSON hook handlers.
+- `codex.ts`: `patchCodexSettings` writes Codex's post-turn compaction share (LLD 13 §7.2; `--codex-compact`, default 50) as one top-level key in a `# BEGIN MASP MANAGED SETTINGS` block at the head of `config.toml` (a key after a table header would belong to that table), never beside a value the user set, removed by `off` and uninstall. Codex desktop/PATH detection, version gating by the shared host policy (`hostSupport`: from the floor on is accepted, older is `incompatible`, unreadable is `version_unknown`), canonical store enrollment, a lossless marked TOML MCP block and exactly owned JSON hook handlers.
 - `config.ts`: `patchHostConfig`, the pure JSONC/TOML/JSON edit combiner.
 
 ## Core functions

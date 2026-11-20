@@ -28,6 +28,9 @@ export interface CheckpointInput {
   meta: Record<string, Json> | undefined                   // the Agent record's extras: `checkpoint` (pending since), `checkpointed`
   context: () => { context: number; window?: number | undefined } | undefined   // the newest request in the host's record
   now: number
+  // The share of the window above which the host compacts after this turn, where the host is set to (Codex post-turn
+  // compaction): the checkpoint then comes at that share, just before the compaction. Otherwise CHECKPOINT_SHARE.
+  share?: number | undefined
 }
 // `block`: continue the turn with this text. `meta`: the Agent record's new extras, when they changed.
 export type CheckpointResult = { block?: string; meta?: Record<string, Json> }
@@ -42,10 +45,10 @@ export async function savedSince(client: Pick<CheckpointClient, "subspaceCall">,
 }
 
 // The rule, without the self-space read: eligible, close to the compaction, and within the added-token budget (§5.2).
-export function checkpointDue(context: number, window: number, idle: AgentIdle): { due: true; tokens: number } | { due: false; reason: string } {
+export function checkpointDue(context: number, window: number, idle: AgentIdle, share = CHECKPOINT_SHARE): { due: true; tokens: number } | { due: false; reason: string } {
   if (!idle.settings.checkpoint) return { due: false, reason: "off" }
   if (idle.subagent) return { due: false, reason: "subagent" }
-  if (window <= 0 || context < CHECKPOINT_SHARE * window) return { due: false, reason: "far" }
+  if (window <= 0 || context < share * window) return { due: false, reason: "far" }
   // The continuation message, the Agent's self-space calls and its reply: about two cached reads of the context.
   const tokens = 2 * context + MESSAGE_TOKENS
   if (!withinBudget(idle.consumed, idle.added, tokens, idle.settings.budget_pct)) return { due: false, reason: "budget" }
@@ -72,7 +75,8 @@ export async function checkpointStep(client: CheckpointClient, input: Checkpoint
   if (!seen) return {}
   const idle = await client.idle(input.agentID)
   if (!idle) return {}
-  const due = checkpointDue(seen.context, seen.window ?? idle.window, idle)
+  const share = input.share !== undefined && input.share > 0 && input.share < CHECKPOINT_SHARE ? input.share : CHECKPOINT_SHARE
+  const due = checkpointDue(seen.context, seen.window ?? idle.window, idle, share)
   if (!due.due) return due.reason === "budget" ? settled("skipped", "budget") : {}
   // Already saved recently: nothing to add. Checked again at the next Stop, since the Agent keeps working.
   if (await savedSince(client, input.agentID, input.now - CURRENT_MS)) return {}
