@@ -61,12 +61,32 @@ const table = (v: unknown): TomlTable => v && typeof v === "object" && !Array.is
 // the machine; a value the user set themselves is left alone and nothing is written beside it.
 const settingsBegin = "# BEGIN MASP MANAGED SETTINGS\n", settingsEnd = "# END MASP MANAGED SETTINGS\n"
 export const CODEX_COMPACT_KEY = "model_post_turn_compact_threshold_percent"
-export function patchCodexSettings(text: string, percent: number): string {
+// Codex rewrites `config.toml` itself (a setting changed in the app, a project trusted) and re-serializes it: tables move and
+// comments are dropped (observed 2026-11-19: the MCP block's BEGIN marker gone, its END marker left at the end of the file, and
+// the installer refusing every upgrade). So a marker is a convenience, never the proof of what is MASP's. For this key the
+// proof is the value MASP last wrote (`previous`, from the install state): a key with that value is MASP's and may be replaced
+// or removed; any other value is the user's.
+const withoutLines = (text: string, drop: (line: string) => boolean) => text.split("\n").filter(line => !drop(line.trim())).join("\n")
+export function patchCodexSettings(text: string, percent: number, previous?: number): string {
   const a = text.indexOf(settingsBegin), b = text.indexOf(settingsEnd)
-  if ((a < 0) !== (b < 0) || (a >= 0 && b < a)) throw new Error("Invalid MASP managed settings block")
-  const bare = a < 0 ? text : text.slice(0, a) + text.slice(b + settingsEnd.length)
-  if (percent <= 0 || parse(bare)[CODEX_COMPACT_KEY] !== undefined) return bare
-  return settingsBegin + CODEX_COMPACT_KEY + " = " + percent + "\n" + settingsEnd + bare
+  let bare = a >= 0 && b > a ? text.slice(0, a) + text.slice(b + settingsEnd.length) : withoutLines(text, l => l === settingsBegin.trim() || l === settingsEnd.trim())
+  const own = parse(bare)[CODEX_COMPACT_KEY]
+  if (own !== undefined && own !== previous) return bare
+  // Left bare by a Codex rewrite: the first such line is the top-level key (a table could not hold it before any header).
+  if (own !== undefined) { let done = false; bare = withoutLines(bare, l => !done && new RegExp("^" + CODEX_COMPACT_KEY + "\\s*=").test(l) && (done = true)) }
+  return percent <= 0 ? bare : settingsBegin + CODEX_COMPACT_KEY + " = " + percent + "\n" + settingsEnd + bare
+}
+// The `[mcp_servers.masp]` tables taken out by their headers, with any stray marker line: used when the markers no longer
+// enclose the entry. The caller checks that nothing else changed.
+function withoutMaspEntry(text: string): string {
+  let inside = false
+  return text.split("\n").filter(line => {
+    const t = line.trim()
+    if (t === begin.trim() || t === end.trim()) return false
+    const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/.exec(t)?.[1]
+    if (header !== undefined) inside = header === "mcp_servers.masp" || header.startsWith("mcp_servers.masp.")
+    return !inside
+  }).join("\n")
 }
 export function patchCodex(source: string, options: HostConfigOptions, hooks: boolean): string {
   let text = source
@@ -92,14 +112,20 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
     }
     return result
   }
-  text = patchCodexSettings(text, options.remove ? 0 : options.codexCompact ?? 0)
+  text = patchCodexSettings(text, options.remove ? 0 : options.codexCompact ?? 0, options.codexCompactPrevious)
   const doc = parse(text)
   if (Object.keys(table(doc.hooks)).some(key => key !== "state")) throw new Error("Codex inline hooks present; select one hook representation before setup")
   const old = table(table(doc.mcp_servers).masp)
-  const start = text.indexOf(begin), finish = text.indexOf(end)
-  if ((start < 0) !== (finish < 0) || (start >= 0 && finish < start)) throw new Error("Invalid MASP managed block")
-  if (Object.keys(old).length && (start < 0 || !Array.isArray(old.args) || !old.args.includes(options.launcher))) throw new Error("Existing Codex masp entry belongs to another installation; adopt its enrollment explicitly")
-  if (options.remove && start < 0) return text
+  // The entry is this installation's when it runs this installation's launcher; the markers do not decide it (Codex drops them).
+  const ours = Array.isArray(old.args) && old.args.includes(options.launcher)
+  if (Object.keys(old).length && !ours) throw new Error("Existing Codex masp entry belongs to another installation; adopt its enrollment explicitly")
+  let start = text.indexOf(begin), finish = text.indexOf(end)
+  const enclosed = start >= 0 && finish > start && (!Object.keys(old).length || text.slice(start, finish).includes("[mcp_servers.masp]"))
+  if (!enclosed && (start >= 0 || finish >= 0 || Object.keys(old).length)) { text = withoutMaspEntry(text); start = finish = -1 }
+  if (options.remove && start < 0) {
+    if (JSON.stringify(withoutMasp(doc)) !== JSON.stringify(withoutMasp(parse(text)))) throw new Error("Codex config could not be separated from the MASP entry")
+    return text
+  }
   const env = { ...table(old.env) }
   delete env.CODEX_HOME; delete env.CODEX_SQLITE_HOME
   const entry = { ...old, command: options.node, args: [options.launcher, "codex-relay", store.id], startup_timeout_sec: 15, tool_timeout_sec: 600,
@@ -108,8 +134,8 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
   const block = options.remove ? "" : begin + stringify({ mcp_servers: { masp: entry } }) + end
   const result = start < 0 ? text + (text.endsWith("\n") || !text ? "" : "\n") + block : text.slice(0, start) + block + text.slice(finish + end.length)
   const after = parse(result)
-  // A managed marker must never swallow an unrelated table or setting.
-  const without = (d: TomlTable) => { const copy = structuredClone(d); const servers = table(copy.mcp_servers); delete servers.masp; if (!Object.keys(servers).length) delete copy.mcp_servers; return copy }
-  if (JSON.stringify(without(doc)) !== JSON.stringify(without(after))) throw new Error("Codex config contains unrelated data in the managed block")
-  return JSON.stringify(doc) === JSON.stringify(after) ? text : result
+  // Neither a managed marker nor taking the entry out by its headers may swallow or change an unrelated table or setting.
+  if (JSON.stringify(withoutMasp(doc)) !== JSON.stringify(withoutMasp(after))) throw new Error("Codex config contains unrelated data in the managed block")
+  return JSON.stringify(doc) === JSON.stringify(after) && enclosed ? text : result
 }
+const withoutMasp = (d: TomlTable) => { const copy = structuredClone(d); const servers = table(copy.mcp_servers); delete servers.masp; if (!Object.keys(servers).length) delete copy.mcp_servers; return copy }

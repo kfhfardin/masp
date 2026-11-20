@@ -47,7 +47,7 @@ async function plans(options: Options, state: InstallState | undefined, runtime:
   const targets = options.platform ? [options.platform] : ["opencode", "claude-code", "codex"] as const
   const config: HostConfigOptions = {
     data: options.data, server: options.server, plugin: join(adapterRoot(runtime), "dist", "adapters", "opencode"),
-    launcher: join(options.data, "runtime", "adapter-launcher.cjs"), node: process.execPath, transport: options.transport, remove, codexCompact: options.codexCompact,
+    launcher: join(options.data, "runtime", "adapter-launcher.cjs"), node: process.execPath, transport: options.transport, remove, codexCompact: options.codexCompact, ...(state?.codexCompact !== undefined ? { codexCompactPrevious: state.codexCompact } : {}),
     ...(state ? { previousPlugin: join(adapterRoot(state.runtime), "dist", "adapters", "opencode") } : {}),
   }
   for (const platform of targets) {
@@ -206,7 +206,7 @@ export async function setEnabled(data: string, catalog: Catalog, platform: Platf
     const state = readState(data)
     if (!state) throw new Error("Run setup first")
     if (state.version !== catalog.version) throw new Error("Use the installed adapter version to change host policy")
-    const options: Options = { data, server: state.server, catalog, command: "setup", platform, plan: false, service: false, watch: state.watch, transport: state.transport, codexCompact: state.codexCompact, resume: false }
+    const options: Options = { data, server: state.server, catalog, command: "setup", platform, plan: false, service: false, watch: state.watch, transport: state.transport, codexCompact: state.codexCompact ?? 50, resume: false }
     if (!enabled) {
       const planned = await plans(options, state, state.runtime, true)
       backupConfig(data, planned.changes)
@@ -224,7 +224,7 @@ export async function doctor(data: string, catalog: Catalog): Promise<Record<str
   if (!state) return { ok: false, status: "not_installed", version: catalog.version }
   let runtime = "verified"
   try { verifyRuntime(state.runtime, catalog, state.local) } catch { runtime = "invalid" }
-  const result = await plans({ data, server: state.server, catalog, command: "reconcile", plan: true, service: false, watch: state.watch, transport: state.transport, codexCompact: state.codexCompact, resume: false }, state, state.runtime)
+  const result = await plans({ data, server: state.server, catalog, command: "reconcile", plan: true, service: false, watch: state.watch, transport: state.transport, codexCompact: state.codexCompact ?? 50, resume: false }, state, state.runtime)
   const server = await health(state.server)
   const auth = Object.fromEntries(Object.entries(state.hosts).filter(([, h]) => h.status === "configured_pending_activation").map(([platform]) => {
     try {

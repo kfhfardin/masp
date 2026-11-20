@@ -45,6 +45,29 @@ describe("patchHostConfig", () => {
     expect(kept.startsWith(own)).toBe(true)
     expect(kept).not.toContain("MASP MANAGED SETTINGS")
   })
+  // Codex re-serializes config.toml when a setting changes in the app: tables move and comments go (observed 2026-11-19).
+  it("reclaims its Codex entry and setting after Codex rewrote the file and dropped the markers", () => {
+    const opts = { ...options, codexCompact: 50, codexCompactPrevious: 50, codex: { id: "01900000-0000-7000-8000-000000000003", home: "/user/.codex", sqlite: "/user/.codex", server: options.server, binary: "/bin/codex", hostVersion: "0.167.0" } }
+    const fresh = patchHostConfig("codex", 'model = "chosen"\n[mcp_servers.foreign]\ncommand = "foreign"\n', opts)
+    const entry = fresh.slice(fresh.indexOf("[mcp_servers.masp]"), fresh.indexOf("# END MASP MANAGED MCP"))
+    // As Codex left it: the key bare at the top, the entry in the middle with the user's own tool approval, one marker at the end.
+    const rewritten = 'model = "chosen"\nmodel_post_turn_compact_threshold_percent = 50\n\n[mcp_servers.foreign]\ncommand = "foreign"\n\n' + entry + '\n[mcp_servers.masp.tools.masp_describe]\napproval_mode = "approve"\n\n[projects.x]\ntrust_level = "trusted"\n# END MASP MANAGED MCP\n'
+    const again = patchHostConfig("codex", rewritten, opts)
+    expect(again.match(/\[mcp_servers\.masp\]/g)).toHaveLength(1)
+    expect(again.match(/# BEGIN MASP MANAGED MCP/g)).toHaveLength(1)
+    expect(again.match(/# END MASP MANAGED MCP/g)).toHaveLength(1)
+    expect(again.match(/model_post_turn_compact_threshold_percent/g)).toHaveLength(1)
+    expect(parseToml(again)).toMatchObject({ model: "chosen", model_post_turn_compact_threshold_percent: 50, projects: { x: { trust_level: "trusted" } }, mcp_servers: { foreign: { command: "foreign" }, masp: { tools: { masp_describe: { approval_mode: "approve" } } } } })
+    expect(patchHostConfig("codex", again, opts)).toBe(again)
+    // Uninstall takes MASP's entry and setting out of the rewritten file and leaves everything else.
+    expect(parseToml(patchHostConfig("codex", rewritten, { ...opts, remove: true }))).toEqual({ model: "chosen", mcp_servers: { foreign: { command: "foreign" } }, projects: { x: { trust_level: "trusted" } } })
+    // A bare key with another value is the user's: kept, and nothing written beside it.
+    const users = patchHostConfig("codex", rewritten.replace("= 50", "= 80"), opts)
+    expect(parseToml(users).model_post_turn_compact_threshold_percent).toBe(80)
+    expect(users).not.toContain("MASP MANAGED SETTINGS")
+    // An entry that runs another installation's launcher is still refused, markers or not.
+    expect(() => patchHostConfig("codex", rewritten.replace(options.launcher, "/elsewhere/launcher.cjs"), opts)).toThrow("another installation")
+  })
   it("does not change colon spacing on a repeated fresh installation", () => {
     for (const platform of ["opencode", "claude-code"] as const) {
       const source = platform === "opencode" ? '{\n// keep me\n"plugins":[]\n}\n' : '{"env":{"FOREIGN":"keep me"},"hooks":{}}\n'

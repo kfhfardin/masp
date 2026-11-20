@@ -128,7 +128,7 @@ async function main(args: string[]): Promise<number> {
       while (!stop.signal.aborted) {
         const current = readState(data)
         if (!current?.watch || !current.managedAll || current.version !== catalog.version) break
-        try { await install({ ...options, server: current.server, transport: current.transport, codexCompact: current.codexCompact, command: "reconcile", service: false, watch: true, resume: false }) }
+        try { await install({ ...options, server: current.server, transport: current.transport, codexCompact: current.codexCompact ?? 50, command: "reconcile", service: false, watch: true, resume: false }) }
         catch { console.error("[masp] reconcile deferred; inspect doctor and install/operation.json") }
         await new Promise<void>(resolve => {
           const done = () => { clearTimeout(timer); stop.signal.removeEventListener("abort", done); resolve() }
