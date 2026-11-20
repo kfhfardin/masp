@@ -330,7 +330,7 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 | Q9 | Use `asyncRewake` on either host for a keep-alive or a checkpoint turn in an idle session? | No (§7.4): it adds a cached read per turn, and the keep-instructions with the host's own compactions reach the same outcomes at no cost. S5 records whether it would work, for LLD 06 "Part 3" |
 | Q10 | Set `promptCacheTtl: "1h"` for a Claude Code user on an API key? | Not by default (§7.4): it makes every cache write 60% heavier. The report shows, per host, the share of 5-to-60-minute pauses followed by a rewrite; the owner turns it on where that figure pays for it |
 | Q11 | May a `Stop` hook continue an Agent's turn once to checkpoint before a compaction (§7.2)? | Yes, only under the cost check and within the added-token budget, at most once per compaction, never when the self-space is current |
-| Q12 | **Decided (owner, 2026-11-17):** MASP's own actions may add tokens only within 1% of the tokens consumed | Recorded as A7a and §5.2 (`MASP_ADDED_BUDGET_PCT` = 1), applied per Agent before each action and per host over 7 days. Applies to OpenCode's keep-alive and close-out as well as the Claude Code and Codex mechanisms |
+| Q12 | **Amended (owner, 2026-11-19): the close-out is exempt** when it passes its cost check (§15). **Decided (owner, 2026-11-17):** MASP's own actions may add tokens only within 1% of the tokens consumed | Recorded as A7a and §5.2 (`MASP_ADDED_BUDGET_PCT` = 1), applied per Agent before each action and per host over 7 days. Applies to OpenCode's keep-alive and close-out as well as the Claude Code and Codex mechanisms |
 
 ## 14. Implementation notes
 
@@ -376,6 +376,12 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - Built in MainSpace, not as `planIdleNotices` in the watcher: the sweep that raises `cache_expiring` already holds each Agent's last request, context, floor and cache lifetime, and the watcher already shows every usage warning as a local notice, so the long stop is one more warning rule, `long_stop` (`longStopDue`), with no per-Agent polling by the watcher.
 - The same rule on every host: once per idle period, when work stopped for longer than the warm window after the Agent's own turn (not a compaction, nothing MASP caused after it), at or above the compaction floor, on a cache shorter than 30 minutes (a longer one gets `cache_expiring` before it expires). In practice Codex always (it records no cache lifetime and has no close-out or idle compaction), OpenCode only when its close-out did not run, Claude Code only on a five-minute cache. Owner channels only; it reaches no model and decides nothing. Off with `MASP_USAGE_WARNINGS=off`, as every usage warning.
 - Integration test I67 (approved 2026-11-18) passes: one `long_stop` warning and notice per idle period, in tokens only, nothing reaching the Agent, none after a compaction or on a one-hour cache.
+
+**The close-out is not held to the budget (owner decision, 2026-11-19; amends §5.2 and Q12)**
+
+- **Why.** §5.2 says the budget "keeps MASP's actions out of short sessions, where they cannot" pay. For a close-out that is wrong: it pays most in a young session that is growing fast. Observed: an OpenCode session reached 210k in 42 minutes, paused 70 minutes, resumed cold and reached 460k; each close-out was skipped with reason `budget` (two reads of 210k against 9M consumed is 4.6%), a 460k keep-alive later fitted, and the owner received a notice in place of a compaction. Compacted at the pause, the next 97 requests would have read about 15M tokens, not about 32M (an estimate from the recorded growth).
+- **What.** `idlePlan` no longer applies `withinBudget` to a close-out. The cost check of §5.1 and the half-window floor still decide it. Keep-alives and `Stop` checkpoints stay within the budget, and a close-out's tokens are still counted as added, so they use up budget the others would have had.
+- **The long-stop notice** is measured from the Agent's own last turn, so it still comes when a keep-alive was sent and no close-out followed.
 
 **Codex post-turn compaction (2026-11-19, Q8 revisited for Codex)**
 

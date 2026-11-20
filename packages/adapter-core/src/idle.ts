@@ -88,8 +88,11 @@ export function idlePlan(input: IdleInput): IdlePlan {
     if (!s.closeout) break
     // A close-out is the checkpoint turn and the host's compaction: two cached reads of the context and the summary.
     const tokens = 2 * C + MESSAGE_TOKENS + SUMMARY
+    // Not held to the added-token budget (owner decision, 2026-11-19): a close-out that passes its own cost check saves more
+    // than it costs, and the budget kept it out of exactly the sessions where it pays most, young and growing fast. One such
+    // session went from 210k to 460k across a 70-minute pause with every close-out skipped for the budget, while a 460k
+    // keep-alive fitted. Keep-alives and checkpoints stay under the budget; a close-out's tokens still count as added.
     if (!closeoutPays) skipped.push({ action: "closeout", reason: C < idle.floor ? "under_floor" : "no_saving" })
-    else if (!fits(tokens)) skipped.push({ action: "closeout", reason: "budget" })
     else steps.push({ at: deadline, action: "closeout", tokens })
     break
   }

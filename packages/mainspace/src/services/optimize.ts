@@ -59,9 +59,15 @@ export interface LongStopInput {
 const LONG_STOP_LATE_MS = 30 * 60_000
 // Activity this long after the newest recorded request means a turn is running or its usage has not arrived: not a stop.
 const ACTIVE_AFTER_MS = 2 * 60_000
+const MASP_GRACE_MS = 2 * 60_000
 export function longStopDue(i: LongStopInput): boolean {
-  const due = i.last_at + i.window_s * 1000
-  return !i.subagent && i.done_for !== i.last_at && i.seen_at <= i.last_at + ACTIVE_AFTER_MS && i.last_own?.kind === "turn" && i.last_own.at >= i.last_at && (i.masp_at ?? 0) < i.last_at
+  // Measured from the Agent's own last turn. A keep-alive after it does not hide the stop: if no close-out followed (it failed
+  // or was not allowed), the conversation is still large and nobody was told. A little longer then, so a close-out running at
+  // the end of the window is not announced as a stop; once it compacts, the newest own request is a compaction and nothing fires.
+  if (i.last_own?.kind !== "turn") return false
+  const maspAfter = (i.masp_at ?? 0) >= i.last_own.at
+  const due = i.last_own.at + i.window_s * 1000 + (maspAfter ? MASP_GRACE_MS : 0)
+  return !i.subagent && i.done_for !== i.last_own.at && i.seen_at <= i.last_at + ACTIVE_AFTER_MS
     && i.ttl_s < i.long_ttl_s && i.context >= i.floor && i.now >= due && i.now < due + LONG_STOP_LATE_MS
 }
 

@@ -48,12 +48,13 @@ it("leaves a context under the floor as it is: no close-out (owner decision, §6
   expect("skipped" in p && p.skipped).toEqual([{ action: "closeout", reason: "under_floor" }])
 })
 
-it("keeps every action within the added-token budget (§5.2)", () => {
-  // 1% of 60M is 600k: room for one keep-alive (480k) but not for a close-out on top of it.
-  const p = idlePlan(input(idle({ consumed: 60_000_000 })))
-  expect(actions(p)).toEqual([["keepalive", 270]])
-  expect("skipped" in p && p.skipped).toEqual([{ action: "closeout", reason: "budget" }])
-  expect(idlePlan(input(idle({ consumed: 10_000_000 }))).steps).toEqual([])
+it("keeps keep-alives within the added-token budget (§5.2), and never holds back a close-out that pays", () => {
+  // 1% of 60M is 600k: room for one keep-alive (480k). The close-out is not held to the budget: it saves more than it costs.
+  expect(actions(idlePlan(input(idle({ consumed: 60_000_000 }))))).toEqual([["keepalive", 270], ["closeout", 540]])
+  // A young session: no keep-alive fits, so the close-out takes the first warm deadline.
+  const young = idlePlan(input(idle({ consumed: 10_000_000 })))
+  expect(actions(young)).toEqual([["closeout", 270]])
+  expect("skipped" in young && young.skipped).toEqual([{ action: "keepalive", reason: "budget" }])
 })
 
 it("counts MASP's own tokens in what was consumed when it checks the budget, and adds nothing at a zero budget", () => {

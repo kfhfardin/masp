@@ -16,7 +16,9 @@ it("is due once the warm window has passed after the Agent's own large turn, on 
 })
 
 it("is not due when something else already handles the stop, or nothing needs it", () => {
-  expect(longStopDue(input({ masp_at: T }))).toBe(false)                         // an OpenCode keep-alive or close-out came last
+  // A keep-alive after the turn does not hide the stop; it only waits two more minutes, in case a close-out is running.
+  expect(longStopDue(input({ masp_at: T + 270_000, last_at: T + 270_000, seen_at: T + 270_000 }))).toBe(false)
+  expect(longStopDue(input({ masp_at: T + 270_000, last_at: T + 270_000, seen_at: T + 270_000, now: T + 721_000 }))).toBe(true)
   expect(longStopDue(input({ last_own: own("compaction") }))).toBe(false)         // already compacted
   expect(longStopDue(input({ ttl_s: 3600 }))).toBe(false)                         // a long cache gets cache_expiring instead
   expect(longStopDue(input({ context: 200_000 }))).toBe(false)                    // under the compaction floor

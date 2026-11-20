@@ -377,8 +377,9 @@ export class UsageService {
           now, last_at: lastAt, last_own: recent.at(-1), seen_at: agent.last_seen, masp_at: opt.masp?.at ?? null, context: current.last_context, floor: this.floorOf(agent, current, opt, recent),
           ttl_s: ttl, long_ttl_s: this.opt.expiryMinTtlS, window_s: this.opt.idle.window_s, subagent: agent.parent_agent_id !== null || agent.kind === "subagent", done_for: opt.long_stop_for,
         })) {
-          opt.long_stop_for = lastAt
-          this.warn(agent, { rule: "long_stop", detail: { context: current.last_context, idle_s: Math.round((now - lastAt) / 1000) } }, now, warned)
+          const own = recent.at(-1)!.at
+          opt.long_stop_for = own
+          this.warn(agent, { rule: "long_stop", detail: { context: current.last_context, idle_s: Math.round((now - own) / 1000) } }, now, warned)
         }
         if (JSON.stringify(opt) === before) return
         this.repo.putUsageState({ ...current, warned: JSON.stringify(warned), opt: JSON.stringify(opt) })
