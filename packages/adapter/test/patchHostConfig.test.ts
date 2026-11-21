@@ -68,6 +68,21 @@ describe("patchHostConfig", () => {
     // An entry that runs another installation's launcher is still refused, markers or not.
     expect(() => patchHostConfig("codex", rewritten.replace(options.launcher, "/elsewhere/launcher.cjs"), opts)).toThrow("another installation")
   })
+  // Review of PR #10 (2026-11-21): Codex re-serializes the file and can put the user's own settings, or a whole table, between
+  // MASP's settings markers. Only MASP's key line may leave with them.
+  it("keeps the user's settings and tables that Codex placed between MASP's settings markers", () => {
+    const opts = { ...options, codexCompact: 50, codexCompactPrevious: 50, codex: { id: "01900000-0000-7000-8000-000000000003", home: "/user/.codex", sqlite: "/user/.codex", server: options.server, binary: "/bin/codex", hostVersion: "0.167.0" } }
+    const fresh = patchHostConfig("codex", '[mcp_servers.foreign]\ncommand = "foreign"\n', opts)
+    const moved = fresh.replace("# END MASP MANAGED SETTINGS\n", 'model = "picked-in-app"\n\n[projects.y]\ntrust_level = "trusted"\n# END MASP MANAGED SETTINGS\n')
+    for (const next of [patchHostConfig("codex", moved, opts), patchHostConfig("codex", moved, { ...opts, codexCompact: 35 }), patchHostConfig("codex", moved, { ...opts, codexCompact: 0 }), patchHostConfig("codex", moved, { ...opts, remove: true })]) {
+      expect(parseToml(next)).toMatchObject({ model: "picked-in-app", projects: { y: { trust_level: "trusted" } }, mcp_servers: { foreign: { command: "foreign" } } })
+      expect(next.match(/model_post_turn_compact_threshold_percent/g)?.length ?? 0).toBeLessThanOrEqual(1)
+    }
+    // A value the user changed inside the markers is theirs: kept, and nothing written beside it.
+    const changed = patchHostConfig("codex", fresh.replace("percent = 50", "percent = 70"), opts)
+    expect(parseToml(changed).model_post_turn_compact_threshold_percent).toBe(70)
+    expect(changed).not.toContain("MASP MANAGED SETTINGS")
+  })
   it("does not change colon spacing on a repeated fresh installation", () => {
     for (const platform of ["opencode", "claude-code"] as const) {
       const source = platform === "opencode" ? '{\n// keep me\n"plugins":[]\n}\n' : '{"env":{"FOREIGN":"keep me"},"hooks":{}}\n'

@@ -114,12 +114,20 @@ const tokens = (v: unknown): number => (typeof v === "number" && Number.isFinite
 // LLD 13 §7.2: a blocked Stop is recorded as a user record "Stop hook feedback:" followed by the reason; the requests
 // after the checkpoint's reason, up to the next user record that is not a tool result, are the checkpoint's (kind `checkpoint`). Only that mark is
 // looked for; no other text is read.
+const isCheckpointFeedback = (text: string): boolean => {
+  try {
+    const content = (JSON.parse(text) as { message?: { content?: unknown } }).message?.content
+    return typeof content === "string" && /^Stop hook feedback:\s*/.test(content) && content.replace(/^Stop hook feedback:\s*/, "").startsWith(CHECKPOINT_MARK)
+  } catch { return false }
+}
 export function usageFromTranscript(lines: readonly LineAt[]): UsageRecord[] {
   const byID = new Map<string, UsageRecord>()
   let checkpoint = false
   for (const { offset, text } of lines) {
     if (text.startsWith("{") && text.includes('"type":"user"')) {
-      if (text.includes(CHECKPOINT_MARK)) checkpoint = true
+      // Only the Stop feedback record itself starts a checkpoint. A tool result that merely contains the mark (a file that
+      // quotes it was read) is ordinary work and leaves the state as it was.
+      if (text.includes(CHECKPOINT_MARK) && isCheckpointFeedback(text)) checkpoint = true
       else if (!text.includes('"tool_result"')) checkpoint = false
       continue
     }

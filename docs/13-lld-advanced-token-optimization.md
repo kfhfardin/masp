@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Advanced Token Optimization: Warm Window and Close-Out
 
-**Document 13** · proposed 2026-11-17, §7 revised the same day from a deeper reading of both hosts · **approved by the owner 2026-11-18 ("start implementing"), being implemented on `feat/lld-13-warm-window`**, with the proposals of §13 taken as decided. Host mechanisms wait for their spikes (§12.1); each integration test of §12 still needs the owner's approval before it is written (T6).
+**Document 13** · proposed 2026-11-17, §7 revised the same day from a deeper reading of both hosts · **approved by the owner 2026-11-18 ("start implementing"), implemented in PR #10, unreleased** (§15 records the build), with the proposals of §13 taken as decided. Host mechanisms wait for their spikes (§12.1); each integration test of §12 still needs the owner's approval before it is written (T6).
 
 This document specifies what MainSpace does when work in a session stops: it **keeps the session's prompt cache warm for ten minutes**, and if the user has not returned by then it **closes the session out**: the Agent saves its place and the conversation is compacted while the cache is still warm, so the next run starts small. It depends on LLD 12 (the cache model, the checkpoint convention, the regrowth measure and the optimization report) and builds on dispatch delivery (LLD 06), self-spaces and the recovery digest (LLD 09) and usage metering (LLD 11).
 
@@ -340,7 +340,7 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - The OpenCode adapter already tracks session status and starts synthetic turns (LLD 06); both turns reuse that path and its abort handling.
 - `DEPLOY.md` gains the settings of §5; the root and directory `AGENTS.md` files gain the new core functions; `TESTING.md` gains the unit rows and the approved integration rows, in the same change as the code (T7, T8). LLD 06 "Cost rules" and LLD 12 O4 are amended by reference when this ships, not before.
 
-## 15. Implementation record (2026-11-18, in progress)
+## 15. Implementation record (2026-11-18 to 2026-11-21)
 
 **Built** on `feat/lld-13-warm-window` (on top of LLD 12, PR #9):
 
@@ -407,6 +407,12 @@ Manual acceptance (M-numbered, to be assigned): on OpenCode, stop work in a sess
 - Not built from §8: the context before and after each close-out, early returns at 10, 20 and 60 minutes, and the regrowth after a close-out. They need per-action records MainSpace does not keep (no schema change in this design); the returns inside and after the window stand in for the early-return figure.
 
 **Integration tests** I62–I66 (approved 2026-11-18): I62, I63 and I64 pass on OpenCode 2.2.0, I65 on Claude Code and Codex 0.167 (with the `Stop` checkpoint on both since Q8), I66 on the server. TESTING.md records the run.
+
+**Review fixes (2026-11-21, before merge).** A code review of PR #10 found three defects, fixed on this branch:
+
+- **Codex `config.toml` (blocker).** When MASP's settings markers were found together, everything between them was removed, and the "nothing unrelated changed" check ran after that cut. Codex re-serializes the file itself, so a setting the user changed in the app, or a whole table, could land between the markers and be deleted silently on the next reconcile, a new share or uninstall. Now only MASP's own key line leaves with the markers, and the settings step is checked against the file as it was read. The owner's machine was checked: only MASP's key was between the markers, so nothing had been lost.
+- **Claude Code checkpoint mark.** Any user record that contained `[MASP checkpoint]` started a checkpoint, including a tool result from reading a file that quotes the mark. That work was then counted as tokens MASP added, against the 1% budget. Only the Stop feedback record itself now starts one.
+- **OpenCode warm deadline.** The first keep-alive or close-out was timed from when the plugin saw the turn end. A long final generation could push it past MainSpace's `warm_until`, so the step would land on a cold cache. The first deadline is now held to `warm_until`.
 
 ## 16. Spike results (2026-11-18)
 

@@ -37,6 +37,10 @@ describe("usageFromTranscript", () => {
     const lines = [user(), assistant("a", "2026-11-14T10:00:01.000Z", usage(1, 0, 10, 1)), feedback, assistant("b", "2026-11-14T10:00:02.000Z", usage(1, 0, 10, 1)), result,
       assistant("c", "2026-11-14T10:00:03.000Z", usage(1, 0, 10, 1)), user(), assistant("d", "2026-11-14T10:00:04.000Z", usage(1, 0, 10, 1))].map((text, i) => ({ offset: i, text }))
     expect(usageFromTranscript(lines).map(r => r.sample.kind)).toEqual(["turn", "checkpoint", "checkpoint", "turn"])
+    // A file read that quotes the mark is ordinary work, not a checkpoint (review of PR #10, 2026-11-21).
+    const quoted = JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r", content: "docs: " + CHECKPOINT_TEXT }] } })
+    const work = [user(), quoted, assistant("e", "2026-11-14T10:00:05.000Z", usage(1, 0, 10, 1)), quoted, assistant("f", "2026-11-14T10:00:06.000Z", usage(1, 0, 10, 1))].map((text, i) => ({ offset: i, text }))
+    expect(usageFromTranscript(work).map(r => r.sample.kind)).toEqual(["turn", "turn"])
   })
 
   // LLD 12 §11.1: the lifetime of the larger part of the request's cache writes; none when it wrote nothing to the cache.

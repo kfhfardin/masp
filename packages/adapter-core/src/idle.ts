@@ -74,7 +74,9 @@ export function idlePlan(input: IdleInput): IdlePlan {
   // the close-out moment: the last warm moment inside the window, or after it when the cache outlasts the window (Q4).
   // A keep-alive that does not pay or does not fit ends the renewing: the close-out, if any, takes that deadline instead.
   for (let guard = 0; guard < 32; guard++) {
-    const deadline = last + life
+    // The first deadline is also held to MainSpace's own warm_until: the host may report the turn's end well after the
+    // request that last refreshed the cache started (a long final generation), and a step after warm_until lands cold.
+    const deadline = guard === 0 ? Math.min(last + life, idle.cache.warm_until!) : last + life
     if (s.keepalive && deadline + life < windowEnd) {
       const tokens = C + MESSAGE_TOKENS
       const reason = !keepalivePays ? "no_saving" : !fits(tokens) ? "budget" : null

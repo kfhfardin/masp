@@ -67,9 +67,17 @@ export const CODEX_COMPACT_KEY = "model_post_turn_compact_threshold_percent"
 // proof is the value MASP last wrote (`previous`, from the install state): a key with that value is MASP's and may be replaced
 // or removed; any other value is the user's.
 const withoutLines = (text: string, drop: (line: string) => boolean) => text.split("\n").filter(line => !drop(line.trim())).join("\n")
+const isCompactKey = (line: string) => new RegExp("^" + CODEX_COMPACT_KEY + "\\s*=").test(line.trim())
 export function patchCodexSettings(text: string, percent: number, previous?: number): string {
   const a = text.indexOf(settingsBegin), b = text.indexOf(settingsEnd)
-  let bare = a >= 0 && b > a ? text.slice(0, a) + text.slice(b + settingsEnd.length) : withoutLines(text, l => l === settingsBegin.trim() || l === settingsEnd.trim())
+  let bare: string
+  if (a >= 0 && b > a) {
+    // Only MASP's own key line leaves with the markers. Codex re-serializes the file and may put the user's own settings, or
+    // whole tables, between them (a key the user set in the app lands after the last top-level key): those stay where they are.
+    const mine = (line: string) => isCompactKey(line) && (previous === undefined || parse(line.trim())[CODEX_COMPACT_KEY] === previous)
+    const inner = text.slice(a + settingsBegin.length, b).split("\n").filter(line => !mine(line)).join("\n")
+    bare = text.slice(0, a) + inner + text.slice(b + settingsEnd.length)
+  } else bare = withoutLines(text, l => l === settingsBegin.trim() || l === settingsEnd.trim())
   const own = parse(bare)[CODEX_COMPACT_KEY]
   if (own !== undefined && own !== previous) return bare
   // Left bare by a Codex rewrite: the first such line is the top-level key (a table could not hold it before any header).
@@ -113,6 +121,9 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
     return result
   }
   text = patchCodexSettings(text, options.remove ? 0 : options.codexCompact ?? 0, options.codexCompactPrevious)
+  // The settings step may change MASP's one key and nothing else; checked against the file as it was read, not as patched.
+  const withoutKey = (d: TomlTable) => { const copy = structuredClone(d); delete copy[CODEX_COMPACT_KEY]; return copy }
+  if (JSON.stringify(withoutKey(parse(source))) !== JSON.stringify(withoutKey(parse(text)))) throw new Error("Codex config contains unrelated data in the managed settings block")
   const doc = parse(text)
   if (Object.keys(table(doc.hooks)).some(key => key !== "state")) throw new Error("Codex inline hooks present; select one hook representation before setup")
   const old = table(table(doc.mcp_servers).masp)

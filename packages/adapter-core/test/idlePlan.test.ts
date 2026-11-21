@@ -23,6 +23,10 @@ it("covers a ten-minute window on a five-minute cache with one keep-alive and on
 it("closes a one-hour cache out at its last warm moment, with no keep-alive (Q4)", () => {
   const p = idlePlan(input(idle({ cache: { warm: true, warm_until: T0 + 3_570_000, ttl_s: 3600, cold_cost: 480_000 } })))
   expect(actions(p)).toEqual([["closeout", 3570]])
+  // The turn's end was reported 40 s after the request that refreshed the cache started: the first step keeps to warm_until
+  // (review of PR #10, 2026-11-21).
+  const late = idlePlan(input(idle({ cache: { warm: true, warm_until: T0 + 230_000, ttl_s: 300, cold_cost: 480_000 } })))
+  expect(actions(late)[0]).toEqual(["keepalive", 230])
 })
 
 it("plans nothing for a subagent, a small context, a failed or MASP turn, a compaction, a cold cache or both switches off", () => {
