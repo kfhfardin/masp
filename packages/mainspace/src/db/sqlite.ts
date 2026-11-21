@@ -404,7 +404,12 @@ export class SqliteRepository implements Repository {
     this.db.prepare(`UPDATE subspace_wait SET since = ?, waited_s = 0, reads = 0 WHERE agent_id = ? AND since < ?`).run(since, agentID, since)
   }
   listHeldRoomMessages(platform: Platform, before: number): { agent_id: string; count: number; oldest_at: number }[] {
+    // Only what the recipient could be given: a current member, with participation consent, of a room that is still open (the
+    // same readability rule as DispatchService.pending), so a member who left, or never confirmed, is never announced.
     return this.db.prepare(`SELECT d.agent_id AS agent_id, COUNT(*) AS count, MIN(d.created_at) AS oldest_at FROM dispatch d JOIN agent a ON a.id = d.agent_id
+      JOIN subspace s ON s.id = d.subspace_id AND s.closed_at IS NULL
+      JOIN subspace_member m ON m.subspace_id = d.subspace_id AND m.member = d.agent_id AND m.ended_at IS NULL
+      JOIN membership_consent c ON c.subspace_id = d.subspace_id AND c.agent_id = d.agent_id AND c.generation = m.generation
       WHERE a.platform = ? AND d.kind = 'message' AND d.delivered_at IS NULL AND d.created_at < ? AND d.created_at >= ? GROUP BY d.agent_id`).all(platform, before, before - 86_400_000) as { agent_id: string; count: number; oldest_at: number }[]
   }
   addUsage(row: UsageRow): void {

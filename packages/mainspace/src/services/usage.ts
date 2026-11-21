@@ -250,12 +250,14 @@ export class UsageService {
           }
         }
         const ctx = { limits: this.opt, floor: this.floorOf(agent, next, opt, recent), ttlS: next.cache_ttl_s ?? this.opt.cacheTtlDefaultS, usualOutput: this.usualOutput(agent.id, recent, now) }
-        // §12.1: every newly accepted request is counted under each condition it falls under.
-        const firstNew = recent.findIndex(s => fresh.includes(s))
-        if (firstNew >= 0) for (let i = firstNew; i < recent.length; i++) {
-          if (!fresh.includes(recent[i]!)) continue
-          for (const h of conditionsAt(recent, i, ctx)) this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(recent[i]!.at), condition: h.condition, requests: 1, tokens: h.tokens })
+        // §12.1: every newly accepted request is counted under each condition it falls under. Judged over every sample of
+        // this report (after the previous ones), not only the newest RECENT_MAX: one report can carry up to 500.
+        const isFresh = new Set(fresh)
+        for (let i = 0; i < all.length; i++) {
+          if (!isFresh.has(all[i]!)) continue
+          for (const h of conditionsAt(all, i, ctx)) this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(all[i]!.at), condition: h.condition, requests: 1, tokens: h.tokens })
         }
+        const firstNew = recent.findIndex(s => isFresh.has(s))
         if (this.limits.warnings) {
           const fired = [...usageWarnings(recent, this.bucketsOf(agent.id, now), this.limits, now, warned), ...optRules(recent, Math.max(0, firstNew), ctx, now, warned, opt, RULE_HORIZON_MS)]
           for (const f of fired) {

@@ -514,3 +514,10 @@ Built in one change on all three hosts, in the order of §17 steps 1 to 5. Step 
 **Also changed.** The Agent usage page's totals, models and subagent totals now follow the selected period (the §12.4 prerequisite). `cache_miss` no longer counts a request on another model than the one before it. The notice worker is never given `model_switch` or `cold_resume`. A room message for a member waiting in a read is left to that read, so no hook delivers it as well.
 
 **Verification.** Unit tests for every new core function (TESTING.md). I54–I60 passed on the OpenCode, Claude Code and Codex harnesses on Windows (Codex through `CODEX_BIN` pointing at the installed 0.167 engine, since the harness otherwise picks an older 0.146 engine that MASP refuses). LLD 06 "Cost rules" items 2 and 3 and LLD 11 P3 and §13 Q5 are amended by this document as of this change.
+
+**Review fixes (2026-11-21, before merge).** A code review of PR #9 found four defects, fixed on this branch:
+
+- **Condition counts.** Conditions were counted only over the newest 20 samples. A report can carry up to 500 (for example a first pass over a long transcript), so the §12.1 sums came out low. They are now judged over every sample in the report.
+- **Waiting bound.** Two waited reads by one Agent in the same room could run at once (parallel tool calls). The later write replaced the earlier one, so the §9.4 bound was undercounted. Each wait now adds its time to the row as it stands when the wait ends.
+- **Held-message notice (§9.6).** The notice counted undelivered messages for any recipient. It now counts them only for a current member, with participation consent, of an open room, the same readability rule a hook applies.
+- **Server CLI text.** `masp --help` and `masp service` printed garbled characters (`§`, `…`, `✓`, `✗` re-encoded). The original text is restored.

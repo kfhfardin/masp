@@ -43,10 +43,10 @@ const USAGE = `masp ${VERSION}
       Read-only integrity and retained-record checks for the universal installer.
   masp protect-rooms --backup-dir <empty-dir>
       One-time, with the service stopped: back up, then encrypt existing room content and end the owner's
-      observer memberships (LLD 09 Â§15.6). MASP_DATA_DIR selects the data directory.
+      observer memberships (LLD 09 §15.6). MASP_DATA_DIR selects the data directory.
   masp service install|uninstall|status [--port N]
       Manage the login service on its own.
-  masp send <@handle|agent_id> <textâ€¦> [--mode queue|steer] [--wait S] [--server URL]
+  masp send <@handle|agent_id> <text…> [--mode queue|steer] [--wait S] [--server URL]
       Send work to one agent; it reaches the model inside its session. --wait follows it to delivered / acknowledged.
   masp dispatches [--pending] [--agent @handle] [--limit N] [--server URL]
       List dispatches, newest first.
@@ -106,8 +106,8 @@ async function main(argv: string[]): Promise<number> {
       return doctor({ server })
     case "service": {
       const sub = argv[1]
-      if (sub === "install") { const r = installService({ port }); console.log((r.ok ? "âœ“ " : "âœ— ") + r.detail); return r.ok ? 0 : 1 }
-      if (sub === "uninstall") { const r = uninstallService(); console.log((r.ok ? "âœ“ " : "âœ— ") + r.detail); return r.ok ? 0 : 1 }
+      if (sub === "install") { const r = installService({ port }); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }
+      if (sub === "uninstall") { const r = uninstallService(); console.log((r.ok ? "✓ " : "✗ ") + r.detail); return r.ok ? 0 : 1 }
       if (sub === "status") { console.log(serviceStatus()); return 0 }
       console.error(USAGE)
       return 2
