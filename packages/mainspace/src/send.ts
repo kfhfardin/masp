@@ -1,4 +1,4 @@
-import { cacheHitOf, type Dispatch, type DispatchMode, type UsageGroup, type UsageRows } from "@masp/shared"
+import { cacheHitOf, type Dispatch, type DispatchMode, type UsageConditionGroup, type UsageConditions, type UsageGroup, type UsageRows } from "@masp/shared"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -122,6 +122,30 @@ export async function listUsage(o: { server: string; since: string; by: UsageGro
   say(["".padEnd(28), "requests".padStart(9), "uncached".padStart(13), "cache write".padStart(13), "cache read".padStart(14), "output".padStart(12), "cache hit".padStart(10)].join(" "))
   for (const row of [...r.body.rows, { ...r.body.totals, key: "", label: "total" }]) {
     say([row.label.slice(0, 28).padEnd(28), n(row.requests).padStart(9), n(row.input).padStart(13), n(row.cache_write).padStart(13), n(row.cache_read).padStart(14), n(row.output).padStart(12), hit(row).padStart(10)].join(" "))
+  }
+  return 0
+}
+
+// `masp usage conditions` (LLD 12 §12.3): what each condition counted, side by side and never added into one total, then
+// the per-model figures. Tokens only.
+export async function listConditions(o: { server: string; since: string; by: UsageConditionGroup; json: boolean; out?: (line: string) => void }): Promise<number> {
+  const say = o.out ?? console.log
+  if (!["1h", "6h", "24h", "7d", "all"].includes(o.since)) { console.error("--since takes 1h, 6h, 24h, 7d or all"); return 2 }
+  const r = await json<UsageConditions>(`${o.server}/v1/usage/conditions?${new URLSearchParams({ period: o.since, group: o.by })}`)
+  if (r.status !== 200) { console.error(`HTTP ${r.status}`); return 1 }
+  if (o.json) { say(JSON.stringify(r.body, null, 2)); return 0 }
+  const n = (v: number) => v.toLocaleString("en-US")
+  if (r.body.rows.length === 0) say("no condition counted in this period")
+  else {
+    say(["".padEnd(28), "condition".padEnd(14), "requests".padStart(9), "tokens".padStart(14)].join(" "))
+    for (const row of r.body.rows) say([row.label.slice(0, 28).padEnd(28), row.condition.padEnd(14), n(row.requests).padStart(9), n(row.tokens).padStart(14)].join(" "))
+  }
+  if (r.body.models.length === 0) return 0
+  say("")
+  say(["model".padEnd(28), "host".padEnd(12), "requests".padStart(9), "avg context".padStart(12), "output/req".padStart(11), "reasoning".padStart(10)].join(" "))
+  for (const m of r.body.models) {
+    const share = m.reasoning_share === null ? "-" : Math.round(m.reasoning_share * 100) + "%"
+    say([m.model.slice(0, 28).padEnd(28), m.platform.padEnd(12), n(m.requests).padStart(9), n(m.average_context).padStart(12), n(m.output_per_request).padStart(11), share.padStart(10)].join(" "))
   }
   return 0
 }

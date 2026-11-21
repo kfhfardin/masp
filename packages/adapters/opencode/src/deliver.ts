@@ -51,8 +51,25 @@ export class WakeBudget {
   spend(sessionID: string): void { this.wakes.set(sessionID, [...(this.wakes.get(sessionID) ?? []), this.now()]) }
 }
 
-// What decideDelivery needs to know about one dispatch beyond its mode.
-export interface DeliveryContext { wake?: boolean | undefined; kind?: string | undefined; budgetLeft?: boolean | undefined; idleMs?: number | undefined }
+// LLD 12 §9.3: a turn started for room messages waits this long from the first one, so a burst is one turn.
+export const COALESCE_MS = 15_000
+
+// Per session: when the first room message that would start a turn was seen. Pure apart from the clock.
+export class Coalescer {
+  private readonly first = new Map<string, number>()
+  constructor(private readonly ms = COALESCE_MS, private readonly now: () => number = Date.now) {}
+  // True once the session's first waiting message is old enough; the first sight starts the wait.
+  ready(sessionID: string): boolean {
+    const at = this.first.get(sessionID)
+    if (at === undefined) { this.first.set(sessionID, this.now()); return this.ms <= 0 }
+    return this.now() - at >= this.ms
+  }
+  done(sessionID: string): void { this.first.delete(sessionID) }
+}
+
+// What decideDelivery needs to know about one dispatch beyond its mode. `cache` is MainSpace's cache model (LLD 12 §9.2):
+// when present it has already decided `wake`, and the fixed idle hold is only the fallback for a recipient with no usage.
+export interface DeliveryContext { wake?: boolean | undefined; kind?: string | undefined; budgetLeft?: boolean | undefined; idleMs?: number | undefined; cache?: "warm" | "cold" | undefined; coalescing?: boolean | undefined }
 
 // Pure (LLD 06 §7.2): which synthetic delivery, or hold. `gone` means the host no longer has the session.
 // A session that is not running is only started for a dispatch that may wake it (`wake` not false) and while the wake
@@ -65,7 +82,8 @@ export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: 
   if (status === "running") return mode === "steer" || d.wake === false ? { channel: "opencode.steer", delivery: "steer" } : { channel: "opencode.synthetic", delivery: "queue" }
   if (d.wake === false) return "hold"
   if (d.kind !== "invitation" && d.budgetLeft === false) return "hold"
-  if ((d.kind === "message" || d.kind === "system") && d.idleMs !== undefined && d.idleMs > IDLE_HOLD_MS) return "hold"
+  if ((d.kind === "message" || d.kind === "system") && d.cache === undefined && d.idleMs !== undefined && d.idleMs > IDLE_HOLD_MS) return "hold"
+  if (d.kind === "message" && d.coalescing) return "hold"
   return { channel: "opencode.synthetic", delivery: "queue" }
 }
 
@@ -74,6 +92,7 @@ export interface DelivererDeps {
   client: DispatchClient
   statuses: SessionStatusMap
   budget?: WakeBudget
+  coalescer?: Coalescer
   findSession: (agentID: string) => Promise<string | undefined>
   acceptsSession?: (session: SessionInfo) => boolean
   confirmInvitation?: (sessionID: string, agentID: string, subspaceID: string) => Promise<unknown>
@@ -100,9 +119,11 @@ export function makeDeliverer(deps: DelivererDeps): (d: Dispatch) => Promise<Del
       gone = true
     }
     const status = deps.statuses.get(sessionID)
-    const decision = decideDelivery(status, d.mode, gone, { wake: d.wake, kind: d.kind, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID) })
+    const coalescing = status !== "running" && d.kind === "message" && d.wake !== false && deps.coalescer !== undefined && !deps.coalescer.ready(sessionID)
+    const decision = decideDelivery(status, d.mode, gone, { wake: d.wake, kind: d.kind, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: d.cache, coalescing })
     if (decision === "hold") return undefined
     if (status !== "running") deps.budget?.spend(sessionID)
+    deps.coalescer?.done(sessionID)
     return claimAndDeliver(deps.client, d, decision.channel, async (text) => {
       if (d.kind === "invitation" && d.subspace_id && deps.confirmInvitation) {
         // Human decisions may take minutes. Start now, independently of both model execution
@@ -149,9 +170,12 @@ export function makeBatchDeliverer(deps: DelivererDeps): (list: Dispatch[]) => P
         if (deps.acceptsSession && !deps.acceptsSession(session)) continue
         const status = deps.statuses.get(sessionID)
         // One turn for the group: it wakes the session if any of its messages may.
-        const decision = decideDelivery(status, first.mode, false, { wake: group.some((d) => d.wake !== false), kind: first.kind, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID) })
+        const wake = group.some((d) => d.wake !== false)
+        const coalescing = status !== "running" && first.kind === "message" && wake && deps.coalescer !== undefined && !deps.coalescer.ready(sessionID)
+        const decision = decideDelivery(status, first.mode, false, { wake, kind: first.kind, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: first.cache, coalescing })
         if (decision === "hold") continue
         if (status !== "running") deps.budget?.spend(sessionID)
+        deps.coalescer?.done(sessionID)
         const claimed: Dispatch[] = []
         for (const d of group) if ((await deps.client.delivered(d.dispatch_id, d.agent_id, decision.channel)).kind === "ok") claimed.push(d)
         if (!claimed.length) continue

@@ -105,11 +105,11 @@ it("I52c: metrics, grouped totals and the per-Agent page; reads are the owner's 
   expect((await fetch(`${base()}/v1/usage/metrics?period=2h`, { headers: authHeaders(base()) })).status).toBe(400)
 })
 
-it("I52d: usage is kept across a restart, in schema v8", async () => {
+it("I52d: usage is kept across a restart, in schema v9", async () => {
   const before = await owner<AgentUsage>(`/v1/agents/${a}/usage?period=all`)
   await server.stop()
   const check = new Database(join(dataDir, "masp.db"), { readonly: true })
-  try { expect(check.prepare("SELECT version FROM schema_version").get()).toEqual({ version: 8 }) } finally { check.close() }
+  try { expect(check.prepare("SELECT version FROM schema_version").get()).toEqual({ version: 9 }) } finally { check.close() }
   server = await startServer({ dataDir })
   const after = await owner<AgentUsage>(`/v1/agents/${a}/usage?period=all`)
   expect(after.totals).toEqual(before.totals)

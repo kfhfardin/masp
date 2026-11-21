@@ -54,6 +54,30 @@ export interface UsageStateRow {
   peak_context: number
   recent: string
   warned: string
+  // LLD 12 (schema v9): the newest stated cache lifetime, the model's window (stated or learned), the newest model, and the
+  // optimization state (services/optimize.ts OptState, JSON). Optional for callers written before v9.
+  cache_ttl_s?: number | null
+  context_window?: number | null
+  model?: string | null
+  opt?: string
+}
+
+// LLD 12 §11.2: additive counters, one row per Agent, 10-minute bucket and condition.
+export interface UsageConditionRow {
+  agent_id: string
+  bucket: number
+  condition: string
+  requests: number
+  tokens: number
+}
+
+// LLD 12 §9.4: the unattended bound of waiting in turn, per Agent and room, since the Agent's last user prompt.
+export interface SubspaceWaitRow {
+  subspace_id: string
+  agent_id: string
+  since: number
+  waited_s: number
+  reads: number
 }
 
 export interface UsageWarningRow {
@@ -264,6 +288,16 @@ export interface Repository {
   getUsageWarning(id: string): UsageWarningRow | undefined
   usageStatus(platform: Platform, since: number): { active: number; reporting: number; last: number | null }
   markUsageWarningNotified(id: string, at: number): boolean
+  // LLD 12 (schema v9): condition counters only grow; a wait bound grows and is reset by a new user prompt.
+  addUsageCondition(row: UsageConditionRow): void
+  listUsageConditions(opts: { from: number; to: number; agentIDs?: readonly string[] | undefined }): UsageConditionRow[]
+  listUsageStatesSince(since: number): UsageStateRow[]
+  maxContextWindow(platform: Platform, model: string): number | null
+  getWait(subspaceID: string, agentID: string): SubspaceWaitRow | undefined
+  putWait(row: SubspaceWaitRow): void
+  resetWaits(agentID: string, since: number): void
+  // Room message dispatches still pending for one platform's Agents, created before `before`: per recipient, a count.
+  listHeldRoomMessages(platform: Platform, before: number): { agent_id: string; count: number; oldest_at: number }[]
   health(): boolean
   close(): void
 }

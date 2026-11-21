@@ -117,7 +117,7 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     server.registerTool(name, { description: definition.description + " Joining requires your user's permission inside this thread. Once joined, ordinary room messages and fields need no further prompt. Secrets need separate permission. Pending is not completed.", inputSchema: { ...definition.input.shape, agent_token: token } }, (raw: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => guarded(async () => {
       const input = raw as Record<string, unknown> & { agent_id?: string; agent_token?: string }
       const actor = auth.mcp(input)
-      return confirmInThread(actor, approvals.command(actor, name, input), { relatedRequestId: extra.requestId, signal: extra.signal })
+      return confirmInThread(actor, await approvals.command(actor, name, input, extra.signal), { relatedRequestId: extra.requestId, signal: extra.signal })
     }))
   }
   server.registerTool("masp_approval_status", {

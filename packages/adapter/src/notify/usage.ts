@@ -10,12 +10,21 @@ export const tokens = (n: number): string => n >= 1e6 ? `${(n / 1e6).toFixed(n >
 export function usageNotice(w: UsageWarning): UsageNotice {
   const who = oneLine(w.agent_handle).slice(0, 60)
   const d = w.detail, num = (k: string) => Number(d[k] ?? 0)
-  const body = w.rule === "consumption_acceleration"
-    ? `${who} is consuming faster: ${tokens(num("latest"))} ${d.measure === "output" ? "output" : "uncached input"} tokens in the last 10 minutes, about ${tokens(num("average"))} per 10 minutes before.`
-    : w.rule === "context_growth"
-      ? `${who}'s context grew ${tokens(num("growth"))} tokens over ${num("requests")} requests, now ${tokens(num("to"))}.`
-      : `${who}'s prompt cache stopped working: ${num("misses")} requests sent their prompt uncached (${tokens(num("context"))} tokens).`
-  return { warning_id: w.warning_id, title: "MASP usage warning", body: `${body} Open its Usage page in MainSpace.` }
+  const bodies: Record<UsageWarning["rule"], () => string> = {
+    consumption_acceleration: () => `${who} is consuming faster: ${tokens(num("latest"))} ${d.measure === "output" ? "output" : "uncached input"} tokens in the last 10 minutes, about ${tokens(num("average"))} per 10 minutes before.`,
+    context_growth: () => `${who}'s context grew ${tokens(num("growth"))} tokens over ${num("requests")} requests, now ${tokens(num("to"))}.`,
+    cache_miss: () => `${who}'s prompt cache stopped working: ${num("misses")} requests sent their prompt uncached (${tokens(num("context"))} tokens).`,
+    // LLD 12 §6. model_switch and cold_resume are records for the report; the worker is never given them.
+    large_context: () => `${who}'s conversation is ${tokens(num("context"))} tokens, past its compaction floor of ${tokens(num("floor"))}; every step re-reads all of it.`,
+    small_steps: () => `${who} is taking many small steps: ${num("requests")} requests each re-read its ${tokens(num("context"))}-token conversation, ${num("ratio")} tokens read for each new one.`,
+    fan_out: () => `${num("subagents")} subagents of ${who} read ${tokens(num("input"))} tokens in the last 10 minutes.`,
+    model_switch: () => `${who} changed model; the first request rewrote ${tokens(num("rewritten"))} tokens.`,
+    cold_resume: () => `${who} resumed with a cold cache; the request rewrote ${tokens(num("rewritten"))} tokens.`,
+    cache_expiring: () => `${who}'s prompt cache (${tokens(num("context"))} tokens) expires in about ${Math.max(1, Math.round(num("expires_in_s") / 60))} minutes. If you are done with it for now, ask it to save its state and compact.`,
+    partial_cache: () => `${who}'s model (${oneLine(String(d.model ?? "unknown")).slice(0, 60)}) is sending about ${tokens(num("uncached"))} tokens uncached on every request.`,
+    output_heavy: () => `${who} is writing ${tokens(num("output_per_request"))} tokens per request beyond its reasoning, over twice its usual ${tokens(num("usual"))}.`,
+  }
+  return { warning_id: w.warning_id, title: "MASP usage warning", body: `${bodies[w.rule]()} Open its Usage page in MainSpace.` }
 }
 
 // Which unnotified warnings to show now. A warning older than 30 minutes (one waiting from before the worker ran) is marked

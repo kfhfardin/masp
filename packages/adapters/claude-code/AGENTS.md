@@ -24,7 +24,7 @@ Invitations (I46, platform uniformity): delivered at the next hook with the shar
 ## Core functions (the only unit-test targets)
 - `HookDispatcher.handle` → `test/handle.test.ts` (in-memory `AdapterStore`, fake client, injected transcript heads)
 - `transcript.summarize` → `test/summarize.test.ts` (plus `titleFrom`, `transcriptID`, pure)
-- `usageFromTranscript` (`transcript.ts`, pure) → `test/usageFromTranscript.test.ts`: one sample per request by `message.id` (Claude Code writes one record per content block with the same usage), `<synthetic>` skipped; with adapter-core's reader over a real file
+- `usageFromTranscript` (`transcript.ts`, pure) → `test/usageFromTranscript.test.ts`: one sample per request by `message.id`, with `cache_ttl_s` from the request's 5-minute and 1-hour cache writes (LLD 12 §11.1) (Claude Code writes one record per content block with the same usage), `<synthetic>` skipped; with adapter-core's reader over a real file
 - `stopDecision` → `test/stopDecision.test.ts`
 - `preToolUseDecision` → `test/preToolUseDecision.test.ts`
 

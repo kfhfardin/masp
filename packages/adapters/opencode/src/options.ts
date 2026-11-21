@@ -21,7 +21,8 @@ const Schema = z
     // Box 2: masp_whoami / masp_agents / masp_describe as in-process tools (Box 6 adds masp_inbox / masp_ack).
     tools: z.object({ enabled: z.boolean().default(true) }).strict().default({}),
     // Box 6 Part 1: deliver dispatches to this plugin's sessions through session.synthetic.
-    dispatch: z.object({ enabled: z.boolean().default(true), pollWaitS: z.number().int().min(1).max(60).default(25) }).strict().default({}),
+    // LLD 12 §9.3: room messages that would start a turn wait this long from the first, so a burst is one turn.
+    dispatch: z.object({ enabled: z.boolean().default(true), pollWaitS: z.number().int().min(1).max(60).default(25), coalesceMs: z.number().int().min(0).max(60_000).default(15_000) }).strict().default({}),
     // LLD 11: the tokens of each model step, from OpenCode's own events, reported to MainSpace for the owner.
     usage: z.object({ enabled: z.boolean().default(true) }).strict().default({}),
   })

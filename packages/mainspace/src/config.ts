@@ -23,6 +23,8 @@ export interface Config {
   selfDigestNotes: number
   // LLD 11: the warnings about one Agent's token consumption.
   usage: UsageLimits
+  // LLD 12: token optimization.
+  opt: OptLimits
 }
 
 export interface UsageLimits {
@@ -34,6 +36,74 @@ export interface UsageLimits {
 }
 
 export const DEFAULT_USAGE_LIMITS: UsageLimits = { warnings: true, accelFactor: 3, accelFloorUncached: 200_000, accelFloorOutput: 50_000, growthTokens: 60_000 }
+
+// LLD 12: token optimization. Every value is a setting (DEPLOY.md); these are the starting values of §6, §8, §9 and §14.
+export interface OptLimits {
+  notices: boolean                     // MASP_OPT_NOTICES=off: no optimization notice to an Agent; the warnings continue
+  rollout: "half" | "all" | "off"      // MASP_OPT_ROLLOUT: which threads get the working rules and notices (§14)
+  contextStep: number
+  stepFloor: number
+  stepRatio: number
+  fanoutCount: number
+  fanoutFloor: number
+  switchFloor: number
+  coldFloor: number
+  expiryLeadS: number
+  expiryMinTtlS: number
+  partialFloor: number
+  partialShare: number
+  outputFloor: number
+  outputFactor: number
+  compactFloorShare: number
+  windowDefault: number
+  weights: { read: number; write: number; write1h: number; output: number } | null
+  regrowthFactor: number
+  regrowthStep: number
+  pauseS: number
+  cacheTtlDefaultS: number
+  coldWakeMaxContext: number
+  heldNoticeS: number
+  waitBudgetS: number
+  waitBudgetReads: number
+  sweepMs: number                      // how often the timer rules run (cache_expiring, a held large_context notice)
+  repeatS: number                      // a rule fires, and a notice goes to an Agent, at most once in this time
+}
+
+export const DEFAULT_OPT_LIMITS: OptLimits = {
+  notices: true, rollout: "half",
+  contextStep: 100_000, stepFloor: 100_000, stepRatio: 100, fanoutCount: 4, fanoutFloor: 10_000_000,
+  switchFloor: 50_000, coldFloor: 50_000, expiryLeadS: 300, expiryMinTtlS: 1800, partialFloor: 2000, partialShare: 0.1,
+  outputFloor: 3000, outputFactor: 2, compactFloorShare: 0.5, windowDefault: 200_000,
+  weights: { read: 0.1, write: 1.25, write1h: 2, output: 5 }, regrowthFactor: 2, regrowthStep: 20_000, pauseS: 60,
+  cacheTtlDefaultS: 300, coldWakeMaxContext: 50_000, heldNoticeS: 120, waitBudgetS: 1800, waitBudgetReads: 20, sweepMs: 30_000, repeatS: 1800,
+}
+
+export function optLimitsFromEnv(env: NodeJS.ProcessEnv): OptLimits {
+  const D = DEFAULT_OPT_LIMITS
+  const num = (name: string, fallback: number, ok: (v: number) => boolean = (v) => v > 0): number => {
+    const value = Number(env[name] ?? fallback)
+    if (!Number.isFinite(value) || !ok(value)) throw new Error(`${name} is out of range`)
+    return value
+  }
+  const rollout = (env.MASP_OPT_ROLLOUT ?? D.rollout) as OptLimits["rollout"]
+  if (!["half", "all", "off"].includes(rollout)) throw new Error("MASP_OPT_ROLLOUT must be half, all or off")
+  return {
+    notices: env.MASP_OPT_NOTICES !== "off", rollout,
+    contextStep: num("MASP_OPT_CONTEXT_STEP", D.contextStep), stepFloor: num("MASP_OPT_STEP_FLOOR", D.stepFloor), stepRatio: num("MASP_OPT_STEP_RATIO", D.stepRatio),
+    fanoutCount: num("MASP_OPT_FANOUT_COUNT", D.fanoutCount), fanoutFloor: num("MASP_OPT_FANOUT_FLOOR", D.fanoutFloor),
+    switchFloor: num("MASP_OPT_SWITCH_FLOOR", D.switchFloor), coldFloor: num("MASP_OPT_COLD_FLOOR", D.coldFloor),
+    expiryLeadS: num("MASP_OPT_EXPIRY_LEAD_S", D.expiryLeadS), expiryMinTtlS: num("MASP_OPT_EXPIRY_MIN_TTL_S", D.expiryMinTtlS),
+    partialFloor: num("MASP_OPT_PARTIAL_FLOOR", D.partialFloor), partialShare: num("MASP_OPT_PARTIAL_SHARE", D.partialShare, (v) => v > 0 && v < 1),
+    outputFloor: num("MASP_OPT_OUTPUT_FLOOR", D.outputFloor), outputFactor: num("MASP_OPT_OUTPUT_FACTOR", D.outputFactor),
+    compactFloorShare: num("MASP_OPT_COMPACT_FLOOR_SHARE", D.compactFloorShare, (v) => v > 0 && v <= 1), windowDefault: num("MASP_OPT_WINDOW_DEFAULT", D.windowDefault),
+    weights: env.MASP_OPT_WEIGHTS === "off" ? null : { read: num("MASP_OPT_WEIGHT_READ", D.weights!.read), write: num("MASP_OPT_WEIGHT_WRITE", D.weights!.write), write1h: num("MASP_OPT_WEIGHT_WRITE_1H", D.weights!.write1h), output: num("MASP_OPT_WEIGHT_OUTPUT", D.weights!.output) },
+    regrowthFactor: num("MASP_OPT_REGROWTH_FACTOR", D.regrowthFactor), regrowthStep: num("MASP_OPT_REGROWTH_STEP", D.regrowthStep), pauseS: num("MASP_OPT_PAUSE_S", D.pauseS),
+    cacheTtlDefaultS: num("MASP_CACHE_TTL_DEFAULT_S", D.cacheTtlDefaultS), coldWakeMaxContext: num("MASP_COLD_WAKE_MAX_CONTEXT", D.coldWakeMaxContext),
+    heldNoticeS: num("MASP_HELD_NOTICE_S", D.heldNoticeS), waitBudgetS: num("MASP_WAIT_BUDGET_S", D.waitBudgetS), waitBudgetReads: num("MASP_WAIT_BUDGET_READS", D.waitBudgetReads),
+    sweepMs: num("MASP_OPT_SWEEP_MS", D.sweepMs, (v) => v >= 100),
+    repeatS: num("MASP_OPT_REPEAT_S", D.repeatS),
+  }
+}
 
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"]
 
@@ -85,6 +155,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     selfDigestMax,
     selfDigestNotes,
     usage,
+    opt: optLimitsFromEnv(env),
   }
 }
 

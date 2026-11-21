@@ -69,7 +69,7 @@ export class CodexAdapter {
       const client = clientFor(this.store)
       const reporter = new ActivityReporter({ client, store: files, log: silentLogger })
       // The prompt is never reported (LLD 09 §16). A compaction marks the next context for the recovery digest.
-      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact" })
+      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact", prompt: input.hook_event_name === "UserPromptSubmit" })
       if (input.hook_event_name === "SessionEnd" || input.hook_event_name === "Interrupt") return {}
       const stop = input.hook_event_name === "Stop" || input.hook_event_name === "SubagentStop"
       const wakes = Array.isArray(record.meta?.wakes) ? record.meta.wakes.filter((v): v is number => typeof v === "number" && Date.now() - v < 600_000) : []

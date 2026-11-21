@@ -13,7 +13,7 @@ export interface RegisterClient {
 
 export interface ActivityClient {
   // Fire-and-forget: a missed activity report costs at most one active-window of staleness.
-  activity(agentID: string, at: number, title?: string, compacted?: boolean): Promise<boolean>
+  activity(agentID: string, at: number, title?: string, compacted?: boolean, prompt?: boolean): Promise<boolean>
 }
 
 export interface DescribeClient {
@@ -25,7 +25,7 @@ export type DescribeOutcome =
   | { kind: "error"; status: number; body: unknown }
 
 export class MainSpaceClient implements RegisterClient, ActivityClient, DescribeClient, DispatchClient, UsageClient {
-  async subspaceCall(name: string, input: Record<string, unknown>, agentID: string): Promise<unknown> {
+  async subspaceCall(name: string, input: Record<string, unknown>, agentID: string, signal?: AbortSignal): Promise<unknown> {
     const { subspace_id, ...args } = input
     const base = `/v1/subspaces${typeof subspace_id === "string" ? "/" + encodeURIComponent(subspace_id) : ""}`
     const routes: Record<string, [string, string]> = {
@@ -43,10 +43,13 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     const payload = { ...args, ...(answer ? { answer } : {}), agent_id: agentID }
     const [method, suffix] = route
     const query = method === "GET" ? "?" + new URLSearchParams(Object.entries(payload).filter(([, v]) => v !== undefined).map(([k, v]): [string, string] => [k, String(v)])) : ""
+    // LLD 12 §9.4: a waited read is answered when a message arrives or its time runs out; the host's abort ends it.
+    const waitMs = typeof args.wait_s === "number" ? args.wait_s * 1000 : 0
+    const timeout = AbortSignal.timeout(this.timeoutMs + waitMs)
     try {
       const response = await this.fetchImpl(this.base + base + suffix + query, {
         method, headers: { "content-type": "application/json", ...this.authHeaders(agentID) },
-        ...(method === "GET" ? {} : { body: JSON.stringify(payload) }), signal: AbortSignal.timeout(this.timeoutMs),
+        ...(method === "GET" ? {} : { body: JSON.stringify(payload) }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       })
       const result = await response.json() as Record<string, unknown>
       if (response.ok && answer) return result.subspace ?? result.invitation ?? result.request ?? result
@@ -73,11 +76,12 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     return await response.json() as Record<string, unknown>
   }
 
-  async activity(agentID: string, at: number, title?: string, compacted?: boolean): Promise<boolean> {
+  async activity(agentID: string, at: number, title?: string, compacted?: boolean, prompt?: boolean): Promise<boolean> {
     try {
       const body: Record<string, unknown> = { at }
       if (title !== undefined) body.title = title
       if (compacted) body.compacted = true
+      if (prompt) body.prompt = true
       const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/activity`, {
         method: "POST",
         headers: { "content-type": "application/json", ...this.authHeaders(agentID) },

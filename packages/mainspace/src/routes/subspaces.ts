@@ -21,11 +21,12 @@ export function subspacesRoutes(rooms: SubspaceService, approvals: ApprovalServi
     const agent = auth.agent(c.req.raw, q.agent_id)
     return c.json(rooms.listPage(agent.agentID, "mine", q.state, q.limit, q.cursor))
   })
-  r.get("/:id", c => {
+  r.get("/:id", async c => {
     const q = SubspaceReadQuery.parse(c.req.query())
     const caller = auth.identify(c.req.raw)
     if (caller?.kind === "human") return c.json(rooms.read(c.req.param("id"), LOCAL_PRINCIPAL_ID, q.since_seq, q.limit))
-    const out = approvals.command(auth.agent(c.req.raw, q.agent_id), "masp_subspace_read", { subspace_id: c.req.param("id"), since_seq: q.since_seq, limit: q.limit, details: q.details !== undefined })
+    // LLD 12 §9.4: with wait_s the answer may come only when a message arrives; a closed connection ends the wait.
+    const out = await approvals.command(auth.agent(c.req.raw, q.agent_id), "masp_subspace_read", { subspace_id: c.req.param("id"), since_seq: q.since_seq, limit: q.limit, details: q.details !== undefined, ...(q.wait_s !== undefined ? { wait_s: q.wait_s } : {}) }, c.req.raw.signal)
     return c.json(out as object, out && typeof out === "object" && "approval_id" in out ? 202 : 200)
   })
   const commands: [string, SubspaceToolName][] = [

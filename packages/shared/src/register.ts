@@ -69,6 +69,8 @@ export const ActivityRequest = z.object({
   title: z.string().max(256).optional(),
   // LLD 09: the host just compacted this session's context.
   compacted: z.boolean().optional(),
+  // LLD 12 §9.4: this activity is a new prompt from the user; it resets the Agent's unattended waiting bound.
+  prompt: z.boolean().optional(),
 })
 export type ActivityRequest = z.infer<typeof ActivityRequest>
 

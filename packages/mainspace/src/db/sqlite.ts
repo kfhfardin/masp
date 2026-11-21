@@ -28,6 +28,8 @@ import {
   type NewEvent,
   type PrincipalRow,
   type Repository,
+  type SubspaceWaitRow,
+  type UsageConditionRow,
   type UsageRow,
   type UsageStateRow,
   type UsageWarningRow,
@@ -330,16 +332,85 @@ export class SqliteRepository implements Repository {
       CREATE INDEX IF NOT EXISTS usage_warning_created_idx ON usage_warning(created_at);
     `)
     this.db.exec(`UPDATE schema_version SET version = 8 WHERE version < 8`)
+    this.migrateV9()
+  }
+
+  // Schema v9 (LLD 12): the cache model's inputs and the optimization state per Agent, the condition counters, and the bound
+  // of waiting in turn. Additive: new columns and tables only; nothing rewritten or deleted.
+  private migrateV9(): void {
+    const have = new Set((this.db.prepare(`PRAGMA table_info(agent_usage_state)`).all() as { name: string }[]).map((c) => c.name))
+    if (!have.has("cache_ttl_s")) this.db.exec(`ALTER TABLE agent_usage_state ADD COLUMN cache_ttl_s INTEGER`)
+    if (!have.has("context_window")) this.db.exec(`ALTER TABLE agent_usage_state ADD COLUMN context_window INTEGER`)
+    if (!have.has("model")) this.db.exec(`ALTER TABLE agent_usage_state ADD COLUMN model TEXT`)
+    if (!have.has("opt")) this.db.exec(`ALTER TABLE agent_usage_state ADD COLUMN opt TEXT NOT NULL DEFAULT '{}'`)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS usage_condition (
+        agent_id  TEXT NOT NULL REFERENCES agent(id),
+        bucket    INTEGER NOT NULL,
+        condition TEXT NOT NULL,
+        requests  INTEGER NOT NULL,
+        tokens    INTEGER NOT NULL,
+        PRIMARY KEY (agent_id, bucket, condition)
+      );
+      CREATE INDEX IF NOT EXISTS usage_condition_bucket_idx ON usage_condition(bucket);
+      CREATE TABLE IF NOT EXISTS subspace_wait (
+        subspace_id TEXT NOT NULL REFERENCES subspace(id),
+        agent_id    TEXT NOT NULL REFERENCES agent(id),
+        since       INTEGER NOT NULL,
+        waited_s    INTEGER NOT NULL,
+        reads       INTEGER NOT NULL,
+        PRIMARY KEY (subspace_id, agent_id)
+      );
+      CREATE INDEX IF NOT EXISTS agent_usage_state_last_idx ON agent_usage_state(last_at);
+      UPDATE schema_version SET version = 9 WHERE version < 9;
+    `)
   }
 
   getUsageState(agentID: string): UsageStateRow | undefined {
     return this.db.prepare(`SELECT * FROM agent_usage_state WHERE agent_id = ?`).get(agentID) as UsageStateRow | undefined
   }
   putUsageState(row: UsageStateRow): void {
-    this.db.prepare(`INSERT INTO agent_usage_state (agent_id, cursor, first_at, last_at, last_context, peak_context, recent, warned)
-      VALUES (@agent_id, @cursor, @first_at, @last_at, @last_context, @peak_context, @recent, @warned)
+    this.db.prepare(`INSERT INTO agent_usage_state (agent_id, cursor, first_at, last_at, last_context, peak_context, recent, warned, cache_ttl_s, context_window, model, opt)
+      VALUES (@agent_id, @cursor, @first_at, @last_at, @last_context, @peak_context, @recent, @warned, @cache_ttl_s, @context_window, @model, @opt)
       ON CONFLICT(agent_id) DO UPDATE SET cursor = excluded.cursor, first_at = excluded.first_at, last_at = excluded.last_at,
-        last_context = excluded.last_context, peak_context = excluded.peak_context, recent = excluded.recent, warned = excluded.warned`).run(row)
+        last_context = excluded.last_context, peak_context = excluded.peak_context, recent = excluded.recent, warned = excluded.warned,
+        cache_ttl_s = excluded.cache_ttl_s, context_window = excluded.context_window, model = excluded.model, opt = excluded.opt`)
+      .run({ cache_ttl_s: null, context_window: null, model: null, opt: "{}", ...row })
+  }
+  addUsageCondition(row: UsageConditionRow): void {
+    this.db.prepare(`INSERT INTO usage_condition (agent_id, bucket, condition, requests, tokens) VALUES (@agent_id, @bucket, @condition, @requests, @tokens)
+      ON CONFLICT(agent_id, bucket, condition) DO UPDATE SET requests = requests + excluded.requests, tokens = tokens + excluded.tokens`).run(row)
+  }
+  listUsageConditions(opts: { from: number; to: number; agentIDs?: readonly string[] | undefined }): UsageConditionRow[] {
+    const ids = opts.agentIDs
+    if (ids && ids.length === 0) return []
+    const where = ids ? ` AND agent_id IN (${ids.map(() => "?").join(", ")})` : ""
+    return this.db.prepare(`SELECT * FROM usage_condition WHERE bucket >= ? AND bucket < ?${where} ORDER BY bucket`).all(opts.from, opts.to, ...(ids ?? [])) as UsageConditionRow[]
+  }
+  listUsageStatesSince(since: number): UsageStateRow[] {
+    return this.db.prepare(`SELECT * FROM agent_usage_state WHERE last_at >= ?`).all(since) as UsageStateRow[]
+  }
+  maxContextWindow(platform: Platform, model: string): number | null {
+    return (this.db.prepare(`SELECT MAX(s.context_window) AS w FROM agent_usage_state s JOIN agent a ON a.id = s.agent_id WHERE a.platform = ? AND s.model = ?`).get(platform, model) as { w: number | null }).w
+  }
+  getWait(subspaceID: string, agentID: string): SubspaceWaitRow | undefined {
+    return this.db.prepare(`SELECT * FROM subspace_wait WHERE subspace_id = ? AND agent_id = ?`).get(subspaceID, agentID) as SubspaceWaitRow | undefined
+  }
+  putWait(row: SubspaceWaitRow): void {
+    this.db.prepare(`INSERT INTO subspace_wait (subspace_id, agent_id, since, waited_s, reads) VALUES (@subspace_id, @agent_id, @since, @waited_s, @reads)
+      ON CONFLICT(subspace_id, agent_id) DO UPDATE SET since = excluded.since, waited_s = excluded.waited_s, reads = excluded.reads`).run(row)
+  }
+  resetWaits(agentID: string, since: number): void {
+    this.db.prepare(`UPDATE subspace_wait SET since = ?, waited_s = 0, reads = 0 WHERE agent_id = ? AND since < ?`).run(since, agentID, since)
+  }
+  listHeldRoomMessages(platform: Platform, before: number): { agent_id: string; count: number; oldest_at: number }[] {
+    // Only what the recipient could be given: a current member, with participation consent, of a room that is still open (the
+    // same readability rule as DispatchService.pending), so a member who left, or never confirmed, is never announced.
+    return this.db.prepare(`SELECT d.agent_id AS agent_id, COUNT(*) AS count, MIN(d.created_at) AS oldest_at FROM dispatch d JOIN agent a ON a.id = d.agent_id
+      JOIN subspace s ON s.id = d.subspace_id AND s.closed_at IS NULL
+      JOIN subspace_member m ON m.subspace_id = d.subspace_id AND m.member = d.agent_id AND m.ended_at IS NULL
+      JOIN membership_consent c ON c.subspace_id = d.subspace_id AND c.agent_id = d.agent_id AND c.generation = m.generation
+      WHERE a.platform = ? AND d.kind = 'message' AND d.delivered_at IS NULL AND d.created_at < ? AND d.created_at >= ? GROUP BY d.agent_id`).all(platform, before, before - 86_400_000) as { agent_id: string; count: number; oldest_at: number }[]
   }
   addUsage(row: UsageRow): void {
     this.db.prepare(`INSERT INTO agent_usage (agent_id, bucket, provider, model, requests, input, cache_write, cache_read, output, reasoning)

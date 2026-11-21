@@ -22,6 +22,9 @@ export const UsageSample = z.object({
   output: count,                // reasoning included
   reasoning: count,             // the reasoning part of output; 0 when the host does not say
   kind: z.enum(["turn", "compaction"]).default("turn"),
+  // LLD 12 §11.1: sent only when the host records it. The lifetime of the cache this request wrote to, and the model's window.
+  cache_ttl_s: z.number().int().positive().max(86_400).optional(),
+  context_window: z.number().int().positive().max(1e8).optional(),
 })
 export type UsageSample = z.infer<typeof UsageSample>
 
@@ -63,8 +66,47 @@ export function measureOf(t: UsageTotals, measure: UsageMeasure): number {
 // Of all input, the share read from the cache; null with no input.
 export const cacheHitOf = (t: UsageTotals): number | null => (contextOf(t) === 0 ? null : t.cache_read / contextOf(t))
 
-export const UsageRule = z.enum(["consumption_acceleration", "context_growth", "cache_miss"])
+// LLD 11 §8 and LLD 12 §6. `model_switch` and `cold_resume` record what already happened; they raise no notice.
+export const UsageRule = z.enum([
+  "consumption_acceleration", "context_growth", "cache_miss",
+  "large_context", "small_steps", "fan_out", "model_switch", "cold_resume", "cache_expiring", "partial_cache", "output_heavy",
+])
 export type UsageRule = z.infer<typeof UsageRule>
+// The rules whose warning is only a record for the report and the usage page: no desktop notice.
+export const RECORD_ONLY_RULES: readonly UsageRule[] = ["model_switch", "cold_resume"]
+
+// LLD 12 §12.1: what a request counted under while a condition held. Exact sums of recorded tokens, never an estimate.
+export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy"])
+export type UsageCondition = z.infer<typeof UsageCondition>
+
+// GET /v1/usage/conditions (LLD 12 §12.3).
+export const UsageConditionGroup = z.enum(["agent", "condition", "model", "space"])
+export type UsageConditionGroup = z.infer<typeof UsageConditionGroup>
+export const UsageConditions = z.object({
+  from: z.number().int(),
+  to: z.number().int(),
+  group: UsageConditionGroup,
+  rows: z.array(z.object({ key: z.string(), label: z.string(), condition: UsageCondition, requests: count, tokens: count })),
+  // §12.2: per model and host, so the owner sees output and the reasoning share. No advice.
+  models: z.array(z.object({ platform: Platform, provider: z.string(), model: z.string(), requests: count, average_context: count, output_per_request: count, reasoning_share: z.number().nullable() })),
+  // §14: the two rollout groups compared, per host; absent when no rollout is running.
+  groups: z.array(z.object({ platform: Platform, group: z.number().int(), agents: count, requests: count, reread_per_new: z.number().nullable(), average_context: count, output_per_request: count, cold_resumes: count })).optional(),
+})
+export type UsageConditions = z.infer<typeof UsageConditions>
+
+// GET /v1/agents/{id}/cache (LLD 12 §9.1): derived, never stored. `cold_cost` is the context a cold request would rewrite.
+export const AgentCache = z.object({
+  warm: z.boolean(),
+  warm_until: z.number().int().nullable(),
+  ttl_s: z.number().int(),
+  cold_cost: z.number().int().nullable(),
+})
+export type AgentCache = z.infer<typeof AgentCache>
+
+// GET /v1/usage/held?platform= (LLD 12 §9.6): recipients on one host with a room message held longer than the notice delay.
+// Metadata only: a handle and a count, never room content.
+export const HeldMessages = z.object({ held: z.array(z.object({ agent_id: z.string(), agent_handle: z.string(), count: count, oldest_at: z.number().int() })) })
+export type HeldMessages = z.infer<typeof HeldMessages>
 
 export const UsageWarning = z.object({
   warning_id: z.string(),
@@ -131,6 +173,9 @@ export const AgentUsage = z.object({
   subagents: z.array(z.object({ ...AgentLabel, totals: UsageTotals })),
   with_subagents: UsageTotals,
   warnings: z.array(UsageWarning),
+  // LLD 12 §12.4: the cache line and the conditions of the period.
+  cache: AgentCache.optional(),
+  conditions: z.array(z.object({ condition: UsageCondition, requests: count, tokens: count })).optional(),
 })
 export type AgentUsage = z.infer<typeof AgentUsage>
 

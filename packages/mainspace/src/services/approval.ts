@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
-import { SUBSPACE_TOOLS, type SubspaceToolName, type ApprovalRequired, type ApprovalView, type OpenSubspaceRequest, type SayRequest, type FieldSetRequest, type SecretPutRequest } from "@masp/shared"
+import { LOCAL_PRINCIPAL_ID, SUBSPACE_TOOLS, type SubspaceToolName, type ApprovalRequired, type ApprovalView, type OpenSubspaceRequest, type SayRequest, type FieldSetRequest, type SecretPutRequest } from "@masp/shared"
 import type { ApprovalRow, Repository } from "../db/repository.js"
-import { SubspaceError, type SubspaceService } from "./subspace.js"
+import { SubspaceError, type RoomWait, type SubspaceService } from "./subspace.js"
 import type { SecretKey } from "./secret.js"
 import type { Ledger } from "./ledger.js"
 import type { DispatchService } from "./dispatch.js"
@@ -61,7 +61,13 @@ export class ApprovalService {
     }))
   }
 
-  command(actor: Agent, name: SubspaceToolName, input: Payload): unknown {
+  // LLD 12 §9.4: waiting in turn, when the server provides it.
+  private roomWait: RoomWait | undefined
+  waitWith(wait: RoomWait): void { this.roomWait = wait }
+
+  // A tool call may return a Promise (a waited read); callers await what they get. `signal` is the host's call: an interrupted
+  // call ends the wait and claims nothing.
+  command(actor: Agent, name: SubspaceToolName, input: Payload, signal?: AbortSignal): unknown {
     // LLD 09: "self" is the caller's own self-space. Another Agent's self-space does not exist for this caller.
     if (input.subspace_id === "self") input = { ...input, subspace_id: this.rooms.resolveSelf(actor.agentID).id }
     const payload = this.normalize(name, input, actor)
@@ -77,7 +83,9 @@ export class ApprovalService {
     if (name === "masp_subspace_read") {
       const member = room && this.repo.getMember(room, actor.agentID)
       if (member && member.ended_at === null && !this.hasConsent(room!, actor.agentID)) return this.prepare(actor, "masp_subspace_accept", { subspace_id: room })
-      return this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true)
+      const read = (via: "tool.read" | "tool.wait") => this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true, via)
+      if (typeof payload.wait_s === "number" && this.roomWait && !self && member && member.ended_at === null) return this.roomWait.wait(room!, actor.agentID, payload.wait_s, read, signal)
+      return read("tool.read")
     }
     if (name === "masp_subspace_leave" && !payload.note) return this.rooms.leave(room!, actor.agentID)
     if (name === "masp_subspace_decline" && !payload.note) return this.rooms.answerInvitation(room!, actor.agentID, "decline").invitation
@@ -91,7 +99,12 @@ export class ApprovalService {
     // governance still need their own native permission; no per-message approval records are created.
     if (name === "masp_subspace_say") {
       const m = this.rooms.say(room!, payload as unknown as SayRequest)
-      return { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
+      const receipt = { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
+      if (self) return receipt
+      // LLD 12 §9.5: where the message is now for each member it was sent to.
+      const to = Array.isArray(payload.to) ? payload.to as string[] : undefined
+      const recipients = this.repo.listMembers(room!).filter(x => x.ended_at === null && x.member !== actor.agentID && x.member !== LOCAL_PRINCIPAL_ID && (!to || to.includes(x.member)) && this.hasConsent(room!, x.member)).map(x => x.member)
+      return { ...receipt, delivery: this.dispatch.deliveryFor(room!, m.message_id, recipients, this.activeWindowMs) }
     }
     if (name === "masp_field_set") return this.rooms.fieldSet(room!, payload.name as string, payload as unknown as FieldSetRequest)
     return this.prepare(actor, name, payload)

@@ -28,7 +28,7 @@ Reusable adapter mechanics shared by every host: durable registration queue, act
 - `ActivityReporter.report` → `test/report.test.ts` (throttle bypasses; no prompt text is ever sent)
 - Cost rules every adapter follows (LLD 05 §6.1, LLD 06 Cost rules): add context only at the end of a conversation, never change bytes already in it, and never start a turn for a dispatch with `wake: false`.
 - `nextContext` (with `rebuildsContext`, `src/roster.ts`) → `test/nextContext.test.ts`: the whole block once per context and nothing afterwards; the cost rule behind it is in LLD 05 §6.1
-- `renderContext` → `test/renderContext.test.ts` (also per-Agent `RosterClient` isolation of SubSpace sections)
+- `renderContext` → `test/renderContext.test.ts` (also per-Agent `RosterClient` isolation of SubSpace sections; LLD 12 `WORKING_RULES` once, when the roster section says `working_rules`). `frameDispatch` frames an LLD 12 optimization notice (`system`, ref `opt_`) as MASP's own words; `ActivityReporter.report` sends `prompt` on a user prompt, unthrottled, so MainSpace resets the waiting bound; `subspaceCall` extends its timeout by `wait_s` and passes the host's abort signal.
 - `planInviteNotices` (with `inviteNotice`) → `test/planInviteNotices.test.ts`
 - `FileStore.setAgent` (with `getAgent`) → `test/setAgent.test.ts`: one file per session, so concurrent hooks never drop another session's record; the old shared file is still read
 

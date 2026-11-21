@@ -92,7 +92,7 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
       if (!id) return { content: JSON.stringify(notRegistered) }
       const parsed = SUBSPACE_TOOLS[name].input.safeParse(input ?? {})
       if (!parsed.success) return { content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
-      const output = await deps.client.subspaceCall(name, parsed.data, id)
+      const output = await deps.client.subspaceCall(name, parsed.data, id, ctx.abort)
       return { content: JSON.stringify(deps.host ? await confirmParticipation(deps.host, deps.client, ctx.sessionID, id, output) : output) }
     },
   }))

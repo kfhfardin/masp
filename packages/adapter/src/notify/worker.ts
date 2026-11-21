@@ -2,9 +2,10 @@ import { spawn } from "node:child_process"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { adapterHeaders, planInviteNotices, type InviteNotice } from "@masp/adapter-core"
-import { PendingInvitationList, Platform, UsageWarningList } from "@masp/shared"
+import { HeldMessages, PendingInvitationList, Platform, UsageWarningList } from "@masp/shared"
 import { atomicWrite } from "../install/state.js"
 import { showNotice } from "./desktop.js"
+import { planHeldNotices, type HeldNotice } from "./held.js"
 import { planUsageNotices, type UsageNotice } from "./usage.js"
 
 // LLD 10 §10: the local worker that tells the user a subspace invitation reached one of this machine's sessions.
@@ -60,6 +61,30 @@ export async function checkUsageWarnings(data: string, server: string, show: (no
     for (const notice of plan.notices) { await mark(notice.warning_id); if (await show(notice)) shown++ }
   }
   return shown
+}
+
+// LLD 12 §9.6: a local notice when room messages have waited for one of this machine's sessions longer than MainSpace's delay.
+// One per recipient per 30 minutes, remembered in <data>/notify/held.json. Returns how many were shown.
+export async function checkHeldMessages(data: string, server: string, show: (notice: HeldNotice) => Promise<boolean> = showNotice, now = Date.now()): Promise<number> {
+  if (!notifyEnabled(data)) return 0
+  const file = join(data, "notify", "held.json")
+  let shown = read<Record<string, number>>(file) ?? {}
+  let count = 0
+  for (const platform of Platform.options) {
+    const headers = adapterHeaders(platform, data, server)()
+    if (!headers.authorization) continue
+    let list: HeldMessages
+    try {
+      const res = await fetch(`${server}/v1/usage/held?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(5_000) })
+      if (!res.ok) continue
+      list = HeldMessages.parse(await res.json())
+    } catch { continue }
+    const plan = planHeldNotices(list.held, shown, now)
+    shown = plan.shown
+    for (const notice of plan.notices) if (await show(notice)) count++
+  }
+  atomicWrite(file, JSON.stringify(shown, null, 2) + "\n")
+  return count
 }
 
 // LLD 11 §6.2: during a long turn no hook runs, so every 30 seconds the watcher asks each host's adapter to read what its
