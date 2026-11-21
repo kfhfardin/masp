@@ -108,5 +108,11 @@ describe("UsageService.record", () => {
     usage.compacted(thread)
     expect(JSON.parse(repo.getUsageState(thread)!.opt!)).toMatchObject({ compactions: 1, since: 0, notices: { count: 0, rules: [] } })
     expect(registry.get(thread)).toBeDefined()
+    // One report larger than the newest-20 window (a first pass over a long transcript) counts every one of its requests.
+    const long = add("gggg")
+    usage.record(row(long), { cursor: 0, next: 1, samples: quick(60) })
+    const counted = usage.agent(row(long), 3_600_000).conditions
+    expect(counted?.find(c => c.condition === "large_context")?.requests).toBe(60)
+    expect(counted?.find(c => c.condition === "small_steps")?.requests).toBe(41)
   })
 })

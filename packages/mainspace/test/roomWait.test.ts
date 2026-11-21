@@ -47,4 +47,18 @@ describe("RoomWait.wait", () => {
     expect(RoomWait.lengthS(300, 3600, 100)).toBe(100)
     expect(RoomWait.lengthS(300, 3600, 0)).toBe(0)
   })
+
+  it("counts the time of two waits in the same room that run at once, neither overwriting the other", async () => {
+    const f = fixture()
+    const room = f.open()
+    let t = 1_800_000_000_000
+    const wait = new RoomWait(f.repo, f.dispatch, () => t, { seconds: 1800, reads: 20 })
+    const read = (via: "tool.read" | "tool.wait") => f.rooms.readForAgent(room, f.b, undefined, 50, false, via)
+    f.rooms.readForAgent(room, f.b, undefined, 50, false)
+    const one = wait.wait(room, f.b, 60, read), two = wait.wait(room, f.b, 60, read)
+    t += 10_000
+    f.rooms.say(room, { agent_id: f.a, text: "both" })
+    await Promise.all([one, two])
+    expect(f.repo.getWait(room, f.b)).toMatchObject({ waited_s: 20 })
+  })
 })

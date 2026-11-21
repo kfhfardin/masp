@@ -792,7 +792,10 @@ export class RoomWait {
     if (signal?.aborted) return { ...first, waited_s: 0 }
     const waited = Math.round((this.clock() - start) / 1000)
     const out = got ? read("tool.wait") : first
-    this.repo.putWait({ ...row, waited_s: row.waited_s + waited, reads: row.reads + (out.messages.length > 0 ? 1 : 0) })
+    // Added to the row as it is now, not as it was when this wait began: another wait of the same Agent in the same room (parallel
+    // tool calls) may have ended meanwhile, and its time must not be overwritten.
+    const latest = this.repo.getWait(room, agentID) ?? row
+    this.repo.putWait({ ...latest, waited_s: latest.waited_s + waited, reads: latest.reads + (out.messages.length > 0 ? 1 : 0) })
     return { ...out, waited_s: waited }
   }
 
