@@ -115,12 +115,15 @@ export interface PluginHost {
     get(input: { sessionID: string }): Promise<SessionInfo>
     // Present from OpenCode 2.2.0; absent on older runtimes (the desktop-bundled 2.0.28 CLI). Backfill checks.
     list?: ((input?: SessionListInput) => Promise<SessionListOutput>) | undefined
-    hook?: ((name: "context", cb: (c: SessionContextLike) => Promise<void> | void) => Promise<Registration>) | undefined
+    hook?: ((name: "context" | "compaction" | "generate", cb: (c: SessionContextLike) => Promise<void> | void) => Promise<Registration>) | undefined
     // Box 6 Part 1: a synthetic message is shown to the model as injected context (not the user's words) and
     // starts a turn on an idle session; `delivery: "steer"` reaches a running one between tool calls (S8).
     synthetic?:
       | ((input: { sessionID: string; text: string; description?: string; delivery?: "queue" | "steer"; metadata?: Record<string, unknown> }) => Promise<unknown>)
       | undefined
+    // LLD 13 §6: the host's own compaction of a session, and stopping its running turn. Present on OpenCode 2.2.0.
+    compact?: ((input: { sessionID: string }) => Promise<unknown>) | undefined
+    interrupt?: ((input: { sessionID: string; resume?: boolean }) => Promise<unknown>) | undefined
   }
   event: {
     subscribe(options: { types: string[]; signal?: AbortSignal }): AsyncIterable<SessionEvent>

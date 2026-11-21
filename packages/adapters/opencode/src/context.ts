@@ -27,6 +27,17 @@ export function appendText(m: MessageLike, text: string): void {
   ;(m as { content: unknown }).content = [...m.content, { type: "text", text }]
 }
 
+// The context block repeated on the user turn that first carried it, so every request built from the conversation (the agent
+// loop's, the host's compaction, a generate request) has the same bytes there. Idempotent: a turn that already carries the
+// text is left alone. False when the request does not reach that turn.
+export function repeatAnchor(messages: readonly MessageLike[], anchor: { turn: number; text: string }): boolean {
+  const turn = messages.filter((m) => m.role === "user")[anchor.turn - 1]
+  if (!turn) return false
+  const has = Array.isArray(turn.content) && turn.content.some((p) => (p as { type?: unknown; text?: unknown }).type === "text" && (p as { text?: unknown }).text === anchor.text)
+  if (!has) appendText(turn, anchor.text)
+  return true
+}
+
 // How many user turns the request carries: a new one is fresh activity, reported without its text (LLD 09 §16).
 export function userTurns(messages: readonly MessageLike[]): number {
   return messages.filter((m) => m.role === "user").length

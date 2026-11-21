@@ -16,6 +16,9 @@ export interface SessionStartInput extends HookInputBase {
   model?: string | undefined
   session_title?: string | undefined
   agent_type?: string | undefined
+  // LLD 13 §7.2 step 5 (Claude Code 2.1.251 and later, on `resume` and `fork`): how cold the resumed session is.
+  context_tokens?: number | undefined
+  prompt_cache_likely_expired?: boolean | undefined
 }
 
 export interface SubagentInput extends HookInputBase {

@@ -21,6 +21,8 @@ export function usageNotice(w: UsageWarning): UsageNotice {
     model_switch: () => `${who} changed model; the first request rewrote ${tokens(num("rewritten"))} tokens.`,
     cold_resume: () => `${who} resumed with a cold cache; the request rewrote ${tokens(num("rewritten"))} tokens.`,
     cache_expiring: () => `${who}'s prompt cache (${tokens(num("context"))} tokens) expires in about ${Math.max(1, Math.round(num("expires_in_s") / 60))} minutes. If you are done with it for now, ask it to save its state and compact.`,
+    // LLD 13 §7.2: nothing compacted a large conversation before a long stop; the user decides.
+    long_stop: () => `${who} has been idle for ${Math.max(1, Math.round(num("idle_s") / 60))} minutes with a ${tokens(num("context"))}-token conversation. If you are done with it for now, ask it to save its state and compact; otherwise its next request may re-read all of it uncached.`,
     partial_cache: () => `${who}'s model (${oneLine(String(d.model ?? "unknown")).slice(0, 60)}) is sending about ${tokens(num("uncached"))} tokens uncached on every request.`,
     output_heavy: () => `${who} is writing ${tokens(num("output_per_request"))} tokens per request beyond its reasoning, over twice its usual ${tokens(num("usual"))}.`,
   }

@@ -1,5 +1,5 @@
-import { claimAndDeliver, nextContext, rebuildsContext, type ActivityReporter, type ContextMark, type AdapterStore, type DispatchClient, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
-import type { Dispatch } from "@masp/shared"
+import { KEEP_INSTRUCTIONS, afterCompaction, checkpointStep, claimAndDeliver, type CheckpointClient, coldResumeLine, nextContext, rebuildsContext, type ActivityReporter, type ContextMark, type AdapterStore, type DispatchClient, type Logger, type RegistrationQueue, type RosterClient } from "@masp/adapter-core"
+import type { AgentIdle, Dispatch } from "@masp/shared"
 import type { ClaudeRequestBuilder } from "./builder.js"
 import { firstTimestampFrom, titleFrom } from "./transcript.js"
 import type { HookInput, SessionStartInput, StopInput, SubagentInput } from "./types.js"
@@ -23,11 +23,18 @@ export interface DispatchDeps {
   // Box 6 Part 1 (LLD 06 §8): pending dispatches delivered as context on the sync hooks, or by blocking Stop.
   dispatch?: DispatchClient | undefined
   wakeBudget?: number | undefined
+  // LLD 13: the Agent's idle inputs (its compaction floor), read under the adapter credential.
+  idle?: { idle(agentID: string): Promise<AgentIdle | undefined> } | undefined
+  // LLD 13 §7.2 step 4: the Stop checkpoint, and the newest request's context read from the transcript's tail.
+  checkpoint?: { client: CheckpointClient; context(transcriptPath: string): { context: number; window?: number | undefined } | undefined } | undefined
 }
 
 // What the hook prints for Claude Code, if anything: `additionalContext` reaches the model on the sync events.
 export interface HookOutput {
   additionalContext?: string
+  // LLD 13 §7.2: a line shown to the user only (SessionStart), and the instructions for a compaction's summary (PreCompact).
+  systemMessage?: string
+  compactInstructions?: string
   // Stop only: block the stop so Claude continues the turn with `reason` as its input (LLD 06 §8.2).
   decision?: "block"
   reason?: string
@@ -54,8 +61,13 @@ export class HookDispatcher {
         const start = input as SessionStartInput
         await this.sessionStart(start)
         // On compaction the context was rebuilt: inject again regardless of the etag.
-        return this.context(input.session_id, { force: rebuildsContext(start.source) })
+        const out = await this.context(input.session_id, { force: rebuildsContext(start.source) })
+        const line = await this.coldResume(start)
+        return line ? { ...out, systemMessage: line } : out
       }
+      // LLD 13 §7.2 step 1: every compaction of a MASP Agent keeps its place in the summary. Nothing else is added.
+      case "PreCompact":
+        return (await this.deps.store.getAgent(input.session_id)) ? { compactInstructions: KEEP_INSTRUCTIONS } : undefined
       case "SubagentStart":
         await this.subagentStart(input as SubagentInput)
         return undefined
@@ -74,7 +86,7 @@ export class HookDispatcher {
       case "Stop": {
         await this.ensureSession(input)
         await this.deps.reporter.report(input.session_id, await this.discoverTitle(input))
-        return this.wake(input as StopInput)
+        return (await this.wake(input as StopInput)) ?? this.checkpoint(input as StopInput)
       }
       case "SessionEnd": {
         await this.ensureSession(input)
@@ -133,6 +145,26 @@ export class HookDispatcher {
     return { decision: "block", reason: claimed.join("\n\n") }
   }
 
+  // LLD 13 §7.2 step 4: a turn ending close to the host's compaction is continued once for the Agent to save its place.
+  private async checkpoint(input: StopInput): Promise<HookOutput | undefined> {
+    const rec = await this.deps.store.getAgent(input.session_id)
+    const cp = this.deps.checkpoint
+    if (!rec || !cp) return undefined
+    const path = input.transcript_path
+    const out = await checkpointStep(cp.client, { agentID: rec.agentID, active: input.stop_hook_active === true, meta: rec.meta, now: this.now(), context: () => path ? cp.context(path) : undefined })
+    if (out.meta) await this.deps.store.setAgent(input.session_id, { ...rec, meta: out.meta })
+    return out.block ? { decision: "block", reason: out.block } : undefined
+  }
+
+  // LLD 13 §7.2 step 5: a resume the host reports as cold, at or above the Agent's compaction floor (never below half the
+  // window), gets one line for the user. It reaches no model and decides nothing.
+  private async coldResume(input: SessionStartInput): Promise<string | undefined> {
+    if ((input.source !== "resume" && input.source !== "fork") || input.prompt_cache_likely_expired !== true || typeof input.context_tokens !== "number") return undefined
+    const rec = await this.deps.store.getAgent(input.session_id)
+    const idle = rec && this.deps.idle ? await this.deps.idle.idle(rec.agentID) : undefined
+    return idle && input.context_tokens >= idle.floor ? coldResumeLine(input.context_tokens) : undefined
+  }
+
   private async known(id: string): Promise<boolean> {
     return Boolean((await this.deps.store.getAgent(id)) ?? (await this.deps.store.getPending(id)))
   }
@@ -146,6 +178,10 @@ export class HookDispatcher {
       const title = head ? titleFrom(head) : undefined
       await this.register(this.deps.builder.fromSession(input, { createdAt, updatedAt: this.now() }, title), input.session_id, title !== undefined)
       return
+    }
+    if (source === "compact") {
+      const rec = await this.deps.store.getAgent(input.session_id)
+      if (rec?.meta && (rec.meta.checkpoint !== undefined || rec.meta.checkpointed !== undefined)) await this.deps.store.setAgent(input.session_id, { ...rec, meta: afterCompaction(rec.meta) })
     }
     if (source === "resume" || source === "compact") await this.deps.reporter.report(input.session_id, input.session_title, { force: true, compacted: source === "compact" })
   }

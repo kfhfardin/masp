@@ -30,10 +30,46 @@ export interface OptState {
   notices: { count: number; at: number; rules: string[] }
   pending: { rule: UsageRule; detail: Record<string, number | string> } | null
   expiring_for: number | null   // the last request a cache_expiring warning was raised for (once per idle period)
+  long_stop_for: number | null  // LLD 13: the last request a long_stop warning was raised for (once per idle period)
   regrowth_due: boolean         // a compaction's regrowth is still to be measured
+  masp: { at: number; kind: "keepalive" | "closeout" | "checkpoint" } | null   // LLD 13: the newest request MASP caused
 }
 
-export const NEW_OPT_STATE: OptState = { compactions: 0, since: 0, c0: null, growth: null, regrowth: [], raise: 0, level: 0, notices: { count: 0, at: 0, rules: [] }, pending: null, expiring_for: null, regrowth_due: false }
+export const NEW_OPT_STATE: OptState = { compactions: 0, since: 0, c0: null, growth: null, regrowth: [], raise: 0, level: 0, notices: { count: 0, at: 0, rules: [] }, pending: null, expiring_for: null, long_stop_for: null, regrowth_due: false, masp: null }
+
+// LLD 13 §7.2 (Codex step 5, the same rule on every host): the notice for a long stop. Work stopped for longer than the warm window
+// (MASP_WARM_WINDOW_S), the newest request was the Agent's own turn (not a compaction and nothing MASP caused, so neither an
+// OpenCode close-out nor anything else already made it small), its context is at or above the compaction floor, and the cache
+// MainSpace knows is short: a long one (Claude Code's hour) gets cache_expiring before it expires instead. Once per idle period;
+// a period noticed by a worker started more than 30 minutes late is passed over, as for any usage warning. It decides nothing.
+export interface LongStopInput {
+  now: number
+  last_at: number               // the newest request, the Agent's or MASP's
+  last_own: RecentSample | undefined
+  seen_at: number               // the Agent's newest activity report (a prompt, a turn's end)
+  masp_at: number | null
+  context: number
+  floor: number
+  ttl_s: number
+  long_ttl_s: number            // MASP_OPT_EXPIRY_MIN_TTL_S: from here on cache_expiring applies
+  window_s: number
+  subagent: boolean
+  done_for: number | null
+}
+const LONG_STOP_LATE_MS = 30 * 60_000
+// Activity this long after the newest recorded request means a turn is running or its usage has not arrived: not a stop.
+const ACTIVE_AFTER_MS = 2 * 60_000
+const MASP_GRACE_MS = 2 * 60_000
+export function longStopDue(i: LongStopInput): boolean {
+  // Measured from the Agent's own last turn. A keep-alive after it does not hide the stop: if no close-out followed (it failed
+  // or was not allowed), the conversation is still large and nobody was told. A little longer then, so a close-out running at
+  // the end of the window is not announced as a stop; once it compacts, the newest own request is a compaction and nothing fires.
+  if (i.last_own?.kind !== "turn") return false
+  const maspAfter = (i.masp_at ?? 0) >= i.last_own.at
+  const due = i.last_own.at + i.window_s * 1000 + (maspAfter ? MASP_GRACE_MS : 0)
+  return !i.subagent && i.done_for !== i.last_own.at && i.seen_at <= i.last_at + ACTIVE_AFTER_MS
+    && i.ttl_s < i.long_ttl_s && i.context >= i.floor && i.now >= due && i.now < due + LONG_STOP_LATE_MS
+}
 
 // §8.1: after a compaction, the growth over the next requests against the Agent's own normal growth. A compaction at a good
 // moment is followed by ordinary growth; one too early by a burst of re-reading. Pure; null until 10 requests are in.
@@ -55,7 +91,9 @@ const lastCompactionBefore = (s: readonly RecentSample[], i: number): number => 
 }
 const sameModel = (a: RecentSample, b: RecentSample) => !a.model || !b.model || a.model === b.model
 
-export interface Held { condition: UsageCondition; tokens: number; detail: Record<string, number | string> }
+// The conditions a rule judges; LLD 13's counts of MASP's own requests and of pauses are not among them.
+export type RuleCondition = Exclude<UsageCondition, "keepalive" | "closeout" | "checkpoint" | "pause_return" | "pause_late">
+export interface Held { condition: RuleCondition; tokens: number; detail: Record<string, number | string> }
 export interface AssessContext { limits: OptLimits; floor: number; ttlS: number; usualOutput: number | null }
 
 // The conditions that hold for request `i` of an Agent's requests in time order, judged against that Agent's own earlier
@@ -115,7 +153,11 @@ export function optRules(s: readonly RecentSample[], fromIndex: number, ctx: Ass
   }
   const newest = s.at(-1)
   if (newest && newest.kind === "turn" && now - newest.at <= horizonMs) {
-    const level = nextLevel(contextOf(newest), ctx.floor, ctx.limits.contextStep)
+    // The floor moves with the Agent's growth (T* is recomputed on every request), so levels are counted from the floor only for
+    // the first announcement in a context; after it, the next one is a full step above the level already announced. Counting
+    // every level from the moving floor announced seven in eight minutes for one session (observed 2026-11-19).
+    const c = contextOf(newest), step = ctx.limits.contextStep
+    const level = opt.level === 0 ? nextLevel(c, ctx.floor, step) : c >= opt.level + step ? opt.level + Math.floor((c - opt.level) / step) * step : opt.level
     if (level > opt.level) fired.set("large_context", { context: contextOf(newest), level, floor: ctx.floor })
   }
   return [...fired].map(([rule, detail]) => ({ rule, detail }))

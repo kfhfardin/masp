@@ -25,3 +25,17 @@ it("sums each condition per key and compares the rollout groups", () => {
     { platform: "opencode", group: 1, agents: 1, requests: 10, reread_per_new: 50, average_context: 5_100, output_per_request: 200, cold_resumes: 1 },
   ])
 })
+
+// LLD 13 §8: MASP's own requests summed apart as the added tokens, and the pauses counted by whether the user came back inside
+// the warm window.
+it("sums MASP's own requests as the added tokens and counts the returns inside and after the window", () => {
+  const rows = [
+    { agent_id: "a", condition: "keepalive", requests: 2, tokens: 120_000 },
+    { agent_id: "a", condition: "closeout", requests: 1, tokens: 130_000 },
+    { agent_id: "b", condition: "checkpoint", requests: 2, tokens: 900_000 },
+    { agent_id: "a", condition: "pause_return", requests: 3, tokens: 0 },
+    { agent_id: "b", condition: "pause_late", requests: 5, tokens: 0 },
+    { agent_id: "b", condition: "small_steps", requests: 4, tokens: 400_000 },
+  ]
+  expect(conditionsOf(rows, r => [r.condition, r.condition]).masp).toEqual({ added: 1_150_000, returns: 3, late: 5 })
+})

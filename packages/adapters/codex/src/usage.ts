@@ -1,8 +1,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { UsageCursors, reportFile, type LineAt, type UsageClient, type UsageRecord } from "@masp/adapter-core"
+import { CHECKPOINT_MARK, UsageCursors, reportFile, type LineAt, type UsageClient, type UsageRecord } from "@masp/adapter-core"
 import { Thread, hostID } from "./identity.js"
-import { clientFor, threadDir, threadStore, type Enrollment } from "./state.js"
+import { clientFor, nativeThreads, threadDir, threadStore, type Enrollment } from "./state.js"
 
 // LLD 11: the token counts Codex recorded for each model response in a thread's rollout file. Read after the hook's output is
 // written; prints nothing; never writes the thread's Agent record.
@@ -20,8 +20,15 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
   let provider = fallback.provider, model = fallback.model
   // LLD 12 §11.1: Codex states the model's context window on each turn's start and token count (`model_context_window`).
   let window: number | undefined
+  // LLD 13 §7.2: a Stop continuation is recorded as a user message "<hook_prompt …>reason</hook_prompt>" (S3, Codex 0.167). The
+  // responses after the checkpoint's, up to the end of that turn, are the checkpoint's (kind `checkpoint`). The turn's end is
+  // what closes it: a user's own prompt is not recorded as such a message, so waiting for one counted the next turn's
+  // requests as the checkpoint's (observed 2026-11-19: 8 requests counted for a checkpoint of 3).
+  let checkpoint = false
   for (const { offset, text } of lines) {
     if (!text.startsWith("{")) continue
+    if (text.includes('"type":"response_item"') && text.includes('"role":"user"')) { checkpoint = text.includes(CHECKPOINT_MARK); continue }
+    if (checkpoint && text.includes('"type":"event_msg"') && (text.includes('"type":"task_complete"') || text.includes('"type":"task_started"'))) checkpoint = false
     const stated = text.includes('"model_context_window"') ? /"model_context_window":(\d+)/.exec(text) : null
     if (stated) window = Number(stated[1])
     const kind = text.includes('"token_usage_record"') ? "usage" : text.includes('"turn_context"') ? "turn" : text.includes('"session_meta"') ? "meta" : undefined
@@ -40,7 +47,7 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
         sample: {
           at: Number.isFinite(at) ? at : 0, provider: provider.slice(0, 64), model: (models.get(str(p.turn_id) ?? "") ?? model).slice(0, 128),
           input: Math.max(0, n(u.input_tokens) - cached - written), cache_write: written, cache_read: cached,
-          output: n(u.output_tokens), reasoning: n(u.reasoning_output_tokens), kind: "turn",
+          output: n(u.output_tokens), reasoning: n(u.reasoning_output_tokens), kind: checkpoint ? "checkpoint" : "turn",
           ...(window && window > 0 && window <= 1e8 ? { context_window: window } : {}),
         },
       })
@@ -64,12 +71,13 @@ export function findRollout(home: string, threadID: string, createdAtMs: number)
 const within = <T>(ms: number, work: Promise<T>): Promise<T | undefined> =>
   Promise.race([work, new Promise<undefined>(resolve => { const t = setTimeout(() => resolve(undefined), ms); t.unref?.() })])
 
-async function meterThread(store: Enrollment, client: UsageClient, threadID: string, final: boolean): Promise<number> {
+async function meterThread(store: Enrollment, client: UsageClient, threadID: string, final: boolean, writtenSince?: number): Promise<number> {
   let thread: Thread
   try { thread = Thread.parse(JSON.parse(readFileSync(join(threadDir(store, threadID), "native.json"), "utf8"))) } catch { return 0 }
   const rec = await threadStore(store, threadID).getAgent(hostID(store.id, threadID))
   const path = rec ? findRollout(store.home, threadID, thread.createdAt * 1000) : undefined
   if (!rec || !path) return 0
+  if (writtenSince !== undefined) { try { if (statSync(path).mtimeMs < writtenSince) return 0 } catch { return 0 } }
   const parse = (lines: readonly LineAt[]) => usageFromRollout(lines, { provider: thread.modelProvider, model: thread.model ?? "unknown" })
   return reportFile(client, new UsageCursors(join(threadDir(store, threadID), "usage")), "rollout", rec.agentID, path, parse, { final })
 }
@@ -82,22 +90,17 @@ export async function meterEvent(store: Enrollment, input: { hook_event_name: st
   await within(3_000, meterThread(store, clientFor(store), id, true).catch(() => 0))
 }
 
-// The watcher's pass during long turns (LLD 11 §6.2): rollouts of registered threads changed in the last 10 minutes.
+// The watcher's pass during long turns (LLD 11 §6.2): the rollouts of threads that had a hook event in the last 12 hours and
+// were written in the last 10 minutes. Found through the thread's own folder (every hook event touches it), not through Codex's
+// day folders: a rollout is filed under the day its thread was created, so a thread older than yesterday was never swept, its
+// long turns were invisible and a missed pass at a Stop was never retried (observed 2026-11-19 on a four-day-old thread).
 export async function sweepUsage(store: Enrollment, budgetMs = 9_000): Promise<number> {
-  const deadline = Date.now() + budgetMs, since = Date.now() - 10 * 60_000, client = clientFor(store)
+  const deadline = Date.now() + budgetMs, since = Date.now() - 10 * 60_000, active = Date.now() - 12 * 3_600_000, client = clientFor(store)
   let reported = 0
-  for (const offset of [0, -1]) {
-    const d = new Date(Date.now() + offset * 86_400_000)
-    const dir = join(store.home, "sessions", String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0"))
-    let names: string[] = []
-    try { names = readdirSync(dir) } catch { continue }
-    for (const name of names) {
-      if (Date.now() > deadline) return reported
-      const id = /-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(name)?.[1]
-      if (!id) continue
-      try { if (statSync(join(dir, name)).mtimeMs < since) continue } catch { continue }
-      reported += (await within(3_000, meterThread(store, client, id, false).catch(() => 0))) ?? 0
-    }
+  for (const id of nativeThreads(store)) {
+    if (Date.now() > deadline) return reported
+    try { if (statSync(threadDir(store, id)).mtimeMs < active) continue } catch { continue }
+    reported += (await within(3_000, meterThread(store, client, id, false, since).catch(() => 0))) ?? 0
   }
   return reported
 }

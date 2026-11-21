@@ -1,6 +1,6 @@
 import {
-  RECORD_ONLY_RULES, USAGE_BUCKET_MS, UsageCondition, ZERO_USAGE, contextOf, measureOf, spaceOf, uncachedOf, usageWarningID,
-  type AgentCache, type AgentUsage, type HeldMessages, type UsageConditionGroup, type UsageConditions, type UsageGroup,
+  ADDED_CONDITIONS, RECORD_ONLY_RULES, USAGE_BUCKET_MS, UsageCondition, ZERO_USAGE, contextOf, measureOf, spaceOf, uncachedOf, usageWarningID,
+  type AgentCache, type AgentIdle, type IdleAction, type AgentUsage, type HeldMessages, type UsageConditionGroup, type UsageConditions, type UsageGroup,
   type UsageMeasure, type UsageMetrics, type UsageReport, type UsageRows, type UsageRule, type UsageTotals, type UsageWarning,
   type Platform, type UsageStatus,
 } from "@masp/shared"
@@ -8,7 +8,7 @@ import { DEFAULT_OPT_LIMITS, DEFAULT_USAGE_LIMITS, type OptLimits, type UsageLim
 import type { AgentRow, Repository, UsageStateRow, UsageWarningRow } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import {
-  cacheState, compactionFloor, conditionsAt, growthOf, noticeText, optChannels, optGroup, optRules, parseOpt, planOptNotice, regrowthOf,
+  cacheState, compactionFloor, conditionsAt, growthOf, longStopDue, noticeText, optChannels, optGroup, optRules, parseOpt, planOptNotice, regrowthOf,
   type OptState, type RecentSample,
 } from "./optimize.js"
 
@@ -121,9 +121,13 @@ export interface GroupInput { agent_id: string; platform: Platform; group: numbe
 
 // LLD 12 §12.1 and §14: the condition rows grouped by one key, and the two rollout groups compared per host. Exact sums of
 // recorded tokens; conditions are shown side by side and never added into one total. Pure.
-export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: ConditionInput) => [string, string], groups: readonly GroupInput[] = []): { rows: UsageConditions["rows"]; groups: NonNullable<UsageConditions["groups"]> } {
+export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: ConditionInput) => [string, string], groups: readonly GroupInput[] = []): { rows: UsageConditions["rows"]; groups: NonNullable<UsageConditions["groups"]>; masp: { added: number; returns: number; late: number } } {
   const out = new Map<string, UsageConditions["rows"][number]>()
+  const masp = { added: 0, returns: 0, late: 0 }
   for (const r of rows) {
+    if (ADDED_CONDITIONS.includes(r.condition as UsageCondition)) masp.added += r.tokens
+    if (r.condition === "pause_return") masp.returns += r.requests
+    if (r.condition === "pause_late") masp.late += r.requests
     const parsed = UsageCondition.safeParse(r.condition)
     if (!parsed.success) continue
     const [key, label] = keyOf(r)
@@ -140,6 +144,7 @@ export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: Conditi
     byGroup.set(id, row)
   }
   return {
+    masp,
     rows: [...out.values()].sort((a, b) => b.tokens - a.tokens || a.key.localeCompare(b.key)),
     groups: [...byGroup.values()].sort((a, b) => a.platform.localeCompare(b.platform) || a.group - b.group).map(g => ({
       platform: g.platform, group: g.group, agents: g.agents.size, requests: g.totals.requests,
@@ -149,6 +154,14 @@ export function conditionsOf(rows: readonly ConditionInput[], keyOf: (r: Conditi
       cold_resumes: g.cold,
     })),
   }
+}
+
+// A compaction marker (no tokens) within two minutes of a compaction request the host recorded is the same compaction.
+const DOUBLED_MS = 120_000
+const isMarker = (x: RecentSample) => x.kind === "compaction" && contextOf(x) + x.output === 0
+export function withoutDoubledMarkers(s: readonly RecentSample[]): RecentSample[] {
+  const real = s.filter(x => x.kind === "compaction" && !isMarker(x))
+  return s.filter(x => !isMarker(x) || !real.some(r => Math.abs(r.at - x.at) <= DOUBLED_MS))
 }
 
 export type RecordOutcome = { cursor: number } | { conflict: number }
@@ -193,8 +206,15 @@ export class UsageService {
         this.repo.addUsage({ agent_id: agent.id, bucket: bucketOf(s.at), provider: s.provider || "unknown", model: s.model || "unknown", requests: 1, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, reasoning: s.reasoning })
       }
       const previous = state ? JSON.parse(state.recent) as RecentSample[] : []
-      const fresh: RecentSample[] = accepted.map(s => ({ at: s.at, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, kind: s.kind, reasoning: s.reasoning, model: s.model || undefined, ttl: s.cache_ttl_s }))
-      const all = [...previous, ...fresh].sort((a, b) => a.at - b.at)
+      // LLD 13 §8: MASP's own requests are counted in the totals and renew the cache model, but the rules judge the Agent's own
+      // work only, so they stay out of the recent requests.
+      const own = accepted.filter((s): s is typeof s & { kind: RecentSample["kind"] } => s.kind === "turn" || s.kind === "compaction")
+      for (const s of accepted) if (s.kind === "keepalive" || s.kind === "closeout" || s.kind === "checkpoint") this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(s.at), condition: s.kind, requests: 1, tokens: contextOf(s) + s.output })
+      const fresh: RecentSample[] = own.map(s => ({ at: s.at, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, kind: s.kind, reasoning: s.reasoning, model: s.model || undefined, ttl: s.cache_ttl_s }))
+      this.countPauses(agent.id, previous, fresh, state?.cache_ttl_s ?? null)
+      // A host that records its compaction request (OpenCode) also reports the compaction as activity, which leaves a marker
+      // (`compacted`); the marker beside the recorded request is the same compaction and is dropped.
+      const all = withoutDoubledMarkers([...previous, ...fresh].sort((a, b) => a.at - b.at))
       const recent = all.slice(-RECENT_MAX)
       const newest = recent.at(-1)
       const warned = state ? JSON.parse(state.warned) as Record<string, number> : {}
@@ -205,7 +225,8 @@ export class UsageService {
         agent_id: agent.id, cursor: report.next,
         first_at: ats.length ? Math.min(state?.first_at ?? Infinity, ...ats) : state?.first_at ?? null,
         last_at: ats.length ? Math.max(state?.last_at ?? 0, ...ats) : state?.last_at ?? null,
-        last_context: newest ? contextOf(newest) : 0,
+        // After a compaction the context is small and not yet known: 0 until the next request, never the size the compaction read.
+        last_context: newest && newest.kind === "turn" ? contextOf(newest) : 0,
         peak_context: Math.max(state?.peak_context ?? 0, ...accepted.map(contextOf)),
         recent: JSON.stringify(recent), warned: JSON.stringify(warned),
         cache_ttl_s: ttl ?? state?.cache_ttl_s ?? null,
@@ -214,7 +235,8 @@ export class UsageService {
         opt: state?.opt ?? "{}",
       }
       const opt = parseOpt(next.opt)
-      if (accepted.length > 0) {
+      for (const s of accepted) if ((s.kind === "keepalive" || s.kind === "closeout" || s.kind === "checkpoint") && s.at >= (opt.masp?.at ?? 0)) opt.masp = { at: s.at, kind: s.kind }
+      if (fresh.length > 0) {
         const turns = fresh.filter(s => s.kind === "turn")
         if (opt.c0 === null && turns[0]) opt.c0 = contextOf(turns[0])
         opt.since += turns.length
@@ -249,9 +271,62 @@ export class UsageService {
       next.opt = JSON.stringify(opt)
       this.repo.putUsageState(next)
       // After this subagent's own state is stored, so it counts among its parent's running subagents.
-      if (accepted.length > 0 && this.limits.warnings && agent.parent_agent_id) this.fanOut(agent.parent_agent_id, now)
+      if (fresh.length > 0 && this.limits.warnings && agent.parent_agent_id) this.fanOut(agent.parent_agent_id, now)
       return { cursor: report.next }
     })
+  }
+
+  // LLD 13 §5.1: each new request of the Agent's own that follows a pause long enough for a keep-alive is counted as a return
+  // inside the warm window or after it. Its share is how often a keep-alive would have saved a rewrite.
+  private countPauses(agentID: string, previous: readonly RecentSample[], fresh: readonly RecentSample[], ttlS: number | null): void {
+    const life = ((ttlS ?? this.opt.cacheTtlDefaultS) - this.opt.idle.margin_s) * 1000
+    if (life <= 0) return
+    let before = previous.filter(s => s.kind === "turn").at(-1)
+    for (const s of [...fresh].sort((a, b) => a.at - b.at)) {
+      if (s.kind !== "turn") { before = undefined; continue }
+      const gap = before ? s.at - before.at : 0
+      if (before && gap >= life) {
+        const condition = gap < this.opt.idle.window_s * 1000 ? "pause_return" : "pause_late"
+        this.repo.addUsageCondition({ agent_id: agentID, bucket: bucketOf(s.at), condition, requests: 1, tokens: contextOf(s) })
+      }
+      before = s
+    }
+  }
+
+  // GET /v1/agents/{id}/idle (LLD 13 §5): what an adapter needs to plan the Agent's idle period. Read-only.
+  idleOf(agent: AgentRow): AgentIdle {
+    const now = this.clock()
+    const state = this.repo.getUsageState(agent.id)
+    const opt = parseOpt(state?.opt ?? "{}")
+    const recent = state ? JSON.parse(state.recent) as RecentSample[] : []
+    const shape = { context_window: state?.context_window ?? null, model: state?.model ?? null, cache_ttl_s: state?.cache_ttl_s ?? null }
+    const own = this.repo.listUsageConditions({ from: 0, to: bucketOf(now) + W, agentIDs: [agent.id] })
+    const sum = (rows: typeof own, c: UsageCondition, field: "requests" | "tokens") => rows.filter(r => r.condition === c).reduce((t, r) => t + r[field], 0)
+    const platforms = new Map<string, string | undefined>()
+    const platformOf = (id: string) => { if (!platforms.has(id)) platforms.set(id, this.repo.getAgent(id)?.platform); return platforms.get(id) }
+    const host = this.repo.listUsageConditions({ from: bucketOf(now - 30 * 24 * 3_600_000), to: bucketOf(now) + W })
+      .filter(r => (r.condition === "pause_return" || r.condition === "pause_late") && platformOf(r.agent_id) === agent.platform)
+    const consumed = this.repo.listUsage({ from: 0, to: bucketOf(now) + W, agentIDs: [agent.id] }).reduce((t, r) => t + contextOf(r) + r.output, 0)
+    const newest = recent.at(-1)
+    return {
+      last_kind: opt.masp && opt.masp.at >= (newest?.at ?? 0) ? opt.masp.kind : newest?.kind ?? "turn",
+      cache: this.cacheOf(agent.id),
+      context: state?.last_context ?? 0,
+      window: this.windowOf(agent, shape),
+      floor: Math.round(this.floorOf(agent, shape, opt, recent)),
+      subagent: agent.parent_agent_id !== null || agent.kind === "subagent",
+      consumed,
+      added: ADDED_CONDITIONS.reduce((t, c) => t + sum(own, c, "tokens"), 0),
+      returns: sum(own, "pause_return", "requests"), late: sum(own, "pause_late", "requests"),
+      host_returns: sum(host, "pause_return", "requests"), host_late: sum(host, "pause_late", "requests"),
+      weights: this.weightsOf(shape),
+      settings: this.opt.idle,
+    }
+  }
+
+  // POST /v1/agents/{id}/idle (LLD 13 §9): one idle action for the ledger, with its outcome and no content.
+  idleAction(agent: AgentRow, action: IdleAction): void {
+    this.ledger.append({ type: action.action === "keepalive" ? "agent.kept_warm" : action.action === "checkpoint" ? "agent.checkpointed" : "agent.closed_out", actor: "system", subject_kind: "agent", subject_id: agent.id, now: this.clock(), payload: { outcome: action.outcome, ...(action.reason ? { reason: action.reason } : {}) } })
   }
 
   // The host compacted this Agent's context (LLD 09 activity report). The per-context parts of the optimization state start
@@ -266,7 +341,10 @@ export class UsageService {
       opt.compactions++; opt.since = 0; opt.c0 = null; opt.level = 0; opt.pending = null; opt.regrowth_due = opt.growth !== null
       opt.notices = { count: 0, at: opt.notices.at, rules: [] }
       const marker: RecentSample = { at: this.clock(), input: 0, cache_write: 0, cache_read: 0, output: 0, kind: "compaction" }
-      this.repo.putUsageState({ ...state, recent: JSON.stringify([...recent, marker].slice(-RECENT_MAX)), context_window: Math.max(state.context_window ?? 0, state.last_context) || null, opt: JSON.stringify(opt) })
+      // The size the context had reached teaches the window: the largest of the recent requests, as the newest may already be
+      // the host's own compaction request.
+      const reached = Math.max(state.last_context, ...recent.map(contextOf))
+      this.repo.putUsageState({ ...state, recent: JSON.stringify(withoutDoubledMarkers([...recent, marker]).slice(-RECENT_MAX)), last_context: 0, context_window: Math.max(state.context_window ?? 0, reached) || null, opt: JSON.stringify(opt) })
     })
   }
 
@@ -295,6 +373,15 @@ export class UsageService {
           && current.last_context >= this.floorOf(agent, current, opt, JSON.parse(current.recent) as RecentSample[])) {
           opt.expiring_for = lastAt
           this.warn(agent, { rule: "cache_expiring", detail: { context: current.last_context, expires_in_s: Math.round((expires - now) / 1000), ttl_s: ttl } }, now, warned)
+        }
+        const recent = JSON.parse(current.recent) as RecentSample[]
+        if (this.limits.warnings && longStopDue({
+          now, last_at: lastAt, last_own: recent.at(-1), seen_at: agent.last_seen, masp_at: opt.masp?.at ?? null, context: current.last_context, floor: this.floorOf(agent, current, opt, recent),
+          ttl_s: ttl, long_ttl_s: this.opt.expiryMinTtlS, window_s: this.opt.idle.window_s, subagent: agent.parent_agent_id !== null || agent.kind === "subagent", done_for: opt.long_stop_for,
+        })) {
+          const own = recent.at(-1)!.at
+          opt.long_stop_for = own
+          this.warn(agent, { rule: "long_stop", detail: { context: current.last_context, idle_s: Math.round((now - own) / 1000) } }, now, warned)
         }
         if (JSON.stringify(opt) === before) return
         this.repo.putUsageState({ ...current, warned: JSON.stringify(warned), opt: JSON.stringify(opt) })
@@ -352,10 +439,17 @@ export class UsageService {
   // §8.1: the Agent's compaction floor, from its window (stated by the host, else learned from the host's own compactions of
   // that model, else the default) and its own growth.
   private floorOf(agent: AgentRow, state: Pick<UsageStateRow, "context_window" | "model" | "cache_ttl_s">, opt: OptState, recent: readonly RecentSample[]): number {
-    const window = state.context_window ?? (state.model ? this.repo.maxContextWindow(agent.platform, state.model) : null) ?? this.opt.windowDefault
+    return compactionFloor({ window: this.windowOf(agent, state), share: this.opt.compactFloorShare, c0: opt.c0 ?? C0_DEFAULT, growth: growthOf(recent), summary: SUMMARY_DEFAULT, weights: this.weightsOf(state), raise: opt.raise }).floor
+  }
+
+  private windowOf(agent: AgentRow, state: Pick<UsageStateRow, "context_window" | "model">): number {
+    return state.context_window ?? (state.model ? this.repo.maxContextWindow(agent.platform, state.model) : null) ?? this.opt.windowDefault
+  }
+
+  // The weights of LLD 12 §8.1, with the heavier cache write of a one-hour cache.
+  private weightsOf(state: Pick<UsageStateRow, "cache_ttl_s">): { read: number; write: number; output: number } | null {
     const w = this.opt.weights
-    const weights = w ? { read: w.read, write: (state.cache_ttl_s ?? 0) >= 3600 ? w.write1h : w.write, output: w.output } : null
-    return compactionFloor({ window, share: this.opt.compactFloorShare, c0: opt.c0 ?? C0_DEFAULT, growth: growthOf(recent), summary: SUMMARY_DEFAULT, weights, raise: opt.raise }).floor
+    return w ? { read: w.read, write: (state.cache_ttl_s ?? 0) >= 3600 ? w.write1h : w.write, output: w.output } : null
   }
 
   // output_heavy's baseline: what the Agent wrote beyond its reasoning per request, over up to six earlier 10-minute buckets
@@ -497,6 +591,7 @@ export class UsageService {
         reasoning_share: m.totals.output ? Math.round((100 * m.totals.reasoning) / m.totals.output) / 100 : null,
       })),
       ...(this.opt.rollout === "half" ? { groups: out.groups } : {}),
+      masp: { ...out.masp, consumed: [...perAgent.values()].reduce((t, x) => t + contextOf(x) + x.output, 0), budget_pct: this.opt.idle.budget_pct },
     }
   }
 

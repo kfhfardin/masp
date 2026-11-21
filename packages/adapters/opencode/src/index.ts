@@ -2,10 +2,11 @@ import { Plugin } from "@opencode/plugin"
 import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
-import { appendText, buildSystemPart, userTurns } from "./context.js"
+import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
 import { confirmParticipation } from "./consent.js"
 import { Coalescer, SessionStatusMap, WakeBudget, makeBatchDeliverer, makeDeliverer } from "./deliver.js"
 import { SessionFilter } from "./filter.js"
+import { IdleController } from "./idle.js"
 import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
 import { PluginStore } from "./store.js"
@@ -13,7 +14,8 @@ import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./to
 
 
 const log = consoleLogger("[masp]")
-import type { PluginHost, Registration, SessionInfo } from "./types.js"
+const TURN_ENDS = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"])
+import type { PluginHost, Registration, SessionContextLike, SessionInfo } from "./types.js"
 import { SessionWatcher } from "./watcher.js"
 import { UsageSender, usageFromEvent } from "./usage.js"
 
@@ -66,19 +68,35 @@ export default Plugin.define({
     // LLD 11: each step's tokens, from the event OpenCode already sends, kept per session and sent when it goes idle or every
     // 30 seconds. Out of band: nothing here is in a request path and nothing is added to any request (LLD 11 §7 A10).
     const usage = options.usage.enabled ? new UsageSender(client, store, log) : undefined
+    const adding = new Map<string, Promise<void>>()   // per session, the samples still being added, in event order
     const models = new Map<string, Promise<SessionInfo["model"]>>()
     const modelOf = (sessionID: string) => {
       if (!models.has(sessionID)) models.set(sessionID, host.session.get({ sessionID }).then(s => s.model).catch(() => undefined))
       return models.get(sessionID)!
     }
+    // LLD 13 §6: keep a stopped session's cache warm through a short break, then close it out while it is still warm. Needs the
+    // host's synthetic turns and the usage the plan is computed from.
+    const idle = options.dispatch.enabled && options.usage.enabled && typeof host.session.synthetic === "function"
+      ? new IdleController({ host, client, agentOf: (id) => store.getAgent(id).then(r => r?.agentID), isIdle: (id) => statuses.get(id) === "idle", log })
+      : undefined
     watcher.start({
+      onEvent: (sessionID, type, data) => {
+        if (!idle) return
+        // The plan reads the Agent's usage, so the turn that just ended is reported first, including a sample still waiting
+        // for its model lookup (the end of the turn can arrive before it).
+        if (type === "session.idle" || TURN_ENDS.has(type)) void (adding.get(sessionID) ?? Promise.resolve()).then(() => usage?.flush(sessionID)).then(() => idle.onEvent(sessionID, type, data))
+        else idle.onEvent(sessionID, type, data)
+      },
       onUsage: (sessionID, event) => {
         if (!usage) return
-        void modelOf(sessionID).then(model => {
-          const item = usageFromEvent(event, model)
+        const kind = idle?.kindOf(sessionID)
+        const added = Promise.all([adding.get(sessionID), modelOf(sessionID)]).then(([, model]) => {          const item = usageFromEvent(event, model)
+          if (item && kind && item.sample.kind === "turn") item.sample.kind = kind
           if (item) usage.add(sessionID, item)
           if (statuses.get(sessionID) === "idle") void usage.flush(sessionID)
-        })
+        }).catch((e) => log.debug(`usage sample for ${sessionID} dropped`, e))
+        adding.set(sessionID, added)
+        void added.finally(() => { if (adding.get(sessionID) === added) adding.delete(sessionID) })
       },
       onCreated: (data) => void considerLive(data.sessionID).catch((e) => log.warn(`could not consider ${data.sessionID}`, e)),
       onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),
@@ -117,7 +135,7 @@ export default Plugin.define({
           const saved = rec.meta?.contextAnchor as { turn: number; text: string } | undefined
           const anchor = primary && !pending ? saved : undefined
           let injected = false
-          if (anchor && anchor.turn <= users.length) { appendText(users[anchor.turn - 1]!, anchor.text); injected = true }
+          if (anchor && repeatAnchor(c.messages, anchor)) injected = true
           else if (primary && users.length > 0) {
             const view = await roster.get({ agentID: rec.agentID, force: true })
             const part = buildSystemPart(c, rec.agentID, view, { maxLines: options.roster.maxLines }).part
@@ -137,6 +155,17 @@ export default Plugin.define({
           }
         }),
       )
+      // OpenCode builds its compaction request, and a `session.generate` request, without the context hook (observed on the real
+      // host, 2026-11-19): the conversation is identical but for this block, so the provider's cache missed from the first user
+      // turn on and the whole conversation was written again (670k tokens in one compaction). The same text on the same turn
+      // keeps those requests byte-identical to the conversation's. Nothing new is rendered here and nothing is stored.
+      const repeat = async (c: SessionContextLike) => {
+        const saved = (await store.getAgent(c.sessionID))?.meta?.contextAnchor as { turn: number; text: string } | undefined
+        if (saved) repeatAnchor(c.messages, saved)
+      }
+      for (const kind of ["compaction", "generate"] as const) {
+        try { registrations.push(await host.session.hook(kind, repeat)) } catch (e) { log.debug(`no session ${kind} hook on this OpenCode`, e) }
+      }
     } else if (options.roster.enabled) log.warn("this OpenCode has no session.hook; the active table is not injected (OpenCode 2.2.0+ needed)")
 
     // 5. Box 2, D7: the discovery tools in process; the calling session is the agent (LLD 05 §7.2).
@@ -187,6 +216,7 @@ export default Plugin.define({
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
     return () => {
       deliveryLifetime.abort()
+      idle?.stop()
       watcher.stop()
       void usage?.stop()
       queue.stop()

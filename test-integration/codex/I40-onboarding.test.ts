@@ -96,6 +96,8 @@ describe.skipIf(!codexBinary())("I40 Codex native onboarding", () => {
       await host.install(server.baseUrl)
       const config = readFileSync(join(host.codexHome, "config.toml"), "utf8")
       expect(config).toContain("# foreign comment retained")
+      // LLD 13 §7.2: the post-turn compaction share, in MASP's own block at the head of the file (a top-level key).
+      expect(config.startsWith("# BEGIN MASP MANAGED SETTINGS\nmodel_post_turn_compact_threshold_percent = 50\n# END MASP MANAGED SETTINGS\n")).toBe(true)
       const args = ["setup", "--platform", "codex", "--server", server.baseUrl, "--no-service", "--no-watch"]
       const run = (env = host.env, extra: string[] = []) => runNode(installedCli(host.home), [...args, ...extra], env, host.home)
       const repeated = await Promise.all([run(), run()])

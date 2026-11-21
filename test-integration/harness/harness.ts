@@ -81,6 +81,11 @@ export interface Rig {
   // How many model requests the host has sent for this Agent, when observable (OpenCode's loopback model); else undefined.
   modelRequestCount(agentID: string): Promise<number | undefined>
 
+  // LLD 13 §7.2, where the host has the mechanism (Claude Code today; Codex after spikes S1–S3): what the built hook prints for
+  // the host's PreCompact, and what a resume of a session the host reports as cold prints (the user's line, the model's context).
+  preCompact?(s: HostSession): Promise<string>
+  resume?(s: HostSession, contextTokens: number, expired: boolean): Promise<{ systemMessage?: string | undefined; context?: string | undefined }>
+
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup
   configText(): string                                                     // the platform's config file as it is now

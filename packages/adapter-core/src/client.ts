@@ -1,3 +1,4 @@
+import { AgentIdle, type IdleAction } from "@masp/shared"
 import { AgentsOutput, Dispatch, DispatchListResponse, RegisterResponse, RosterEntry, UsageCursorConflict, UsageReportResponse, type AgentsInput, type DeliveredVia, type RegisterRequest, type UsageReport } from "@masp/shared"
 import type { DeliveredOutcome, DispatchClient } from "./dispatch.js"
 import type { UsageAnswer, UsageClient } from "./usage.js"
@@ -110,6 +111,24 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     } catch {
       return undefined
     }
+  }
+
+  // LLD 13 §5 and §9: the idle plan's inputs, and the ledger record of one idle action. Under the host's adapter credential
+  // with no Agent, as for the cache model: nothing here is ever answered to an Agent, so no figure can reach a model.
+  async idle(agentID: string): Promise<AgentIdle | undefined> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/idle`, { headers: this.authHeaders(), signal: AbortSignal.timeout(this.timeoutMs) })
+      if (!res.ok) return undefined
+      const parsed = AgentIdle.safeParse(await res.json())
+      return parsed.success ? parsed.data : undefined
+    } catch { return undefined }
+  }
+
+  async idleAction(agentID: string, action: IdleAction): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/idle`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders() }, body: JSON.stringify(action), signal: AbortSignal.timeout(this.timeoutMs) })
+      return res.ok
+    } catch { return false }
   }
 
   async describe(agentID: string, patch: { handle?: string; title?: string; summary?: string }): Promise<DescribeOutcome> {

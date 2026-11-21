@@ -78,6 +78,7 @@ Setup never restarts a host application, trusts hooks for you or approves SubSpa
 | `--no-service` | Configure adapters without installing or starting MainSpace; a matching authenticated server must already be running |
 | `--plan` | Show the proposed runtime and configuration changes without writing |
 | `--no-watch` / `--watch` | Disable or enable future-host reconciliation |
+| `--codex-compact <percent|off>` | Codex only. The share of the context window above which Codex compacts after a turn has ended (default 50, from 20 to 95). MASP writes `model_post_turn_compact_threshold_percent` in its own block at the head of `config.toml`; it applies to every Codex thread on the machine. A value you set yourself is left alone. `off` removes MASP's block |
 | `--claude-transport relay\|http` | Claude Code transport: the local stdio relay (default for new installs) or direct HTTP. Existing installs keep their selected transport |
 | `--resume` | Resume the same interrupted operation after inspecting its journal |
 | `--json` | Machine-readable output |
@@ -205,6 +206,14 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_COLD_WAKE_MAX_CONTEXT` | `50000` | A room message does not wake a cold recipient whose context is larger |
 | `MASP_HELD_NOTICE_S` | `120` | A room message held this long produces the local held-message notice |
 | `MASP_WAIT_BUDGET_S` / `MASP_WAIT_BUDGET_READS` | `1800` / `20` | Waiting in turn: per Agent and room, the waiting and the waited reads that returned messages allowed between two user prompts |
+| `MASP_WARM_WINDOW_S` | `600` | LLD 13 §5. How long after work stops a session's cache is kept warm before it is closed out |
+| `MASP_KEEPALIVE_MARGIN_S` | `30` | A keep-alive (or a close-out) is sent this long before the cache would expire |
+| `MASP_IDLE_MIN_CONTEXT` | `100000` | Below this context neither a keep-alive nor a close-out is sent |
+| `MASP_CHECKPOINT` | `on` | `off` stops the Claude Code and Codex `Stop` checkpoint (one continuation of a turn ending close to the host's compaction, for the Agent to save its place) |
+| `MASP_KEEPALIVE` / `MASP_CLOSEOUT` | `on` / `on` | `off` drops keep-alives (the close-out then comes at the cache's own last warm moment) or close-outs. Both `off` restore the earlier behavior exactly |
+| `MASP_ADDED_BUDGET_PCT` | `1` | The most MASP's own requests may add, as a share of everything the Agent has consumed (owner decision) |
+
+Warm window and close-out (LLD 13, OpenCode): when a session with a large context stops, the plugin may send one keep-alive per cache lifetime inside the window (a one-word exchange that renews the cache) and then a close-out (the Agent saves its task, state and next step to its self-space, then OpenCode compacts the session while the cache is warm). Each is sent only when it costs less than it saves and fits the 1% budget; any user prompt cancels it. Their requests are counted apart (`keepalive`, `closeout`) under `masp usage conditions`, with the returns inside and after the window (`pause_return`, `pause_late`). On Claude Code a `PreCompact` hook tells every compaction to keep the Agent's place, and a resume the host reports as cold above the Agent's floor shows the user one line; nothing is started.
 
 Token optimization (LLD 12) uses the same usage records. Nothing it does compacts, stops, slows or re-routes an Agent, and it holds no price. What reaches a model: a fixed working-rules paragraph in the context block once per context, and at most three short optimization notices per context, each delivered with the Agent's next turn and never starting one. The owner sees the conditions under Usage ("Where tokens went"), on each Agent's page (its cache line and "Ask to checkpoint") and through `masp usage conditions`. The OpenCode plugin's `dispatch.coalesceMs` (default 15000) gathers a burst of room messages into one started turn.
 

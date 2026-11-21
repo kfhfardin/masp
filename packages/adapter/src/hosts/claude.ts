@@ -9,8 +9,9 @@ import type { HostEvidence } from "../install/policy.js"
 export const claudeDirectory = () => claudeConfigDir()
 export const claudeSettings = () => join(claudeDirectory(), "settings.json")
 export const claudeMcp = () => process.env.CLAUDE_CONFIG_DIR ? join(claudeDirectory(), ".claude.json") : join(home(), ".claude.json")
-const events = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse"]
-const sync = new Set(["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"])
+// LLD 13 §7.2: PreCompact is sync, because its stdout becomes the summary's instructions.
+const events = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse", "PreCompact"]
+const sync = new Set(["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PreCompact"])
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const normalize = (value: string) => process.platform === "win32" ? value.replace(/\\/g, "/").toLowerCase() : value
 export function patchClaude(text: string, options: HostConfigOptions, kind: "settings" | "mcp"): string {

@@ -3,13 +3,14 @@
 // print nothing (LLD §8.3). A MASP problem must never block Claude, so every path ends in exit 0.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, ClaudeMeta, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir } from "@masp/adapter-core"
+import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir } from "@masp/adapter-core"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
 import { MASP_TOOL_PREFIX, preToolUseDecision, type PreToolUseCall } from "./pretooluse.js"
 import { readHead, scanTranscripts } from "./scanner.js"
 import { meterEvent, sweepUsage } from "./usage.js"
+import { usageFromTranscript } from "./transcript.js"
 import type { HookInput } from "./types.js"
 
 const DEFAULT_SERVER = "http://127.0.0.1:8787"
@@ -97,6 +98,9 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       rosterMaxLines: meta.roster?.maxLines,
       dispatch: meta.dispatch?.enabled === false ? undefined : client,
       wakeBudget: meta.dispatch?.wakeBudget,
+      idle: client,
+      // LLD 13 §7.2 step 4: needs the usage records (the budget counts what the Agent consumed), so it follows them.
+      checkpoint: meta.usage?.enabled === false ? undefined : { client, context: (p) => newestContext(usageFromTranscript(readTail(p))) },
     })
     const out = await dispatcher.handle(input)
     if (input.hook_event_name === "PreToolUse") {
@@ -112,14 +116,21 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     }
     await queue.idle(5_000)
     // The only stdout this script ever produces: documented hook JSON, on the events Claude Code reads it from.
-    if (out?.additionalContext && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: out.additionalContext } }) + "\n")
+    if ((out?.additionalContext || out?.systemMessage) && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
+      // `systemMessage` is shown to the user only (LLD 13 §7.2); `additionalContext` reaches the model.
+      const system = input.hook_event_name === "SessionStart" && out.systemMessage ? { systemMessage: out.systemMessage } : {}
+      const context = out.additionalContext ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: out.additionalContext } } : {}
+      process.stdout.write(JSON.stringify({ ...system, ...context }) + "\n")
+    } else if (out?.compactInstructions && input.hook_event_name === "PreCompact") {
+      // PreCompact: plain stdout becomes instructions for the summary (under the host's 10,000-character cap).
+      process.stdout.write(out.compactInstructions + "\n")
     } else if (out?.decision === "block" && input.hook_event_name === "Stop") {
       process.stdout.write(JSON.stringify({ decision: "block", reason: out.reason }) + "\n")
     }
     // LLD 11: the turn's token counts, read from the transcript after the answer above is written. Prints nothing; a failure
     // here only leaves usage to be read next time (LLD 11 §7 A3, A5).
-    if (meta.usage?.enabled !== false) await meterEvent(input, store, new MainSpaceClient(server, 2_000, fetch, authHeaders), dir).catch((e) => log.debug("usage not reported", e))
+    // Not after a checkpoint block: the Stop that ends the checkpoint reads both, so its requests are seen after its reason.
+    if (meta.usage?.enabled !== false && out?.reason !== CHECKPOINT_TEXT) await meterEvent(input, store, new MainSpaceClient(server, 2_000, fetch, authHeaders), dir).catch((e) => log.debug("usage not reported", e))
   } catch (e) {
     log.error("hook failed", e)
   }
