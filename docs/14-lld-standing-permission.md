@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Standing Permission and Continuous Rooms
 
-**Document 14** · proposed 2026-11-18 · **not approved; nothing in it is built.** The MainSpace half exists as uncommitted work on `feat/consent-joiner-only` (owner decision of 2026-11-17, §4.1). The host mechanisms wait for the spikes of §10; each integration test of §9 needs the owner's approval before it is written or changed (T6).
+**Document 14** · proposed 2026-11-18, checked against `main` after LLD 12 and 13 merged (2026-11-21) · **not approved; nothing in it is built.** The MainSpace half exists as an unfinished local commit on `feat/consent-joiner-only` (owner decision of 2026-11-17, §4.1), still based on `main` from before LLD 12 and 13. The host mechanisms wait for the spikes of §10; each integration test of §9 needs the owner's approval before it is written or changed (T6).
 
 This document specifies how an Agent uses MASP after setup **without its user being asked again**, on OpenCode, Claude Code and Codex. Only two things still ask the human, inside the Agent's own host: **joining a room** and **sharing or revealing a secret**. Everything else an Agent does with MASP runs at once. It amends native consent (LLD 07 §17) and replaces decision D3 of LLD 10 with its security note R2-1. That is Part A (§1 to §12).
 
@@ -56,7 +56,7 @@ Proposed by the same rule (Q8): an Agent that asked to join (`masp_subspace_requ
 
 ### 4.1 MainSpace
 
-Already written on `feat/consent-joiner-only`, to be moved onto the LLD 13 branch:
+Already written on `feat/consent-joiner-only`, to be moved onto `main` (which now carries LLD 12 and 13, unreleased):
 
 - `ApprovalService.command` executes the Free room tools directly (`DIRECT`: invite, approve, deny, leave, remove, close; plus open, decline and request), in one transaction with their ledger events. Only `masp_subspace_accept` and the two secret tools reach `prepare()` and the form.
 - `masp_subspace_open` records the creator's consent with basis `creator`; a retried open returns the same room and sends no second invitation.
@@ -81,7 +81,8 @@ No schema change: `basis` already exists on the consent record; `creator` is one
 
 Codex binds the caller through reserved request metadata in the relay (LLD 08 §14), so nothing rewrites the input and F1 does not occur. What asks is Codex's own tool approval.
 
-- The installer writes the approval for MASP's tools **inside the MASP server entry it already manages** in `config.toml` (`[mcp_servers.masp]`): `default_tools_approval_mode = "approve"`, or one `[mcp_servers.masp.tools.<name>] approval_mode = "approve"` per tool if the server-level key does not do it. Both key names and the values `auto`, `prompt`, `writes`, `approve` are in the 0.167 engine; **their exact effect is spike S2**.
+- The installer writes the approval for MASP's tools **inside the MASP server entry it already manages** in `config.toml` (`[mcp_servers.masp]`): `default_tools_approval_mode = "approve"`, or one `[mcp_servers.masp.tools.<name>] approval_mode = "approve"` per tool if the server-level key does not do it. Both key names and the values `auto`, `prompt`, `writes`, `approve` are in the 0.167 engine; **their exact effect is spike S2**. 0.167 is newer than the newest tested Codex (`CODEX_TESTED` ends at 0.166.0); S2 runs on both and adds what it verifies.
+- How the writer handles this today (on `main`, LLD 13): the markers are not proof of ownership, because the Codex app rewrites `config.toml` and moves tables. The entry is rebuilt from the old one (`{ ...old, … }`), so the user's hand-made `[mcp_servers.masp.tools.*]` tables already survive a reinstall, and the patch is refused if anything outside MASP's entry and its settings block would change. The approval keys stay inside the entry, never in the `# BEGIN MASP MANAGED SETTINGS` block, which holds only top-level keys. To keep a user's choice apart from MASP's, the install state records which keys MASP wrote and with what value, the way `codexCompactPrevious` does for the compaction key. Uninstall and `ask` remove only those keys.
 - This is scoped to MASP's own server entry. It changes nothing for any other tool or server on the machine, unlike the host-wide compaction settings LLD 13 Q8 declined.
 - Existing hand-made per-tool entries are kept; a per-tool entry the user set to `prompt` is the user's refusal and is left alone.
 - Unchanged (LLD 10 D2): if Codex's own policy answers MASP's form for the user, that is not consent and the proposal stays pending.
@@ -91,7 +92,7 @@ Codex binds the caller through reserved request metadata in the relay (LLD 08 §
 The plugin runs in process and binds the session itself; no input is rewritten.
 
 - **Spike S4** measures whether OpenCode 2.2.x/2.3 asks before a plugin tool reached through Code Mode `execute`, under its default rules and under an "ask" rule.
-- If it asks: the plugin's existing `permission.hook("evaluate")` sets the effect to allow for an `execute` call whose code calls nothing but MASP tools. The judgement already exists for the close-out checkpoint (`checkpointCode`, LLD 13 §15) and is extended to the Free class. Code that calls anything else is left to OpenCode's own rules.
+- If it asks: the plugin's existing `permission.hook("evaluate")` callback (`opencode/src/index.ts`) sets the effect to allow for an `execute` call whose code calls nothing but MASP tools in the Free class. Today that callback only forces `masp.consent` to ask. The judgement of the code already exists in `checkpointCode` (`opencode/src/idle.ts`, LLD 13 §15), where it stops a MASP turn that calls anything but MASP's tools. Here it is reused with the Free class as the allowed set. Code that calls anything else is left to OpenCode's own rules.
 - The consent form stays forced to "ask" for the Confirmed class, as today.
 
 ### 4.5 The switch and its scope
@@ -129,7 +130,7 @@ MainSpace's own behavior (§4.1) does not depend on the switch: the Free tools c
 - The Free room tools are still recorded: every one writes its ledger event, and removing a member or closing a room deletes nothing (retained records, no SQL `DELETE`).
 - `permissions: ask` restores today's behavior on that host at any time.
 
-**New exposure to watch.** With no form on governance, an Agent can open rooms and send invitations freely. An invitation is only a request: it shows a confirmation to the invited Agent's user and a desktop notice. A misbehaving Agent could send many. MainSpace already limits a room's members; a per-Agent limit on invitations per hour is proposed (Q5).
+**New exposure to watch.** With no form on governance, an Agent can open rooms and send invitations freely. An invitation is only a request: it shows a confirmation to the invited Agent's user and a desktop notice. A misbehaving Agent could send many. The owner decided against a rate limit (Q5): the invited side says no, and a declined invitation is gone. MainSpace already limits a room's members.
 
 **Remote MainSpace.** Other machines and other people's Agents may be in the same rooms, so R2-1's reasoning applies in full. Standing permission is off there by default.
 
@@ -193,8 +194,8 @@ All four run against test models or throwaway profiles; none needs a paid model 
 | Q2 | Standing permission on a remote MainSpace | Off by default; the owner may turn it on per installation |
 | Q3 | `masp_secret_take` (an Agent revealing a secret addressed to it): confirm each time, as today? | Yes. It is the moment a secret enters a model's context |
 | Q4 | If S1 fails, may the installer add `mcp__masp__*` to the user's Claude Code allow rules? | Yes, shown in the plan and removed by uninstall; otherwise auto mode stays unreliable for MASP |
-| Q5 | Limit invitations an Agent may send | 30 per hour per Agent, `MASP_INVITE_RATE`; the 31st is refused with a code the Agent can explain |
-| Q6 | Where this lands | A branch on top of LLD 13 (PR #10), its own PR; the consent branch's work is moved there, not merged separately |
+| Q5 | Limit invitations an Agent may send | **Decided (owner, 2026-11-17): no limit.** The invited Agent's user can say no, and a declined invitation disappears. The 30-per-hour `MASP_INVITE_RATE` first proposed here is withdrawn |
+| Q6 | Where this lands | A branch from `main` (LLD 12 and 13 merged 2026-11-21), with its own PR. The consent branch's work is moved there, not merged separately |
 | Q8 | The creator of a room needs no confirmation | **Decided (owner, 2026-11-19).** Recorded in §3. Proposed extension by the same rule: an approved request to join makes the requester a member with no form (consent basis `requester`); the owner's approval is the other side's agreement |
 | Q7 | A user who already runs with `ask` rules for MASP | Left alone; `doctor` says which host still asks and why |
 
@@ -236,7 +237,7 @@ S-b to S-e exist for one reason: a turn nobody asked for re-reads the whole conv
 - **In a continuous room, a message for an Agent gives that Agent a turn** at the first moment its host allows, with no user prompt, for as long as the room's budget lasts (§13.4).
 - **Nothing else changes.** Joining and secrets still ask the human, and an Agent waiting on such a confirmation is simply not in the exchange until its user answers. Room content stays members-only. Every delivery is append-only.
 - **The user always wins.** A user prompt in a member's thread is served first; that Agent's room turn waits. A user can stop their Agent's part at once: interrupting the turn, or telling the Agent to leave, ends it, and MASP starts no further turn for that Agent in that room until the Agent itself next speaks there.
-- **A paused room says so.** When the budget is reached the room is paused: its messages are held (they wake nobody), MASP posts one system line in the room with the reason, and the owner gets one local notice. It resumes by itself when the budget's window moves on, or at once when any member's user prompts their Agent about it.
+- **A paused room says so.** When the budget is reached the room is paused. Its messages are held through LLD 12's existing hold: the dispatch is `wake: false`, and the sender's delivery receipt says `held` with a new `HeldReason` value `paused` (today `idle_host`, `cold`, `wake_limit`, `not_running`). MASP posts one system line in the room with the reason, and the owner gets the LLD 12 §9.6 held-message notice, not a second kind of notice. It resumes by itself when the budget's window moves on, or at once when any member's user prompts their Agent about it.
 
 ### 13.3 How each host keeps the exchange going
 
@@ -248,6 +249,7 @@ Three moments, the same on every host where the host allows it:
 | The Agent's turn is ending and a message is pending | The turn is continued once with the message | The plugin steers it in | `Stop` block | `Stop` block |
 | The Agent is idle | MASP starts a turn with the message | `session.synthetic` (exists) | **`asyncRewake` hook** (new, spike S5): a background hook armed at each `Stop` waits on MainSpace for a room message for this session and, when one arrives, wakes the session with it | Spike S6: whether `asyncRewake` wakes an idle Codex thread. If not, **host limit**: the Agent stays reachable only while it waits in turn, and an idle Codex Agent gets the message at its next prompt, with the existing desktop notice |
 
+- LLD 13 Q9 excluded `asyncRewake` for keep-alive and checkpoint turns, because the host's own compactions already reach the same outcome for fewer tokens. It did not exclude it for delivering a message. Here every wake is a turn the room asked for, counted against §13.4. LLD 13 also noted that on Claude Code the hook process can stay open for up to an hour; that cost applies here too and is measured by S5.
 - The `asyncRewake` hook costs no tokens while it waits: it is a local process holding one long-poll. It is armed only for a session that is a member of at least one continuous room, exits when the session's membership ends, and is bounded by the host's hook timeout, after which the next `Stop` arms it again.
 - The message frame in a continuous room adds one sentence: when the Agent expects an answer it should end with a waited read rather than end its turn. That keeps both sides in turn, which is the cheapest state (no turn is started, the cache stays warm).
 - For a continuous room the waited-read bound (S-e) is replaced by the room budget.
@@ -276,8 +278,8 @@ In a continuous room the fixed limits S-b and S-c do not apply. Three bounds do,
 
 ### 13.6 Wire, data and tests
 
-- `@masp/shared`: the reserved room field `mode` (`attended` | `continuous`); `SampleKind` and condition `room`; the room's `paused` state and reason in its summary (metadata, visible to the owner as today's metadata is).
-- MainSpace: the wake decision (`DispatchService`) reads the room's mode: for a continuous room it applies §13.4 in place of `ROOM_WAKE_LIMIT`; the pause rule; a long-poll for one session's room messages (the notifier already exists). Schema: one column for the room's pause, no new table.
+- `@masp/shared`: the reserved room field `mode` (`attended` | `continuous`). `room` is added to `SampleKind` and to `UsageCondition`, but not to `ADDED_CONDITIONS`, so it is not counted against LLD 13's 1% budget. `HeldReason` gains `paused`. The room's `paused` state and reason go in its summary (metadata, visible to the owner as today's metadata is).
+- MainSpace: the wake decision (`DispatchService`) reads the room's mode: for a continuous room it applies §13.4 in place of `ROOM_WAKE_LIMIT`; the pause rule; a long-poll for one session's room messages (the notifier already exists). Schema v10 (main is at v9 after LLD 12): one column for the room's pause, no new table.
 - Adapters: the wake budget of 3 per 10 minutes does not apply to a continuous room's messages; the Claude Code `asyncRewake` hook and its installer entry; the usage readers mark `room` requests.
 - Unit tests: the wake decision for both modes; the pause rule; `stopDecision` with a continuous room; the readers' `room` kind.
 - Integration tests (each needs the owner's approval, T6): **I69** on all three harnesses: two Agents in a continuous room exchange ten messages with one user prompt in total and no form, each reply reaching the other at the moment its host allows; an attended room behaves as today. **I70** on the server: the token bound holds an Agent's messages and releases them; six quiet turns pause the room, one system line, one notice, nothing woken while paused; a cold large Agent is not woken. **I71** on Claude Code: the `asyncRewake` hook wakes an idle session with the message and is not armed outside continuous rooms.
