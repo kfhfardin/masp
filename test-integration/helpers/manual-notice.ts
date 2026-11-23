@@ -41,8 +41,7 @@ try {
 
   step("The synthetic owner opens a room and invites @m11-peer")
   const opened = await post("/v1/subspaces", authHeaders(base, ownerID, "opencode"), { agent_id: ownerID, purpose: "M11 private purpose (never shown in a notice)", members: [peerID] })
-  const decided = await post(`/v1/approvals/${String(opened.body.approval_id)}/decision`, authHeaders(base, ownerID, "opencode"), { decision: "approve_once" })
-  console.log(`room opened: ${decided.body.status}`)
+  console.log(`room opened: ${String(opened.body.subspace_id)}`)
 
   step("Check 2: one notice now. LOOK AT YOUR SCREEN: a small \"MASP invitation\" window in front of other windows (bottom-right on Windows) saying \"@m11-owner invited @m11-peer (Claude Code, notice-demo). Open that session to confirm.\" with only an OK button, plus the same entry in the notification list. Click OK to continue.")
   const second = notify()
@@ -52,7 +51,7 @@ try {
   const third = notify()
   console.log(JSON.stringify(third))
 
-  passed = first.shown === 0 && second.shown === 1 && third.shown === 0 && decided.body.status === "executed"
+  passed = first.shown === 0 && second.shown === 1 && third.shown === 0 && typeof opened.body.subspace_id === "string"
   step(passed
     ? "Automatic checks passed. M11 passes if exactly one MASP window appeared with that text, its only button was OK, and no second one followed."
     : "Automatic checks FAILED; see the output above.")

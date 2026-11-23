@@ -59,12 +59,10 @@ if (process.argv[2] === "--launch") {
     const owner = (await registered.json() as { agent_id: string }).agent_id
     const headers = authHeaders(server.baseUrl, owner)
     const proposed = await fetch(server.baseUrl + "/v1/subspaces", { method: "POST", headers, body: JSON.stringify({ agent_id: owner, purpose: "M5 native human permission check", members: [ocAgent, ccAgent] }) })
-    const proposal = await proposed.json() as { approval_id: string }
-    await fetch(`${server.baseUrl}/v1/approvals/${proposal.approval_id}/decision`, { method: "POST", headers, body: JSON.stringify({ decision: "approve_once" }) })
-    const completed = await (await fetch(`${server.baseUrl}/v1/approvals/${proposal.approval_id}`, { headers })).json() as { result: { subspace_id: string } }
-    const room = completed.result.subspace_id
+    // LLD 14 §3: opening runs at once and returns the room.
+    const room = (await proposed.json() as { subspace_id: string }).subspace_id
     const quote = (s: string) => "'" + s.replaceAll("'", "''") + "'"
-    const prompt = `This is the M5 manual MASP permission check. Use only MASP tools. Call masp_whoami. Accept invitation to ${room}; the user will decline the first consent form. Retry acceptance exactly once with a fresh call, so the user can approve the second form. Then send two messages M5_CC_ONE and M5_CC_TWO and set field cc_status=text:ready; these must not need more consent prompts. Stop and report. Never fabricate an approval response, use shell, or call private HTTP routes.`
+    const prompt = `This is the M5 manual MASP permission check. Use only MASP tools. Call masp_whoami. Accept invitation to ${room}; joining needs no confirmation. Then send two messages M5_CC_ONE and M5_CC_TWO and set field cc_status=text:ready; these must not need more consent prompts. Stop and report. Never fabricate an approval response, use shell, or call private HTTP routes.`
     const launcher = join(home.home, "open-claude.ps1")
     writeFileSync(launcher, `$env:MASP_DATA_DIR = ${quote(server.dataDir)}\n$env:MASP_SERVER = ${quote(server.baseUrl)}\nSet-Location ${quote(home.project2)}\n& claude --setting-sources= --settings ${quote(settings)} --strict-mcp-config --mcp-config ${quote(mcp)} --session-id ${quote(ccSession)} --name "M5 native consent" --tools= --allowedTools "mcp__masp__*" -- ${quote(prompt)}\n`)
     state.claudeLauncher = launcher
@@ -72,21 +70,17 @@ if (process.argv[2] === "--launch") {
     state.room = room
     state.opencodeAgent = ocAgent
     state.claudeAgent = ccAgent
-    state.stage = "OpenCode: decline the first participation prompt"
+    state.stage = "OpenCode: joining with no prompt"
     save()
     const tool = async (name: string, input: Record<string, unknown>) => {
       const response = await fetch(`${oc.baseUrl}/api/rpc/masp/tool?location[directory]=${encodeURIComponent(home.project)}`, { method: "POST", headers: oc.headers, body: JSON.stringify({ input: { sessionID: session.id, name, input } }) })
       const body = await response.json() as { data?: { output?: Record<string, unknown> } & Record<string, unknown>; output?: Record<string, unknown> }
       return { ok: response.ok, body: body.data?.output ?? body.output ?? body.data ?? body }
     }
-    const first = await tool("masp_subspace_accept", { subspace_id: room })
-    state.firstJoin = first
-    if (first.ok && first.body.relation === "member") throw new Error("First join was approved; decline-first scenario needs repeating")
-    state.stage = "OpenCode: approve the second participation prompt"
-    save()
-    const second = await tool("masp_subspace_accept", { subspace_id: room })
-    state.secondJoin = second
-    if (!second.ok || second.body.relation !== "member") throw new Error("Second join did not complete")
+    // LLD 14 §4.8: joining needs no confirmation, so the first accept joins with no prompt.
+    const joined = await tool("masp_subspace_accept", { subspace_id: room })
+    state.join = joined
+    if (!joined.ok || joined.body.relation !== "member") throw new Error("Join did not complete")
     state.messageOne = await tool("masp_subspace_say", { subspace_id: room, text: "M5_OC_ONE" })
     state.messageTwo = await tool("masp_subspace_say", { subspace_id: room, text: "M5_OC_TWO" })
     state.field = await tool("masp_field_set", { subspace_id: room, name: "oc_status", type: "text", value: "ready" })
@@ -95,12 +89,12 @@ if (process.argv[2] === "--launch") {
     await waitFor(async () => {
       const view = await (await fetch(`${server.baseUrl}/v1/subspaces/${room}`, { headers: authHeaders(server.baseUrl) })).json() as { members: { id: string; ended_at: number | null }[] }
       return view.members.some(m => m.id === ccAgent && m.ended_at === null)
-    }, 600000, "human-approved Claude participation")
+    }, 600000, "Claude participation")
     state.stage = "OpenCode: approve the separate redacted secret prompt"
     save()
     state.secretPut = await tool("masp_secret_put", { subspace_id: room, name: "m5_token", value: "M5-synthetic-only", for: ccAgent })
     if (!(state.secretPut as { ok: boolean; body: Record<string, unknown> }).ok || (state.secretPut as { body: Record<string, unknown> }).body.error) throw new Error("Secret sharing did not complete")
-    state.stage = "OpenCode complete; Claude: decline first join, approve second, then ask it to take m5_token"
+    state.stage = "OpenCode complete; Claude: join (no prompt), then ask it to take m5_token"
     save()
   } catch (error) {
     state.error = String(error)

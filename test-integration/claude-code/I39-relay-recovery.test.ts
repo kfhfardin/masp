@@ -7,7 +7,7 @@ import { cleanupHome, fixtureHome, relayState } from "../helpers/universal.js"
 import { freePort, installCredentials, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 import { RelayClaude, relayProxy } from "./relay-fixture.js"
 
-it("I39: stable stdio survives outages, binds callers and native prompts, cancels and never replays uncertain operations", async () => {
+it("I39: stable stdio survives outages, binds callers, joins with no prompt, forwards secret prompts, cancels and never replays uncertain operations", async () => {
   const { home, env } = fixtureHome()
   const port = await freePort()
   let server: RunningServer | undefined = await startServer({ port, dataDir: join(home, ".masp") })
@@ -22,7 +22,8 @@ it("I39: stable stdio survives outages, binds callers and native prompts, cancel
     await waitFor(async () => relayState(home) === "ready", 15_000, "relay ready")
     const a = await host.session(), b = await host.session(), child = await host.session(a)
     // LLD 14 §4.2: with standing permission (the default for a local MainSpace) the hook answers allow with the bound input
-    // for every MASP call, in every mode; with `permissions: ask` a tool with no MASP form gets the bound input and no decision.
+    // for every MASP call, in every mode; with `permissions: ask` only a tool with a MASP form (secrets, LLD 14 §4.8) is allowed
+    // and every other tool, joining included, gets the bound input and no decision.
     type Decision = { permissionDecision?: string; updatedInput?: Record<string, unknown> }
     const decide = async (tool: string, input: Record<string, unknown>, mode: string) => (await host.hook({ hook_event_name: "PreToolUse", session_id: a, tool_name: "mcp__masp__" + tool, tool_input: input, permission_mode: mode })).hookSpecificOutput as Decision
     for (const mode of ["auto", "default"]) {
@@ -37,7 +38,12 @@ it("I39: stable stdio survives outages, binds callers and native prompts, cancel
     let metaBefore: string | undefined
     try { metaBefore = readFileSync(metaPath, "utf8") } catch { metaBefore = undefined }
     writeFileSync(metaPath, JSON.stringify({ ...(metaBefore ? JSON.parse(metaBefore) as object : {}), permissions: "ask" }))
-    expect((await decide("masp_subspace_accept", { subspace_id: "sub_x" }, "auto")).permissionDecision).toBe("allow")
+    const confirmed = await decide("masp_secret_take", { subspace_id: "sub_x", name: "y" }, "auto")
+    expect(confirmed.permissionDecision).toBe("allow")
+    expect(confirmed.updatedInput).toHaveProperty("agent_token")
+    const joinAsked = await decide("masp_subspace_accept", { subspace_id: "sub_x" }, "auto")
+    expect(joinAsked).not.toHaveProperty("permissionDecision")
+    expect(joinAsked.updatedInput).toHaveProperty("agent_token")
     const asked = await decide("masp_subspace_say", { subspace_id: "sub_x", text: "y" }, "auto")
     expect(asked).not.toHaveProperty("permissionDecision")
     expect(asked.updatedInput).toHaveProperty("agent_token")
@@ -57,27 +63,30 @@ it("I39: stable stdio survives outages, binds callers and native prompts, cancel
       host.prompts[index]!.answer(decision === "accept" ? { action: "accept", content: { decision: "Allow" } } : { action: "decline" })
       return result
     }
-    // LLD 14 §3: opening runs at once with no prompt; joining and secrets are the prompted actions.
+    // LLD 14 §3, §4.8: opening and joining run at once with no prompt; secrets are the prompted actions.
     const opened = host.prompts.length
     const room = await host.call(a, "masp_subspace_open", { purpose: "I39 relay", members: [whoB.agent_id, whoChild.agent_id] })
     expect(typeof room.subspace_id).toBe("string")
     expect(host.prompts).toHaveLength(opened)
-    expect((await prompted(b, "masp_subspace_accept", { subspace_id: room.subspace_id }, "decline")).relation).toBeUndefined()
+    expect(await host.call(b, "masp_subspace_accept", { subspace_id: room.subspace_id })).toMatchObject({ relation: "member" })
+    expect(host.prompts).toHaveLength(opened)
+    expect((await prompted(b, "masp_secret_put", { subspace_id: room.subspace_id, name: "denied", value: "I39-denied-value", for: "*" }, "decline")).name).toBeUndefined()
     const busyIndex = host.prompts.length
     const held = host.call(a, "masp_secret_put", { subspace_id: room.subspace_id, name: "held", value: "I39-held-value", for: "*" })
     await waitFor(async () => host.prompts.length > busyIndex, 10_000, "held native prompt")
     expect(await host.call(b, "masp_whoami")).toMatchObject({ error: "RELAY_BUSY" })
     host.prompts[busyIndex]!.answer({ action: "decline" })
     await held
-    await prompted(child, "masp_subspace_accept", { subspace_id: room.subspace_id }, "accept", a)
+    expect(await host.call(child, "masp_subspace_say", { subspace_id: room.subspace_id, text: "not joined" }, { parent: a })).toHaveProperty("error")
     const promptCount = host.prompts.length
+    expect(await host.call(child, "masp_subspace_accept", { subspace_id: room.subspace_id }, { parent: a })).toMatchObject({ relation: "member" })
     expect(await host.call(child, "masp_subspace_say", { subspace_id: room.subspace_id, text: "free" }, { parent: a })).toHaveProperty("message_id")
+    expect(await host.call(b, "masp_subspace_say", { subspace_id: room.subspace_id, text: "free too" })).toHaveProperty("message_id")
     expect(host.prompts).toHaveLength(promptCount)
-    expect(await host.call(b, "masp_subspace_say", { subspace_id: room.subspace_id, text: "not joined" })).toHaveProperty("error")
 
     const cancellation = new AbortController()
     const cancelIndex = host.prompts.length
-    const cancelled = host.call(b, "masp_subspace_accept", { subspace_id: room.subspace_id }, { signal: cancellation.signal }).catch(() => ({ cancelled: true }))
+    const cancelled = host.call(b, "masp_secret_put", { subspace_id: room.subspace_id, name: "cancelled", value: "I39-cancelled-value", for: "*" }, { signal: cancellation.signal }).catch(() => ({ cancelled: true }))
     await waitFor(async () => host.prompts.length > cancelIndex, 10_000, "cancel prompt")
     cancellation.abort()
     await cancelled
@@ -116,6 +125,7 @@ it("I39: stable stdio survives outages, binds callers and native prompts, cancel
       expect(db.prepare("SELECT taken_at FROM subspace_secret WHERE name = 'once'").get()).toMatchObject({ taken_at: expect.any(Number) })
       expect(db.prepare("SELECT count(*) n FROM subspace WHERE purpose = 'I39 cancelled'").get()).toEqual({ n: 0 })
       expect(db.prepare("SELECT count(*) n FROM subspace WHERE purpose = 'I39 denied'").get()).toEqual({ n: 0 })
+      expect(db.prepare("SELECT count(*) n FROM subspace_secret WHERE name IN ('denied', 'held', 'cancelled')").get()).toEqual({ n: 0 })
     } finally { db.close() }
   } finally {
     await host.close()

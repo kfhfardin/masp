@@ -88,7 +88,7 @@ if (process.argv[2] === "--launch") {
     await tool("masp_subspace_say", { subspace_id: room.subspace_id, text: "M7_OC_READY" })
     await tool("masp_field_set", { subspace_id: room.subspace_id, name: "m7_oc", type: "text", value: "ready" })
     const quote = (s: string) => "'" + s.replaceAll("'", "''") + "'"
-    const ccPrompt = `This is M7 native testing. Use only MASP tools. Accept the invitation to ${room.subspace_id} using your user's native form, post M7_CC_READY, set text field m7_cc=ready, and stop. After the user says M7 after restart, read this room and post M7_CC_AFTER_RESTART. Do not reconnect MCP or fabricate approval. Report any extra consent prompt after joining.`
+    const ccPrompt = `This is M7 native testing. Use only MASP tools. Accept the invitation to ${room.subspace_id} (joining needs no confirmation), post M7_CC_READY, set text field m7_cc=ready, and stop. After the user says M7 after restart, read this room and post M7_CC_AFTER_RESTART. Do not reconnect MCP or fabricate approval. Report any consent prompt you saw while joining or after it.`
     const ccLauncher = join(home, "open-m7-claude.ps1"), cxLauncher = join(home, "open-m7-codex.ps1")
     writeFileSync(ccLauncher, `$env:MASP_DATA_DIR=${quote(data)}\n$env:MASP_SERVER=${quote(server.baseUrl)}\nSet-Location ${quote(project2)}\n& ${quote(cc)} --setting-sources= --settings ${quote(join(home, ".claude/settings.json"))} --strict-mcp-config --mcp-config ${quote(join(home, ".claude/.claude.json"))} --session-id ${quote(cs)} --name 'M7 Claude' --tools= --allowedTools 'mcp__masp__*' -- ${quote(ccPrompt)}\n`)
     writeFileSync(cxLauncher, `$env:CODEX_HOME=${quote(cx.codexHome)}\n$env:CODEX_SQLITE_HOME=${quote(cx.codexHome)}\n$env:MASP_DATA_DIR=${quote(data)}\n$env:MASP_SERVER=${quote(server.baseUrl)}\nSet-Location ${quote(cx.project)}\n& ${quote(cb)} --no-daemon resume ${quote(ct.id)} --no-alt-screen\n`)
@@ -104,7 +104,7 @@ if (process.argv[2] === "--launch") {
         else if (text.includes("m7 secret")) { phase = "secret"; step = 0 }
       }
       const plans: Record<string, [string, Json][]> = {
-        start: [["masp_whoami", {}], ["masp_subspace_accept", { subspace_id: room.subspace_id }], ["masp_subspace_accept", { subspace_id: room.subspace_id }], ["masp_subspace_say", { subspace_id: room.subspace_id, text: "M7_CX_READY" }], ["masp_field_set", { subspace_id: room.subspace_id, name: "m7_cx", type: "text", value: "ready" }]],
+        start: [["masp_whoami", {}], ["masp_subspace_accept", { subspace_id: room.subspace_id }], ["masp_subspace_say", { subspace_id: room.subspace_id, text: "M7_CX_READY" }], ["masp_field_set", { subspace_id: room.subspace_id, name: "m7_cx", type: "text", value: "ready" }]],
         after: [["masp_subspace_read", { subspace_id: room.subspace_id }], ["masp_subspace_say", { subspace_id: room.subspace_id, text: "M7_CX_AFTER_RESTART" }]],
         secret: [["masp_secret_take", { subspace_id: room.subspace_id, name: "m7_synthetic" }], ["masp_subspace_say", { subspace_id: room.subspace_id, text: "M7_CX_SECRET_RECEIVED" }]],
       }
