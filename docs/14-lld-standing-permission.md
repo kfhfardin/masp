@@ -168,21 +168,6 @@ Two changes for Codex:
   - **Claude Code dontAsk:** Claude Code refuses a `requiresUserInteraction` tool before MASP sees it, so the `PreToolUse` hook prepares the proposal itself (the same HTTP command the OpenCode plugin uses), issues the code, prints it in `systemMessage` and denies the call with the shared note.
   - **Host limit:** `claude -p` is not detected by any hook field, so a `-p` session gets the host's refusal and the local notice only if MASP saw the call.
 
-### 4.8 Codex Full access grants joining (owner, 2026-11-23)
-
-Owner: "Codex can approve if there is overall permission; we should not refuse approval." Measured on Codex 0.166.0 (real app-server, loopback model) by logging what reached MainSpace for one join per mode:
-
-| Thread | Codex's answer to MASP's form | `x-codex-turn-metadata.sandbox_mode` |
-|---|---|---|
-| Full access (`never`, `dangerFullAccess`) | `decline`, 42 ms | `danger-full-access` |
-| Read only with `never` | `decline`, 12 ms | `read-only` |
-| `auto_review` reviewer | `cancel`, under 10 ms | as the thread |
-
-- **Rule.** A Codex `decline` under one second (§4.6) on a call whose reserved metadata says `sandbox_mode: "danger-full-access"` is Codex answering for the user's own standing grant: a join is approved (`ApprovalService.hostGrant`, source `codex.full_access`, consent basis `host`) and the tool returns the joined room. Every other automatic answer stays `not_answered` with a typed code, and nothing is ever recorded as the user's refusal.
-- **Secrets are not granted this way.** They keep their own confirmation (root `AGENTS.md`): under Full access a secret still waits for the typed code.
-- **Why the metadata can be trusted.** It is the `_meta` Codex itself attaches to the MCP request, carried by the trusted relay on the transport opened with Codex's adapter credential. Tool arguments never reach it, so the model cannot set it.
-- **Other hosts.** Claude Code's widest mode (`bypassPermissions`) still shows the form, because `requiresUserInteraction` forces Claude Code's own prompt, so the human answers there. OpenCode always asks. Neither host answers MASP's form by itself, so the rule has nothing to act on there.
-
 ## 5. Same contract, three deliveries
 
 | Outcome | OpenCode | Claude Code | Codex |
@@ -192,7 +177,7 @@ Owner: "Codex can approve if there is overall permission; we should not refuse a
 | Joining and secrets ask the human | OpenCode permission request, forced to ask | MCP form through the relay; `requiresUserInteraction` so auto and bypass modes cannot skip it | MCP form through the relay; an instant `decline` is not a refusal |
 | A mode that blocks or answers the form | Typed confirmation (§4.6) | Typed confirmation (dontAsk, `-p`) | Typed confirmation (Full access, reviewer) |
 | The user's own deny or ask rule wins | Yes | Yes (documented) | Yes (a per-tool `prompt` is kept) |
-| A host answering the form by itself | Not consent | Not consent | Not consent, except a join under Full access (§4.8) |
+| A host answering the form by itself | Not consent | Not consent | Not consent |
 
 ## 6. Security: what changes and what holds
 

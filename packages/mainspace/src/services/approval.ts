@@ -17,8 +17,6 @@ type Payload = Record<string, unknown>
 const TYPED_ACTIONS = new Set<string>(["masp_subspace_accept", "masp_secret_put", "masp_secret_take"])
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 export type TypedDecisionSource = "typed.claude-code" | "typed.codex" | "typed.opencode"
-// LLD 14 §4.8 (owner, 2026-11-23): Codex Full access is the user's own standing grant, and Codex answers MASP's form for it.
-export type HostGrantSource = "codex.full_access"
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v)
 
 export class ApprovalService {
@@ -144,16 +142,6 @@ export class ApprovalService {
       this.event("approval.code_issued", actor.agentID, row)
     })
     return { code, expires_at: row.expires_at, prompt }
-  }
-
-  // LLD 14 §4.8: the user gave the thread Full access (Codex `never` with no sandbox), so Codex answers MASP's form at once
-  // instead of showing it. A join then counts as the user's own grant, consent basis `host`. Secrets are not granted this way:
-  // they keep their own confirmation (the typed code). Undefined when the approval is not a pending join.
-  hostGrant(actor: Agent, approvalID: string, source: HostGrantSource): ApprovalView | undefined {
-    const row = this.repo.getApproval(approvalID)
-    if (!row || row.agent_id !== actor.agentID || row.host_session_id !== actor.sessionID) throw new AuthError("FORBIDDEN", 403)
-    if (row.state !== "pending" || row.action !== "masp_subspace_accept") return undefined
-    return this.decide(actor, approvalID, "approve_once", source)
   }
 
   // The human typed `masp allow <code>` or `masp deny <code>` in this Agent's own thread; the host's prompt hook relays it.
@@ -297,7 +285,7 @@ export class ApprovalService {
     })
   }
 
-  decide(actor: Agent, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation" | "codex.elicitation" | TypedDecisionSource | HostGrantSource): ApprovalView {
+  decide(actor: Agent, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation" | "codex.elicitation" | TypedDecisionSource): ApprovalView {
     return this.repo.transaction(() => {
       const row = this.repo.getApproval(id)
       if (!row || row.principal_id !== actor.principalID || row.agent_id !== actor.agentID || row.host_session_id !== actor.sessionID) throw new AuthError("FORBIDDEN", 403)
@@ -315,7 +303,7 @@ export class ApprovalService {
       }
       if (!this.repo.decideApproval(id, "executed", this.now(), null)) return this.view(this.repo.getApproval(id)!)
       this.event("approval.decided", actor.principalID, row, { decision, source })
-      const result = this.execute(actor, row.action as SubspaceToolName, payload, row.id, source.startsWith("typed.") ? "typed" : source === "codex.full_access" ? "host" : "native")
+      const result = this.execute(actor, row.action as SubspaceToolName, payload, row.id, source.startsWith("typed.") ? "typed" : "native")
       this.repo.storeApprovalResult(id, this.cipher.encrypt(id, "result", JSON.stringify(result)))
       this.event("approval.executed", actor.agentID, row)
       this.notify(row, "executed")
@@ -341,7 +329,7 @@ export class ApprovalService {
     this.repo.insertConsent(room, agentID, member.generation ?? 1, approvalID, this.now(), basis)
   }
 
-  private execute(actor: Agent, name: SubspaceToolName, p: Payload, approvalID: string, basis: "native" | "typed" | "host" = "native"): unknown {
+  private execute(actor: Agent, name: SubspaceToolName, p: Payload, approvalID: string, basis: "native" | "typed" = "native"): unknown {
     const a = actor.agentID, id = p.subspace_id as string, note = p.note as string | undefined
     switch (name) {
       case "masp_subspace_open": {
