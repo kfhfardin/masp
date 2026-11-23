@@ -24,6 +24,9 @@ export function usageNotice(w: UsageWarning): UsageNotice {
     // LLD 13 §7.2: nothing compacted a large conversation before a long stop; the user decides.
     long_stop: () => `${who} has been idle for ${Math.max(1, Math.round(num("idle_s") / 60))} minutes with a ${tokens(num("context"))}-token conversation. If you are done with it for now, ask it to save its state and compact; otherwise its next request may re-read all of it uncached.`,
     partial_cache: () => `${who}'s model (${oneLine(String(d.model ?? "unknown")).slice(0, 60)}) is sending about ${tokens(num("uncached"))} tokens uncached on every request.`,
+    // LLD 14 §13.4: a continuous room's turns.
+    room_budget: () => `${who} has used ${tokens(num("tokens"))} tokens in continuous-room turns in the last 24 hours, its budget of ${tokens(num("budget"))}. The room goes on; at ${tokens(num("hold_at"))} MASP stops starting its turns for room messages.`,
+    room_budget_held: () => `${who} has used ${tokens(num("tokens"))} tokens in continuous-room turns in the last 24 hours, twice its budget. Its room messages no longer start turns; they reach it at the next turn you start.`,
     output_heavy: () => `${who} is writing ${tokens(num("output_per_request"))} tokens per request beyond its reasoning, over twice its usual ${tokens(num("usual"))}.`,
   }
   return { warning_id: w.warning_id, title: "MASP usage warning", body: `${bodies[w.rule]()} Open its Usage page in MainSpace.` }

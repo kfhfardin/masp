@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
-import { ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS } from "@masp/shared"
-import { addressedTo, continuousWake, paceAfter, FRESH_PACE } from "../src/services/rooms.js"
+import { ROOM_HOLD_FACTOR, ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS } from "@masp/shared"
+import { addressedTo, continuousWake, paceAfter, roomBudgetWarning, FRESH_PACE } from "../src/services/rooms.js"
 import { fixture } from "./subspace-fixture.js"
 
 // LLD 14 Part B (§13.2, §13.4): the rules of a continuous room, then the same rules through the services.
@@ -56,12 +56,28 @@ it("a continuous room: owner-only mode, no fixed room limit, the pause and its l
     f.rooms.say(room, { agent_id: f.b, text: "x".repeat(201) })
     for (const d of says().slice(5, 7)) f.dispatch.markDelivered(d.dispatch_id, f.b, "codex.stop")
     expect(f.rooms.list(f.a, "mine", "all").find(s => s.subspace_id === room)!.paused_at).toBeNull()
-    // The budget: tokens of `room` requests in the last 24 hours, per Agent.
-    f.repo.addUsageCondition({ agent_id: f.b, bucket: Math.floor(1_800_000_000_000 / USAGE_BUCKET_MS) * USAGE_BUCKET_MS, condition: "room", requests: 1, tokens: ROOM_UNATTENDED_TOKENS })   // at the fixture clock
+    // The budget: tokens of `room` requests in the last 24 hours, per Agent. At the budget the room goes on (the user is warned,
+    // UsageService); only at twice it are this Agent's room messages held.
+    const bucket = Math.floor(1_800_000_000_000 / USAGE_BUCKET_MS) * USAGE_BUCKET_MS   // at the fixture clock
+    f.repo.addUsageCondition({ agent_id: f.b, bucket, condition: "room", requests: 1, tokens: ROOM_UNATTENDED_TOKENS })
+    const atBudget = f.rooms.say(room, { agent_id: f.a, text: "at budget" })
+    expect(f.dispatch.deliveryFor(room, atBudget.message_id, [f.b], 600_000)[0]!.reason).not.toBe("paused")
+    f.repo.addUsageCondition({ agent_id: f.b, bucket, condition: "room", requests: 1, tokens: ROOM_UNATTENDED_TOKENS * (ROOM_HOLD_FACTOR - 1) })
     const spent = f.rooms.say(room, { agent_id: f.a, text: "over budget" })
     expect(f.dispatch.deliveryFor(room, spent.message_id, [f.b], 600_000)[0]).toMatchObject({ state: "held", reason: "paused" })
     // An attended room is unchanged; the mode can be switched back.
     f.rooms.fieldSet(room, "mode", { agent_id: f.a, type: "text", value: "attended" })
     expect(f.rooms.list(f.a, "mine", "all").find(s => s.subspace_id === room)).not.toHaveProperty("mode")
   } finally { f.repo.close() }
+})
+
+// LLD 14 §13.4 (owner, 2026-11-23): warn at the budget and go on; hold only at twice it, and warn again. Once per 24 hours each.
+it("warns at the budget, warns that turns are held at twice it, each once per window", () => {
+  const day = 24 * 60 * 60_000
+  expect(roomBudgetWarning(99, 100, {}, day)).toBeUndefined()
+  expect(roomBudgetWarning(100, 100, {}, day)).toEqual({ rule: "room_budget", detail: { tokens: 100, budget: 100, hold_at: 200 } })
+  expect(roomBudgetWarning(150, 100, { room_budget: day }, day + 1)).toBeUndefined()
+  expect(roomBudgetWarning(200, 100, { room_budget: day }, day + 1)).toMatchObject({ rule: "room_budget_held" })
+  expect(roomBudgetWarning(300, 100, { room_budget: day, room_budget_held: day + 1 }, day + 2)).toBeUndefined()
+  expect(roomBudgetWarning(120, 100, { room_budget: day }, 2 * day)).toMatchObject({ rule: "room_budget" })
 })

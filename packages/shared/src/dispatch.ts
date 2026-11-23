@@ -16,6 +16,9 @@ export const ROOM_MODES = ["attended", "continuous"] as const
 export type RoomMode = typeof ROOM_MODES[number]
 export const ROOM_UNATTENDED_TOKENS = 5_000_000          // per Agent per rolling 24 hours, in turns MASP started for room messages
 export const ROOM_BUDGET_WINDOW_MS = 24 * 60 * 60_000
+// LLD 14 §13.4 (owner, 2026-11-23): at the budget the user is warned and the room goes on; only at this multiple of it does MASP
+// stop starting turns for that Agent's room messages, and warn again. Held messages reach the Agent at its next turn.
+export const ROOM_HOLD_FACTOR = 2
 export const ROOM_QUIET_TURNS = 3                         // unattended turns in a row without progress pause the room
 export const ROOM_SUBSTANCE_CHARS = 200                   // a message longer than this is progress; so is a field change or a secret
 

@@ -1,4 +1,4 @@
-import { ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, type Delivery } from "@masp/shared"
+import { ROOM_BUDGET_WINDOW_MS, ROOM_HOLD_FACTOR, ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, type Delivery } from "@masp/shared"
 type HeldReason = NonNullable<Delivery["reason"]>
 
 // LLD 14 Part B (§13): the rules of a continuous room, pure. DispatchService asks `continuousWake` whether a room message may
@@ -34,4 +34,15 @@ export function paceAfter(pace: RoomPace, event: "turn" | "progress" | "prompt",
     return { pace: { ...pace, quiet } }
   }
   return pace.paused_at !== null ? { pace: FRESH_PACE, resumed: true } : { pace: FRESH_PACE }
+}
+
+// §13.4 (owner, 2026-11-23): the user is warned when an Agent's continuous-room tokens of the last 24 hours reach its budget, and
+// the room goes on; at ROOM_HOLD_FACTOR times the budget its room messages stop starting turns (DispatchService) and the user is
+// warned again. Each warning at most once per window.
+export function roomBudgetWarning(spent: number, budget: number, warned: Readonly<Record<string, number>>, now: number): { rule: "room_budget" | "room_budget_held"; detail: Record<string, number> } | undefined {
+  const due = (rule: string) => (warned[rule] ?? -Infinity) <= now - ROOM_BUDGET_WINDOW_MS
+  const detail = { tokens: spent, budget, hold_at: budget * ROOM_HOLD_FACTOR }
+  if (spent >= budget * ROOM_HOLD_FACTOR) return due("room_budget_held") ? { rule: "room_budget_held", detail } : undefined
+  if (spent >= budget && due("room_budget")) return { rule: "room_budget", detail }
+  return undefined
 }

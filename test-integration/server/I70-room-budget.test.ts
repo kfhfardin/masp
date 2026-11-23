@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
 import type { Delivery, Dispatch } from "@masp/shared"
-import { startServer, type RunningServer } from "../helpers/server.js"
+import { authHeaders, startServer, type RunningServer } from "../helpers/server.js"
 import { agents, consented, joinMembers, ok } from "../helpers/subspaces.js"
 import { reportUsage, usageSample } from "../helpers/usage.js"
 
@@ -34,7 +34,10 @@ beforeAll(async () => {
 })
 afterAll(async () => { await server.stop() })
 
-it("I70a: the 24-hour room token budget holds an Agent's messages, counts only its last 24 hours, and the held messages reach it at its next turn", async () => {
+// The owner's usage warnings for one Agent (what the dashboard and every host's desktop notice show).
+const warnings = async (agent: string) => ((await (await fetch(`${base()}/v1/usage/warnings`, { headers: authHeaders(base()) })).json()) as { warnings: { agent_id: string; rule: string; detail: Record<string, number> }[] }).warnings.filter(w => w.agent_id === agent)
+
+it("I70a: the 24-hour room token budget warns the user at the budget, holds an Agent's messages only at twice it, counts only its last 24 hours, and the held messages reach it at its next turn", async () => {
   const room = await open("I70 budget", [b])
   // Room tokens from before the window do not count: the budget is a rolling 24 hours.
   await reportUsage(base(), b, "opencode", [usageSample(Date.now() - DAY - 30 * 60_000, { kind: "room", cache_read: 150_000 })])
@@ -42,19 +45,25 @@ it("I70a: the 24-hour room token budget holds an Agent's messages, counts only i
   expect(receipt(first)).toEqual({ "@i70-spender": "will_wake" })
   expect((await pending(b, room))[0]).toMatchObject({ continuous: true })
   expect((await pending(b, room))[0]!.wake).toBeUndefined()
-  // Over the budget inside the window: held, the receipt says `paused`, and no pending message of that Agent may wake.
+  // Over the budget inside the window (owner, 2026-11-23): the user is warned once and the room goes on.
   await reportUsage(base(), b, "opencode", [usageSample(Date.now(), { kind: "room", cache_read: 150_000 })])
+  expect(receipt(await say(room, a, "I70 budget warned"))).toEqual({ "@i70-spender": "will_wake" })
+  expect((await warnings(b)).map(w => w.rule)).toEqual(["room_budget"])
+  expect((await warnings(b))[0]!.detail).toMatchObject({ budget: BUDGET, hold_at: 2 * BUDGET })
+  // At twice the budget: held, the receipt says `paused`, no pending message of that Agent may wake, and the user is warned again.
+  await reportUsage(base(), b, "opencode", [usageSample(Date.now() + 1, { kind: "room", cache_read: 60_000 })])
+  expect((await warnings(b)).map(w => w.rule).sort()).toEqual(["room_budget", "room_budget_held"])
   const second = await say(room, a, "I70 budget second")
   expect(receipt(second)).toEqual({ "@i70-spender": "held:paused" })
   const held = (await pending(b, room)).filter(d => d.text.startsWith("I70 budget"))
-  expect(held.map(d => d.text).sort()).toEqual(["I70 budget first", "I70 budget second"])
+  expect(held.map(d => d.text).sort()).toEqual(["I70 budget first", "I70 budget second", "I70 budget warned"])
   expect(held.every(d => d.wake === false)).toBe(true)
   // The budget is that Agent's, not the room's: the room is not paused and the other member is still woken.
   expect((await summary(room)).paused_at).toBeNull()
   expect(receipt(await say(room, b, "I70 budget reply"))).toEqual({ "@i70-owner": "will_wake" })
   // Held, not lost: the Agent's own next turn (a read of the room) takes them, and nothing stays pending.
   const read = (await ok<{ messages: { text: string }[] }>(base(), `/v1/subspaces/${room}?agent_id=${b}&since_seq=0`)).messages.map(m => m.text)
-  expect(read).toEqual(expect.arrayContaining(["I70 budget first", "I70 budget second"]))
+  expect(read).toEqual(expect.arrayContaining(["I70 budget first", "I70 budget second", "I70 budget warned"]))
   expect(await pending(b, room)).toEqual([])
 })
 

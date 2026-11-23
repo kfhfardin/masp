@@ -5,6 +5,7 @@ import {
   ROOM_WAKE_WINDOW_MS,
   OPT_NOTICE_REF,
   ROOM_BUDGET_WINDOW_MS,
+  ROOM_HOLD_FACTOR,
   ROOM_MODE_FIELD,
   ROOM_UNATTENDED_TOKENS,
   USAGE_BUCKET_MS,
@@ -119,7 +120,7 @@ export class DispatchService {
     return continuousWake({
       addressed: addressedTo(toMembers ? JSON.parse(toMembers) as string[] : null, agentID, active),
       paused: (this.repo.getRoomPace(room)?.paused_at ?? null) !== null,
-      budgetLeft: this.repo.sumConditionTokens(agentID, "room", since) < this.roomBudget,
+      budgetLeft: this.repo.sumConditionTokens(agentID, "room", since) < this.roomBudget * ROOM_HOLD_FACTOR,
       cold: Boolean(this.cacheOf && holdsFor(this.cacheOf(agentID), this.coldWakeMax)),
     })
   }

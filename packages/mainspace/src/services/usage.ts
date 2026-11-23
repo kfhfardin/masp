@@ -1,5 +1,5 @@
 import {
-  ADDED_CONDITIONS, RECORD_ONLY_RULES, USAGE_BUCKET_MS, UsageCondition, ZERO_USAGE, contextOf, measureOf, spaceOf, uncachedOf, usageWarningID,
+  ADDED_CONDITIONS, RECORD_ONLY_RULES, ROOM_BUDGET_WINDOW_MS, ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS, UsageCondition, ZERO_USAGE, contextOf, measureOf, spaceOf, uncachedOf, usageWarningID,
   type AgentCache, type AgentIdle, type IdleAction, type AgentUsage, type HeldMessages, type UsageConditionGroup, type UsageConditions, type UsageGroup,
   type UsageMeasure, type UsageMetrics, type UsageReport, type UsageRows, type UsageRule, type UsageTotals, type UsageWarning,
   type Platform, type UsageStatus,
@@ -7,6 +7,7 @@ import {
 import { DEFAULT_OPT_LIMITS, DEFAULT_USAGE_LIMITS, type OptLimits, type UsageLimits } from "../config.js"
 import type { AgentRow, Repository, UsageStateRow, UsageWarningRow } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
+import { roomBudgetWarning } from "./rooms.js"
 import {
   cacheState, compactionFloor, conditionsAt, growthOf, longStopDue, noticeText, optChannels, optGroup, optRules, parseOpt, planOptNotice, regrowthOf,
   type OptState, type RecentSample,
@@ -178,6 +179,10 @@ export class UsageService {
     private readonly opt: OptLimits = DEFAULT_OPT_LIMITS,
   ) {}
 
+  // LLD 14 §13.4: the continuous-room budget per Agent and 24 hours (MASP_ROOM_UNATTENDED_TOKENS); DispatchService holds at twice it.
+  private roomBudget = ROOM_UNATTENDED_TOKENS
+  useRoomBudget(tokens: number): void { this.roomBudget = tokens }
+
   // LLD 12 §7.2: where optimization notices go. Without a sink the rules still write their warnings.
   sendNoticesTo(sink: NoticeSink): void { this.notices = sink }
 
@@ -218,6 +223,12 @@ export class UsageService {
       const recent = all.slice(-RECENT_MAX)
       const newest = recent.at(-1)
       const warned = state ? JSON.parse(state.warned) as Record<string, number> : {}
+      // LLD 14 §13.4: the room budget's warnings are not optimization advice, so they are raised even with the rules switched off.
+      if (accepted.some(s => s.kind === "room")) {
+        const since = Math.floor((now - ROOM_BUDGET_WINDOW_MS) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS
+        const fired = roomBudgetWarning(this.repo.sumConditionTokens(agent.id, "room", since), this.roomBudget, warned, now)
+        if (fired) this.warn(agent, fired, now, warned)
+      }
       const ats = accepted.map(s => s.at)
       const stated = accepted.map(s => s.context_window).filter((w): w is number => w !== undefined)
       const ttl = [...accepted].reverse().find(s => s.cache_ttl_s !== undefined)?.cache_ttl_s

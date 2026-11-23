@@ -387,6 +387,7 @@ In a continuous room the fixed limits S-b and S-c do not apply. Three bounds do,
 - The requests of an unattended room turn are recorded as their own sample kind, `room`, the way LLD 13 records `checkpoint` (the continuation carries the room frame's mark). They are the Agents' own work, so they are **not** counted against MASP's 1% added-token budget (LLD 13 §5.2); they have this budget instead, and the dashboard shows them in their own row per Agent.
 - Coalescing stays: a burst of messages is one turn (15 seconds on OpenCode; the `Stop` block and the `asyncRewake` hook each carry everything pending).
 - `attended` rooms keep every rule of LLD 06 and LLD 12 exactly as today.
+- **Warn first, hold at twice (owner, 2026-11-23: "warn the user instead of closing; only at 200%").** When an Agent's `room` tokens of the last 24 hours reach `MASP_ROOM_UNATTENDED_TOKENS`, MainSpace raises the usage warning `room_budget` (`roomBudgetWarning`, `UsageService.record`) and the room goes on. Only at `ROOM_HOLD_FACTOR` (2) times the budget does `DispatchService` stop that Agent's room messages from starting turns (receipt `paused`), with a second warning, `room_budget_held`. Each is raised at most once per 24 hours, even with the optimization rules switched off. Both reach the user as the desktop notice on every host (the watcher's usage notices) and in the dashboard's Usage warnings. Held messages reach the Agent at its next turn, so a user prompt carries the room on for that turn; it does not reset the budget.
 
 ### 13.5 Safety and cost
 
