@@ -168,6 +168,16 @@ Two changes for Codex:
   - **Claude Code dontAsk:** Claude Code refuses a `requiresUserInteraction` tool before MASP sees it, so the `PreToolUse` hook prepares the proposal itself (the same HTTP command the OpenCode plugin uses), issues the code, prints it in `systemMessage` and denies the call with the shared note.
   - **Host limit:** `claude -p` is not detected by any hook field, so a `-p` session gets the host's refusal and the local notice only if MASP saw the call.
 
+### 4.8 Joining needs no confirmation (owner, 2026-11-23)
+
+Owner: the Agent is allowed to join, but asking its user while the thread is working stops the work; only sharing a secret needs explicit permission. This supersedes the join half of §3 and §4.6:
+
+- **MainSpace.** `masp_subspace_accept` runs at once (`ApprovalService.command`), consent basis `standing`. A legacy membership with no consent records it the same way on the member's first call. No approval, form or typed code is created for joining.
+- **Secrets** (`masp_secret_put`, `masp_secret_take`) keep everything in §4.6 and §4.7: the form, `requiresUserInteraction` on Claude Code, the Codex fast-decline rule and the typed confirmation. `CONFIRMED_TOOL_NAMES` and `REQUIRES_USER_INTERACTION` no longer list joining.
+- **Who decides.** The invited Agent: the invitation frame and the rules line say to join if it fits the task or decline, and that joining needs no confirmation. The OpenCode plugin no longer accepts an invitation by itself to raise a prompt, so on every host the Agent's own call joins.
+- **`permissions: ask`** still hands joining to the host's own permission layer, as for every other tool.
+- **Measured before this decision (Codex 0.166.0).** Full access answers MASP's form with `decline` in about 40 ms and the call's `x-codex-turn-metadata.sandbox_mode` is `danger-full-access`; Read only with `never` declines with `read-only`; the `auto_review` reviewer answers `cancel`. A rule that granted joining under Full access only was built and replaced by this one the same day.
+
 ## 5. Same contract, three deliveries
 
 | Outcome | OpenCode | Claude Code | Codex |
@@ -178,6 +188,7 @@ Two changes for Codex:
 | A mode that blocks or answers the form | Typed confirmation (§4.6) | Typed confirmation (dontAsk, `-p`) | Typed confirmation (Full access, reviewer) |
 | The user's own deny or ask rule wins | Yes | Yes (documented) | Yes (a per-tool `prompt` is kept) |
 | A host answering the form by itself | Not consent | Not consent | Not consent |
+| Joining an invited room (§4.8) | No confirmation | No confirmation | No confirmation |
 
 ## 6. Security: what changes and what holds
 
