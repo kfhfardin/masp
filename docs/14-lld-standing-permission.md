@@ -91,7 +91,7 @@ Already written on `feat/consent-joiner-only`, to be moved onto `main` (which no
 
 Codex binds the caller through reserved request metadata in the relay (LLD 08 §14), so nothing rewrites the input and F1 does not occur. What asks is Codex's own tool approval.
 
-- The installer writes the approval for MASP's tools **inside the MASP server entry it already manages** in `config.toml` (`[mcp_servers.masp]`): `default_tools_approval_mode = "approve"`, or one `[mcp_servers.masp.tools.<name>] approval_mode = "approve"` per tool if the server-level key does not do it. Both key names and the values `auto`, `prompt`, `writes`, `approve` are in the 0.167 engine; **their exact effect is spike S2**. 0.167 is newer than the newest tested Codex (`CODEX_TESTED` ends at 0.166.0); S2 runs on both and adds what it verifies.
+- The installer writes the approval for MASP's tools **inside the MASP server entry it already manages** in `config.toml` (`[mcp_servers.masp]`): `default_tools_approval_mode = "approve"`, or one `[mcp_servers.masp.tools.<name>] approval_mode = "approve"` per tool if the server-level key does not do it. Both key names and the values `auto`, `prompt`, `writes`, `approve` are in the 0.167 engine; **their exact effect is spike S2**. Measured (§10.1): the server-level `default_tools_approval_mode = "approve"` does it on 0.166 and 0.171; the other values change nothing. 0.167 is newer than the newest tested Codex (`CODEX_TESTED` ends at 0.166.0); S2 runs on both and adds what it verifies.
 - How the writer handles this today (on `main`, LLD 13): the markers are not proof of ownership, because the Codex app rewrites `config.toml` and moves tables. The entry is rebuilt from the old one (`{ ...old, … }`), so the user's hand-made `[mcp_servers.masp.tools.*]` tables already survive a reinstall, and the patch is refused if anything outside MASP's entry and its settings block would change. The approval keys stay inside the entry, never in the `# BEGIN MASP MANAGED SETTINGS` block, which holds only top-level keys. To keep a user's choice apart from MASP's, the install state records which keys MASP wrote and with what value, the way `codexCompactPrevious` does for the compaction key. Uninstall and `ask` remove only those keys.
 - This is scoped to MASP's own server entry. It changes nothing for any other tool or server on the machine, unlike the host-wide compaction settings LLD 13 Q8 declined.
 - Existing hand-made per-tool entries are kept; a per-tool entry the user set to `prompt` is the user's refusal and is left alone.
@@ -101,7 +101,7 @@ Codex binds the caller through reserved request metadata in the relay (LLD 08 §
 
 The plugin runs in process and binds the session itself; no input is rewritten.
 
-- **Spike S4** measures whether OpenCode 2.2.x/2.3 asks before a plugin tool reached through Code Mode `execute`, under its default rules and under an "ask" rule.
+- **Spike S4** measures whether OpenCode 2.2.x/2.3 asks before a plugin tool reached through Code Mode `execute`, under its default rules and under an "ask" rule. **Measured on 2.2.0 (§10.1): it does not ask in either case, so nothing below is built for 2.2.0.**
 - If it asks: the plugin's existing `permission.hook("evaluate")` callback (`opencode/src/index.ts`) sets the effect to allow for an `execute` call whose code calls nothing but MASP tools in the Free class. Today that callback only forces `masp.consent` to ask. The judgement of the code already exists in `checkpointCode` (`opencode/src/idle.ts`, LLD 13 §15), where it stops a MASP turn that calls anything but MASP's tools. Here it is reused with the Free class as the allowed set. Code that calls anything else is left to OpenCode's own rules.
 - The consent form stays forced to "ask" for the Confirmed class, as today.
 
@@ -242,6 +242,19 @@ Manual check (recorded in `TESTING.md`): a real Claude Code session in auto mode
 | S10 | Claude Code and Codex | `UserPromptSubmit`: can it block the prompt and show the user a line that the model does not see? Does Codex have a user-only line like Claude Code's `systemMessage`? Does a `requiresUserInteraction` tool keep its prompt when `mcp__masp__*` is in the allow rules? Is the tool block the host sends to the model byte-identical with and without MASP's annotations and `_meta`? It must be, or adding them breaks every open session's cache (§14). |
 
 All four run against test models or throwaway profiles; none needs a paid model call except S1, which needs a short real auto-mode session.
+
+### 10.1 Results (2026-11-22)
+
+**S2, done** (the real Codex app-server with the loopback model, engines 0.166.0 and 0.171.0-alpha.13; the count of Codex tool approvals, `codex_approval_kind: mcp_tool_call`, per MASP call):
+
+| `default_tools_approval_mode` in `[mcp_servers.masp]` | `on-request`, `untrusted` | `never` | MASP's own form (joining, secrets) |
+|---|---|---|---|
+| unset, `auto`, `prompt`, `writes` | one Codex approval for every MASP call, reads included | every MASP call fails: "MCP tool call requires approval, but approval policy is never" | shown |
+| `approve` | none | none: every MASP call runs | shown under `on-request` and `untrusted`; under `never` it is not shown and the action stays `approval_required` (not consent, LLD 10 D2) |
+
+A per-tool `[mcp_servers.masp.tools.<name>] approval_mode = "prompt"` still asks for that tool under `approve`, so the user's own refusal wins. Built: the installer writes `default_tools_approval_mode = "approve"` inside MASP's entry under `standing`, never over a value the user set, and `ask` removes it only when MASP wrote it. Per-tool keys are not needed. Under `never` (Full access) joining and secrets still need the typed confirmation (§4.6).
+
+**S4, done for OpenCode 2.2.0** (the harness's real OpenCode with the loopback model): a Code Mode `execute` that calls `tools.masp.*` runs with no permission request under the default rules and also under a session rule `{ action: "*", resource: "*", effect: "ask" }`. The plugin needs no allowance, so the `evaluate` change of §4.4 is not built. A user's ask rule does not reach MASP tools inside `execute`; that is OpenCode's own behavior, unchanged by MASP. Not yet measured: the plan agent (the prompt API used ignores an `agent` field), OpenCode 2.3, and whether the consent request still shows under `"*": "deny"`.
 
 ## 11. Decisions for the owner
 

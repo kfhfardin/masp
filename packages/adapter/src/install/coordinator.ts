@@ -50,6 +50,7 @@ async function plans(options: Options, state: InstallState | undefined, runtime:
   const config: HostConfigOptions = {
     data: options.data, server: options.server, plugin: join(adapterRoot(runtime), "dist", "adapters", "opencode"),
     launcher: join(options.data, "runtime", "adapter-launcher.cjs"), node: process.execPath, transport: options.transport, remove, codexCompact: options.codexCompact, ...(state?.codexCompact !== undefined ? { codexCompactPrevious: state.codexCompact } : {}),
+    permissions: options.permissions ?? state?.permissions ?? (localOrigin(options.server) ? "standing" : "ask"), codexApprovalPrevious: state?.permissions === "standing",   // set only by a release that writes the key
     ...(state ? { previousPlugin: join(adapterRoot(state.runtime), "dist", "adapters", "opencode") } : {}),
   }
   for (const platform of targets) {

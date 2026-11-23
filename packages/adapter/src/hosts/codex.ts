@@ -61,6 +61,8 @@ const table = (v: unknown): TomlTable => v && typeof v === "object" && !Array.is
 // the machine; a value the user set themselves is left alone and nothing is written beside it.
 const settingsBegin = "# BEGIN MASP MANAGED SETTINGS\n", settingsEnd = "# END MASP MANAGED SETTINGS\n"
 export const CODEX_COMPACT_KEY = "model_post_turn_compact_threshold_percent"
+// LLD 14 §4.3: inside MASP's own `[mcp_servers.masp]` entry only, never a host-wide setting.
+export const CODEX_APPROVAL_KEY = "default_tools_approval_mode"
 // Codex rewrites `config.toml` itself (a setting changed in the app, a project trusted) and re-serializes it: tables move and
 // comments are dropped (observed 2026-11-19: the MCP block's BEGIN marker gone, its END marker left at the end of the file, and
 // the installer refusing every upgrade). So a marker is a convenience, never the proof of what is MASP's. For this key the
@@ -131,7 +133,10 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
   const ours = Array.isArray(old.args) && old.args.includes(options.launcher)
   if (Object.keys(old).length && !ours) throw new Error("Existing Codex masp entry belongs to another installation; adopt its enrollment explicitly")
   let start = text.indexOf(begin), finish = text.indexOf(end)
-  const enclosed = start >= 0 && finish > start && (!Object.keys(old).length || text.slice(start, finish).includes("[mcp_servers.masp]"))
+  // Enclosed only when every table of the entry is inside the markers: a `[mcp_servers.masp.tools.*]` table the user (or Codex,
+  // re-serializing) placed outside would otherwise be written a second time inside them.
+  const outside = start >= 0 && finish > start ? text.slice(0, start) + text.slice(finish + end.length) : text
+  const enclosed = start >= 0 && finish > start && (!Object.keys(old).length || text.slice(start, finish).includes("[mcp_servers.masp]")) && !/^\s*\[\s*mcp_servers\.masp[.\]]/m.test(outside)
   if (!enclosed && (start >= 0 || finish >= 0 || Object.keys(old).length)) { text = withoutMaspEntry(text); start = finish = -1 }
   if (options.remove && start < 0) {
     if (JSON.stringify(withoutMasp(doc)) !== JSON.stringify(withoutMasp(parse(text)))) throw new Error("Codex config could not be separated from the MASP entry")
@@ -139,9 +144,14 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
   }
   const env = { ...table(old.env) }
   delete env.CODEX_HOME; delete env.CODEX_SQLITE_HOME
-  const entry = { ...old, command: options.node, args: [options.launcher, "codex-relay", store.id], startup_timeout_sec: 15, tool_timeout_sec: 600,
+  const entry: TomlTable = { ...old, command: options.node, args: [options.launcher, "codex-relay", store.id], startup_timeout_sec: 15, tool_timeout_sec: 600,
     env_vars: [...new Set([...(Array.isArray(old.env_vars) ? old.env_vars as string[] : []), "HOME", "USERPROFILE", "CODEX_HOME", "CODEX_SQLITE_HOME"])],
     env: { ...env, MASP_DATA_DIR: options.data, MASP_SERVER: options.server, MASP_CODEX_STORE: store.id } }
+  // LLD 14 §4.3 (spike S2, engines 0.166 and 0.171): "approve" lets every MASP tool run with no Codex tool prompt under each
+  // approval policy, `never` included; MASP's own form for joining and secrets still appears. Other values change nothing.
+  // A value the user set is theirs and stays; a per-tool `approval_mode` (the user's refusal) still wins over it.
+  if (options.permissions === "standing" && entry[CODEX_APPROVAL_KEY] === undefined) entry[CODEX_APPROVAL_KEY] = "approve"
+  if (options.permissions !== "standing" && options.codexApprovalPrevious && entry[CODEX_APPROVAL_KEY] === "approve") delete entry[CODEX_APPROVAL_KEY]
   const block = options.remove ? "" : begin + stringify({ mcp_servers: { masp: entry } }) + end
   const result = start < 0 ? text + (text.endsWith("\n") || !text ? "" : "\n") + block : text.slice(0, start) + block + text.slice(finish + end.length)
   const after = parse(result)
