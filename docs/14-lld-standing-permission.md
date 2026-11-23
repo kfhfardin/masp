@@ -276,6 +276,17 @@ A per-tool `[mcp_servers.masp.tools.<name>] approval_mode = "prompt"` still asks
 
 **S1, done (2026-11-23).** A real Claude Code session in `auto` mode (`claude -p --permission-mode auto`, Sonnet), with this branch's hook against an isolated MainSpace. All 50 `masp_field_set` calls ran, as did `masp_whoami` and `masp_describe`: no refusal (the old hook was refused about 10 times in 150). `masp_secret_put` was refused with "MCPTool requires permission": `requiresUserInteraction` in `-p`, as documented (the `-p` host limit of §4.7). The fallback allow rule (Q4) is not needed.
 
+**S9 and S3, done (2026-11-23).** Codex 0.166.0 (real app-server, loopback model), MASP's entry with `approve` as the installer writes it, a secret form under each approval policy and `approvalsReviewer` (`user`, `auto_review`):
+
+| Reviewer, policy | MASP's form reaches the human | Recorded by MASP |
+|---|---|---|
+| `user`, `on-request` or `untrusted` | yes | the human's answer |
+| `user`, `never` | no: Codex answers it at once | `not_answered`, a typed code issued; no refusal recorded |
+| `auto_review`, `on-request` (`auto_review_enabled: true` in the turn metadata) | no: the reviewer answers it | `not_answered`, a typed code issued; the reviewer's answer is never consent (S3, LLD 10 D2 holds) |
+| `auto_review`, `untrusted` or `never` | as for `user` (the reviewer is not active: `auto_review_enabled: false`) | as for `user` |
+
+The MCP request's `x-codex-turn-metadata` carries `sandbox`, `sandbox_mode` and `auto_review_enabled`, but **not the approval policy**, so the 1-second rule of §4.6 stays the way to tell Codex's own answer from a human's. Every automatic answer came back well under it: no `approval.decided` with a refusal was recorded in any case.
+
 **S8, done (2026-11-23).** The same setup in `plan` mode. `masp_whoami` and `masp_subspaces` (marked `readOnlyHint`) ran with no prompt. The model itself did not attempt `masp_field_set`, `masp_describe` or `masp_secret_put`: plan mode tells it not to change anything, so the host was never asked. This is Q17's host limit, reached one step earlier than expected: in plan mode an Agent reads MASP and writes nothing until the user leaves plan mode.
 
 ## 11. Decisions for the owner
