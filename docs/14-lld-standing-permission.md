@@ -269,6 +269,15 @@ A per-tool `[mcp_servers.masp.tools.<name>] approval_mode = "prompt"` still asks
 
 **S4, done for OpenCode 2.2.0** (the harness's real OpenCode with the loopback model): a Code Mode `execute` that calls `tools.masp.*` runs with no permission request under the default rules and also under a session rule `{ action: "*", resource: "*", effect: "ask" }`. The plugin needs no allowance, so the `evaluate` change of §4.4 is not built. A user's ask rule does not reach MASP tools inside `execute`; that is OpenCode's own behavior, unchanged by MASP. Not yet measured: the plan agent (the prompt API used ignores an `agent` field), OpenCode 2.3, and whether the consent request still shows under `"*": "deny"`.
 
+**S10, done (2026-11-23).** Claude Code 2.1.327 against a loopback stub of the Messages API (no model call):
+- Claude Code defers MCP tools. The first request names them only; a tool loaded through `ToolSearch` is sent as exactly `{name, description, input_schema, defer_loading}`. No annotation, hint or `_meta` appears anywhere in any request, so §4.7's annotations and `requiresUserInteraction` leave the bytes the model sees unchanged: no cache break.
+- `UserPromptSubmit` with `decision: "block"`: the prompt `masp allow K7Q2` ran zero turns and no model request carried it.
+- Codex 0.166.0 (real app-server, loopback model): the same block gives the hook run `status: "blocked"` with the reason as a user-visible `feedback` entry, and no model request at all. That entry is Codex's user-only line.
+
+**S1, done (2026-11-23).** A real Claude Code session in `auto` mode (`claude -p --permission-mode auto`, Sonnet), with this branch's hook against an isolated MainSpace. All 50 `masp_field_set` calls ran, as did `masp_whoami` and `masp_describe`: no refusal (the old hook was refused about 10 times in 150). `masp_secret_put` was refused with "MCPTool requires permission": `requiresUserInteraction` in `-p`, as documented (the `-p` host limit of §4.7). The fallback allow rule (Q4) is not needed.
+
+**S8, done (2026-11-23).** The same setup in `plan` mode. `masp_whoami` and `masp_subspaces` (marked `readOnlyHint`) ran with no prompt. The model itself did not attempt `masp_field_set`, `masp_describe` or `masp_secret_put`: plan mode tells it not to change anything, so the host was never asked. This is Q17's host limit, reached one step earlier than expected: in plan mode an Agent reads MASP and writes nothing until the user leaves plan mode.
+
 ## 11. Decisions for the owner
 
 | # | Question | Proposal |
@@ -276,7 +285,7 @@ A per-tool `[mcp_servers.masp.tools.<name>] approval_mode = "prompt"` still asks
 | Q1 | Only joining and secrets ask; opening, inviting, answering, removing and closing do not | **Decided (owner, 2026-11-17 and 2026-11-18).** Recorded as §3 |
 | Q2 | Standing permission on a remote MainSpace | Off by default; the owner may turn it on per installation |
 | Q3 | `masp_secret_take` (an Agent revealing a secret addressed to it): confirm each time, as today? | Yes. It is the moment a secret enters a model's context |
-| Q4 | If S1 fails, may the installer add `mcp__masp__*` to the user's Claude Code allow rules? | Yes, shown in the plan and removed by uninstall; otherwise auto mode stays unreliable for MASP |
+| Q4 | If S1 fails, may the installer add `mcp__masp__*` to the user's Claude Code allow rules? | **Not needed: S1 passed (2026-11-23).** The hook's `allow` with the bound input ran 50 of 50 free-write calls in auto mode. No user settings file is edited |
 | Q5 | Limit invitations an Agent may send | **Decided (owner, 2026-11-17): no limit.** The invited Agent's user can say no, and a declined invitation disappears. The 30-per-hour `MASP_INVITE_RATE` first proposed here is withdrawn |
 | Q6 | Where this lands | A branch from `main` (LLD 12 and 13 merged 2026-11-21), with its own PR. The consent branch's work is moved there, not merged separately |
 | Q8 | The creator of a room needs no confirmation; only the Agent being asked to join needs its user | **Decided (owner, 2026-11-19 for the creator, 2026-11-22 for the requester).** Recorded in §3. An invited Agent's user confirms. An Agent that asked to join becomes a member when the owner approves, with no form (consent basis `requester`) |
@@ -284,7 +293,7 @@ A per-tool `[mcp_servers.masp.tools.<name>] approval_mode = "prompt"` still asks
 | Q14 | Claude Code with `requiresUserInteraction`: the user answers the host's prompt and then MASP's form | **Decided (owner, 2026-11-23): keep both.** The form is what MainSpace records, and it states what is joined in MASP's words. Set on `masp_subspace_accept`, `masp_secret_put` and `masp_secret_take`; not on `masp_approval_status`, which only resumes a form that asks by itself. Revisit after S10 |
 | Q15 | Codex: treat a `decline` under 1 second as not answered (amends LLD 10 D2) | **Decided (owner, 2026-11-23): yes.** It can only turn a refusal into a second request, never into an approval |
 | Q16 | The typed confirmation (`masp allow <code>`) when a mode blocks or answers the form | **Decided (owner, 2026-11-23): yes**, on all three hosts, for joining and secrets only. It is the one way to confirm that no mode can block |
-| Q17 | Plan mode in Claude Code asks before MASP writes, if S8 shows it | Accept it as a host limit: plan mode is the user saying "change nothing without asking" |
+| Q17 | Plan mode in Claude Code asks before MASP writes, if S8 shows it | Proposal unchanged, as measured by S8: in plan mode MASP's reads run and the model makes no MASP write at all. Accept it as a host limit: plan mode is the user saying "change nothing" |
 
 ## 12. Order of work (Part A)
 
