@@ -120,6 +120,22 @@ export const SUBSPACE_TOOL_NAMES = Object.keys(SUBSPACE_TOOLS) as SubspaceToolNa
 export const CONFIRMED_TOOL_NAMES = ["masp_subspace_accept", "masp_secret_put", "masp_secret_take", "masp_approval_status"] as const
 export type ConfirmedToolName = typeof CONFIRMED_TOOL_NAMES[number]
 
+// LLD 14 §4.6, owner Q14 (2026-11-23): the tools that ask a human every time. Claude Code then prompts for the call in every
+// mode (acceptEdits, auto and bypassPermissions included) and never hands it to its classifier; MASP's form follows. Not on
+// masp_approval_status, which only resumes a form that asks by itself.
+// LLD 14 §4.6 (Q16): what the Agent is told when its user was shown a typed-confirmation code. The code never reaches a model.
+export const TYPED_CONFIRMATION_NOTE = "Your user has been shown, outside this conversation, how to confirm by typing a short code in this thread. Do not repeat, guess or invent a code; tell your user the confirmation is waiting."
+export const REQUIRES_USER_INTERACTION = ["masp_subspace_accept", "masp_secret_put", "masp_secret_take"] as const
+const READ_ONLY_TOOLS = new Set(["masp_whoami", "masp_agents", "masp_inbox", "masp_subspaces", "masp_subspace_read", "masp_approval_status"])
+// MCP annotations for every tool: MASP is local (no open world) and deletes nothing (domain records are retained).
+export function toolAnnotations(name: string): { readOnlyHint: boolean; destructiveHint: false; openWorldHint: false } {
+  return { readOnlyHint: READ_ONLY_TOOLS.has(name), destructiveHint: false, openWorldHint: false }
+}
+// The `_meta` a tool's definition carries, or undefined.
+export function toolMeta(name: string): Record<string, unknown> | undefined {
+  return (REQUIRES_USER_INTERACTION as readonly string[]).includes(name) ? { "anthropic/requiresUserInteraction": true } : undefined
+}
+
 // Plain JSON Schema for hosts that cannot convert Zod (OpenCode's catalog); `agent_id` omitted there.
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string", description, ...extra })
 const subspaceID = str("The sub_… id of the subspace, or \"self\" for your private memory")

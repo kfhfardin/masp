@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseTypedConfirmation, typedOutcome } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
@@ -116,6 +116,19 @@ export default Plugin.define({
     if (typeof host.permission?.hook === "function") registrations.push(await host.permission.hook("evaluate", event => {
       if (event.action === "masp.consent" && typeof event.metadata?.maspApprovalID === "string" && event.effect !== "deny") event.effect = "ask"
     }))
+    // LLD 14 §4.6 (Q16): the human's typed confirmation. OpenCode's prompt hook cannot drop a prompt, so the exact line
+    // `masp allow <code>` / `masp deny <code>` is relayed and replaced by its outcome: one short turn, and never the code.
+    if (typeof host.session.hook === "function") {
+      try {
+        registrations.push(await host.session.hook("prompt", async (p) => {
+          const typed = parseTypedConfirmation(p.prompt?.text)
+          if (!typed) return
+          const rec = await store.getAgent(p.sessionID)
+          const result = rec ? await client.typedAnswer(rec.agentID, typed.code, typed.decision) : { status: "unknown_code" }
+          p.prompt.text = `[MASP] Your user answered a MASP confirmation by typing a code. ${typedOutcome(result)} No reply is needed beyond acknowledging it in one line.`
+        }))
+      } catch (e) { log.debug("no session prompt hook on this OpenCode", e) }
+    }
     if (options.roster.enabled && typeof host.session.hook === "function") {
       const roster = new RosterClient({ base: options.server, timeoutMs: options.requestTimeoutMs, log, cacheMs: 0, authHeaders })
       registrations.push(

@@ -9,6 +9,7 @@ import {
   decodeCursor,
   type CompactionRow,
   type ConsentBasis,
+  type TypedCodeRow,
   type ContentCipher,
   type PlaintextBatch,
   type AgentCounts,
@@ -334,6 +335,44 @@ export class SqliteRepository implements Repository {
     `)
     this.db.exec(`UPDATE schema_version SET version = 8 WHERE version < 8`)
     this.migrateV9()
+    this.migrateV10()
+  }
+
+  // Schema v10 (LLD 14 §4.6): the typed confirmation codes. A code is issued and used once and never deleted.
+  private migrateV10(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS typed_code (
+        id          TEXT PRIMARY KEY,
+        code        TEXT NOT NULL,
+        approval_id TEXT NOT NULL REFERENCES action_approval(id),
+        agent_id    TEXT NOT NULL REFERENCES agent(id),
+        created_at  INTEGER NOT NULL,
+        expires_at  INTEGER NOT NULL,
+        used_at     INTEGER,
+        notified_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS typed_code_agent_idx ON typed_code(agent_id, code);
+      CREATE INDEX IF NOT EXISTS typed_code_approval_idx ON typed_code(approval_id);
+      UPDATE schema_version SET version = 10 WHERE version < 10;
+    `)
+  }
+
+  insertTypedCode(row: TypedCodeRow): void {
+    this.db.prepare(`INSERT INTO typed_code (id, code, approval_id, agent_id, created_at, expires_at, used_at, notified_at) VALUES (@id, @code, @approval_id, @agent_id, @created_at, @expires_at, @used_at, @notified_at)`).run(row)
+  }
+  findTypedCodes(where: { agent_id?: string; approval_id?: string; open_at?: number; unnotified?: boolean }): TypedCodeRow[] {
+    const clauses: string[] = [], args: unknown[] = []
+    if (where.agent_id !== undefined) { clauses.push("agent_id = ?"); args.push(where.agent_id) }
+    if (where.approval_id !== undefined) { clauses.push("approval_id = ?"); args.push(where.approval_id) }
+    if (where.open_at !== undefined) { clauses.push("used_at IS NULL AND expires_at > ?"); args.push(where.open_at) }
+    if (where.unnotified) clauses.push("notified_at IS NULL")
+    return this.db.prepare(`SELECT * FROM typed_code${clauses.length ? " WHERE " + clauses.join(" AND ") : ""} ORDER BY created_at`).all(...args) as TypedCodeRow[]
+  }
+  useTypedCode(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE typed_code SET used_at = ? WHERE id = ? AND used_at IS NULL`).run(at, id).changes === 1
+  }
+  markTypedCodeNotified(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE typed_code SET notified_at = ? WHERE id = ? AND notified_at IS NULL`).run(at, id).changes === 1
   }
 
   // Schema v9 (LLD 12): the cache model's inputs and the optimization state per Agent, the condition counters, and the bound

@@ -155,6 +155,19 @@ Two changes for Codex:
 - It applies to joining and to both secret actions, on all three hosts, with the same wording.
 - It costs no tokens where the prompt hook can block the prompt (Claude Code documents this; Codex is spike S10). Where it cannot, the typed line reaches the model as one ordinary turn, and only when the user confirms this way.
 
+### 4.7 As built (Q14 to Q16, owner 2026-11-23)
+
+- **Annotations and `requiresUserInteraction`.** `@masp/shared` holds `toolAnnotations` (every tool: `readOnlyHint` for whoami, agents, inbox, subspaces, read and approval status; `destructiveHint: false`, `openWorldHint: false`) and `toolMeta` (`anthropic/requiresUserInteraction` on `masp_subspace_accept`, `masp_secret_put` and `masp_secret_take`). The relay's catalog and MainSpace's MCP server carry both. `masp_secret_put` into one's own vault is the same tool, so on Claude Code it now prompts too.
+- **Codex fast decline.** `confirmInThread` times the form; a `decline` from a Codex relay under 1,000 ms returns `not_answered`, never a refusal.
+- **Typed confirmation.**
+  - **Issued:** by MainSpace whenever a join or secret form returns without a human answer (cancelled, failed, a Codex fast decline). The tool result then carries `typed_confirmation` with the shared note and never the code.
+  - **Lifetime:** the code lives exactly as long as the proposal (ten minutes), not 24 hours: a confirmation of any kind is valid only while the proposal is, as for the form.
+  - **Stored:** schema v10 `typed_code` (issued once, used once, shown once; never deleted).
+  - **Reaching the human:** the watcher's local notice on every host (`GET /v1/approvals/codes?platform=`, that platform's adapter credential only, each code once), shown even when other notices are switched off, since without it the user cannot confirm. Also Claude Code's `systemMessage` in the dontAsk case below.
+  - **Redeemed:** by each host's prompt hook through `POST /v1/approvals/typed`, under the host's adapter credential and `x-masp-agent` (a model-held call token is refused). Claude Code and Codex return `decision: "block"` from `UserPromptSubmit`, so the line never reaches the model. OpenCode's `prompt` hook cannot drop a prompt, so it replaces the line with its outcome: one short turn, never the code.
+  - **Claude Code dontAsk:** Claude Code refuses a `requiresUserInteraction` tool before MASP sees it, so the `PreToolUse` hook prepares the proposal itself (the same HTTP command the OpenCode plugin uses), issues the code, prints it in `systemMessage` and denies the call with the shared note.
+  - **Host limit:** `claude -p` is not detected by any hook field, so a `-p` session gets the host's refusal and the local notice only if MASP saw the call.
+
 ## 5. Same contract, three deliveries
 
 | Outcome | OpenCode | Claude Code | Codex |
@@ -268,9 +281,9 @@ A per-tool `[mcp_servers.masp.tools.<name>] approval_mode = "prompt"` still asks
 | Q6 | Where this lands | A branch from `main` (LLD 12 and 13 merged 2026-11-21), with its own PR. The consent branch's work is moved there, not merged separately |
 | Q8 | The creator of a room needs no confirmation; only the Agent being asked to join needs its user | **Decided (owner, 2026-11-19 for the creator, 2026-11-22 for the requester).** Recorded in §3. An invited Agent's user confirms. An Agent that asked to join becomes a member when the owner approves, with no form (consent basis `requester`) |
 | Q7 | A user who already runs with `ask` rules for MASP | Left alone; `doctor` says which host still asks and why |
-| Q14 | Claude Code with `requiresUserInteraction`: the user answers the host's prompt and then MASP's form | Keep both for now: the form is what MainSpace records, and it states what is joined in MASP's words. Revisit after S10 |
-| Q15 | Codex: treat a `decline` under 1 second as not answered (amends LLD 10 D2) | Yes. It can only turn a refusal into a second request, never into an approval |
-| Q16 | The typed confirmation (`masp allow <code>`) when a mode blocks or answers the form | Yes, on all three hosts, for joining and secrets only. It is the one way to confirm that no mode can block |
+| Q14 | Claude Code with `requiresUserInteraction`: the user answers the host's prompt and then MASP's form | **Decided (owner, 2026-11-23): keep both.** The form is what MainSpace records, and it states what is joined in MASP's words. Set on `masp_subspace_accept`, `masp_secret_put` and `masp_secret_take`; not on `masp_approval_status`, which only resumes a form that asks by itself. Revisit after S10 |
+| Q15 | Codex: treat a `decline` under 1 second as not answered (amends LLD 10 D2) | **Decided (owner, 2026-11-23): yes.** It can only turn a refusal into a second request, never into an approval |
+| Q16 | The typed confirmation (`masp allow <code>`) when a mode blocks or answers the form | **Decided (owner, 2026-11-23): yes**, on all three hosts, for joining and secrets only. It is the one way to confirm that no mode can block |
 | Q17 | Plan mode in Claude Code asks before MASP writes, if S8 shows it | Accept it as a host limit: plan mode is the user saying "change nothing without asking" |
 
 ## 12. Order of work (Part A)

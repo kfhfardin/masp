@@ -1,5 +1,8 @@
 import type { AddedVia, AgentKind, DispatchKind, DispatchMode, DispatchState, FieldType, MemberRole, MessageKind, Origin, Platform, Presence } from "@masp/shared"
 
+// LLD 14 §4.6: a typed confirmation code, bound to one approval and its Agent. Issued and used once; never deleted.
+export interface TypedCodeRow { id: string; code: string; approval_id: string; agent_id: string; created_at: number; expires_at: number; used_at: number | null; notified_at: number | null }
+
 // How an Agent came to consent to a membership generation (LLD 07 §17, LLD 09 D1, LLD 14 §3).
 export type ConsentBasis = "native" | "self" | "creator" | "requester" | "typed"
 
@@ -190,6 +193,11 @@ export interface PrincipalRow {
 export interface Repository {
   insertApproval(row: ApprovalRow): void
   getApproval(id: string): ApprovalRow | undefined
+  // LLD 14 §4.6: typed confirmation codes. UPDATEs: used_at once, notified_at once.
+  insertTypedCode(row: TypedCodeRow): void
+  findTypedCodes(where: { agent_id?: string; approval_id?: string; open_at?: number; unnotified?: boolean }): TypedCodeRow[]
+  useTypedCode(id: string, at: number): boolean
+  markTypedCodeNotified(id: string, at: number): boolean
   findApproval(agentID: string, key: string): ApprovalRow | undefined
   listApprovals(principalID: string, agentID?: string): ApprovalRow[]
   decideApproval(id: string, state: string, at: number, result: Buffer | null): boolean

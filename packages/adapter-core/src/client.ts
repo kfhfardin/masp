@@ -77,6 +77,28 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     return await response.json() as Record<string, unknown>
   }
 
+  // LLD 14 §4.6 (Q16): the typed confirmation, under the host's adapter credential for this Agent.
+  async typedAnswer(agentID: string, code: string, decision: "allow" | "deny"): Promise<unknown> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/approvals/typed`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: JSON.stringify({ code, decision }), signal: AbortSignal.timeout(this.timeoutMs) })
+      return await res.json()
+    } catch { return undefined }
+  }
+  async typedCode(agentID: string, approvalID: string): Promise<{ code: string; prompt: string; expires_at: number } | undefined> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/approvals/${encodeURIComponent(approvalID)}/code`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: "{}", signal: AbortSignal.timeout(this.timeoutMs) })
+      const body = await res.json() as { code?: unknown; prompt?: unknown; expires_at?: unknown }
+      return res.ok && typeof body.code === "string" && typeof body.prompt === "string" ? { code: body.code, prompt: body.prompt, expires_at: Number(body.expires_at) } : undefined
+    } catch { return undefined }
+  }
+  // New codes of this platform's Agents, for the local notice (adapter credential, no Agent). Each is returned once.
+  async typedCodes(platform: string): Promise<{ agent_id: string; agent_handle: string; code: string; prompt: string; expires_at: number }[]> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/approvals/codes?platform=${encodeURIComponent(platform)}`, { headers: this.authHeaders(), signal: AbortSignal.timeout(this.timeoutMs) })
+      return res.ok ? ((await res.json()) as { codes: { agent_id: string; agent_handle: string; code: string; prompt: string; expires_at: number }[] }).codes : []
+    } catch { return [] }
+  }
+
   async activity(agentID: string, at: number, title?: string, compacted?: boolean, prompt?: boolean): Promise<boolean> {
     try {
       const body: Record<string, unknown> = { at }

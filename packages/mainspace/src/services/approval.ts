@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto"
+import { randomInt, randomUUID } from "node:crypto"
 import { LOCAL_PRINCIPAL_ID, SUBSPACE_TOOLS, type SubspaceToolName, type ApprovalRequired, type ApprovalView, type OpenSubspaceRequest, type SayRequest, type FieldSetRequest, type SecretPutRequest } from "@masp/shared"
-import type { ApprovalRow, Repository } from "../db/repository.js"
+import type { ApprovalRow, ConsentBasis, Repository } from "../db/repository.js"
 import { SubspaceError, type RoomWait, type SubspaceService } from "./subspace.js"
 import type { SecretKey } from "./secret.js"
 import type { Ledger } from "./ledger.js"
@@ -13,6 +13,10 @@ type Agent = Extract<Identity, { kind: "agent" }>
 const DIRECT = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_leave", "masp_subspace_remove", "masp_subspace_close"])
 const OWNER_ONLY = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_remove", "masp_subspace_close"])
 type Payload = Record<string, unknown>
+// LLD 14 §4.6 (owner Q16): the actions a typed confirmation may decide, and its code alphabet (no 0/O, 1/I/L).
+const TYPED_ACTIONS = new Set<string>(["masp_subspace_accept", "masp_secret_put", "masp_secret_take"])
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+export type TypedDecisionSource = "typed.claude-code" | "typed.codex" | "typed.opencode"
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v)
 
 export class ApprovalService {
@@ -118,6 +122,49 @@ export class ApprovalService {
       return this.repo.transaction(() => this.execute(actor, name, payload, "direct"))
     }
     return this.prepare(actor, name, payload)
+  }
+
+  // LLD 14 §4.6 (Q16): when the form cannot reach the human (refused before it appeared, cancelled, or answered by the host
+  // itself), a short one-time code bound to this pending approval and its Agent. It lives as long as the proposal. The code
+  // goes to the human only (a local notice, Claude Code's user-only line); the model is told only that it was shown.
+  typedCode(actor: Agent, approvalID: string): { code: string; expires_at: number; prompt: string } | undefined {
+    const row = this.repo.getApproval(approvalID)
+    if (!row || row.agent_id !== actor.agentID || row.host_session_id !== actor.sessionID) throw new AuthError("FORBIDDEN", 403)
+    if (row.state !== "pending" || row.expires_at <= this.now() || !TYPED_ACTIONS.has(row.action)) return undefined
+    const prompt = this.preview(actor, approvalID).prompt.split("\n")[0]!
+    const open = this.repo.findTypedCodes({ approval_id: approvalID, open_at: this.now() })[0]
+    if (open) return { code: open.code, expires_at: open.expires_at, prompt }
+    const taken = new Set(this.repo.findTypedCodes({ agent_id: actor.agentID, open_at: this.now() }).map(c => c.code))
+    let code = ""
+    do code = Array.from({ length: 4 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join(""); while (taken.has(code))
+    this.repo.transaction(() => {
+      this.repo.insertTypedCode({ id: "tcd_" + randomUUID(), code, approval_id: approvalID, agent_id: actor.agentID, created_at: this.now(), expires_at: row.expires_at, used_at: null, notified_at: null })
+      this.event("approval.code_issued", actor.agentID, row)
+    })
+    return { code, expires_at: row.expires_at, prompt }
+  }
+
+  // The human typed `masp allow <code>` or `masp deny <code>` in this Agent's own thread; the host's prompt hook relays it.
+  // A wrong, used or expired code decides nothing. Consent recorded this way has basis `typed`.
+  redeemTyped(actor: Agent, code: string, decision: "allow" | "deny", source: TypedDecisionSource): ApprovalView | { status: "unknown_code" } {
+    const wanted = code.trim().toUpperCase()
+    const row = this.repo.findTypedCodes({ agent_id: actor.agentID, open_at: this.now() }).find(c => c.code === wanted)
+    if (!row || !this.repo.useTypedCode(row.id, this.now())) return { status: "unknown_code" }
+    return this.decide(actor, row.approval_id, decision === "allow" ? "approve_once" : "deny", source)
+  }
+
+  // The local notice's view (adapter credential of that platform): codes not yet shown, with what each decides. Marks them shown.
+  codesToShow(platform: string): { agent_id: string; agent_handle: string; code: string; prompt: string; expires_at: number }[] {
+    const out: { agent_id: string; agent_handle: string; code: string; prompt: string; expires_at: number }[] = []
+    for (const c of this.repo.findTypedCodes({ open_at: this.now(), unnotified: true })) {
+      const agent = this.repo.getAgent(c.agent_id)
+      if (!agent || agent.platform !== platform) continue
+      const actor = this.identity(c.agent_id)
+      let prompt: string
+      try { prompt = this.preview(actor, c.approval_id).prompt.split("\n")[0]! } catch { continue }
+      if (this.repo.markTypedCodeNotified(c.id, this.now())) out.push({ agent_id: c.agent_id, agent_handle: agent.handle, code: c.code, prompt, expires_at: c.expires_at })
+    }
+    return out
   }
 
   prepare(actor: Agent, action: SubspaceToolName, input: Payload): ApprovalRequired | ApprovalView {
@@ -238,7 +285,7 @@ export class ApprovalService {
     })
   }
 
-  decide(actor: Agent, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation" | "codex.elicitation"): ApprovalView {
+  decide(actor: Agent, id: string, decision: "approve_once" | "deny", source: "opencode.permission" | "claude-code.elicitation" | "codex.elicitation" | TypedDecisionSource): ApprovalView {
     return this.repo.transaction(() => {
       const row = this.repo.getApproval(id)
       if (!row || row.principal_id !== actor.principalID || row.agent_id !== actor.agentID || row.host_session_id !== actor.sessionID) throw new AuthError("FORBIDDEN", 403)
@@ -256,7 +303,7 @@ export class ApprovalService {
       }
       if (!this.repo.decideApproval(id, "executed", this.now(), null)) return this.view(this.repo.getApproval(id)!)
       this.event("approval.decided", actor.principalID, row, { decision, source })
-      const result = this.execute(actor, row.action as SubspaceToolName, payload, row.id)
+      const result = this.execute(actor, row.action as SubspaceToolName, payload, row.id, source.startsWith("typed.") ? "typed" : "native")
       this.repo.storeApprovalResult(id, this.cipher.encrypt(id, "result", JSON.stringify(result)))
       this.event("approval.executed", actor.agentID, row)
       this.notify(row, "executed")
@@ -276,13 +323,13 @@ export class ApprovalService {
   }
 
   // basis: "native" (the user's form), "creator" (opened the room, LLD 14 §3), "requester" (asked to join, then approved).
-  private consent(room: string, agentID: string, approvalID: string, basis: "native" | "creator" | "requester" = "native"): void {
+  private consent(room: string, agentID: string, approvalID: string, basis: ConsentBasis = "native"): void {
     const member = this.repo.getMember(room, agentID)
     if (!member || member.ended_at !== null) throw new SubspaceError("NOT_MEMBER", 403)
     this.repo.insertConsent(room, agentID, member.generation ?? 1, approvalID, this.now(), basis)
   }
 
-  private execute(actor: Agent, name: SubspaceToolName, p: Payload, approvalID: string): unknown {
+  private execute(actor: Agent, name: SubspaceToolName, p: Payload, approvalID: string, basis: "native" | "typed" = "native"): unknown {
     const a = actor.agentID, id = p.subspace_id as string, note = p.note as string | undefined
     switch (name) {
       case "masp_subspace_open": {
@@ -300,7 +347,7 @@ export class ApprovalService {
         const member = this.repo.getMember(id, a)
         if (member && member.ended_at === null && this.hasConsent(id, a)) return this.rooms.list(a, "mine", "all").find(s => s.subspace_id === id)!
         if (!member || member.ended_at !== null) this.rooms.answerInvitation(id, a, "accept", note)
-        this.consent(id, a, approvalID)
+        this.consent(id, a, approvalID, basis)
         return this.rooms.list(a, "mine", "all").find(s => s.subspace_id === id)!
       }
       case "masp_secret_put": return this.rooms.secretPut(id, { ...p, agent_id: a } as SecretPutRequest)

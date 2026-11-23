@@ -3,7 +3,8 @@
 // print nothing (LLD §8.3). A MASP problem must never block Claude, so every path ends in exit 0.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, permissionsFor } from "@masp/adapter-core"
+import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseTypedConfirmation, permissionsFor, typedNotice, typedOutcome } from "@masp/adapter-core"
+import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
@@ -102,6 +103,15 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       // LLD 13 §7.2 step 4: needs the usage records (the budget counts what the Agent consumed), so it follows them.
       checkpoint: meta.usage?.enabled === false ? undefined : { client, context: (p) => newestContext(usageFromTranscript(readTail(p))) },
     })
+    // LLD 14 §4.6 (Q16): the human's typed confirmation. Exactly `masp allow <code>` or `masp deny <code>` is taken here,
+    // relayed under this host's adapter credential and blocked, so it costs no model turn; `reason` is shown to the user only.
+    const typed = input.hook_event_name === "UserPromptSubmit" ? parseTypedConfirmation((input as { prompt?: unknown }).prompt) : undefined
+    if (typed) {
+      const rec = await store.getAgent(input.session_id)
+      const result = rec ? await client.typedAnswer(rec.agentID, typed.code, typed.decision) : { status: "unknown_code" }
+      process.stdout.write(JSON.stringify({ decision: "block", reason: typedOutcome(result) }) + "\n")
+      return
+    }
     const out = await dispatcher.handle(input)
     if (input.hook_event_name === "PreToolUse") {
       const tool = input as unknown as PreToolUseCall & { agent_id?: string }
@@ -111,6 +121,17 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       const rec = await store.getAgent(tool.agent_id ?? input.session_id)
       const token = rec ? await client.sessionToken(rec.agentID) : undefined
       const out = preToolUseDecision(tool, rec && token ? { agentID: rec.agentID, token } : undefined, permissionsFor(meta.permissions, server))
+      // LLD 14 §4.6: dontAsk refuses a tool that requires the user (joining, secrets) before MASP can show its form. MASP
+      // prepares the proposal itself, shows the human a typed-confirmation code (systemMessage reaches the user only) and
+      // tells the model only that the confirmation is waiting.
+      const name = tool.tool_name.slice(MASP_TOOL_PREFIX.length)
+      if (rec && out?.permissionDecision === "allow" && tool.permission_mode === "dontAsk" && (REQUIRES_USER_INTERACTION as readonly string[]).includes(name)) {
+        const prepared = await client.subspaceCall(name, { ...tool.tool_input }, rec.agentID) as { status?: unknown; approval_id?: unknown }
+        const code = prepared?.status === "approval_required" && typeof prepared.approval_id === "string" ? await client.typedCode(rec.agentID, prepared.approval_id) : undefined
+        const reason = code ? "MASP: this needs your user's confirmation, which Claude Code's dontAsk mode does not show. " + TYPED_CONFIRMATION_NOTE : "MASP completed or refused this call itself: " + JSON.stringify(prepared).slice(0, 2_000)
+        process.stdout.write(JSON.stringify({ ...(code ? { systemMessage: typedNotice({ agent_handle: "this session", code: code.code, prompt: code.prompt }).body } : {}), hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }) + "\n")
+        return
+      }
       if (out) process.stdout.write(JSON.stringify({ hookSpecificOutput: out }) + "\n")
       return
     }
