@@ -31,12 +31,12 @@ for (const h of harnesses) it.skipIf(!h.available())(`I72 [${h.platform}]: every
     const db = <T>(read: (d: Database.Database) => T): T => { const d = new Database(join(server.dataDir, "masp.db"), { readonly: true }); try { return read(d) } finally { d.close() } }
     const secretStored = (name: string) => db(d => (d.prepare("SELECT count(*) n FROM subspace_secret WHERE subspace_id = ? AND name = ?").get(room, name) as { n: number }).n > 0)
     // Codex only: one fixture tool call in a real turn under the given approval policy, and its result.
-    const codexTurn = async (thread: string, name: string, args: Record<string, unknown>, approvalPolicy: string) => {
+    const codexTurn = async (thread: string, name: string, args: Record<string, unknown>, approvalPolicy: string, turn: Record<string, unknown> = {}) => {
       const native = rig as unknown as { host: { call(m: string, p: unknown): Promise<Record<string, unknown>>; messages: Record<string, unknown>[]; calls: Map<string, unknown> } }
       const marker = "MASP_FIXTURE_" + randomUUID()
       native.host.calls.set(marker, { name, args, sent: false })
       await native.host.call("thread/resume", { threadId: thread })
-      await native.host.call("turn/start", { threadId: thread, approvalPolicy, input: [{ type: "text", text: marker, text_elements: [] }] })
+      await native.host.call("turn/start", { threadId: thread, approvalPolicy, ...turn, input: [{ type: "text", text: marker, text_elements: [] }] })
       let result: Record<string, unknown> = {}
       await waitFor(async () => {
         const item = (native.host.messages.find(m => m.method === "item/completed" && ((m.params as Record<string, unknown>).item as Record<string, unknown>)?.id === marker)?.params as Record<string, unknown>)?.item as { result?: { content?: { text?: string }[] } } | undefined
@@ -143,6 +143,32 @@ for (const h of harnesses) it.skipIf(!h.available())(`I72 [${h.platform}]: every
       expect(JSON.stringify(result)).not.toContain(shown)
       await rig.prompt(c, `masp allow ${shown}`)
       await waitFor(async () => secretStored("i72_mode"), 15000, "typed secret after never")
+
+      // Full access (`never` with `dangerFullAccess`; the call's turn metadata says `sandbox_mode: "danger-full-access"`): Codex
+      // answers every MASP form itself with a fast `decline`. A join is not stopped, and a secret put stays pending with a code.
+      const full = { sandboxPolicy: { type: "dangerFullAccess" } }
+      const d = await rig.openSession("I72 full access")
+      await waitFor(async () => (await rows()).length >= 4, 20000, "I72 Full access registration")
+      const dID = await id(d)
+      expect((await call(`/v1/subspaces/${room}/invitations`, aID, { agent: dID })).status).toBe(200)
+      const fullJoin = await codexTurn(codexThread(d), "masp_subspace_accept", { subspace_id: room }, "never", full)
+      expect(fullJoin).toMatchObject({ subspace_id: room, relation: "member" })
+      expect(fullJoin).not.toHaveProperty("typed_confirmation")
+      expect(await member(dID)).toBe(true)
+      expect(db(d => d.prepare("SELECT basis FROM membership_consent WHERE subspace_id = ? AND agent_id = ?").get(room, dID))).toEqual({ basis: "standing" })
+      expect(await codes()).toEqual([])
+      const fullPut = await codexTurn(codexThread(d), "masp_secret_put", { subspace_id: room, name: "i72_full", value: "I72-full-secret", for: aID }, "never", full)
+      expect(fullPut).toMatchObject({ status: "approval_required", confirmation: "not_answered", typed_confirmation: TYPED_CONFIRMATION_NOTE })
+      expect(secretStored("i72_full")).toBe(false)
+      // Not a refusal: the proposal is still pending and no `approval.decided` was recorded for it.
+      const proposal = db(d => d.prepare("SELECT id, state FROM action_approval WHERE agent_id = ? AND action = 'masp_secret_put'").all(dID)) as { id: string; state: string }[]
+      expect(proposal).toEqual([{ id: expect.any(String), state: "pending" }])
+      expect(db(d => d.prepare("SELECT count(*) n FROM event WHERE type = 'approval.decided' AND subject_id = ?").get(proposal[0]!.id))).toEqual({ n: 0 })
+      const fullCode = (await codes()).find(x => x.agent_id === dID)!.code
+      expect(JSON.stringify(fullPut)).not.toContain(fullCode)
+      await rig.prompt(d, `masp allow ${fullCode}`)
+      await waitFor(async () => secretStored("i72_full"), 15000, "typed secret after Full access")
+      expect(db(d => d.prepare("SELECT state FROM action_approval WHERE id = ?").get(proposal[0]!.id))).toEqual({ state: "executed" })
     }
   } finally { await server.stop(); await rig.close() }
 }, 180000)

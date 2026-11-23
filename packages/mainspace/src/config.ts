@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
-import type { IdleSettings } from "@masp/shared"
+import { ROOM_UNATTENDED_TOKENS, type IdleSettings } from "@masp/shared"
 
 export type LogLevel = "debug" | "info" | "warn" | "error"
 
@@ -26,6 +26,8 @@ export interface Config {
   usage: UsageLimits
   // LLD 12: token optimization.
   opt: OptLimits
+  // LLD 14 §13.4: the tokens an Agent may consume in 24 hours in turns MASP started for continuous rooms' messages.
+  roomUnattendedTokens: number
 }
 
 export interface UsageLimits {
@@ -165,6 +167,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     selfDigestNotes,
     usage,
     opt: optLimitsFromEnv(env),
+    roomUnattendedTokens: positive("MASP_ROOM_UNATTENDED_TOKENS", ROOM_UNATTENDED_TOKENS),
   }
 }
 

@@ -206,6 +206,7 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_COLD_WAKE_MAX_CONTEXT` | `50000` | A room message does not wake a cold recipient whose context is larger |
 | `MASP_HELD_NOTICE_S` | `120` | A room message held this long produces the local held-message notice |
 | `MASP_WAIT_BUDGET_S` / `MASP_WAIT_BUDGET_READS` | `1800` / `20` | Waiting in turn: per Agent and room, the waiting and the waited reads that returned messages allowed between two user prompts |
+| `MASP_ROOM_UNATTENDED_TOKENS` | `5000000` | LLD 14 §13.4. Per Agent per rolling 24 hours: the tokens of turns MASP started or continued for continuous rooms' messages; past it that Agent's continuous-room messages wait for its next turn (the receipt says `paused`) |
 | `MASP_WARM_WINDOW_S` | `600` | LLD 13 §5. How long after work stops a session's cache is kept warm before it is closed out |
 | `MASP_KEEPALIVE_MARGIN_S` | `30` | A keep-alive (or a close-out) is sent this long before the cache would expire |
 | `MASP_IDLE_MIN_CONTEXT` | `100000` | Below this context neither a keep-alive nor a close-out is sent |
