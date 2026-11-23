@@ -92,3 +92,20 @@ it("goes stale when a named Agent changes its @handle or a vault secret is repla
     expect(f.approve(f.a, reveal.approval_id).status).toBe("stale")
   } finally { f.repo.close() }
 })
+
+// LLD 14 §4.8 (owner, 2026-11-23): Codex Full access answers MASP's form for the user's standing grant.
+it("a Full access grant joins with consent basis host, and never decides a secret", () => {
+  const f = approvalsFixture()
+  try {
+    const room = (f.approvals.command(f.actor(f.a), "masp_subspace_open", { purpose: "Grant room", members: [f.b] }) as { subspace_id: string }).subspace_id
+    const join = f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room }) as ApprovalRequired
+    expect(() => f.approvals.hostGrant(f.actor(f.a), join.approval_id, "codex.full_access")).toThrow("FORBIDDEN")
+    expect(f.approvals.hostGrant(f.actor(f.b), join.approval_id, "codex.full_access")).toMatchObject({ status: "executed" })
+    expect(f.approvals.hasConsent(room, f.b)).toBe(true)
+    expect((f.repo as unknown as { db: { prepare(sql: string): { get(...a: unknown[]): unknown } } }).db.prepare("SELECT basis FROM membership_consent WHERE subspace_id = ? AND agent_id = ?").get(room, f.b)).toEqual({ basis: "host" })
+    expect(f.events().find(e => e.type === "approval.decided" && e.subject_id === join.approval_id)?.payload).toMatchObject({ source: "codex.full_access" })
+    const put = f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: room, name: "k", value: "v", for: f.b }) as ApprovalRequired
+    expect(f.approvals.hostGrant(f.actor(f.a), put.approval_id, "codex.full_access")).toBeUndefined()
+    expect(f.repo.getApproval(put.approval_id)!.state).toBe("pending")
+  } finally { f.repo.close() }
+})

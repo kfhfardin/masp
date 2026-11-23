@@ -56,6 +56,13 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
 const NOT_ANSWERED = { confirmation: "not_answered", next: "Your user's confirmation did not come back (closed, timed out, or not shown by your host). Tell your user, and call masp_approval_status to ask again when they are ready." }
 // LLD 14 §4.6 (Q15, amends LLD 10 D2): a Codex `decline` faster than a human can read the form is Codex answering by itself.
 const FAST_DECLINE_MS = 1_000
+// LLD 14 §4.8 (owner, 2026-11-23): Codex states the thread's sandbox in the call's reserved metadata. Full access is `never`
+// with no sandbox; a fast decline under it is Codex answering for the user's own standing grant, so a join goes through.
+const codexFullAccess = (meta: Record<string, unknown> | undefined) => {
+  let turn = meta?.["x-codex-turn-metadata"]
+  if (typeof turn === "string") try { turn = JSON.parse(turn) } catch { return false }
+  return Boolean(turn && typeof turn === "object" && (turn as Record<string, unknown>).sandbox_mode === "danger-full-access")
+}
 const result = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value ?? null) }], ...(value && typeof value === "object" && !Array.isArray(value) ? { structuredContent: value as Record<string, unknown> } : {}), isError })
 // LLD 14 §4.6: the same annotations and `_meta` the relay advertises (Q14).
 const extras = (name: string) => { const meta = toolMeta(name); return { annotations: toolAnnotations(name), ...(meta ? { _meta: meta } : {}) } }
@@ -73,7 +80,7 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
       return result({ error: "VALIDATION" }, true)
     }
   }
-  const confirmInThread = async (actor: ReturnType<AuthService["mcp"]>, out: unknown, request: Pick<RequestOptions, "relatedRequestId" | "signal">) => {
+  const confirmInThread = async (actor: ReturnType<AuthService["mcp"]>, out: unknown, request: Pick<RequestOptions, "relatedRequestId" | "signal">, meta?: Record<string, unknown>) => {
     if (!out || typeof out !== "object" || !("approval_id" in out) || !("status" in out) || out.status !== "approval_required") return out
     const id = String(out.approval_id)
     if (!server.server.getClientCapabilities()?.elicitation?.form) return out
@@ -98,7 +105,11 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
       return notAnswered()
     }
     if (answer.action === "cancel") return notAnswered()
-    if (answer.action === "decline" && trusted === "codex" && Date.now() - asked < FAST_DECLINE_MS) return notAnswered()
+    if (answer.action === "decline" && trusted === "codex" && Date.now() - asked < FAST_DECLINE_MS) {
+      const granted = codexFullAccess(meta) ? approvals.hostGrant(actor, id, "codex.full_access") : undefined
+      if (!granted) return notAnswered()
+      return granted.status === "executed" ? approvals.status(actor, id).result : approvals.status(actor, id)
+    }
     // The user answered. From here on a failure is MASP's, not a missing answer: a proposal that went stale or expired is
     // returned as it now stands, and an error reaches the Agent with its own code through `guarded`. Neither tells the
     // Agent to ask the user again.
@@ -135,7 +146,7 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
         ? setInterval(() => { void extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++beat } }).catch(() => {}) }, 60_000)
         : undefined
       try {
-        return confirmInThread(actor, await approvals.command(actor, name, input, extra.signal), { relatedRequestId: extra.requestId, signal: extra.signal })
+        return confirmInThread(actor, await approvals.command(actor, name, input, extra.signal), { relatedRequestId: extra.requestId, signal: extra.signal }, extra._meta)
       } finally { if (timer) clearInterval(timer) }
     }))
   }
@@ -145,7 +156,7 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     inputSchema: { approval_id: z.string().optional(), agent_id: z.string().optional(), agent_token: token },
   }, (input, extra) => guarded(async () => {
     const actor = auth.mcp(input), current = approvals.status(actor, input.approval_id)
-    return current?.status === "pending" ? confirmInThread(actor, { ...current, status: "approval_required" }, { relatedRequestId: extra.requestId, signal: extra.signal }) : current ?? { status: "no_pending_approval" }
+    return current?.status === "pending" ? confirmInThread(actor, { ...current, status: "approval_required" }, { relatedRequestId: extra.requestId, signal: extra.signal }, extra._meta) : current ?? { status: "no_pending_approval" }
   }))
   return server
 }
