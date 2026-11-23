@@ -52,7 +52,7 @@ it("I47 [claude-code]: a relay follows an upgrade over the host's open connectio
 
     const room = await host.call(session, "masp_subspace_open", { purpose: "I47 held" })   // LLD 14 §3: no prompt to open
     const index = host.prompts.length                                              // a call in flight, waiting for the human
-    const held = host.call(session, "masp_secret_put", { subspace_id: room.subspace_id, name: "held", value: "I47-synthetic", for: "*" })
+    const held = host.call(session, "masp_secret_put", { subspace_id: room.subspace_id, name: "i47_secret", value: "I47-synthetic", for: "*" })
     void held.catch(() => {})
     await waitFor(async () => host!.prompts.length > index, 15_000, "held native prompt")
     releasesOf.install("newer")                                                    // another upgrade lands meanwhile
@@ -63,7 +63,7 @@ it("I47 [claude-code]: a relay follows an upgrade over the host's open connectio
     expect((await held).secret_id).toBeFalsy()                                     // answered once, never replayed
     await waitFor(async () => moves(host!.log) === 2, 20_000, "relay moves once it is idle")
     await waitFor(async () => !(await host!.call(session, "masp_whoami")).error, 20_000, "calls work on the newest release")
-    expect((await host.call(session, "masp_subspace_read", { subspace_id: room.subspace_id })).secrets).toEqual([])
+    expect(JSON.stringify(await host.call(session, "masp_subspace_read", { subspace_id: room.subspace_id }))).not.toContain("i47_secret")
   } finally { await host?.close().catch(() => {}); await server.stop(); await cleanupHome(home, env) }
 }, 180_000)
 

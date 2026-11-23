@@ -107,6 +107,10 @@ describe("decideDelivery: what may start a turn", () => {
     expect(budget.left("other")).toBe(true)
     expect(decideDelivery("idle", "queue", false, { kind: "message", budgetLeft: false })).toBe("hold")
     expect(decideDelivery("idle", "queue", false, { kind: "invitation", budgetLeft: false })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    // LLD 14 §4.1: MainSpace holds an invitation for the turn it would start; here the native ask needs no model turn and the
+    // outcome waits for the human, so a held invitation still asks at once.
+    expect(decideDelivery("idle", "queue", false, { kind: "invitation", wake: false, cache: "cold" })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    expect(decideDelivery("idle", "queue", false, { kind: "message", wake: false })).toBe("hold")
     expect(decideDelivery("running", "queue", false, { kind: "message", budgetLeft: false })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
     now += WAKE_WINDOW_MS
     expect(budget.left("ses")).toBe(true)

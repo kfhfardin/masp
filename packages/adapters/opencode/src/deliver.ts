@@ -80,7 +80,9 @@ export interface DeliveryContext { wake?: boolean | undefined; kind?: string | u
 export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: boolean, d: DeliveryContext = {}): Decision {
   if (gone) return "hold"
   if (status === "running") return mode === "steer" || d.wake === false ? { channel: "opencode.steer", delivery: "steer" } : { channel: "opencode.synthetic", delivery: "queue" }
-  if (d.wake === false) return "hold"
+  // LLD 14 §4.1: MainSpace marks an invitation `wake: false` so that it does not start a turn on its own. Here it never does:
+  // the native ask runs with no model call and the outcome is delivered only after the human answered (makeDeliverer).
+  if (d.wake === false && d.kind !== "invitation") return "hold"
   if (d.kind !== "invitation" && d.budgetLeft === false) return "hold"
   if ((d.kind === "message" || d.kind === "system") && d.cache === undefined && d.idleMs !== undefined && d.idleMs > IDLE_HOLD_MS) return "hold"
   if (d.kind === "message" && d.coalescing) return "hold"

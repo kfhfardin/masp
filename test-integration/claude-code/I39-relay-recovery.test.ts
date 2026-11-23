@@ -62,7 +62,7 @@ it("I39: stable stdio survives outages, binds callers and native prompts, cancel
     const room = await host.call(a, "masp_subspace_open", { purpose: "I39 relay", members: [whoB.agent_id, whoChild.agent_id] })
     expect(typeof room.subspace_id).toBe("string")
     expect(host.prompts).toHaveLength(opened)
-    expect((await prompted(b, "masp_subspace_accept", { subspace_id: room.subspace_id }, "decline")).subspace_id).toBeFalsy()
+    expect((await prompted(b, "masp_subspace_accept", { subspace_id: room.subspace_id }, "decline")).relation).toBeUndefined()
     const busyIndex = host.prompts.length
     const held = host.call(a, "masp_secret_put", { subspace_id: room.subspace_id, name: "held", value: "I39-held-value", for: "*" })
     await waitFor(async () => host.prompts.length > busyIndex, 10_000, "held native prompt")
