@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { CHECKPOINT_MARK, UsageCursors, reportFile, type LineAt, type UsageClient, type UsageRecord } from "@masp/adapter-core"
+import { CHECKPOINT_MARK, ROOM_MARK, UsageCursors, reportFile, type LineAt, type UsageClient, type UsageRecord } from "@masp/adapter-core"
 import { Thread, hostID } from "./identity.js"
 import { clientFor, nativeThreads, threadDir, threadStore, type Enrollment } from "./state.js"
 
@@ -24,11 +24,12 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
   // responses after the checkpoint's, up to the end of that turn, are the checkpoint's (kind `checkpoint`). The turn's end is
   // what closes it: a user's own prompt is not recorded as such a message, so waiting for one counted the next turn's
   // requests as the checkpoint's (observed 2026-11-19: 8 requests counted for a checkpoint of 3).
-  let checkpoint = false
+  // LLD 14 §13.4: a Stop continuation carrying a continuous room's message is the room's (kind `room`), closed the same way.
+  let checkpoint = false, room = false
   for (const { offset, text } of lines) {
     if (!text.startsWith("{")) continue
-    if (text.includes('"type":"response_item"') && text.includes('"role":"user"')) { checkpoint = text.includes(CHECKPOINT_MARK); continue }
-    if (checkpoint && text.includes('"type":"event_msg"') && (text.includes('"type":"task_complete"') || text.includes('"type":"task_started"'))) checkpoint = false
+    if (text.includes('"type":"response_item"') && text.includes('"role":"user"')) { checkpoint = text.includes(CHECKPOINT_MARK); room = !checkpoint && text.includes(ROOM_MARK); continue }
+    if ((checkpoint || room) && text.includes('"type":"event_msg"') && (text.includes('"type":"task_complete"') || text.includes('"type":"task_started"'))) checkpoint = room = false
     const stated = text.includes('"model_context_window"') ? /"model_context_window":(\d+)/.exec(text) : null
     if (stated) window = Number(stated[1])
     const kind = text.includes('"token_usage_record"') ? "usage" : text.includes('"turn_context"') ? "turn" : text.includes('"session_meta"') ? "meta" : undefined
@@ -47,7 +48,7 @@ export function usageFromRollout(lines: readonly LineAt[], fallback: { provider:
         sample: {
           at: Number.isFinite(at) ? at : 0, provider: provider.slice(0, 64), model: (models.get(str(p.turn_id) ?? "") ?? model).slice(0, 128),
           input: Math.max(0, n(u.input_tokens) - cached - written), cache_write: written, cache_read: cached,
-          output: n(u.output_tokens), reasoning: n(u.reasoning_output_tokens), kind: checkpoint ? "checkpoint" : "turn",
+          output: n(u.output_tokens), reasoning: n(u.reasoning_output_tokens), kind: checkpoint ? "checkpoint" : room ? "room" : "turn",
           ...(window && window > 0 && window <= 1e8 ? { context_window: window } : {}),
         },
       })

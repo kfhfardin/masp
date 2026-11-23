@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { CHECKPOINT_TEXT, UsageCursors, reportFile, usagePass, type UsageAnswer } from "@masp/adapter-core"
+import { CHECKPOINT_TEXT, ROOM_MARK, UsageCursors, reportFile, usagePass, type UsageAnswer } from "@masp/adapter-core"
 import type { UsageReport } from "@masp/shared"
 import { usageFromTranscript } from "../src/transcript.js"
 
@@ -37,6 +37,10 @@ describe("usageFromTranscript", () => {
     const lines = [user(), assistant("a", "2026-11-14T10:00:01.000Z", usage(1, 0, 10, 1)), feedback, assistant("b", "2026-11-14T10:00:02.000Z", usage(1, 0, 10, 1)), result,
       assistant("c", "2026-11-14T10:00:03.000Z", usage(1, 0, 10, 1)), user(), assistant("d", "2026-11-14T10:00:04.000Z", usage(1, 0, 10, 1))].map((text, i) => ({ offset: i, text }))
     expect(usageFromTranscript(lines).map(r => r.sample.kind)).toEqual(["turn", "checkpoint", "checkpoint", "turn"])
+    // LLD 14 §13.4: a turn started with a continuous room's message (a Stop block or the rewake hook) is `room` up to the next prompt.
+    const roomTurn = JSON.stringify({ type: "user", message: { role: "user", content: "Stop hook feedback:\n[MASP subspace sub_1 \"x\" · message] hi [End of message. " + ROOM_MARK + " This room continues]" } })
+    const roomLines = [user(), assistant("g", "2026-11-14T10:00:07.000Z", usage(1, 0, 10, 1)), roomTurn, assistant("h", "2026-11-14T10:00:08.000Z", usage(1, 0, 10, 1)), result, assistant("i", "2026-11-14T10:00:09.000Z", usage(1, 0, 10, 1)), user(), assistant("j", "2026-11-14T10:00:10.000Z", usage(1, 0, 10, 1))].map((text, i) => ({ offset: i, text }))
+    expect(usageFromTranscript(roomLines).map(r => r.sample.kind)).toEqual(["turn", "room", "room", "turn"])
     // A file read that quotes the mark is ordinary work, not a checkpoint (review of PR #10, 2026-11-21).
     const quoted = JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r", content: "docs: " + CHECKPOINT_TEXT }] } })
     const work = [user(), quoted, assistant("e", "2026-11-14T10:00:05.000Z", usage(1, 0, 10, 1)), quoted, assistant("f", "2026-11-14T10:00:06.000Z", usage(1, 0, 10, 1))].map((text, i) => ({ offset: i, text }))

@@ -127,7 +127,16 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     server.registerTool(name, { ...extras(name), description: definition.description + " Joining requires your user's permission inside this thread. Once joined, ordinary room messages and fields need no further prompt. Secrets need separate permission. Pending is not completed.", inputSchema: { ...definition.input.shape, agent_token: token } }, (raw: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => guarded(async () => {
       const input = raw as Record<string, unknown> & { agent_id?: string; agent_token?: string }
       const actor = auth.mcp(input)
-      return confirmInThread(actor, await approvals.command(actor, name, input, extra.signal), { relatedRequestId: extra.requestId, signal: extra.signal })
+      // LLD 14 S7: Claude Code aborts a tool that sends "no response or progress for 300s". A waited read reports progress every
+      // 60 seconds while it waits (the relay forwards it), so a wait up to WAIT_MAX_S is not cut short. No text, no content.
+      const progressToken = extra._meta?.progressToken
+      let beat = 0
+      const timer = name === "masp_subspace_read" && typeof input.wait_s === "number" && progressToken !== undefined
+        ? setInterval(() => { void extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++beat } }).catch(() => {}) }, 60_000)
+        : undefined
+      try {
+        return confirmInThread(actor, await approvals.command(actor, name, input, extra.signal), { relatedRequestId: extra.requestId, signal: extra.signal })
+      } finally { if (timer) clearInterval(timer) }
     }))
   }
   server.registerTool("masp_approval_status", {

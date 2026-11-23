@@ -63,6 +63,9 @@ export const Dispatch = z.object({
   // false: deliver with the Agent's next turn, never start or continue a turn for it (room notices, field changes, messages
   // past the room's wake limit). Absent means it may wake.
   wake: z.boolean().optional(),
+  // LLD 14 §13: a message of a continuous room. MainSpace has already applied that room's rules to `wake`, so a host's own
+  // fixed wake budget does not apply to it.
+  continuous: z.boolean().optional(),
   // LLD 12 §9.2: on a room message, whether the recipient's cache is warm, when its usage is reported. Present means MainSpace
   // decided `wake` from the cache model, so an adapter's fixed idle rule no longer applies.
   cache: z.enum(["warm", "cold"]).optional(),

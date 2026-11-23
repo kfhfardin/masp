@@ -6,6 +6,9 @@ import { join } from "node:path"
 import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseTypedConfirmation, permissionsFor, typedNotice, typedOutcome } from "@masp/adapter-core"
 import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
+import { rewakeWait } from "./rewake.js"
+// The rewake hook's timeout is 600 s (the installer); it stops waiting a little before.
+const REWAKE_WAIT_MS = 570_000
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
 import { MASP_TOOL_PREFIX, preToolUseDecision, type PreToolUseCall } from "./pretooluse.js"
@@ -71,6 +74,24 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       await queue.idle(120_000)
       writeFileSync(marker, JSON.stringify({ at: Date.now(), scanned: result.scanned, enqueued: result.summaries.length, newestMtimeMs: result.newestMtimeMs }, null, 2) + "\n")
       log.info(`backfill: scanned ${result.scanned}, enqueued ${result.summaries.length}`)
+      return
+    }
+
+    // LLD 14 §13.3: the background Stop hook (async, asyncRewake). One waiter per session: a newer Stop takes over. On a
+    // message that may wake, print it on stderr and exit 2: Claude Code wakes the idle session with it.
+    if (argv.includes("--rewake")) {
+      const raw = await readStdin(1_000)
+      let sessionID: string | undefined
+      try { sessionID = (JSON.parse(raw) as { session_id?: string }).session_id } catch { sessionID = undefined }
+      const rec = sessionID ? await store.getAgent(sessionID) : undefined
+      if (!rec || permissionsFor(meta.permissions, server) !== "standing") return
+      const token = String(Date.now()) + Math.random()
+      const lock = join(dir, "rewake", rec.agentID.replace(/[^\w-]/g, "_"))
+      mkdirSync(join(dir, "rewake"), { recursive: true })
+      writeFileSync(lock, token)
+      const current = () => { try { return readFileSync(lock, "utf8") === token } catch { return false } }
+      const text = await rewakeWait(client, rec.agentID, { deadline: Date.now() + REWAKE_WAIT_MS, now: Date.now, current })
+      if (text) { process.stderr.write(text + "\n"); process.exitCode = 2 }
       return
     }
 
@@ -158,6 +179,6 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
 }
 
 main(process.argv.slice(2), process.env).then(
-  () => process.exit(0),
+  () => process.exit(process.exitCode === 2 ? 2 : 0),   // 2 only from the rewake hook, which wakes the session with its stderr
   () => process.exit(0),
 )

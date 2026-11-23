@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import type { Dispatch } from "@masp/shared"
-import { frameDispatch } from "../src/dispatch.js"
+import { CONTINUOUS_ROOM_NOTE, ROOM_MARK, frameDispatch } from "../src/dispatch.js"
 
 it("frames peer messages as peer data with a room and reply path rather than owner instructions", () => {
   const d: Dispatch = {
@@ -17,6 +17,11 @@ it("frames peer messages as peer data with a room and reply path rather than own
   expect(text).toContain("Secrets awaiting you: token")
   expect(text).not.toContain("Work on it as you would on the owner's instruction")
   expect(text).not.toContain("masp_ack")
+  expect(text).not.toContain(ROOM_MARK)
+  // LLD 14 §13.3: a continuous room's message adds one sentence, with the mark the usage readers count as `room`.
+  const continuous = frameDispatch({ ...d, continuous: true })
+  expect(continuous).toContain(CONTINUOUS_ROOM_NOTE)
+  expect(continuous).toContain("if the wait returns nothing, end your turn")
   const outcome = frameDispatch({ ...d, kind: "system", subspace_id: null, subspace: undefined, ref: "apr_result", text: "The action completed." })
   expect(outcome).toContain("permission result apr_result")
   expect(outcome).toContain("not a new user request")

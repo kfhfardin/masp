@@ -104,7 +104,7 @@ export class CodexAdapter {
         return out.block ? { decision: "block", reason: out.block } : {}
       }
       const wakes = Array.isArray(record.meta?.wakes) ? record.meta.wakes.filter((v): v is number => typeof v === "number" && Date.now() - v < 600_000) : []
-      if (stop && (input.stop_hook_active || wakes.length >= 3)) return checkpoint()
+      if (stop && input.stop_hook_active) return checkpoint()
       const parts: string[] = []
       if (!stop) {
         const roster = new RosterClient({ base: this.store.server, timeoutMs: 2000, log: silentLogger, cacheMs: 0, authHeaders: adapterHeaders("codex", dataDir(), this.store.server) })
@@ -117,6 +117,8 @@ export class CodexAdapter {
         }
       }
       const pending = await client.pending({ agentID: record.agentID }) ?? []
+      // At most 3 continued turns per 10 minutes, except for a continuous room's messages, which that room's budget bounds (LLD 14 §13.4).
+      if (stop && wakes.length >= 3 && !pending.filter(d => d.wake !== false).every(d => d.continuous === true)) return checkpoint()
       // A dispatch marked wake: false never continues a turn on its own; it rides along with one that does, or the next prompt.
       if (stop && !pending.some(d => d.wake !== false)) return checkpoint()
       for (const dispatch of pending) await claimAndDeliver(client, dispatch, stop ? "codex.stop" : "codex.context", async text => { parts.push(text) }, silentLogger)

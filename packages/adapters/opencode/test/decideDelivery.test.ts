@@ -111,6 +111,9 @@ describe("decideDelivery: what may start a turn", () => {
     // outcome waits for the human, so a held invitation still asks at once.
     expect(decideDelivery("idle", "queue", false, { kind: "invitation", wake: false, cache: "cold" })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
     expect(decideDelivery("idle", "queue", false, { kind: "message", wake: false })).toBe("hold")
+    // LLD 14 §13.4: a continuous room's message is bounded by that room's budget, not this one; a held one stays held.
+    expect(decideDelivery("idle", "queue", false, { kind: "message", continuous: true, budgetLeft: false })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    expect(decideDelivery("idle", "queue", false, { kind: "message", continuous: true, wake: false })).toBe("hold")
     expect(decideDelivery("running", "queue", false, { kind: "message", budgetLeft: false })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
     now += WAKE_WINDOW_MS
     expect(budget.left("ses")).toBe(true)

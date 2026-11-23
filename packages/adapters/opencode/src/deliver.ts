@@ -69,7 +69,7 @@ export class Coalescer {
 
 // What decideDelivery needs to know about one dispatch beyond its mode. `cache` is MainSpace's cache model (LLD 12 §9.2):
 // when present it has already decided `wake`, and the fixed idle hold is only the fallback for a recipient with no usage.
-export interface DeliveryContext { wake?: boolean | undefined; kind?: string | undefined; budgetLeft?: boolean | undefined; idleMs?: number | undefined; cache?: "warm" | "cold" | undefined; coalescing?: boolean | undefined }
+export interface DeliveryContext { wake?: boolean | undefined; kind?: string | undefined; continuous?: boolean | undefined; budgetLeft?: boolean | undefined; idleMs?: number | undefined; cache?: "warm" | "cold" | undefined; coalescing?: boolean | undefined }
 
 // Pure (LLD 06 §7.2): which synthetic delivery, or hold. `gone` means the host no longer has the session.
 // A session that is not running is only started for a dispatch that may wake it (`wake` not false) and while the wake
@@ -83,7 +83,8 @@ export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: 
   // LLD 14 §4.1: MainSpace marks an invitation `wake: false` so that it does not start a turn on its own. Here it never does:
   // the native ask runs with no model call and the outcome is delivered only after the human answered (makeDeliverer).
   if (d.wake === false && d.kind !== "invitation") return "hold"
-  if (d.kind !== "invitation" && d.budgetLeft === false) return "hold"
+  // LLD 14 §13.4: a continuous room's message is bounded by that room's budget and pause (applied by MainSpace), not by this one.
+  if (d.kind !== "invitation" && !d.continuous && d.budgetLeft === false) return "hold"
   if ((d.kind === "message" || d.kind === "system") && d.cache === undefined && d.idleMs !== undefined && d.idleMs > IDLE_HOLD_MS) return "hold"
   if (d.kind === "message" && d.coalescing) return "hold"
   return { channel: "opencode.synthetic", delivery: "queue" }
@@ -98,6 +99,8 @@ export interface DelivererDeps {
   findSession: (agentID: string) => Promise<string | undefined>
   acceptsSession?: (session: SessionInfo) => boolean
   confirmInvitation?: (sessionID: string, agentID: string, subspaceID: string) => Promise<unknown>
+  // LLD 14 §13.4: a turn this deliverer starts on a session that was not running, for a continuous room's message.
+  onRoomTurn?: (sessionID: string) => void
   signal?: AbortSignal
   log: Logger
 }
@@ -122,9 +125,10 @@ export function makeDeliverer(deps: DelivererDeps): (d: Dispatch) => Promise<Del
     }
     const status = deps.statuses.get(sessionID)
     const coalescing = status !== "running" && d.kind === "message" && d.wake !== false && deps.coalescer !== undefined && !deps.coalescer.ready(sessionID)
-    const decision = decideDelivery(status, d.mode, gone, { wake: d.wake, kind: d.kind, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: d.cache, coalescing })
+    const decision = decideDelivery(status, d.mode, gone, { wake: d.wake, kind: d.kind, continuous: d.continuous, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: d.cache, coalescing })
     if (decision === "hold") return undefined
     if (status !== "running") deps.budget?.spend(sessionID)
+    if (status !== "running" && d.continuous) deps.onRoomTurn?.(sessionID)
     deps.coalescer?.done(sessionID)
     return claimAndDeliver(deps.client, d, decision.channel, async (text) => {
       if (d.kind === "invitation" && d.subspace_id && deps.confirmInvitation) {
@@ -174,9 +178,10 @@ export function makeBatchDeliverer(deps: DelivererDeps): (list: Dispatch[]) => P
         // One turn for the group: it wakes the session if any of its messages may.
         const wake = group.some((d) => d.wake !== false)
         const coalescing = status !== "running" && first.kind === "message" && wake && deps.coalescer !== undefined && !deps.coalescer.ready(sessionID)
-        const decision = decideDelivery(status, first.mode, false, { wake, kind: first.kind, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: first.cache, coalescing })
+        const decision = decideDelivery(status, first.mode, false, { wake, kind: first.kind, continuous: group.every((d) => d.continuous === true), budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: first.cache, coalescing })
         if (decision === "hold") continue
         if (status !== "running") deps.budget?.spend(sessionID)
+        if (status !== "running" && group.some((d) => d.continuous && d.wake !== false)) deps.onRoomTurn?.(sessionID)
         deps.coalescer?.done(sessionID)
         const claimed: Dispatch[] = []
         for (const d of group) if ((await deps.client.delivered(d.dispatch_id, d.agent_id, decision.channel)).kind === "ok") claimed.push(d)

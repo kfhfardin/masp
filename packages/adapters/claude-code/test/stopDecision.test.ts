@@ -27,5 +27,9 @@ describe("stopDecision", () => {
     expect(stopDecision([d("x", now)], [now - 1], false, now, 1)).toEqual({ kind: "continue" })
     const r = stopDecision([d("x", now)], [old, now - 1], false, now)
     expect(r.kind === "block" && r.wakes).toEqual([now - 1, now])          // the stale wake is dropped
+    // LLD 14 §13.4: a continuous room's messages are bounded by that room's budget, not this one; a mix still is.
+    expect(stopDecision([{ ...d("x", now), continuous: true }], [now - 1, now - 2, now - 3], false, now).kind).toBe("block")
+    expect(stopDecision([{ ...d("x", now), continuous: true }, d("y", now)], [now - 1, now - 2, now - 3], false, now)).toEqual({ kind: "continue" })
+    expect(stopDecision([{ ...d("x", now), continuous: true }], [], true, now)).toEqual({ kind: "continue" })
   })
 })

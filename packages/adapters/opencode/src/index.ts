@@ -79,8 +79,11 @@ export default Plugin.define({
     const idle = options.dispatch.enabled && options.usage.enabled && typeof host.session.synthetic === "function"
       ? new IdleController({ host, client, agentOf: (id) => store.getAgent(id).then(r => r?.agentID), isIdle: (id) => statuses.get(id) === "idle", log })
       : undefined
+    // LLD 14 §13.4: sessions in a turn the deliverer started for a continuous room's message; its requests are `room`.
+    const roomTurns = new Set<string>()
     watcher.start({
       onEvent: (sessionID, type, data) => {
+        if (TURN_ENDS.has(type)) void (adding.get(sessionID) ?? Promise.resolve()).then(() => roomTurns.delete(sessionID))
         if (!idle) return
         // The plan reads the Agent's usage, so the turn that just ended is reported first, including a sample still waiting
         // for its model lookup (the end of the turn can arrive before it).
@@ -89,7 +92,7 @@ export default Plugin.define({
       },
       onUsage: (sessionID, event) => {
         if (!usage) return
-        const kind = idle?.kindOf(sessionID)
+        const kind = idle?.kindOf(sessionID) ?? (roomTurns.has(sessionID) ? "room" as const : undefined)
         const added = Promise.all([adding.get(sessionID), modelOf(sessionID)]).then(([, model]) => {          const item = usageFromEvent(event, model)
           if (item && kind && item.sample.kind === "turn") item.sample.kind = kind
           if (item) usage.add(sessionID, item)
@@ -205,6 +208,7 @@ export default Plugin.define({
         host, client, statuses, budget: new WakeBudget(), coalescer: new Coalescer(options.dispatch.coalesceMs), findSession: (id: string) => store.findSession(id), log,
         acceptsSession: (session: SessionInfo) => filter.acceptsLive(session),
         signal: deliveryLifetime.signal,
+        onRoomTurn: (sessionID: string) => { roomTurns.add(sessionID) },
         ...(typeof host.permission?.assert === "function" && typeof host.permission.hook === "function" ? {
           confirmInvitation: async (sessionID: string, agentID: string, subspaceID: string) => {
             for (let attempt = 0; ; attempt++) {
