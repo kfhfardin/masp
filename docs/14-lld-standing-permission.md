@@ -34,6 +34,12 @@ Findings on the owner's machine, read from the hosts' own records on 2026-11-18:
 - **The user's own refusal always wins.** A deny or ask rule the user writes for MASP tools in their host is honored. MASP never overrides it and never removes it.
 - **Platform uniformity.** One contract, three deliveries (§5).
 - **Local first.** Standing permission applies to a local installation (MainSpace on the same machine). For a remote MainSpace it is off unless the owner turns it on (§4.5, Q2).
+- **No host mode blocks MASP (owner, 2026-11-22).** A host's mode governs what the host itself does to files and commands:
+  - Claude Code: default, acceptEdits, plan, auto, dontAsk and bypassPermissions, and `claude -p`.
+  - Codex: the Read only, Agent and Full access thread modes, and its approval policies and automatic reviewer.
+  - OpenCode: its build and plan agents.
+
+  A mode must not stop a Free MASP tool, and it must not keep a confirmation from the human or answer one for them. Where a mode would do either, MASP works around it without changing the mode (§4.6). A rule the user wrote that names MASP is different: it is the user's choice, and it still wins.
 
 ## 3. The contract
 
@@ -50,7 +56,10 @@ What "once" means for joining: consent is recorded per room and membership gener
 
 **The side that asks is not asked (owner decision, 2026-11-19: "the very fact of asking for the connection is the permission").** A room's creator is a member from the start with consent basis `creator`, and no form is shown for opening it. Only the side that is *invited* confirms: every invited Agent joins only after its own user confirms.
 
-Proposed by the same rule (Q8): an Agent that asked to join (`masp_subspace_request`) becomes a member when the room's owner approves, with consent basis `requester` and no form. Today an approved request becomes an invitation, and the requester's user is asked to confirm what its own Agent asked for.
+**Only the Agent being asked to join needs its user (owner decision, 2026-11-22).** The Agent that asks is never asked again:
+
+- An invitation: the inviting Agent (the room's owner) needs no form. The invited Agent joins only after its own user confirms.
+- A request to join (`masp_subspace_request`): the requesting Agent asked, so it needs no form. It becomes a member when the room's owner approves, with consent basis `requester`. The owner's answer is Free (Q1). Today an approved request becomes an invitation, and the requester's user is asked to confirm what its own Agent asked for. That second question is removed.
 
 ## 4. Design
 
@@ -60,12 +69,12 @@ Already written on `feat/consent-joiner-only`, to be moved onto `main` (which no
 
 - `ApprovalService.command` executes the Free room tools directly (`DIRECT`: invite, approve, deny, leave, remove, close; plus open, decline and request), in one transaction with their ledger events. Only `masp_subspace_accept` and the two secret tools reach `prepare()` and the form.
 - `masp_subspace_open` records the creator's consent with basis `creator`; a retried open returns the same room and sends no second invitation.
-- If Q8's extension is approved: `masp_subspace_approve` makes the requester a member and records its consent with basis `requester`, in place of sending it an invitation. Not yet written.
+- `masp_subspace_approve` makes the requester a member and records its consent with basis `requester`, in place of sending it an invitation (Q8, decided). Not yet written.
 - `CONFIRMED_TOOL_NAMES` in `@masp/shared` becomes `masp_subspace_accept`, `masp_secret_put`, `masp_secret_take`, `masp_approval_status`.
 - Tool descriptions and the MCP suffix say: "Only joining a room and secrets ask your user inside this thread; nothing else needs a prompt."
 - `MASP_RULES` (`adapter-core/roster.ts`, the rules section of LLD 10 §4) ends "Joining a room and secrets always have their own confirmation" in place of "Secrets and room governance…".
 
-No schema change: `basis` already exists on the consent record; `creator` is one more value.
+`basis` already exists on the consent record; `creator`, `requester` and `typed` are new values in it. The only schema change in Part A is the table of typed-confirmation codes (§4.6, §8).
 
 ### 4.2 Claude Code
 
@@ -106,13 +115,52 @@ One setting per installation, held in the installer's state and shown by `doctor
 
 MainSpace's own behavior (§4.1) does not depend on the switch: the Free tools carry no MASP form either way.
 
+### 4.6 Host modes
+
+Two things must hold in every mode: a Free tool runs, and a confirmation reaches the human, who alone answers it. Each host's documented behavior, read 2026-11-22 (Claude Code from its published permissions, permission-modes, hooks and MCP pages; Codex from LLD 10 §1 and its engine source), and what MASP does about it:
+
+**Claude Code**
+
+| Mode | Free tools | Confirmations |
+|---|---|---|
+| default, acceptEdits, bypassPermissions | The hook's `allow` skips the prompt (documented) | The form appears (no mode is documented to skip an elicitation) |
+| auto | Documented: a hook that changes the input **with no decision** can be refused. Not documented either way for `allow` with `updatedInput` on an MCP tool. Spike S1. Fallback: the `mcp__masp__*` allow rule, which resolves before the classifier (Q4) | **`requiresUserInteraction`** on the Confirmed tools. Claude Code then prompts for that tool on every call "even in `acceptEdits`, `auto`, and `bypassPermissions`", never sends it to the classifier, and no allow rule or hook skips it. The docs name it for exactly this case: "a consent or access-grant step where auto-approval would mean no human ever agreed". This fixes LLD 10's original failure (the join refused in auto mode before the form appeared) |
+| plan | Documented: a hook's `allow` "has no effect on … a call that isn't read-only". Not documented whether an MCP tool counts as read-only. MASP marks its reads `readOnlyHint: true` (whoami, agents, inbox, subspaces, read). Spike S8 checks whether plan mode then runs them, and what it does with MASP's writes. If plan mode prompts for MASP writes, that is a **host limit**: the user's plan mode asks before a MASP write, as it does before any change | As auto |
+| dontAsk, `claude -p` | A hook's `allow` counts (documented) | A tool with `requiresUserInteraction` is denied in both, and `-p --permission-prompts none` cancels an unanswered form. Then the **typed confirmation** below |
+
+`requiresUserInteraction` means the user answers twice when joining: Claude Code's own prompt for the call, then MASP's form. Q14 asks whether the host prompt may stand in for the form on Claude Code.
+
+MASP never installs an `Elicitation` hook. One that answered MASP's form would answer for the human.
+
+**Codex**
+
+| Mode | Free tools | Confirmations |
+|---|---|---|
+| Agent (on-request), Read only, Full access (never), granular policies | Per-tool or server-level `approval_mode = "approve"` in MASP's entry (§4.3), with correct MCP annotations on every tool (`readOnlyHint`, `destructiveHint: false`, `openWorldHint: false`: MASP is local and deletes nothing). Spike S2 runs every thread mode and policy, Read only included | **Blocked today.** Codex answers an MCP form itself when its policy rejects MCP prompts (Full access, or a granular policy without them): `decline`. It answers `accept` with empty content when the policy approves them automatically (LLD 10 §1). An empty `accept` already stays pending (LLD 10 D2). A `decline` is recorded as the user's refusal, so a Full access thread can never join |
+| automatic reviewer (`approvals_reviewer`) | Spike S3 | Never consent (LLD 10 D2). Spike S3 |
+
+Two changes for Codex:
+
+- **A decline nobody could have given is not a refusal (amends LLD 10 D2).** The relay knows when it sent the form. A `decline` that comes back faster than a human could read it (under 1 second; spike S9 measures Codex's own automatic answer) is recorded as `not_answered`, not as a refusal. If spike S9 shows that Codex's hook input or request metadata states the thread's approval policy, that is used instead of the timing. Neither path can ever turn an answer into an approval: a human's genuine quick "no" at worst becomes a second request to confirm.
+- **Then the typed confirmation below.**
+
+**OpenCode.** The consent request is raised in process and forced to "ask" by the plugin's `evaluate` hook, whatever the agent or mode. Spike S4 adds the plan agent and a user's `"*": "deny"` rule, to check that the request is still shown and that the Free tools run.
+
+**Typed confirmation (every host, used only when the form cannot reach the human).** When a confirmation is refused before it appears, cancelled, or answered by the host itself (Claude Code dontAsk or `-p`; Codex Full access or its reviewer), MainSpace keeps the proposal pending. It then issues a short one-time code, bound to that approval, that Agent and that membership generation, valid for 24 hours.
+
+- **The human sees the code; the model never does.** It is shown in a MASP-written line: Claude Code's `systemMessage` (shown to the user only, already used by LLD 13), Codex's equivalent if spike S10 finds one, and always in the local desktop notice (LLD 10 §10). The line says exactly what it approves (the room's title, who invited, or the secret's name). The tool's result tells the model only: "your user has been shown how to confirm; do not repeat or invent a code."
+- **The human types it** as a prompt in that Agent's own thread: `masp allow K7Q2` or `masp deny K7Q2`. The host's prompt hook (`UserPromptSubmit` on Claude Code and Codex, the plugin's message hook on OpenCode) sees the raw text the human typed. It sends the code to MainSpace through the session's binding and blocks the prompt, so it costs no model turn. It then shows "MASP: joined <room>" or "MASP: declined".
+- **Why this is consent.** Only a human writes a user prompt in that thread: the model, the mode, a reviewer and other Agents cannot. It happens inside the Agent's own host, never in MainSpace. A wrong code is refused, a code works once, and the code is bound to one approval, so no other text can approve anything. Consent is recorded with basis `typed`.
+- It applies to joining and to both secret actions, on all three hosts, with the same wording.
+
 ## 5. Same contract, three deliveries
 
 | Outcome | OpenCode | Claude Code | Codex |
 |---|---|---|---|
 | Caller bound by the host, not the model | Plugin, in process | `PreToolUse` hook | Relay, reserved metadata |
 | Free tools run with no prompt | Plugin allows MASP-only `execute` code (if S4 shows a prompt) | Hook answers `allow` for every bound MASP call | Approval written in MASP's own server entry |
-| Joining and secrets ask the human | OpenCode permission request, forced to ask | MCP form through the relay | MCP form through the relay |
+| Joining and secrets ask the human | OpenCode permission request, forced to ask | MCP form through the relay; `requiresUserInteraction` so auto and bypass modes cannot skip it | MCP form through the relay; an instant `decline` is not a refusal |
+| A mode that blocks or answers the form | Typed confirmation (§4.6) | Typed confirmation (dontAsk, `-p`) | Typed confirmation (Full access, reviewer) |
 | The user's own deny or ask rule wins | Yes | Yes (documented) | Yes (a per-tool `prompt` is kept) |
 | A host answering the form by itself | Not consent | Not consent | Not consent |
 
@@ -143,10 +191,10 @@ These ship with this change because they share its cause or its evidence:
 
 ## 8. Wire, data and documentation
 
-- `@masp/shared`: `CONFIRMED_TOOL_NAMES` (§4.1); tool descriptions. The catalog stays at 22 tools.
-- MainSpace: `ApprovalService` (§4.1). No schema change.
+- `@masp/shared`: `CONFIRMED_TOOL_NAMES` (§4.1); tool descriptions. MCP annotations on every tool, and `_meta["anthropic/requiresUserInteraction"]` on the Confirmed tools (§4.6). The catalog stays at 22 tools.
+- MainSpace: `ApprovalService` (§4.1); the typed-confirmation code and its route (§4.6). Consent basis gains `creator`, `requester` and `typed`, all values of the existing column. One new table for the pending codes (a code is issued and used once, never deleted), so the schema goes to v10. Part B's pause column joins the same migration if both ship together.
 - `@masp/adapter-core`: `MASP_RULES`; `checkpointStep` stale guard (§7).
-- Adapters: `preToolUseDecision` (Claude Code); the Codex config writer; the OpenCode permission hook (if S4 requires).
+- Adapters: `preToolUseDecision` (Claude Code); the Codex config writer; the OpenCode permission hook (if S4 requires); the prompt hooks that take a typed confirmation (all three); the Codex relay's timing of a form's answer.
 - Installer: the `permissions` setting, `setup --permissions`, its line in `setup --plan` and `doctor`.
 - Documents amended when this ships, not before: root `AGENTS.md` ("Secrets and governance stay separately guarded" becomes "Joining and secrets"); LLD 07 §17; LLD 10 D3 and §6 (superseded by §4.2 here, R2-1 recorded as reversed by owner decision for local installations); the Claude Code and Codex adapter `AGENTS.md`; `DEPLOY.md`.
 
@@ -161,6 +209,9 @@ Unit tests (no approval needed; listed in `TESTING.md` when written):
 | Codex config writer | The approval keys are written only inside MASP's server entry, a user's `prompt` entry survives, `ask` and uninstall remove what was written |
 | `checkpointStep` | `stale_record` skip |
 | `renderContext` | The new last sentence of the rules section, once, identical on every host |
+| `ApprovalService` typed confirmation | Code issued only when the form did not reach the human; bound to one approval, Agent and generation; one use; expiry; consent basis `typed` |
+| Prompt-hook parsers (Claude Code, Codex, OpenCode) | Only an exact `masp allow <code>` or `masp deny <code>` prompt is taken and blocked; any other prompt passes unchanged |
+| Codex relay form answer | `decline` under the threshold → `not_answered`; a slower one stays a refusal |
 
 Integration tests. **Each change below needs the owner's approval (T6); none is approved by this document.**
 
@@ -171,6 +222,7 @@ Integration tests. **Each change below needs the owner's approval (T6); none is 
 | I39 (Claude Code) | Changed | The built hook answers `allow` with the bound input for a free-write tool when standing, and as today when `ask` |
 | I41 (Codex), I46 (all three) | Checked, changed only where they expect a form for open or invite | Binding and invitation-to-confirmation unchanged |
 | **I68** (new, all three harnesses) | New | After `setup`, one Agent opens a room, invites another, the second joins after its one confirmation, and both then exchange messages, set fields, read, describe and leave with **zero** host prompts and **zero** MASP forms; a secret asks once per action; with `permissions: ask` the host layer is untouched |
+| **I72** (new, all three harnesses) | New | Each mode the harness can set (Claude Code default, auto, dontAsk, `-p`; Codex Agent, Read only, Full access; OpenCode build, plan): the Free tools run with no prompt. The confirmation either reaches the human (form, or host prompt then form) or falls back to the typed confirmation. A mode never joins or reveals anything on its own. A Codex instant `decline` stays pending. A wrong or reused code is refused |
 | I36 (installer) | Changed | `setup --plan` shows the permission line; the Codex entry and (fallback only) the Claude Code rule are written and removed with the installation |
 
 Manual check (recorded in `TESTING.md`): a real Claude Code session in auto mode and a real Codex session each run the I68 sequence against the deployed build.
@@ -182,7 +234,10 @@ Manual check (recorded in `TESTING.md`): a real Claude Code session in auto mode
 | S1 | Claude Code, auto mode | With `allow` + `updatedInput` on a free-write MASP tool, are 50 consecutive calls all run? If not, does an `mcp__masp__*` allow rule do it? |
 | S2 | Codex 0.167 | What do `default_tools_approval_mode` and per-tool `approval_mode` values do for an MCP server, and does `approve` stop the prompt under each approval policy? Does it leave MASP's own form (an MCP elicitation) alone? |
 | S3 | Codex | Does Codex's automatic reviewer (`approvals_reviewer`) still answer MASP's form for the user under these settings (LLD 10 D2 expects "not consent")? |
-| S4 | OpenCode 2.2.x and 2.3 | Does OpenCode ask before a Code Mode `execute` that calls a plugin tool, by default and under an ask rule? Can the plugin's `evaluate` hook see the code? |
+| S4 | OpenCode 2.2.x and 2.3 | Does OpenCode ask before a Code Mode `execute` that calls a plugin tool, by default and under an ask rule, and in the plan agent? Can the plugin's `evaluate` hook see the code? Is the consent request still shown under a `"*": "deny"` rule? |
+| S8 | Claude Code, plan mode | Does a `readOnlyHint` MASP read run with no prompt? What happens to a MASP write (prompt, block)? Does `requiresUserInteraction` still prompt? |
+| S9 | Codex, every thread mode | How fast does Codex answer an MCP form on its own (the 1-second threshold of §4.6)? Do the hook input or the MCP request metadata state the thread's approval policy? |
+| S10 | Claude Code and Codex | `UserPromptSubmit`: can it block the prompt and show the user a line that the model does not see? Does Codex have a user-only line like Claude Code's `systemMessage`? Does a `requiresUserInteraction` tool keep its prompt when `mcp__masp__*` is in the allow rules? |
 
 All four run against test models or throwaway profiles; none needs a paid model call except S1, which needs a short real auto-mode session.
 
@@ -196,12 +251,16 @@ All four run against test models or throwaway profiles; none needs a paid model 
 | Q4 | If S1 fails, may the installer add `mcp__masp__*` to the user's Claude Code allow rules? | Yes, shown in the plan and removed by uninstall; otherwise auto mode stays unreliable for MASP |
 | Q5 | Limit invitations an Agent may send | **Decided (owner, 2026-11-17): no limit.** The invited Agent's user can say no, and a declined invitation disappears. The 30-per-hour `MASP_INVITE_RATE` first proposed here is withdrawn |
 | Q6 | Where this lands | A branch from `main` (LLD 12 and 13 merged 2026-11-21), with its own PR. The consent branch's work is moved there, not merged separately |
-| Q8 | The creator of a room needs no confirmation | **Decided (owner, 2026-11-19).** Recorded in §3. Proposed extension by the same rule: an approved request to join makes the requester a member with no form (consent basis `requester`); the owner's approval is the other side's agreement |
+| Q8 | The creator of a room needs no confirmation; only the Agent being asked to join needs its user | **Decided (owner, 2026-11-19 for the creator, 2026-11-22 for the requester).** Recorded in §3. An invited Agent's user confirms. An Agent that asked to join becomes a member when the owner approves, with no form (consent basis `requester`) |
 | Q7 | A user who already runs with `ask` rules for MASP | Left alone; `doctor` says which host still asks and why |
+| Q14 | Claude Code with `requiresUserInteraction`: the user answers the host's prompt and then MASP's form | Keep both for now: the form is what MainSpace records, and it states what is joined in MASP's words. Revisit after S10 |
+| Q15 | Codex: treat a `decline` under 1 second as not answered (amends LLD 10 D2) | Yes. It can only turn a refusal into a second request, never into an approval |
+| Q16 | The typed confirmation (`masp allow <code>`) when a mode blocks or answers the form | Yes, on all three hosts, for joining and secrets only. It is the one way to confirm that no mode can block |
+| Q17 | Plan mode in Claude Code asks before MASP writes, if S8 shows it | Accept it as a host limit: plan mode is the user saying "change nothing without asking" |
 
 ## 12. Order of work (Part A)
 
-1. Spikes S1 to S4; record the results here.
+1. Spikes S1 to S4 and S8 to S10; record the results here.
 2. MainSpace (§4.1): move the consent branch, its unit test, I33.
 3. Claude Code hook and Codex writer with their unit tests; the `permissions` setting; I39, I36.
 4. OpenCode, if S4 requires it.
@@ -279,7 +338,7 @@ In a continuous room the fixed limits S-b and S-c do not apply. Three bounds do,
 ### 13.6 Wire, data and tests
 
 - `@masp/shared`: the reserved room field `mode` (`attended` | `continuous`). `room` is added to `SampleKind` and to `UsageCondition`, but not to `ADDED_CONDITIONS`, so it is not counted against LLD 13's 1% budget. `HeldReason` gains `paused`. The room's `paused` state and reason go in its summary (metadata, visible to the owner as today's metadata is).
-- MainSpace: the wake decision (`DispatchService`) reads the room's mode: for a continuous room it applies §13.4 in place of `ROOM_WAKE_LIMIT`; the pause rule; a long-poll for one session's room messages (the notifier already exists). Schema v10 (main is at v9 after LLD 12): one column for the room's pause, no new table.
+- MainSpace: the wake decision (`DispatchService`) reads the room's mode: for a continuous room it applies §13.4 in place of `ROOM_WAKE_LIMIT`; the pause rule; a long-poll for one session's room messages (the notifier already exists). Schema v10 (main is at v9 after LLD 12), the same migration as Part A's code table if both ship together: one column for the room's pause.
 - Adapters: the wake budget of 3 per 10 minutes does not apply to a continuous room's messages; the Claude Code `asyncRewake` hook and its installer entry; the usage readers mark `room` requests.
 - Unit tests: the wake decision for both modes; the pause rule; `stopDecision` with a continuous room; the readers' `room` kind.
 - Integration tests (each needs the owner's approval, T6): **I69** on all three harnesses: two Agents in a continuous room exchange ten messages with one user prompt in total and no form, each reply reaching the other at the moment its host allows; an attended room behaves as today. **I70** on the server: the token bound holds an Agent's messages and releases them; six quiet turns pause the room, one system line, one notice, nothing woken while paused; a cold large Agent is not woken. **I71** on Claude Code: the `asyncRewake` hook wakes an idle session with the message and is not armed outside continuous rooms.
