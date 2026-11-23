@@ -361,13 +361,16 @@ export class SqliteRepository implements Repository {
       );
       UPDATE schema_version SET version = 10 WHERE version < 10;
     `)
+    // LLD 14 §13.4 (owner, 2026-11-23): when the owner Agent's user last let the room continue past the budget's hold.
+    if (!(this.db.prepare(`PRAGMA table_info(room_pace)`).all() as { name: string }[]).some((c) => c.name === "budget_approved_at")) this.db.exec(`ALTER TABLE room_pace ADD COLUMN budget_approved_at INTEGER`)
   }
 
-  getRoomPace(subspaceID: string): { quiet: number; paused_at: number | null } | undefined {
-    return this.db.prepare(`SELECT quiet, paused_at FROM room_pace WHERE subspace_id = ?`).get(subspaceID) as { quiet: number; paused_at: number | null } | undefined
+  getRoomPace(subspaceID: string): { quiet: number; paused_at: number | null; budget_approved_at: number | null } | undefined {
+    return this.db.prepare(`SELECT quiet, paused_at, budget_approved_at FROM room_pace WHERE subspace_id = ?`).get(subspaceID) as { quiet: number; paused_at: number | null; budget_approved_at: number | null } | undefined
   }
-  putRoomPace(subspaceID: string, pace: { quiet: number; paused_at: number | null }): void {
-    this.db.prepare(`INSERT INTO room_pace (subspace_id, quiet, paused_at) VALUES (?, ?, ?) ON CONFLICT(subspace_id) DO UPDATE SET quiet = excluded.quiet, paused_at = excluded.paused_at`).run(subspaceID, pace.quiet, pace.paused_at)
+  putRoomPace(subspaceID: string, pace: { quiet: number; paused_at: number | null; budget_approved_at?: number | null | undefined }): void {
+    this.db.prepare(`INSERT INTO room_pace (subspace_id, quiet, paused_at, budget_approved_at) VALUES (?, ?, ?, ?) ON CONFLICT(subspace_id) DO UPDATE SET quiet = excluded.quiet, paused_at = excluded.paused_at,
+      budget_approved_at = CASE WHEN excluded.budget_approved_at IS NULL THEN room_pace.budget_approved_at WHEN room_pace.budget_approved_at IS NULL THEN excluded.budget_approved_at ELSE MAX(room_pace.budget_approved_at, excluded.budget_approved_at) END`).run(subspaceID, pace.quiet, pace.paused_at, pace.budget_approved_at ?? null)
   }
   sumConditionTokens(agentID: string, condition: string, sinceBucket: number): number {
     return (this.db.prepare(`SELECT COALESCE(SUM(tokens), 0) AS n FROM usage_condition WHERE agent_id = ? AND condition = ? AND bucket >= ?`).get(agentID, condition, sinceBucket) as { n: number }).n

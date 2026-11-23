@@ -84,6 +84,13 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
       return await res.json()
     } catch { return undefined }
   }
+  // LLD 14 §13.4: the user typed `approved` in this Agent's thread; the rooms it owns that were held at twice the budget continue.
+  async continueRooms(agentID: string): Promise<{ continued: { subspace_id: string; purpose: string }[] } | undefined> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/subspaces/continue`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: "{}", signal: AbortSignal.timeout(this.timeoutMs) })
+      return res.ok ? await res.json() as { continued: { subspace_id: string; purpose: string }[] } : undefined
+    } catch { return undefined }
+  }
   async typedCode(agentID: string, approvalID: string): Promise<{ code: string; prompt: string; expires_at: number } | undefined> {
     try {
       const res = await this.fetchImpl(`${this.base}/v1/approvals/${encodeURIComponent(approvalID)}/code`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: "{}", signal: AbortSignal.timeout(this.timeoutMs) })

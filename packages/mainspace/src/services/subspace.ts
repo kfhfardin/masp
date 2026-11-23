@@ -94,6 +94,27 @@ export class SubspaceService {
     }
   }
 
+  // §13.4 (owner, 2026-11-23): the user typed `approved` in this Agent's own thread (its host's prompt hook relays it; the prompt
+  // text never reaches MainSpace). Every open continuous room this Agent owns in which an active member is held at twice the budget
+  // continues: the room's `budget_approved_at` moves to now, so its members' room tokens count again from here, and the held
+  // messages may wake again. One `subspace.budget_approved` per room, in the same transaction. Nothing held: nothing changes.
+  continueHeld(agentID: string): { continued: { subspace_id: string; purpose: string }[] } {
+    const owner = this.agent(agentID)
+    const now = this.clock()
+    const released: string[] = []
+    const continued = this.repo.transaction(() => this.repo.listSubspaces({ member: owner.id, state: "open", limit: 1000 }).flatMap((row) => {
+      if (row.kind !== "room" || row.created_by !== owner.id || !this.dispatch.isContinuous(row.id)) return []
+      const held = this.repo.listMembers(row.id).filter((m) => m.ended_at === null && m.member !== LOCAL_PRINCIPAL_ID && this.dispatch.budgetHeld(row.id, m.member)).map((m) => m.member)
+      if (held.length === 0) return []
+      this.repo.putRoomPace(row.id, { ...(this.repo.getRoomPace(row.id) ?? FRESH_PACE), budget_approved_at: now })
+      this.ledger.append({ type: "subspace.budget_approved", actor: owner.id, subject_kind: "subspace", subject_id: row.id, now, payload: { held } })
+      released.push(...held)
+      return [{ subspace_id: row.id, purpose: row.purpose }]
+    }))
+    if (released.length) this.dispatch.release([...new Set(released)])
+    return { continued }
+  }
+
   // ---- open, list, read
 
   open(req: OpenSubspaceRequest, inviteOnly = false): { subspace: SubspaceSummary; created: boolean } {

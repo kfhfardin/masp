@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseTypedConfirmation, rebuildsContext, silentLogger, typedOutcome, type ContextMark } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
 import { findRollout, usageFromRollout } from "./usage.js"
@@ -81,6 +81,8 @@ export class CodexAdapter {
       // LLD 14 §4.6 (Q16): the human's typed confirmation, taken here and blocked before the model sees it. Not a user turn.
       const typed = input.hook_event_name === "UserPromptSubmit" ? parseTypedConfirmation(input.prompt) : undefined
       if (typed) return { decision: "block", reason: typedOutcome(await client.typedAnswer(record.agentID, typed.code, typed.decision)) }
+      // LLD 14 §13.4: `approved` lets the rooms this Agent owns continue past the budget's hold; the prompt reaches the model as usual.
+      const approvedLine = input.hook_event_name === "UserPromptSubmit" && parseRoomApproval(input.prompt) ? roomApprovalLine(await client.continueRooms(record.agentID)) : undefined
       const reporter = new ActivityReporter({ client, store: files, log: silentLogger })
       // The prompt is never reported (LLD 09 §16). A compaction marks the next context for the recovery digest.
       await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact", prompt: input.hook_event_name === "UserPromptSubmit" })
@@ -105,7 +107,7 @@ export class CodexAdapter {
       }
       const wakes = Array.isArray(record.meta?.wakes) ? record.meta.wakes.filter((v): v is number => typeof v === "number" && Date.now() - v < 600_000) : []
       if (stop && input.stop_hook_active) return checkpoint()
-      const parts: string[] = []
+      const parts: string[] = approvedLine ? [approvedLine] : []
       if (!stop) {
         const roster = new RosterClient({ base: this.store.server, timeoutMs: 2000, log: silentLogger, cacheMs: 0, authHeaders: adapterHeaders("codex", dataDir(), this.store.server) })
         const view = await roster.get({ force: true, agentID: record.agentID })

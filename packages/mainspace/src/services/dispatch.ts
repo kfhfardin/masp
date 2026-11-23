@@ -4,11 +4,9 @@ import {
   ROOM_WAKE_LIMIT,
   ROOM_WAKE_WINDOW_MS,
   OPT_NOTICE_REF,
-  ROOM_BUDGET_WINDOW_MS,
   ROOM_HOLD_FACTOR,
   ROOM_MODE_FIELD,
   ROOM_UNATTENDED_TOKENS,
-  USAGE_BUCKET_MS,
   dispatchID,
   dispatchState,
   type CreateDispatchRequest,
@@ -22,7 +20,7 @@ import {
 } from "@masp/shared"
 import type { DispatchRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import { addressedTo, continuousWake } from "./rooms.js"
+import { addressedTo, budgetSince, continuousWake } from "./rooms.js"
 
 // LLD 14 §13.4: deliveries that start or continue a turn of the Agent's (not a read or a tool the Agent called itself).
 const TURN_CHANNELS = new Set<DeliveredVia>(["opencode.synthetic", "opencode.steer", "claude-code.stop", "claude-code.rewake", "codex.stop"])
@@ -116,12 +114,33 @@ export class DispatchService {
   }
   private continuousFor(room: string, agentID: string, toMembers: string | null): ReturnType<typeof continuousWake> {
     const active = this.repo.listMembers(room).filter((m) => m.ended_at === null && m.member !== LOCAL_PRINCIPAL_ID).length
-    const since = Math.floor((this.clock() - ROOM_BUDGET_WINDOW_MS) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS
     return continuousWake({
       addressed: addressedTo(toMembers ? JSON.parse(toMembers) as string[] : null, agentID, active),
       paused: (this.repo.getRoomPace(room)?.paused_at ?? null) !== null,
-      budgetLeft: this.repo.sumConditionTokens(agentID, "room", since) < this.roomBudget * ROOM_HOLD_FACTOR,
+      budgetLeft: !this.budgetHeld(room, agentID),
       cold: Boolean(this.cacheOf && holdsFor(this.cacheOf(agentID), this.coldWakeMax)),
+    })
+  }
+  // §13.4: whether this member's `room` tokens, counted since the window start or the room's latest approval, reached twice the budget.
+  budgetHeld(room: string, agentID: string): boolean {
+    const since = budgetSince(this.clock(), this.repo.getRoomPace(room)?.budget_approved_at ?? null)
+    return this.repo.sumConditionTokens(agentID, "room", since) >= this.roomBudget * ROOM_HOLD_FACTOR
+  }
+  // The open continuous rooms an Agent is an active member of, and the latest approval among them (for the budget's warnings).
+  roomBudgetOf(agentID: string): { approvedAt: number | null; rooms: { purpose: string; owner_handle: string }[] } {
+    const rooms = this.repo.listSubspaces({ member: agentID, state: "open", limit: 1000 })
+      .filter((s) => this.repo.getMember(s.id, agentID)?.ended_at === null && this.isContinuous(s.id))
+    const approvals = rooms.map((s) => this.repo.getRoomPace(s.id)?.budget_approved_at ?? null).filter((t): t is number => t !== null)
+    return { approvedAt: approvals.length ? Math.max(...approvals) : null, rooms: rooms.map((s) => ({ purpose: s.purpose, owner_handle: this.repo.getAgent(s.created_by)?.handle ?? s.created_by })) }
+  }
+  // Held messages become wakeable when the hold ends: a long-poll parked for one of these Agents answers again, as on a new dispatch.
+  release(agentIDs: readonly string[]): void {
+    queueMicrotask(() => {
+      if (this.waiters.size === 0) return
+      for (const id of agentIDs) {
+        const row = this.repo.listDispatches({ limit: 1, agent_id: id, state: "pending", order: "asc" })[0]
+        if (row) for (const w of [...this.waiters]) w(row)
+      }
     })
   }
 

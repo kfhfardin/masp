@@ -22,6 +22,8 @@ Private build input (workspace name `@masp/host-opencode`, never published): its
 
 Invitations (I43, I46, I48): joining needs no confirmation (LLD 14 §4.8, owner 2026-11-23), so the plugin delivers an invitation like any dispatch, framed with its provenance, and the Agent joins or declines with its own call. The plugin no longer accepts an invitation by itself. The universal adapter's watcher still shows the same local desktop notice as on the other hosts (LLD 10 §10), which decides nothing. `confirmParticipation` now serves the secret tools only.
 
+LLD 14 §13.4: in the `prompt` hook, a prompt that is exactly `approved` (`parseRoomApproval`) calls `continueRooms` for the session's Agent; the prompt stays as typed and, when rooms continued, the `[MASP]` line is added after it (I73).
+
 ## Token usage (LLD 11)
 `src/usage.ts`: `usageFromEvent` (**core**, `test/usageFromEvent.test.ts`) turns `session.step.ended` and `session.compaction.ended` into a sample (OpenCode reports input without the cache and output without reasoning; its cost is ignored) with the event's durable sequence as cursor; `UsageSender` (not core) keeps each session's samples and sends them when the session goes idle or every 30 seconds, never from a request path. The watcher passes those events to it; nothing is added to any request. Plugin option `usage.enabled` (default true).
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import { ROOM_HOLD_FACTOR, ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS } from "@masp/shared"
-import { addressedTo, continuousWake, paceAfter, roomBudgetWarning, FRESH_PACE } from "../src/services/rooms.js"
+import { addressedTo, budgetSince, continuousWake, paceAfter, roomBudgetWarning, FRESH_PACE } from "../src/services/rooms.js"
 import { fixture } from "./subspace-fixture.js"
 
 // LLD 14 Part B (§13.2, §13.4): the rules of a continuous room, then the same rules through the services.
@@ -80,4 +80,19 @@ it("warns at the budget, warns that turns are held at twice it, each once per wi
   expect(roomBudgetWarning(200, 100, { room_budget: day }, day + 1)).toMatchObject({ rule: "room_budget_held" })
   expect(roomBudgetWarning(300, 100, { room_budget: day, room_budget_held: day + 1 }, day + 2)).toBeUndefined()
   expect(roomBudgetWarning(120, 100, { room_budget: day }, 2 * day)).toMatchObject({ rule: "room_budget" })
+})
+
+// §13.4 (owner, 2026-11-23): after the owner Agent's user typed `approved`, tokens count from the bucket after the approval, and both
+// warnings may come again.
+it("counts from the approval and warns again after it", () => {
+  const day = 24 * 60 * 60_000, now = 100 * day + 7 * 60_000
+  const window = Math.floor((now - day) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS
+  expect(budgetSince(now, null)).toBe(window)
+  expect(budgetSince(now, now - 2 * day)).toBe(window)                                  // an approval older than the window
+  expect(budgetSince(now, now - 1000)).toBe(Math.floor((now - 1000) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS + USAGE_BUCKET_MS)
+  const warned = { room_budget: now - 60_000, room_budget_held: now - 30_000 }
+  expect(roomBudgetWarning(250, 100, warned, now)).toBeUndefined()
+  expect(roomBudgetWarning(250, 100, warned, now, now - 10_000, { owner_handle: "@o", purpose: "Review" })).toEqual({ rule: "room_budget_held", detail: { tokens: 250, budget: 100, hold_at: 200, owner_handle: "@o", purpose: "Review" } })
+  expect(roomBudgetWarning(120, 100, warned, now, now - 10_000)).toMatchObject({ rule: "room_budget" })
+  expect(roomBudgetWarning(120, 100, warned, now, now - 90_000)).toBeUndefined()     // warned after that approval
 })

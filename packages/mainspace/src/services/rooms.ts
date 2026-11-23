@@ -1,4 +1,4 @@
-import { ROOM_BUDGET_WINDOW_MS, ROOM_HOLD_FACTOR, ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, type Delivery } from "@masp/shared"
+import { ROOM_BUDGET_WINDOW_MS, ROOM_HOLD_FACTOR, ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, USAGE_BUCKET_MS, type Delivery } from "@masp/shared"
 type HeldReason = NonNullable<Delivery["reason"]>
 
 // LLD 14 Part B (§13): the rules of a continuous room, pure. DispatchService asks `continuousWake` whether a room message may
@@ -6,6 +6,15 @@ type HeldReason = NonNullable<Delivery["reason"]>
 
 export interface RoomPace { quiet: number; paused_at: number | null }
 export const FRESH_PACE: RoomPace = { quiet: 0, paused_at: null }
+
+// §13.4 (owner, 2026-11-23): the first usage bucket an Agent's `room` tokens are counted from: the rolling 24 hours, or, once the
+// owner Agent's user typed `approved` for the room at `approvedAt`, the bucket after the one that holds the approval, so the room
+// gets another full allowance (up to twice the budget again). Usage is kept per 10-minute bucket; the tokens of the rest of the
+// approval's bucket are not counted, which errs towards the user's decision.
+export function budgetSince(now: number, approvedAt: number | null): number {
+  const window = Math.floor((now - ROOM_BUDGET_WINDOW_MS) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS
+  return approvedAt === null ? window : Math.max(window, Math.floor(approvedAt / USAGE_BUCKET_MS) * USAGE_BUCKET_MS + USAGE_BUCKET_MS)
+}
 
 // §13.2: a message is for a member when its `to` names that member; in a room of two, a message with no `to` is for the other
 // member. In a larger room a message with no `to` wakes nobody: the members get it at their next turn.
@@ -38,10 +47,11 @@ export function paceAfter(pace: RoomPace, event: "turn" | "progress" | "prompt",
 
 // §13.4 (owner, 2026-11-23): the user is warned when an Agent's continuous-room tokens of the last 24 hours reach its budget, and
 // the room goes on; at ROOM_HOLD_FACTOR times the budget its room messages stop starting turns (DispatchService) and the user is
-// warned again. Each warning at most once per window.
-export function roomBudgetWarning(spent: number, budget: number, warned: Readonly<Record<string, number>>, now: number): { rule: "room_budget" | "room_budget_held"; detail: Record<string, number> } | undefined {
-  const due = (rule: string) => (warned[rule] ?? -Infinity) <= now - ROOM_BUDGET_WINDOW_MS
-  const detail = { tokens: spent, budget, hold_at: budget * ROOM_HOLD_FACTOR }
+// warned again. Each warning at most once per window, and again after the owner Agent's user approved more (`approvedAt`, with
+// `spent` counted from `budgetSince`). `about` names the rooms for the held warning's wording (purpose and owner handle: metadata).
+export function roomBudgetWarning(spent: number, budget: number, warned: Readonly<Record<string, number>>, now: number, approvedAt: number | null = null, about: Readonly<Record<string, string>> = {}): { rule: "room_budget" | "room_budget_held"; detail: Record<string, number | string> } | undefined {
+  const due = (rule: string) => { const at = warned[rule] ?? -Infinity; return at <= now - ROOM_BUDGET_WINDOW_MS || (approvedAt !== null && at < approvedAt) }
+  const detail = { tokens: spent, budget, hold_at: budget * ROOM_HOLD_FACTOR, ...about }
   if (spent >= budget * ROOM_HOLD_FACTOR) return due("room_budget_held") ? { rule: "room_budget_held", detail } : undefined
   if (spent >= budget && due("room_budget")) return { rule: "room_budget", detail }
   return undefined

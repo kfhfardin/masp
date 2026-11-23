@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseTypedConfirmation, typedOutcome } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
@@ -124,6 +124,14 @@ export default Plugin.define({
     if (typeof host.session.hook === "function") {
       try {
         registrations.push(await host.session.hook("prompt", async (p) => {
+          // LLD 14 §13.4: `approved` lets the rooms this Agent owns continue past the budget's hold. The prompt stays as typed;
+          // the line goes after it, so the model sees both.
+          if (parseRoomApproval(p.prompt?.text)) {
+            const owner = await store.getAgent(p.sessionID)
+            const line = owner ? roomApprovalLine(await client.continueRooms(owner.agentID)) : undefined
+            if (line) p.prompt.text = `${p.prompt.text}\n\n${line}`
+            return
+          }
           const typed = parseTypedConfirmation(p.prompt?.text)
           if (!typed) return
           const rec = await store.getAgent(p.sessionID)

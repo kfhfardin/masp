@@ -195,8 +195,10 @@ export interface Repository {
   getApproval(id: string): ApprovalRow | undefined
   // LLD 14 §13.4: a continuous room's pace (a counter and a pause mark, set forward by its events) and the tokens an Agent
   // spent under one condition since a bucket (the unattended-turn budget reads `room`).
-  getRoomPace(subspaceID: string): { quiet: number; paused_at: number | null } | undefined
-  putRoomPace(subspaceID: string, pace: { quiet: number; paused_at: number | null }): void
+  // LLD 14 §13.4: `budget_approved_at`, when the owner Agent's user last typed `approved` for the room; it only moves forward, and a
+  // put without it keeps the one stored.
+  getRoomPace(subspaceID: string): { quiet: number; paused_at: number | null; budget_approved_at: number | null } | undefined
+  putRoomPace(subspaceID: string, pace: { quiet: number; paused_at: number | null; budget_approved_at?: number | null | undefined }): void
   sumConditionTokens(agentID: string, condition: string, sinceBucket: number): number
   // LLD 14 §4.6: typed confirmation codes. UPDATEs: used_at once, notified_at once.
   insertTypedCode(row: TypedCodeRow): void

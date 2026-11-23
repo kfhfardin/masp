@@ -444,7 +444,7 @@ const warnText = (w) => {
   const d = w.detail;
   if (w.rule === "consumption_acceleration") return esc(w.agent_handle) + " is consuming faster: " + tok(d.latest) + " " + (d.measure === "output" ? "output" : "uncached input") + " tokens in 10 minutes, about " + tok(d.average) + " before";
   if (w.rule === "room_budget") return esc(w.agent_handle) + " used " + tok(d.tokens) + " tokens in continuous-room turns in 24 hours, its budget; the room goes on until " + tok(d.hold_at);
-  if (w.rule === "room_budget_held") return esc(w.agent_handle) + " used " + tok(d.tokens) + " tokens in continuous-room turns in 24 hours, twice its budget; its room messages wait for its next turn";
+  if (w.rule === "room_budget_held") return esc(w.agent_handle) + " used " + tok(d.tokens) + " tokens in continuous-room turns in 24 hours, twice its budget; its room messages wait for its next turn. To let the room continue, type approved in the thread of " + (d.owner_handle ? esc(d.owner_handle) + ", which owns " + (d.purpose ? 'the room "' + esc(d.purpose) + '"' : "the room") : "the Agent that owns the room");
   if (w.rule === "context_growth") return esc(w.agent_handle) + "'s context grew " + tok(d.growth) + " tokens over " + esc(d.requests) + " requests, now " + tok(d.to);
   return esc(w.agent_handle) + "'s prompt cache stopped working: " + esc(d.misses) + " requests sent " + tok(d.context) + " tokens uncached";
 };

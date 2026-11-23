@@ -3,7 +3,7 @@
 // print nothing (LLD §8.3). A MASP problem must never block Claude, so every path ends in exit 0.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseTypedConfirmation, permissionsFor, typedNotice, typedOutcome } from "@masp/adapter-core"
+import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome } from "@masp/adapter-core"
 import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { rewakeWait } from "./rewake.js"
@@ -133,6 +133,11 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       process.stdout.write(JSON.stringify({ decision: "block", reason: typedOutcome(result) }) + "\n")
       return
     }
+    // LLD 14 §13.4: `approved`, typed by the user, lets the rooms this Agent owns continue past the budget's hold. The prompt is
+    // not blocked or sent anywhere; it reaches the model as usual, with one line for the user and the same line for the model.
+    const prompt = input.hook_event_name === "UserPromptSubmit" ? (input as { prompt?: unknown }).prompt : undefined
+    const owner = parseRoomApproval(prompt) ? await store.getAgent(input.session_id) : undefined
+    const approvedLine = owner ? roomApprovalLine(await client.continueRooms(owner.agentID)) : undefined
     const out = await dispatcher.handle(input)
     if (input.hook_event_name === "PreToolUse") {
       const tool = input as unknown as PreToolUseCall & { agent_id?: string }
@@ -158,10 +163,11 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     }
     await queue.idle(5_000)
     // The only stdout this script ever produces: documented hook JSON, on the events Claude Code reads it from.
-    if ((out?.additionalContext || out?.systemMessage) && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
+    const additional = [out?.additionalContext, approvedLine].filter(Boolean).join("\n\n")
+    if ((additional || out?.systemMessage) && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
       // `systemMessage` is shown to the user only (LLD 13 §7.2); `additionalContext` reaches the model.
-      const system = input.hook_event_name === "SessionStart" && out.systemMessage ? { systemMessage: out.systemMessage } : {}
-      const context = out.additionalContext ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: out.additionalContext } } : {}
+      const system = input.hook_event_name === "SessionStart" && out?.systemMessage ? { systemMessage: out.systemMessage } : approvedLine ? { systemMessage: approvedLine } : {}
+      const context = additional ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: additional } } : {}
       process.stdout.write(JSON.stringify({ ...system, ...context }) + "\n")
     } else if (out?.compactInstructions && input.hook_event_name === "PreCompact") {
       // PreCompact: plain stdout becomes instructions for the summary (under the host's 10,000-character cap).

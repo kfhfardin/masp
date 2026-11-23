@@ -178,7 +178,7 @@ function serveForever(): number {
   usage.sendNoticesTo({ create: (agentID, text, rule) => { dispatch.create(agentID, { text, mode: "queue" }, "system", { kind: "system", ref: `${OPT_NOTICE_REF}${rule}` }) } })
   dispatch.useCacheModel((id) => usage.cacheOf(id), config.opt.coldWakeMaxContext)
   dispatch.useRoomBudget(config.roomUnattendedTokens)
-  usage.useRoomBudget(config.roomUnattendedTokens)
+  usage.useRoomBudget(config.roomUnattendedTokens, (id) => dispatch.roomBudgetOf(id))
   const roomWait = new RoomWait(repo, dispatch, Date.now, { seconds: config.opt.waitBudgetS, reads: config.opt.waitBudgetReads }, (id) => usage.cacheOf(id).ttl_s)
   approvals.waitWith(roomWait)
   const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
