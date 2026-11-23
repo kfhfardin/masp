@@ -209,18 +209,6 @@ export default Plugin.define({
         acceptsSession: (session: SessionInfo) => filter.acceptsLive(session),
         signal: deliveryLifetime.signal,
         onRoomTurn: (sessionID: string) => { roomTurns.add(sessionID) },
-        ...(typeof host.permission?.assert === "function" && typeof host.permission.hook === "function" ? {
-          confirmInvitation: async (sessionID: string, agentID: string, subspaceID: string) => {
-            for (let attempt = 0; ; attempt++) {
-              if (deliveryLifetime.signal.aborted) return { status: "pending" }
-              const output = await client.subspaceCall("masp_subspace_accept", { subspace_id: subspaceID }, agentID)
-              const result = await confirmParticipation(host, client, sessionID, agentID, output, deliveryLifetime.signal)
-              // Another invitee may join while this preview is open. One fresh preview needs
-              // another real answer; refusal, expiry and a closed room are never retried.
-              if (attempt > 0 || !result || typeof result !== "object" || !("status" in result) || result.status !== "stale") return result
-            }
-          },
-        } : {}),
       }
       poller = new DispatchPoller({
         client, log, platform: "opencode", waitS: options.dispatch.pollWaitS,

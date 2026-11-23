@@ -98,7 +98,6 @@ export interface DelivererDeps {
   coalescer?: Coalescer
   findSession: (agentID: string) => Promise<string | undefined>
   acceptsSession?: (session: SessionInfo) => boolean
-  confirmInvitation?: (sessionID: string, agentID: string, subspaceID: string) => Promise<unknown>
   // LLD 14 §13.4: a turn this deliverer starts on a session that was not running, for a continuous room's message.
   onRoomTurn?: (sessionID: string) => void
   signal?: AbortSignal
@@ -131,25 +130,6 @@ export function makeDeliverer(deps: DelivererDeps): (d: Dispatch) => Promise<Del
     if (status !== "running" && d.continuous) deps.onRoomTurn?.(sessionID)
     deps.coalescer?.done(sessionID)
     return claimAndDeliver(deps.client, d, decision.channel, async (text) => {
-      if (d.kind === "invitation" && d.subspace_id && deps.confirmInvitation) {
-        // Human decisions may take minutes. Start now, independently of both model execution
-        // and the polling loop, then deliver the invitation with its completed/pending outcome.
-        const confirm = deps.confirmInvitation
-        const room = d.subspace_id
-        void (async () => {
-          if (deps.signal?.aborted) return
-          let outcome: string
-          try {
-            const result = await confirm(sessionID, d.agent_id, room)
-            outcome = `Automatic native confirmation result: ${JSON.stringify(result)}. A pending, denied, expired or error result does not authorize participation.`
-          } catch {
-            outcome = "Native confirmation was refused or interrupted, or its result could not be collected. This delivery does not establish permission to participate."
-          }
-          if (deps.signal?.aborted) return
-          await deps.host.session.synthetic!({ sessionID, text: `${text}\n\n[MASP invitation status. ${outcome} The invitation above is historical context. Do not repeat acceptance or request another prompt unless your user asks. If the outcome is uncertain, check masp_approval_status first.]`, description: "MASP invitation outcome", delivery: decision.delivery, metadata: { masp: { dispatch_id: d.dispatch_id } } })
-        })().catch(() => deps.log.warn("invitation outcome could not reach the host; use masp_approval_status to recover"))
-        return
-      }
       await deps.host.session.synthetic!({ sessionID, text, description: "MASP dispatch", delivery: decision.delivery, metadata: { masp: { dispatch_id: d.dispatch_id } } })
     }, deps.log)
   }

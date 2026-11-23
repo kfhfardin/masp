@@ -37,9 +37,9 @@ describe("preToolUseDecision", () => {
     expect(preToolUseDecision({ tool_name: "mcp__other__masp_subspace_say", tool_input: {} }, undefined)).toBeUndefined()
     expect(preToolUseDecision({}, binding)).toBeUndefined()
   })
-  it("keeps the confirmed list in step with the contract: joining and secrets, and nothing else", () => {
-    expect([...CONFIRMED_TOOL_NAMES].sort()).toEqual(["masp_approval_status", "masp_secret_put", "masp_secret_take", "masp_subspace_accept"])
+  it("keeps the confirmed list in step with the contract: secrets only (joining needs none, LLD 14 §4.8)", () => {
+    expect([...CONFIRMED_TOOL_NAMES].sort()).toEqual(["masp_approval_status", "masp_secret_put", "masp_secret_take"])
     for (const name of CONFIRMED_TOOL_NAMES) expect(all.includes(name), name).toBe(true)
-    expect(free).toHaveLength(18)
+    expect(free).toHaveLength(19)
   })
 })

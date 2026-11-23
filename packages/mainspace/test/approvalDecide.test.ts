@@ -31,8 +31,7 @@ it("returns an approved secret only once to its bound session and retains no pla
   const f = approvalsFixture()
   try {
     const room = (f.approvals.command(f.actor(f.a), "masp_subspace_open", { purpose: "Secret handoff", members: [f.b] }) as { subspace_id: string }).subspace_id
-    const join = f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room }) as ApprovalRequired
-    f.approve(f.b, join.approval_id)
+    f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room })
     const put = f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: room, name: "token", value: "synthetic-once", for: f.b }) as ApprovalRequired
     expect(f.repo.getApproval(put.approval_id)!.payload.toString()).not.toContain("synthetic-once")
     f.approve(f.a, put.approval_id)
@@ -75,12 +74,7 @@ it("goes stale when a named Agent changes its @handle or a vault secret is repla
   try {
     // The prompt names agents by handle; a rename must not let the old answer apply to the renamed agent.
     const room = (f.approvals.command(f.actor(f.a), "masp_subspace_open", { purpose: "Handle swap", members: [f.b] }) as { subspace_id: string }).subspace_id
-    const join = f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room }) as ApprovalRequired
-    f.repo.describeAgent(f.b, { handle: "@renamed-joiner" }, 1)
-    expect(f.approve(f.b, join.approval_id).status).toBe("stale")
-    expect(f.repo.getMember(room, f.b)).toBeUndefined()
-    const rejoin = f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room }) as ApprovalRequired
-    f.approve(f.b, rejoin.approval_id)
+    f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room })
     const share = f.approvals.command(f.actor(f.a), "masp_secret_put", { subspace_id: room, name: "k", value: "v", for: f.b }) as ApprovalRequired
     f.repo.describeAgent(f.b, { handle: "@someone-else" }, 2)
     expect(f.approve(f.a, share.approval_id).status).toBe("stale")

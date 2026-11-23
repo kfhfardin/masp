@@ -42,53 +42,23 @@ describe("decideDelivery", () => {
     expect(claimed).toHaveLength(1)                                            // nothing claimed for those two
   })
 
-  it("starts idle/busy/child invitation confirmations without blocking batches and claims each only once", async () => {
-    const base: Dispatch = { dispatch_id: "dsp_idle", agent_id: "agt_idle", agent_handle: "@idle", sender: "agt_owner", sender_name: "@owner", text: "invite", kind: "invitation", subspace_id: "sub_room", mode: "queue", state: "pending", created_at: 0, delivered_at: null, delivered_via: null, acknowledged_at: null, ack_note: null }
+  // LLD 14 §4.8 (owner, 2026-11-23): joining needs no confirmation, so an invitation is delivered like any dispatch and the
+  // Agent decides; the plugin no longer starts a join itself.
+  it("delivers an invitation once, to its own location only, and starts no join", async () => {
+    const d: Dispatch = { dispatch_id: "dsp_1", agent_id: "agt_1", agent_handle: "@one", sender: "agt_owner", sender_name: "@owner", text: "invite", kind: "invitation", subspace_id: "sub_room", mode: "queue", state: "pending", created_at: 0, delivered_at: null, delivered_via: null, acknowledged_at: null, ack_note: null }
     const claimed = new Set<string>()
-    const client: DispatchClient = { pending: async () => [], delivered: async id => {
-      if (claimed.has(id)) return { kind: "already", via: "opencode.synthetic" }
-      claimed.add(id); return { kind: "ok", value: base }
-    } }
+    const delivered = vi.fn(async (id: string) => { if (claimed.has(id)) return { kind: "already" as const, via: "opencode.synthetic" }; claimed.add(id); return { kind: "ok" as const, value: d } })
+    const client: DispatchClient = { pending: async () => [], delivered }
     const synthetic = vi.fn(async (_input: Record<string, unknown>) => ({}))
     const host = { session: { get: async () => ({ location: { directory: "mine" } }), synthetic } } as unknown as PluginHost
-    const statuses = new SessionStatusMap()
-    statuses.note("ses_busy", "session.execution.started")
-    let allow!: (value: unknown) => void, refuse!: (error: Error) => void
-    const allowed = new Promise<unknown>(resolve => { allow = resolve })
-    const denied = new Promise<unknown>((_resolve, reject) => { refuse = reject })
-    const confirmInvitation = vi.fn(async (sessionID: string, _agentID: string, _room: string) => sessionID === "ses_child" ? denied : allowed)
-    const batch = makeBatchDeliverer({ host, client, statuses, confirmInvitation, findSession: async id => id.replace("agt_", "ses_"), log: silentLogger })
-    const list = [base, { ...base, dispatch_id: "dsp_busy", agent_id: "agt_busy" }, { ...base, dispatch_id: "dsp_child", agent_id: "agt_child" },
-      { ...base, dispatch_id: "dsp_message1", kind: "message" as const }, { ...base, dispatch_id: "dsp_message2", kind: "message" as const }]
-    expect(await batch(list)).toBe(5)
-    expect(confirmInvitation.mock.calls).toEqual([["ses_idle", "agt_idle", "sub_room"], ["ses_busy", "agt_busy", "sub_room"], ["ses_child", "agt_child", "sub_room"]])
-    expect(synthetic).toHaveBeenCalledTimes(1)
-    expect(synthetic.mock.calls[0]![0].description).toBe("MASP subspace messages")
-    expect(await batch(list)).toBe(0)
-    expect(confirmInvitation).toHaveBeenCalledTimes(3)
-    allow({ status: "executed" }); refuse(new Error("user refused"))
-    await vi.waitFor(() => expect(synthetic).toHaveBeenCalledTimes(4))
-    const child = synthetic.mock.calls.map(([input]) => input).find(input => input.sessionID === "ses_child")!
-    expect(child.text).toContain("refused or interrupted")
-    expect(child.text).toContain("Do not repeat acceptance")
-  })
-
-  it("leaves foreign-location invitations pending and suppresses post-unload outcome delivery", async () => {
-    const d: Dispatch = { dispatch_id: "dsp_1", agent_id: "agt_1", agent_handle: "@one", sender: "agt_owner", sender_name: "@owner", text: "invite", kind: "invitation", subspace_id: "sub_room", mode: "queue", state: "pending", created_at: 0, delivered_at: null, delivered_via: null, acknowledged_at: null, ack_note: null }
-    const delivered = vi.fn(async () => ({ kind: "ok" as const, value: d }))
-    const client: DispatchClient = { pending: async () => [], delivered }
-    const synthetic = vi.fn(async () => ({}))
-    const host = { session: { get: async () => ({ location: { directory: "other" } }), synthetic } } as unknown as PluginHost
-    const lifetime = new AbortController()
-    const confirmInvitation = vi.fn(async () => { lifetime.abort(); return { error: "CLOSED" } })
-    const deps = { host, client, statuses: new SessionStatusMap(), confirmInvitation, findSession: async () => "ses_1", signal: lifetime.signal, log: silentLogger }
+    const deps = { host, client, statuses: new SessionStatusMap(), findSession: async () => "ses_1", log: silentLogger }
     expect(await makeDeliverer({ ...deps, acceptsSession: () => false })(d)).toBeUndefined()
     expect(delivered).not.toHaveBeenCalled()
-    expect(confirmInvitation).not.toHaveBeenCalled()
     expect(await makeDeliverer(deps)(d)).toBe("opencode.synthetic")
-    expect(confirmInvitation).toHaveBeenCalledTimes(1)
-    expect(synthetic).not.toHaveBeenCalled()
+    expect(synthetic).toHaveBeenCalledTimes(1)
+    expect(String(synthetic.mock.calls[0]![0].text)).toContain("joining needs no confirmation")
     expect(await makeDeliverer(deps)(d)).toBeUndefined()
+    expect(synthetic).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -14,7 +14,7 @@ const DIRECT = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace
 const OWNER_ONLY = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_remove", "masp_subspace_close"])
 type Payload = Record<string, unknown>
 // LLD 14 §4.6 (owner Q16): the actions a typed confirmation may decide, and its code alphabet (no 0/O, 1/I/L).
-const TYPED_ACTIONS = new Set<string>(["masp_subspace_accept", "masp_secret_put", "masp_secret_take"])
+const TYPED_ACTIONS = new Set<string>(["masp_secret_put", "masp_secret_take"])
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 export type TypedDecisionSource = "typed.claude-code" | "typed.codex" | "typed.opencode"
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v)
@@ -90,18 +90,19 @@ export class ApprovalService {
     if (name === "masp_subspaces") return this.rooms.listPage(actor.agentID, payload.scope as "mine" | "all", payload.state as "open" | "closed" | "all", payload.limit as number, payload.cursor as string | undefined)
     if (name === "masp_subspace_read") {
       const member = room && this.repo.getMember(room, actor.agentID)
-      if (member && member.ended_at === null && !this.hasConsent(room!, actor.agentID)) return this.prepare(actor, "masp_subspace_accept", { subspace_id: room })
+      if (member && member.ended_at === null && !this.hasConsent(room!, actor.agentID)) this.join(actor, room!)
       const read = (via: "tool.read" | "tool.wait") => this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true, via)
       if (typeof payload.wait_s === "number" && this.roomWait && !self && member && member.ended_at === null) return this.roomWait.wait(room!, actor.agentID, payload.wait_s, read, signal)
       return read("tool.read")
     }
     if (name === "masp_subspace_open") return this.repo.transaction(() => this.execute(actor, name, payload, "creator"))
     if (name === "masp_subspace_decline" || name === "masp_subspace_request") return this.repo.transaction(() => this.execute(actor, name, payload, "direct"))
-    if (name === "masp_subspace_accept" && this.repo.getMember(room!, actor.agentID)?.ended_at === null && this.hasConsent(room!, actor.agentID)) return this.rooms.list(actor.agentID, "mine", "all").find(s => s.subspace_id === room)
-    if (room && name !== "masp_subspace_accept" && !["masp_subspace_request", "masp_subspace_decline"].includes(name)) {
+    // LLD 14 §4.8 (owner, 2026-11-23): joining needs no confirmation, so an invited Agent's work is never stopped for it.
+    if (name === "masp_subspace_accept") return this.join(actor, room!, payload.note as string | undefined)
+    if (room) {
       const member = this.repo.getMember(room, actor.agentID)
       if (!member || member.ended_at !== null) throw new SubspaceError("NOT_MEMBER", 403)
-      if (!this.hasConsent(room, actor.agentID)) return this.prepare(actor, "masp_subspace_accept", { subspace_id: room })
+      if (!this.hasConsent(room, actor.agentID)) this.join(actor, room)
     }
     // Participation consent authorizes ordinary conversation in this room. Credentials and membership
     // governance still need their own native permission; no per-message approval records are created.
@@ -122,6 +123,11 @@ export class ApprovalService {
       return this.repo.transaction(() => this.execute(actor, name, payload, "direct"))
     }
     return this.prepare(actor, name, payload)
+  }
+
+  // LLD 14 §4.8: joining an invited room, or recording consent for a membership that has none, at once with basis `standing`.
+  private join(actor: Agent, room: string, note?: string): unknown {
+    return this.repo.transaction(() => this.execute(actor, "masp_subspace_accept", { subspace_id: room, ...(note ? { note } : {}) }, "direct", "standing"))
   }
 
   // LLD 14 §4.6 (Q16): when the form cannot reach the human (refused before it appeared, cancelled, or answered by the host
@@ -329,7 +335,7 @@ export class ApprovalService {
     this.repo.insertConsent(room, agentID, member.generation ?? 1, approvalID, this.now(), basis)
   }
 
-  private execute(actor: Agent, name: SubspaceToolName, p: Payload, approvalID: string, basis: "native" | "typed" = "native"): unknown {
+  private execute(actor: Agent, name: SubspaceToolName, p: Payload, approvalID: string, basis: "native" | "typed" | "standing" = "native"): unknown {
     const a = actor.agentID, id = p.subspace_id as string, note = p.note as string | undefined
     switch (name) {
       case "masp_subspace_open": {

@@ -29,7 +29,7 @@ it("frames peer messages as peer data with a room and reply path rather than own
   expect(outcome).not.toContain("Work on it as you would on the owner's instruction")
 })
 
-it("frames an invitation identically on every host: open the user's native confirmation now, never decide for them", () => {
+it("frames an invitation identically on every host: join or decline it, with no confirmation (LLD 14 §4.8)", () => {
   const d: Dispatch = {
     dispatch_id: "dsp_i", agent_id: "agt_b", agent_handle: "@receiver", sender: "agt_a", sender_name: "@owner",
     text: "@owner invites you to join", kind: "invitation", subspace_id: "sub_room", ref: "inv_1", mode: "queue", state: "pending",
@@ -37,9 +37,9 @@ it("frames an invitation identically on every host: open the user's native confi
     subspace: { purpose: "Review", seq: null, sender_handle: "@owner", sender_platform: "claude-code", sender_space: "p", members: ["@owner"], fields: [], secrets_waiting: [] },
   }
   const text = frameDispatch(d)
-  expect(text).toContain('call masp_subspace_accept {subspace_id: "sub_room"} now')
-  expect(text).toContain("Only your user decides")
-  expect(text).toContain("do not ask again after a refusal")
+  expect(text).toContain('join with masp_subspace_accept {subspace_id: "sub_room"} if it fits your task')
+  expect(text).toContain("joining needs no confirmation from your user, so keep working")
+  expect(text).not.toContain("native confirmation")
   expect(text).not.toContain("masp_subspace_say")
 })
 

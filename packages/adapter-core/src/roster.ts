@@ -24,7 +24,7 @@ export function ago(seconds: number | null | undefined): string {
 
 // LLD 10 D1: the same standing rules in every Agent's context on every host, so an invitation always reaches the user and a
 // confirmation that did not reach them is explained with a next step instead of being reported as a bare refusal.
-export const MASP_RULES = "MASP rules: When an invitation arrives, call masp_subspace_accept for it at once; it only shows your user a confirmation and you join only if they allow it. Never accept or decline for your user in text, and never ask again after a refusal. If a confirmation did not reach your user (blocked before it appeared, or answered by your host on its own), tell your user plainly that it is waiting: MASP shows them, outside this conversation, a short code to type in this thread. Never repeat, guess or invent a code. Joining a room and secrets always have their own confirmation. Keep your header current: when you start a task, and again only when the task itself changes, call masp_describe with a title (a few words naming your current task; other agents and the owner see it in place of your host's session title) and a one-line summary of what you are doing. In rooms, write only when you have something the others need: never send acknowledgements or thanks, and do not answer a message that needs no answer. Describe the work, never secrets or your user's words."
+export const MASP_RULES = "MASP rules: When an invitation arrives, join it with masp_subspace_accept if it fits your task, or decline it with masp_subspace_decline; joining needs no confirmation, so keep working. Only secrets ask your user, and never ask again after a refusal. If a confirmation did not reach your user (blocked before it appeared, or answered by your host on its own), tell your user plainly that it is waiting: MASP shows them, outside this conversation, a short code to type in this thread. Never repeat, guess or invent a code. Secrets always have their own confirmation. Keep your header current: when you start a task, and again only when the task itself changes, call masp_describe with a title (a few words naming your current task; other agents and the owner see it in place of your host's session title) and a one-line summary of what you are doing. In rooms, write only when you have something the others need: never send acknowledgements or thanks, and do not answer a message that needs no answer. Describe the work, never secrets or your user's words."
 
 // LLD 12 §7.1 and §8.2: the working rules and the checkpoint convention, once per context, for every Agent MainSpace says should
 // have them. Every clause removes repetition, never work; the first sentence says so.
@@ -83,7 +83,7 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
 }
 
 type Invited = { subspace_id: string; purpose: string; by: string }
-const invitationLine = (s: Invited) => `Invitation: ${s.subspace_id} ${JSON.stringify(oneLine(s.purpose))} from ${oneLine(s.by)}; accept or decline with masp_subspace_accept / masp_subspace_decline.`
+const invitationLine = (s: Invited) => `Invitation: ${s.subspace_id} ${JSON.stringify(oneLine(s.purpose))} from ${oneLine(s.by)}; join or decline with masp_subspace_accept / masp_subspace_decline; joining needs no confirmation.`
 
 // Whether a SessionStart gave the model a fresh context: a new session, a clear, a fork or a compaction. A resume
 // reloads the transcript, which already holds the block.

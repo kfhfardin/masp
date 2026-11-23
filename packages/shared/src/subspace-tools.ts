@@ -71,7 +71,7 @@ export const SUBSPACE_TOOLS = {
     output: Invitation,
   },
   masp_subspace_accept: {
-    description: "Join an invited room after the user confirms inside this thread. Resolve the room from invitations or masp_subspaces; don't ask the user for an ID. Once joined, messages, fields and file references need no repeated consent. If a native confirmation was cancelled, masp_approval_status with no arguments resumes it.",
+    description: "Join an invited room. It needs no confirmation from your user, so your work is not interrupted. Resolve the room from invitations or masp_subspaces; don't ask the user for an ID. Once joined, messages, fields and file references need no consent; only secrets ask your user.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, note: z.string().max(NOTE_MAX).optional() }),
     output: SubspaceSummary,
   },
@@ -115,9 +115,9 @@ export type SubspaceToolName = keyof typeof SUBSPACE_TOOLS
 export const SUBSPACE_TOOL_NAMES = Object.keys(SUBSPACE_TOOLS) as SubspaceToolName[]
 
 // The tools whose MainSpace command ends in the user's native confirmation form inside the calling thread
-// (ApprovalService.prepare), or resumes one: joining a room and secrets (LLD 14 §3, owner decisions 2026-11-17 to
-// 2026-11-22: only the Agent asked to join confirms). Every other tool runs at once with no MASP form.
-export const CONFIRMED_TOOL_NAMES = ["masp_subspace_accept", "masp_secret_put", "masp_secret_take", "masp_approval_status"] as const
+// (ApprovalService.prepare), or resumes one: secrets only (LLD 14 §3, §4.8, owner 2026-11-23: joining needs no
+// confirmation). Every other tool runs at once with no MASP form.
+export const CONFIRMED_TOOL_NAMES = ["masp_secret_put", "masp_secret_take", "masp_approval_status"] as const
 export type ConfirmedToolName = typeof CONFIRMED_TOOL_NAMES[number]
 
 // LLD 14 §4.6, owner Q14 (2026-11-23): the tools that ask a human every time. Claude Code then prompts for the call in every
@@ -125,7 +125,7 @@ export type ConfirmedToolName = typeof CONFIRMED_TOOL_NAMES[number]
 // masp_approval_status, which only resumes a form that asks by itself.
 // LLD 14 §4.6 (Q16): what the Agent is told when its user was shown a typed-confirmation code. The code never reaches a model.
 export const TYPED_CONFIRMATION_NOTE = "Your user has been shown, outside this conversation, how to confirm by typing a short code in this thread. Do not repeat, guess or invent a code; tell your user the confirmation is waiting."
-export const REQUIRES_USER_INTERACTION = ["masp_subspace_accept", "masp_secret_put", "masp_secret_take"] as const
+export const REQUIRES_USER_INTERACTION = ["masp_secret_put", "masp_secret_take"] as const
 const READ_ONLY_TOOLS = new Set(["masp_whoami", "masp_agents", "masp_inbox", "masp_subspaces", "masp_subspace_read", "masp_approval_status"])
 // MCP annotations for every tool: MASP is local (no open world) and deletes nothing (domain records are retained).
 export function toolAnnotations(name: string): { readOnlyHint: boolean; destructiveHint: false; openWorldHint: false } {

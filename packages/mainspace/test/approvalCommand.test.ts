@@ -2,10 +2,10 @@ import { expect, it } from "vitest"
 import type { ApprovalRequired } from "@masp/shared"
 import { approvalsFixture } from "./approval-fixture.js"
 
-it("opens, invites and answers at once; only the joining thread confirms, then messages and fields run free", () => {
+it("opens, invites, joins and answers at once with no form; only secrets confirm", () => {
   const f = approvalsFixture()
   try {
-    // Owner decision 2026-11-17: the agent that asks needs no form; the agent that joins does.
+    // Owner decisions 2026-11-17 and 2026-11-23 (LLD 14 §4.8): neither the agent that asks nor the agent that joins needs a form.
     const opened = f.approvals.command(f.actor(f.a), "masp_subspace_open", { purpose: "Review", members: [f.b], idempotency_key: "o1" }) as { subspace_id: string }
     const room = opened.subspace_id
     expect(room).toMatch(/^sub_/)
@@ -16,11 +16,11 @@ it("opens, invites and answers at once; only the joining thread confirms, then m
     expect(f.dispatch.pending({ agent_id: f.b }).filter(d => d.kind === "invitation")).toHaveLength(1)
     expect(f.repo.getMember(room, f.b)).toBeUndefined()
     expect(f.dispatch.pending({ agent_id: f.b })[0]!.kind).toBe("invitation")
-    const join = f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room }) as ApprovalRequired
-    expect(() => f.approve(f.a, join.approval_id)).toThrow("FORBIDDEN")
-    f.approve(f.b, join.approval_id)
+    expect(f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room })).toMatchObject({ subspace_id: room })
     expect(f.approvals.hasConsent(room, f.b)).toBe(true)
-    const count = f.repo.listApprovals("prn_local").length
+    expect((f.repo as unknown as { db: { prepare(sql: string): { get(...a: unknown[]): unknown } } }).db.prepare("SELECT basis FROM membership_consent WHERE subspace_id = ? AND agent_id = ?").get(room, f.b)).toEqual({ basis: "standing" })
+    expect(f.repo.listApprovals("prn_local")).toEqual([])
+    const count = 0
     expect(f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room })).toMatchObject({ subspace_id: room })
     f.advance(86_400_000)
     expect(f.approvals.command(f.actor(f.b), "masp_subspace_say", { subspace_id: room, text: "hello" })).toEqual({ message_id: expect.any(String), subspace_id: room, seq: expect.any(Number), kind: "say", created_at: expect.any(Number), delivery: [expect.objectContaining({ to: expect.any(String), state: expect.any(String) })] })   // a receipt: the text is not sent back; where it went for the one other member
@@ -32,10 +32,7 @@ it("opens, invites and answers at once; only the joining thread confirms, then m
     expect(() => f.approvals.command(f.actor(f.b), "masp_subspace_say", { subspace_id: room, text: "not joined" })).toThrow("NOT_MEMBER")
     expect(() => f.approvals.command(f.actor(f.b), "masp_subspace_invite", { subspace_id: room, agent: f.b })).toThrow()
     expect(f.approvals.command(f.actor(f.a), "masp_subspace_invite", { subspace_id: room, agent: f.b })).toMatchObject({ agent_id: f.b, state: "pending" })
-    const rejoin = f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room }) as ApprovalRequired
-    expect(rejoin.status).toBe("approval_required")
-    expect(f.repo.getMember(room, f.b)!.ended_at).not.toBeNull()
-    f.approve(f.b, rejoin.approval_id)
+    expect(f.approvals.command(f.actor(f.b), "masp_subspace_accept", { subspace_id: room })).toMatchObject({ subspace_id: room })
     expect(f.repo.getMember(room, f.b)!.generation).toBe(2)
     expect(f.approvals.hasConsent(room, f.b)).toBe(true)
     // Declining needs no form either: the invitation is answered and goes away.
@@ -43,7 +40,7 @@ it("opens, invites and answers at once; only the joining thread confirms, then m
     expect(f.approvals.command(f.actor(f.b), "masp_subspace_decline", { subspace_id: c.subspace_id, note: "busy" })).toMatchObject({ state: "declined" })
     expect(f.repo.findPendingInvitation(c.subspace_id, f.b)).toBeUndefined()
     expect(f.approvals.command(f.actor(f.a), "masp_subspace_close", { subspace_id: c.subspace_id })).toMatchObject({ state: "closed" })
-    expect(f.repo.listApprovals("prn_local").filter(r => r.action !== "masp_subspace_accept" && r.action !== "masp_secret_put")).toEqual([])
+    expect(f.repo.listApprovals("prn_local").filter(r => r.action !== "masp_secret_put")).toEqual([])
   } finally { f.repo.close() }
 })
 
@@ -65,16 +62,16 @@ it("an approved request joins the requester at once with basis requester; the ow
   } finally { f.repo.close() }
 })
 
-it("retains legacy membership while withholding reads and delivery until consent", () => {
+it("retains legacy membership, withholding delivery until the member's first call records its consent", () => {
   const f = approvalsFixture()
   try {
     const room = f.open()
     expect(f.repo.getMember(room, f.b)!.ended_at).toBeNull()
     expect(f.dispatch.pending({ agent_id: f.b })).toEqual([])
     expect(() => f.rooms.read(room, f.b)).toThrow("USER_APPROVAL_REQUIRED")
-    const p = f.approvals.command(f.actor(f.b), "masp_subspace_read", { subspace_id: room }) as ApprovalRequired
-    f.approve(f.b, p.approval_id)
-    expect(f.rooms.read(room, f.b).messages).not.toHaveLength(0)
+    expect(f.approvals.command(f.actor(f.b), "masp_subspace_read", { subspace_id: room })).toMatchObject({ messages: [expect.anything()] })
+    expect(f.approvals.hasConsent(room, f.b)).toBe(true)
+    expect(f.repo.listApprovals("prn_local")).toEqual([])
   } finally { f.repo.close() }
 })
 

@@ -143,7 +143,7 @@ it("carries the MASP rules once, the same on every host, just before the provena
   const lines = text.split("\n")
   expect(lines.filter((line) => line === MASP_RULES)).toHaveLength(1)
   expect(lines.at(-2)).toBe(MASP_RULES)
-  expect(MASP_RULES).toContain("call masp_subspace_accept for it at once")
+  expect(MASP_RULES).toContain("joining needs no confirmation, so keep working")
   expect(MASP_RULES).toContain("tell your user plainly that it is waiting: MASP shows them, outside this conversation, a short code to type in this thread")
 })
 

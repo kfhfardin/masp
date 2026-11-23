@@ -124,7 +124,7 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
   }))
   for (const name of SUBSPACE_TOOL_NAMES) {
     const definition = SUBSPACE_TOOLS[name]
-    server.registerTool(name, { ...extras(name), description: definition.description + " Joining requires your user's permission inside this thread. Once joined, ordinary room messages and fields need no further prompt. Secrets need separate permission. Pending is not completed.", inputSchema: { ...definition.input.shape, agent_token: token } }, (raw: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => guarded(async () => {
+    server.registerTool(name, { ...extras(name), description: definition.description + " Joining and ordinary room messages and fields need no prompt. Secrets need your user's permission inside this thread. Pending is not completed.", inputSchema: { ...definition.input.shape, agent_token: token } }, (raw: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => guarded(async () => {
       const input = raw as Record<string, unknown> & { agent_id?: string; agent_token?: string }
       const actor = auth.mcp(input)
       // LLD 14 S7: Claude Code aborts a tool that sends "no response or progress for 300s". A waited read reports progress every

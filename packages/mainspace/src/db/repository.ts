@@ -4,7 +4,7 @@ import type { AddedVia, AgentKind, DispatchKind, DispatchMode, DispatchState, Fi
 export interface TypedCodeRow { id: string; code: string; approval_id: string; agent_id: string; created_at: number; expires_at: number; used_at: number | null; notified_at: number | null }
 
 // How an Agent came to consent to a membership generation (LLD 07 §17, LLD 09 D1, LLD 14 §3).
-export type ConsentBasis = "native" | "self" | "creator" | "requester" | "typed"
+export type ConsentBasis = "native" | "self" | "creator" | "requester" | "typed" | "standing"
 
 export interface AgentRow {
   id: string
@@ -210,7 +210,7 @@ export interface Repository {
   storeApprovalResult(id: string, result: Buffer): void
   hasConsent(subspaceID: string, agentID: string, generation: number): boolean
   // basis "self": the Agent's own self-space, recorded at provisioning without a native approval (LLD 09 D1).
-  // basis "creator": opened the room; "requester": asked to join and was approved; "typed": the typed confirmation (LLD 14 §3, §4.6).
+  // basis "creator": opened the room; "requester": asked to join and was approved; "typed": the typed confirmation; "standing": joined with no confirmation (LLD 14 §3, §4.6, §4.8).
   insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis?: ConsentBasis): void
   // LLD 09: self-spaces, the vault and compaction markers.
   findSelfSubspace(agentID: string): SubspaceRow | undefined
