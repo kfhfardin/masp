@@ -80,8 +80,8 @@ export interface DeliveryContext { wake?: boolean | undefined; kind?: string | u
 export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: boolean, d: DeliveryContext = {}): Decision {
   if (gone) return "hold"
   if (status === "running") return mode === "steer" || d.wake === false ? { channel: "opencode.steer", delivery: "steer" } : { channel: "opencode.synthetic", delivery: "queue" }
-  // LLD 14 §4.1: MainSpace marks an invitation `wake: false` so that it does not start a turn on its own. Here it never does:
-  // the native ask runs with no model call and the outcome is delivered only after the human answered (makeDeliverer).
+  // LLD 14 §4.1, §4.8: MainSpace marks an invitation `wake: false`, but it is delivered anyway, also to an idle session (one
+  // turn), because the Agent itself joins or declines it and joining needs no confirmation.
   if (d.wake === false && d.kind !== "invitation") return "hold"
   // LLD 14 §13.4: a continuous room's message is bounded by that room's budget and pause (applied by MainSpace), not by this one.
   if (d.kind !== "invitation" && !d.continuous && d.budgetLeft === false) return "hold"

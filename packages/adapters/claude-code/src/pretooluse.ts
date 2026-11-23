@@ -12,8 +12,8 @@ export interface PreToolUseOutput { hookEventName: "PreToolUse"; permissionDecis
 
 // Not a MASP tool: nothing to say. Unbound session: deny, never impersonate a thread. Bound: replace the identity with the
 // host's own, paired with `permissionDecision: "allow"` (Claude Code documents updatedInput + allow; auto mode refuses a
-// changed input without it, LLD 14 F1/F2). With standing permission every bound MASP call is allowed: joining and secrets
-// still end in MASP's own form, which decides. With "ask" only those form-backed tools are allowed and every other tool
+// changed input without it, LLD 14 F1/F2). With standing permission every bound MASP call is allowed: secrets
+// still end in MASP's own form (joining needs none, LLD 14 §4.8), which decides. With "ask" only those form-backed tools are allowed and every other tool
 // gets the bound input and no decision, so Claude Code's own allow/ask/deny rules apply (LLD 10 D3). A deny or ask rule
 // the user wrote wins either way: Claude Code evaluates those whatever a hook returns.
 export function preToolUseDecision(call: PreToolUseCall, binding: Binding | undefined, permissions: PermissionsMode = "standing"): PreToolUseOutput | undefined {
@@ -21,7 +21,7 @@ export function preToolUseDecision(call: PreToolUseCall, binding: Binding | unde
   if (!binding) return { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "MASP cannot bind this thread. Registration/authentication must complete first." }
   const updatedInput = { ...call.tool_input, agent_id: binding.agentID, agent_token: binding.token }
   if (confirmed.has(call.tool_name.slice(MASP_TOOL_PREFIX.length))) {
-    return { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "MASP binds this call to your session; MASP asks you separately before anything is joined or shared.", updatedInput }
+    return { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "MASP binds this call to your session; MASP asks you separately before any secret is shared.", updatedInput }
   }
   if (permissions === "standing") return { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "MASP binds this call to your session; setup gave MASP standing permission on this machine.", updatedInput }
   return { hookEventName: "PreToolUse", permissionDecisionReason: "MASP binds this call to your session.", updatedInput }

@@ -142,7 +142,7 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       const rec = await store.getAgent(tool.agent_id ?? input.session_id)
       const token = rec ? await client.sessionToken(rec.agentID) : undefined
       const out = preToolUseDecision(tool, rec && token ? { agentID: rec.agentID, token } : undefined, permissionsFor(meta.permissions, server))
-      // LLD 14 §4.6: dontAsk refuses a tool that requires the user (joining, secrets) before MASP can show its form. MASP
+      // LLD 14 §4.6: dontAsk refuses a tool that requires the user (the secret tools) before MASP can show its form. MASP
       // prepares the proposal itself, shows the human a typed-confirmation code (systemMessage reaches the user only) and
       // tells the model only that the confirmation is waiting.
       const name = tool.tool_name.slice(MASP_TOOL_PREFIX.length)
