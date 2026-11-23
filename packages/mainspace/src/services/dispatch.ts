@@ -299,6 +299,12 @@ export class DispatchService {
     // MASP's own notices about an Agent's session (LLD 12 §7.2) never start a turn.
     if (!r.subspace_id) return !(r.kind === "system" && r.ref?.startsWith(OPT_NOTICE_REF))
     if (r.kind === "system") return false
+    // LLD 14 §4.1: an invitation or a request to join follows the hold like a room message, and wakes an Agent at most once
+    // per ROOM_WAKE_WINDOW_MS; the others wait for its next turn. The desktop notice still tells the user at once.
+    if (r.kind === "invitation" || r.kind === "request") {
+      if (this.repo.countJoinOffers(r.agent_id, r.created_at - ROOM_WAKE_WINDOW_MS, r.created_seq) > 0) return false
+      return !(this.cacheOf && holdsFor(this.cacheOf(r.agent_id), this.coldWakeMax))
+    }
     if (r.kind !== "message" || !message) return true
     if (message.kind !== "say") return false
     if (!this.withinRoomLimit(r.subspace_id, message)) return false

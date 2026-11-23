@@ -24,9 +24,9 @@ export function readTail(path: string, bytes = 512 * 1024): LineAt[] {
 }
 
 // The context of the newest request among `records`: everything it sent, cached or not.
-export function newestContext(records: readonly UsageRecord[]): { context: number; window?: number | undefined } | undefined {
+export function newestContext(records: readonly UsageRecord[]): { context: number; window?: number | undefined; at?: number | undefined } | undefined {
   const s = records.at(-1)?.sample
-  return s ? { context: s.input + s.cache_read + s.cache_write, window: s.context_window } : undefined
+  return s ? { context: s.input + s.cache_read + s.cache_write, window: s.context_window, at: s.at } : undefined
 }
 
 export function readAppended(path: string, cursor: number, maxBytes = USAGE_PASS_BYTES): { lines: LineAt[]; end: number; eof: boolean; full: boolean } | undefined {

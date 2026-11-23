@@ -13,13 +13,15 @@ import { launch, run } from "./process.js"
 import { pathToFileURL } from "node:url"
 import { hostSupport } from "@masp/shared"
 import { usageHealth } from "./usage-health.js"
-import { ClaudeMeta, CodexEnrollment, codexStoreFile } from "@masp/adapter-core"
+import { ClaudeMeta, CodexEnrollment, codexStoreFile, type PermissionsMode } from "@masp/adapter-core"
 
 export interface Options {
   data: string; server: string; catalog: Catalog; command: "setup" | "upgrade" | "reconcile"
   platform?: Platform; plan: boolean; service: boolean; watch: boolean; transport: "http" | "relay"; resume: boolean
   // LLD 13 §7.2 Codex step 1: the share of the window above which Codex compacts after a turn has ended; 0 leaves Codex as it is.
   codexCompact: number
+  // LLD 14 §4.5: standing permission or ask; absent keeps the installation's choice, else the default for its location.
+  permissions?: PermissionsMode | undefined
 }
 interface Change { file: string; before: string | undefined; after: string }
 interface Journal { version: string; server: string; phase: string; startedAt: number; backup?: string; previousCli?: string; error?: string }
@@ -99,12 +101,13 @@ export async function install(options: Options): Promise<{ code: number; state?:
   const local = localOrigin(options.server)
   if (local && options.service && new URL(options.server).protocol !== "http:") throw new Error("Managed native MainSpace uses HTTP; use --no-service to attach to an existing HTTPS endpoint")
   const old = readState(data)
+  const permissions: PermissionsMode = options.permissions ?? old?.permissions ?? (local ? "standing" : "ask")
   const expectedRuntime = join(data, "runtime", "releases", `${catalog.version}${local ? "" : "-client"}`)
   if (options.command === "reconcile" && (!old || old.version !== catalog.version)) throw new Error("Reconciliation requires the installed paired adapter release")
   const initialPlan = await plans(options, old, expectedRuntime)
   const current = await health(options.server)
   if ((current && isDowngrade(current.version, catalog.serverVersion)) || (old && isDowngrade(old.version, catalog.version))) throw new Error("Downgrades require explicit backup restoration; no runtime replaced")
-  if (options.plan) return { code: 0, plan: { version: catalog.version, local, server: options.server, currentServer: current?.version ?? null, hosts: initialPlan.hosts, files: initialPlan.changes.map(c => c.file), runtime: expectedRuntime, codexCompact: options.codexCompact } }
+  if (options.plan) return { code: 0, plan: { version: catalog.version, local, server: options.server, currentServer: current?.version ?? null, hosts: initialPlan.hosts, files: initialPlan.changes.map(c => c.file), runtime: expectedRuntime, codexCompact: options.codexCompact, permissions } }
   if (options.command === "reconcile" && !current) return { code: 3, plan: { status: "mainspace_unavailable", retry: "next_reconciliation" } }
   if (options.command === "upgrade" && options.platform) throw new Error("Paired upgrades apply to all managed hosts; omit --platform")
   const release = lock(data)
@@ -161,17 +164,20 @@ export async function install(options: Options): Promise<{ code: number; state?:
     }
     checkpoint("server_ready")
     const launcher = installLauncher(data)
-    const next: InstallState = { version: catalog.version, server: options.server, runtime: expectedRuntime, node: process.execPath, local, managedAll: Boolean(old?.managedAll || !options.platform), watch: options.watch, transport: options.transport, codexCompact: options.codexCompact, excluded: old?.excluded ?? [], hosts: initialPlan.hosts, updatedAt: Date.now() }
+    const next: InstallState = { version: catalog.version, server: options.server, runtime: expectedRuntime, node: process.execPath, local, managedAll: Boolean(old?.managedAll || !options.platform), watch: options.watch, transport: options.transport, codexCompact: options.codexCompact, permissions, excluded: old?.excluded ?? [], hosts: initialPlan.hosts, updatedAt: Date.now() }
     for (const [platform, result] of Object.entries(next.hosts)) {
       if (!['ready_to_configure', 'configured_pending_activation'].includes(result.status)) continue
       credentials(data, options.server, platform, local)
       if (platform === "claude-code") {
         const file = join(data, platform, "meta.json")
         const previous = ClaudeMeta.safeParse(JSON.parse(readText(file) ?? "{}"))
-        const meta: ClaudeMeta = { ...(previous.success ? previous.data : {}), server: options.server, hostVersion: result.version ?? "unknown", hookPath: join(adapterRoot(expectedRuntime), "dist", "adapters", platform, "hook.js") }
+        const meta: ClaudeMeta = { ...(previous.success ? previous.data : {}), server: options.server, hostVersion: result.version ?? "unknown", hookPath: join(adapterRoot(expectedRuntime), "dist", "adapters", platform, "hook.js"), permissions }
         atomicWrite(file, JSON.stringify(ClaudeMeta.parse(meta), null, 2))
       }
     }
+    // A changed --permissions reaches an already configured Claude Code host too: the hook reads it from meta.json.
+    const claudeMetaFile = join(data, "claude-code", "meta.json"), claudeMeta = ClaudeMeta.safeParse(JSON.parse(readText(claudeMetaFile) ?? "null"))
+    if (claudeMeta.success && claudeMeta.data.permissions !== permissions) atomicWrite(claudeMetaFile, JSON.stringify(ClaudeMeta.parse({ ...claudeMeta.data, permissions }), null, 2))
     applyChanges(initialPlan.changes)
     checkpoint("hosts_configured")
     for (const [platform, result] of Object.entries(next.hosts)) {
@@ -255,5 +261,5 @@ export async function doctor(data: string, catalog: Catalog): Promise<Record<str
     host.status === "configured_pending_activation" && hostSupport(platform as Platform, host.version) === "untested" ? { ...host, support: "untested" } : host]))
   // LLD 11: whether each host's Agents are reporting token usage, and records a host replaced. Report only; `ok` is unchanged.
   const usage = server ? await usageHealth(data, state.server).catch(() => ({})) : {}
-  return { ok, version: state.version, server: server ?? "unavailable", runtime, credentials: auth, hosts, transport: state.transport, relays, codex, usage, nativeAcceptance: "requires_human_verification" }
+  return { ok, version: state.version, server: server ?? "unavailable", runtime, credentials: auth, hosts, transport: state.transport, permissions: state.permissions ?? (state.local ? "standing" : "ask"), relays, codex, usage, nativeAcceptance: "requires_human_verification" }
 }

@@ -8,6 +8,7 @@ import {
   UniqueViolation,
   decodeCursor,
   type CompactionRow,
+  type ConsentBasis,
   type ContentCipher,
   type PlaintextBatch,
   type AgentCounts,
@@ -523,7 +524,7 @@ export class SqliteRepository implements Repository {
   hasConsent(subspaceID: string, agentID: string, generation: number): boolean {
     return Boolean(this.db.prepare(`SELECT 1 FROM membership_consent WHERE subspace_id = ? AND agent_id = ? AND generation = ?`).get(subspaceID, agentID, generation))
   }
-  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis: "native" | "self" = "native"): void {
+  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis: ConsentBasis = "native"): void {
     this.db.prepare(`INSERT OR IGNORE INTO membership_consent (subspace_id, agent_id, generation, approval_id, created_at, basis) VALUES (?, ?, ?, ?, ?, ?)`).run(subspaceID, agentID, generation, approvalID, at, basis)
   }
 
@@ -677,6 +678,10 @@ export class SqliteRepository implements Repository {
 
   countRoomSays(subspaceID: string, since: number, uptoSeq: number): number {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ? AND kind = 'say' AND created_at >= ? AND seq <= ?`).get(subspaceID, since, uptoSeq) as { n: number }).n
+  }
+
+  countJoinOffers(agentID: string, since: number, beforeSeq: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM dispatch WHERE agent_id = ? AND kind IN ('invitation', 'request') AND created_at >= ? AND created_seq < ?`).get(agentID, since, beforeSeq) as { n: number }).n
   }
 
   upsertField(row: FieldRow): void {

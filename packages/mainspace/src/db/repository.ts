@@ -1,5 +1,8 @@
 import type { AddedVia, AgentKind, DispatchKind, DispatchMode, DispatchState, FieldType, MemberRole, MessageKind, Origin, Platform, Presence } from "@masp/shared"
 
+// How an Agent came to consent to a membership generation (LLD 07 §17, LLD 09 D1, LLD 14 §3).
+export type ConsentBasis = "native" | "self" | "creator" | "requester" | "typed"
+
 export interface AgentRow {
   id: string
   principal_id: string
@@ -194,7 +197,8 @@ export interface Repository {
   storeApprovalResult(id: string, result: Buffer): void
   hasConsent(subspaceID: string, agentID: string, generation: number): boolean
   // basis "self": the Agent's own self-space, recorded at provisioning without a native approval (LLD 09 D1).
-  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis?: "native" | "self"): void
+  // basis "creator": opened the room; "requester": asked to join and was approved; "typed": the typed confirmation (LLD 14 §3, §4.6).
+  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis?: ConsentBasis): void
   // LLD 09: self-spaces, the vault and compaction markers.
   findSelfSubspace(agentID: string): SubspaceRow | undefined
   findStoredVault(subspaceID: string, name: string): Omit<SecretRow, "ciphertext"> | undefined
@@ -257,6 +261,8 @@ export interface Repository {
   countRecentMessages(subspaceID: string, sender: string, since: number): number
   // Agent messages (`say`) of a room created at or after `since`, up to and including `uptoSeq`.
   countRoomSays(subspaceID: string, since: number, uptoSeq: number): number
+  // LLD 14 §4.1: invitations and join requests sent to one Agent since `since`, created before `beforeSeq`.
+  countJoinOffers(agentID: string, since: number, beforeSeq: number): number
   upsertField(row: FieldRow): void
   listFields(subspaceID: string): FieldRow[]
   insertSecret(row: SecretRow): void

@@ -108,6 +108,14 @@ it("continues a turn ending close to the host's compaction once, and records it 
   expect(actions).toEqual([])
 })
 
+it("skips a checkpoint when the host's newest request is more than ten minutes older than the Stop (LLD 14 §7)", async () => {
+  const stale = client(cpIdle(), null)
+  expect(await step(stale.c, { context: () => ({ context: 900_000, at: NOW - 10 * 60_000 - 1 }) })).toEqual({ meta: { checkpointed: true } })
+  expect(stale.actions).toEqual([{ action: "checkpoint", outcome: "skipped", reason: "stale_record" }])
+  const fresh = client(cpIdle(), null)
+  expect(await step(fresh.c, { context: () => ({ context: 900_000, at: NOW - 30_000 }) })).toEqual({ block: CHECKPOINT_TEXT, meta: { checkpoint: NOW } })
+})
+
 it("records a checkpoint whose saves did not land as failed, and one cut short as aborted", async () => {
   const notSaved = client(cpIdle(), null)
   expect(await step(notSaved.c, { active: true, meta: { checkpoint: NOW } })).toEqual({ meta: { checkpointed: true } })

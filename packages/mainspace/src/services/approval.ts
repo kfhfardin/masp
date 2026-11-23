@@ -8,6 +8,10 @@ import type { DispatchService } from "./dispatch.js"
 import { AuthError, type AuthService, type Identity } from "./auth.js"
 
 type Agent = Extract<Identity, { kind: "agent" }>
+// LLD 14 §3: room actions that run at once, in one transaction with their ledger events. Only joining (accept) and the
+// secret tools reach prepare() and the user's native form; the Agent that asks is never asked.
+const DIRECT = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_leave", "masp_subspace_remove", "masp_subspace_close"])
+const OWNER_ONLY = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_remove", "masp_subspace_close"])
 type Payload = Record<string, unknown>
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v)
 
@@ -87,8 +91,8 @@ export class ApprovalService {
       if (typeof payload.wait_s === "number" && this.roomWait && !self && member && member.ended_at === null) return this.roomWait.wait(room!, actor.agentID, payload.wait_s, read, signal)
       return read("tool.read")
     }
-    if (name === "masp_subspace_leave" && !payload.note) return this.rooms.leave(room!, actor.agentID)
-    if (name === "masp_subspace_decline" && !payload.note) return this.rooms.answerInvitation(room!, actor.agentID, "decline").invitation
+    if (name === "masp_subspace_open") return this.repo.transaction(() => this.execute(actor, name, payload, "creator"))
+    if (name === "masp_subspace_decline" || name === "masp_subspace_request") return this.repo.transaction(() => this.execute(actor, name, payload, "direct"))
     if (name === "masp_subspace_accept" && this.repo.getMember(room!, actor.agentID)?.ended_at === null && this.hasConsent(room!, actor.agentID)) return this.rooms.list(actor.agentID, "mine", "all").find(s => s.subspace_id === room)
     if (room && name !== "masp_subspace_accept" && !["masp_subspace_request", "masp_subspace_decline"].includes(name)) {
       const member = this.repo.getMember(room, actor.agentID)
@@ -107,6 +111,12 @@ export class ApprovalService {
       return { ...receipt, delivery: this.dispatch.deliveryFor(room!, m.message_id, recipients, this.activeWindowMs) }
     }
     if (name === "masp_field_set") return this.rooms.fieldSet(room!, payload.name as string, payload as unknown as FieldSetRequest)
+    if (DIRECT.has(name)) {
+      const space = this.repo.getSubspace(room!)
+      if (space?.closed_at !== null && space?.closed_at !== undefined) throw new SubspaceError("CLOSED", 409)
+      if (OWNER_ONLY.has(name) && space?.created_by !== actor.agentID) throw new SubspaceError("NOT_OWNER", 403)
+      return this.repo.transaction(() => this.execute(actor, name, payload, "direct"))
+    }
     return this.prepare(actor, name, payload)
   }
 
@@ -265,10 +275,11 @@ export class ApprovalService {
     }, row.agent_id, { kind: "system", ref: row.id })
   }
 
-  private consent(room: string, actor: Agent, approvalID: string): void {
-    const member = this.repo.getMember(room, actor.agentID)
+  // basis: "native" (the user's form), "creator" (opened the room, LLD 14 §3), "requester" (asked to join, then approved).
+  private consent(room: string, agentID: string, approvalID: string, basis: "native" | "creator" | "requester" = "native"): void {
+    const member = this.repo.getMember(room, agentID)
     if (!member || member.ended_at !== null) throw new SubspaceError("NOT_MEMBER", 403)
-    this.repo.insertConsent(room, actor.agentID, member.generation ?? 1, approvalID, this.now())
+    this.repo.insertConsent(room, agentID, member.generation ?? 1, approvalID, this.now(), basis)
   }
 
   private execute(actor: Agent, name: SubspaceToolName, p: Payload, approvalID: string): unknown {
@@ -276,8 +287,9 @@ export class ApprovalService {
     switch (name) {
       case "masp_subspace_open": {
         const req = p as unknown as OpenSubspaceRequest
-        const room = this.rooms.open({ ...req, agent_id: a }, true).subspace
-        this.consent(room.subspace_id, actor, approvalID)
+        const opened = this.rooms.open({ ...req, agent_id: a }, true), room = opened.subspace
+        if (!opened.created) return room                                      // a retried open: the same room, no second invitation
+        this.consent(room.subspace_id, a, approvalID, approvalID === "creator" ? "creator" : "native")
         const targets = [...new Set(req.members)].filter(t => t !== a)
         for (const target of targets) this.rooms.invite(room.subspace_id, a, target)
         return room
@@ -288,7 +300,7 @@ export class ApprovalService {
         const member = this.repo.getMember(id, a)
         if (member && member.ended_at === null && this.hasConsent(id, a)) return this.rooms.list(a, "mine", "all").find(s => s.subspace_id === id)!
         if (!member || member.ended_at !== null) this.rooms.answerInvitation(id, a, "accept", note)
-        this.consent(id, actor, approvalID)
+        this.consent(id, a, approvalID)
         return this.rooms.list(a, "mine", "all").find(s => s.subspace_id === id)!
       }
       case "masp_secret_put": return this.rooms.secretPut(id, { ...p, agent_id: a } as SecretPutRequest)
@@ -296,8 +308,9 @@ export class ApprovalService {
       case "masp_subspace_invite": return this.rooms.invite(id, a, p.agent as string, note)
       case "masp_subspace_request": return this.rooms.request(id, a, note!)
       case "masp_subspace_approve": {
-        const result = this.rooms.answerRequest(id, a, p.agent as string, "approve", undefined, true)
-        this.rooms.invite(id, a, p.agent as string)
+        // LLD 14 §3 (Q8): the requester asked, so it joins on the owner's approval with no form of its own.
+        const result = this.rooms.answerRequest(id, a, p.agent as string, "approve")
+        this.consent(id, result.request.agent_id, result.request.request_id, "requester")
         return result.request
       }
       case "masp_subspace_deny": return this.rooms.answerRequest(id, a, p.agent as string, "deny", p.reason as string | undefined).request

@@ -13,6 +13,9 @@ export const CHECKPOINT_TEXT = `${CHECKPOINT_MARK} This session is close to bein
 export const CHECKPOINT_SHARE = 0.85
 // The self-space counts as current when task, state and next were all set this recently: then no checkpoint is needed.
 export const CURRENT_MS = 10 * 60_000
+// LLD 14 §7: the host's record is stale when its newest request is this much older than the Stop it answers (one Claude Code
+// transcript stopped receiving message records past 50 MB). Its context then says nothing about this turn.
+export const STALE_RECORD_MS = 10 * 60_000
 const MESSAGE_TOKENS = 60
 const SAVED_FIELDS = ["task", "state", "next"]
 
@@ -26,7 +29,7 @@ export interface CheckpointInput {
   agentID: string
   active: boolean                                          // this Stop is itself the result of a block
   meta: Record<string, Json> | undefined                   // the Agent record's extras: `checkpoint` (pending since), `checkpointed`
-  context: () => { context: number; window?: number | undefined } | undefined   // the newest request in the host's record
+  context: () => { context: number; window?: number | undefined; at?: number | undefined } | undefined   // the newest request in the host's record
   now: number
   // The share of the window above which the host compacts after this turn, where the host is set to (Codex post-turn
   // compaction): the checkpoint then comes at that share, just before the compaction. Otherwise CHECKPOINT_SHARE.
@@ -73,6 +76,7 @@ export async function checkpointStep(client: CheckpointClient, input: Checkpoint
   if (input.active || meta.checkpointed === true) return {}
   const seen = input.context()
   if (!seen) return {}
+  if (seen.at !== undefined && input.now - seen.at > STALE_RECORD_MS) return settled("skipped", "stale_record")
   const idle = await client.idle(input.agentID)
   if (!idle) return {}
   const share = input.share !== undefined && input.share > 0 && input.share < CHECKPOINT_SHARE ? input.share : CHECKPOINT_SHARE

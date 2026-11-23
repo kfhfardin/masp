@@ -3,7 +3,7 @@
 // print nothing (LLD §8.3). A MASP problem must never block Claude, so every path ends in exit 0.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir } from "@masp/adapter-core"
+import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, permissionsFor } from "@masp/adapter-core"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
@@ -110,7 +110,7 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       // `preToolUseDecision` says when Claude Code's own permission layer stays in force (LLD 10 §6).
       const rec = await store.getAgent(tool.agent_id ?? input.session_id)
       const token = rec ? await client.sessionToken(rec.agentID) : undefined
-      const out = preToolUseDecision(tool, rec && token ? { agentID: rec.agentID, token } : undefined)
+      const out = preToolUseDecision(tool, rec && token ? { agentID: rec.agentID, token } : undefined, permissionsFor(meta.permissions, server))
       if (out) process.stdout.write(JSON.stringify({ hookSpecificOutput: out }) + "\n")
       return
     }

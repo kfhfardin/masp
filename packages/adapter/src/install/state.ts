@@ -2,11 +2,11 @@ import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { z } from "zod"
-import { home as userHome, maspDataDir } from "@masp/adapter-core"
+import { PermissionsMode, home as userHome, maspDataDir } from "@masp/adapter-core"
 import { Platform } from "../catalog.js"
 
 export const HostRecord = z.object({ status: z.string(), files: z.record(z.string()), version: z.string().optional() })
-export const InstallState = z.object({ version: z.string(), server: z.string(), runtime: z.string(), node: z.string(), local: z.boolean(), managedAll: z.boolean(), watch: z.boolean(), transport: z.enum(["http", "relay"]), codexCompact: z.number().int().min(0).max(95).optional(), excluded: z.array(Platform), hosts: z.record(HostRecord), updatedAt: z.number() })
+export const InstallState = z.object({ version: z.string(), server: z.string(), runtime: z.string(), node: z.string(), local: z.boolean(), managedAll: z.boolean(), watch: z.boolean(), transport: z.enum(["http", "relay"]), codexCompact: z.number().int().min(0).max(95).optional(), permissions: PermissionsMode.optional(), excluded: z.array(Platform), hosts: z.record(HostRecord), updatedAt: z.number() })
 export type InstallState = z.infer<typeof InstallState>
 export type HostRecord = z.infer<typeof HostRecord>
 export const home = (): string => userHome()
