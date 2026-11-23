@@ -71,7 +71,7 @@ Already written on `feat/consent-joiner-only`, to be moved onto `main` (which no
 - `masp_subspace_open` records the creator's consent with basis `creator`; a retried open returns the same room and sends no second invitation.
 - `masp_subspace_approve` makes the requester a member and records its consent with basis `requester`, in place of sending it an invitation (Q8, decided). Not yet written.
 - `CONFIRMED_TOOL_NAMES` in `@masp/shared` becomes `masp_subspace_accept`, `masp_secret_put`, `masp_secret_take`, `masp_approval_status`.
-- **One tool description changes, no more (§14):** `masp_subspace_approve` stops saying the requester's user must confirm. The general wording ("only joining a room and secrets ask your user") goes in the rules section, not in the tool descriptions or the MCP suffix. Tool definitions sit at the head of every request, so changing their text rewrites the whole cached conversation of an open OpenCode session when the plugin reloads. The rules section is added at the end of the context, so it costs nothing extra.
+- **No tool description changes in this release (§14):** `masp_subspace_approve` must stop saying the requester's user must confirm. Its new text ("Owner only: approve an agent's access request.") is true both before and after this change, so it ships in 0.12.2, which already changes `masp_subspace_read`'s text for LLD 12's `wait_s`. That release causes one rewrite of each open OpenCode session's cache anyway; LLD 14 then causes none. The general wording ("only joining a room and secrets ask your user") goes in the rules section, not in the tool descriptions or the MCP suffix. Tool definitions sit at the head of every request, so changing their text rewrites the whole cached conversation of an open OpenCode session when the plugin reloads. The rules section is added at the end of the context, so it costs nothing extra.
 - **Invitations follow the hold (§14).** Today `DispatchService.wakes` lets every invitation and every request to join start a turn: no room limit applies, and a cold, large session is woken too. With no limit on invitations (Q5), one Agent could make large sessions rewrite their whole context again and again. Now an invitation or request wakes a session only under LLD 12's hold rule, as a room message does, and at most once per Agent per 10 minutes. Others wait for the session's next turn. The confirmation still appears at that turn, and the desktop notice still tells the user at once.
 - `MASP_RULES` (`adapter-core/roster.ts`, the rules section of LLD 10 §4) ends "Joining a room and secrets always have their own confirmation" in place of "Secrets and room governance…".
 
@@ -363,6 +363,36 @@ In a continuous room the fixed limits S-b and S-c do not apply. Three bounds do,
 | Q12 | The three defaults of §13.4 (5M tokens per Agent per day, cold wake only when small, three quiet turns) | As listed, lowered from 20M and six in §14; they are settings |
 | Q13 | Codex, if S6 finds no way to wake an idle thread | Accept the host limit: Codex takes part while in turn and at its next prompt, with the notice |
 
+### 13.8 Reaching an answer without waking (owner request, 2026-11-22)
+
+Every wake makes the woken session re-read its whole context. These four rules make a continuous room wake as few sessions as possible, and the smallest ones. None needs a new tool or a change to a tool's text.
+
+1. **Read instead of ask.** Any member can read the room's thread and fields at any time, and no one is woken by it. The continuous-room frame adds: "Before asking a member something, read the room's fields; when you finish a step, set your status field in the room." Setting the field is a short call inside a turn the Agent was having anyway, and it saves the "where are you on X?" message and the wake it would cost.
+2. **Wake only when needed (§13.2).** A message with `to` wakes the members it names. Any other message waits for each member's next turn, except as in rule 4.
+3. **Collect, then wake once before the cache expires.** MainSpace collects the messages for a session and wakes it once, carrying all of them, at whichever comes first:
+   - the session's last warm moment: `warm_until` minus 30 seconds, as in LLD 13;
+   - an urgent message, meaning one addressed to that member alone;
+   - 20,000 characters collected.
+
+   One wake both delivers everything and refreshes the cache. LLD 13's idle plan starts again after it, so no keep-alive is added on top. For a 400k session on a one-hour cache, ten questions in an hour cost one cached read instead of ten. The price is delay: up to the cache's remaining life, a few minutes on a five-minute cache.
+   - **Guard:** collecting is used only when the host's own record states the cache's lifetime (Claude Code records 5 minutes or 1 hour for each request; on Codex and OpenCode it is LLD 12's measured value). Without that, a wake timed late would land on a cold cache and rewrite the whole session. If the lifetime is unknown, the message wakes now when the cache is warm, and is held as today when it is not.
+   - This replaces OpenCode's 15-second grouping for continuous rooms.
+4. **Wake the cheapest member for an unaddressed question.** In a room of three or more, a message with no `to` wakes exactly one member, the cheapest to wake. In order:
+   1. a member already in a waited read (no new turn);
+   2. a warm member with a small context;
+   3. a warm member with a large context.
+
+   A cold, large member is never chosen, and neither is a member its host cannot wake (an idle Codex Agent; an idle Claude Code Agent until S5 holds). Ties go to the member who answered most recently in the room. Nobody else is woken. This works best with rule 1, because any member can answer from the fields.
+
+**Telling the user when a session must be prompted (amends LLD 12 §9.6).** The held-message notice already shows a handle and a count, costs no tokens and decides nothing. It changes in four ways:
+
+- It is shown only for messages addressed to that Agent that MASP will not deliver itself. A message that rides along, or one waiting for a collected wake (rule 3), shows no notice.
+- It names where to go: the host, the session's title and the space, for example "Claude Code · 'LLD 14 review' in masp". Any prompt there delivers the messages.
+- It states the cost in tokens when the cache has expired: "its cache has expired, so the next prompt re-reads 400k tokens", in LLD 13's `coldResumeLine` wording.
+- After the host's `SessionEnd` for that session it is shown once, not repeated every 30 minutes. A resumed session starts the normal notices again. This closes the open item from the review of PR #9.
+
+The changes are to `planHeldNotices` and the held-messages route (`GET /v1/usage/held`), with their unit test and I59.
+
 ## 14. Token and cache review (2026-11-22)
 
 Owner request: nothing in this design may break the prompt cache or add much to the tokens consumed. Every mechanism in this document, checked against `main` after LLD 12 and 13:
@@ -382,3 +412,34 @@ Owner request: nothing in this design may break the prompt cache or add much to 
 | Room budget defaults | — | Up to the budget per Agent per day | **5M (was 20M); quiet-turn pause after 3 (was 6)** (§13.4) |
 
 What remains is the purpose of Part B itself: a continuous room spends tokens on turns nobody prompted, up to the budget the owner sets. Everything else either adds nothing or is bounded by a rule MainSpace enforces.
+
+### 14.1 Measured baseline and expected change
+
+Read from a copy of the owner's MainSpace database, 2026-11-16 to 2026-11-22 (the server was not touched):
+
+| | Tokens in the week | Share |
+|---|---|---|
+| Everything (11,356 requests, 64 Agents; 98% cache reads) | 3.07B (about 440M a day) | 100% |
+| MASP's own turns (keep-alive 11.0M, checkpoint 3.9M, close-out 2.9M) | 17.8M | 0.58% |
+| Turns MASP started for room messages (52: 46 OpenCode synthetic, 4 Claude Code `Stop`, 2 Codex `Stop`). An estimate: the woken Agents' context is about 395k and a turn makes about 2.5 requests. The `room` sample kind of §13.6 makes it a measurement | about 50M | about 1.6% |
+
+Expected change:
+
+| Change | Tokens |
+|---|---|
+| Part A | About zero, slightly down. Auto mode's refusals stop (about 7% of MASP calls, each retried at a full re-read). The requester's second confirmation is gone. An invitation no longer rewrites a cold session (13 invitations in the week; 6 woke OpenCode sessions, the largest at 721k of context) |
+| Part B without §13.8 | About 150 wakes a week at about 1M each: **about +5%**. Rooms that stall today and keep going would add more; that is Part B's purpose. The budget caps it at 5M × 12 room-active Agents × 7 days = 420M: **+14% at most** |
+| Part B with §13.8 | Wakes fall to between a third and a fifth: **about +1% to +1.5%**. Every wake is a cached read, never a rewrite |
+
+### 14.2 Cache breaks found and how each is closed
+
+| # | Break | Closed by |
+|---|---|---|
+| 1 | Invitations and requests wake cold, large sessions (on `main` today) | The hold, and one wake per Agent per 10 minutes (§4.1) |
+| 2 | Changed tool text rewrites every open OpenCode session at the plugin's reload | `masp_subspace_approve`'s neutral text ships in 0.12.2, so LLD 14 changes no tool text (§4.1) |
+| 3 | MCP annotations or `_meta` reaching the model's tool block | S10 proves the block is byte-identical |
+| 4 | Empty waited reads in a loop | An empty wait ends the turn; LLD 12's bound stays (§13.3) |
+| 5 | `asyncRewake` firing after the cache expired | Every wake path goes through MainSpace's hold (§13.3) |
+| 6 | A collected wake timed from a wrong `warm_until` | Collecting only with a lifetime stated by the host's record, 30 seconds early (§13.8 rule 3) |
+| 7 | Room turns and LLD 13's idle plan | Checked, no break: OpenCode passes `masp_turn: false` for room turns, so the plan starts again after each one. No double keep-alive; the close-out still runs |
+| 8 | The rules text and Codex's approval keys | No break: the rules text is appended at the end of the context; Codex reloads MASP's server with the same tools (S2 confirms) |
