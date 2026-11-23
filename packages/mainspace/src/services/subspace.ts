@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto"
 import {
   LOCAL_PRINCIPAL_ID,
+  ROOM_MODES,
+  ROOM_MODE_FIELD,
   SUBSPACE_MAX_MEMBERS,
   MESSAGE_TEXT_MAX,
   READ_COMPACT_MORE,
@@ -29,7 +31,8 @@ import {
   type SubspaceView,
   type SharedFile,
 } from "@masp/shared"
-import { WAIT_MAX_S, WAIT_MIN_S } from "@masp/shared"
+import { ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, WAIT_MAX_S, WAIT_MIN_S } from "@masp/shared"
+import { FRESH_PACE, isProgress, paceAfter } from "./rooms.js"
 import type { AgentRow, FieldRow, InvitationRow, MemberRow, MessageRow, Repository, RequestRow, SecretRow, SubspaceRow, SubspaceWaitRow } from "../db/repository.js"
 import type { DispatchService } from "./dispatch.js"
 import type { Ledger } from "./ledger.js"
@@ -67,7 +70,29 @@ export class SubspaceService {
     private readonly principalName: () => string = () => "owner",
     private readonly limits: { members: number; message: number } = { members: SUBSPACE_MAX_MEMBERS, message: MESSAGE_TEXT_MAX },
     private readonly digest: { max: number; notes: number } = { max: 4000, notes: 5 },
-  ) {}
+  ) {
+    dispatch.onRoomTurn((room) => this.pace(room, "turn"))
+  }
+
+  // ---- LLD 14 Part B: a continuous room's pace (§13.4). The pause and the resume are one system line each, which never wakes.
+  private pace(room: string, event: "turn" | "progress" | "prompt"): void {
+    if (!this.dispatch.isContinuous(room)) return
+    const row = this.repo.getSubspace(room)
+    if (!row || row.closed_at !== null) return
+    const now = this.clock()
+    const before = this.repo.getRoomPace(room) ?? FRESH_PACE
+    const next = paceAfter(before, event, now)
+    if (next.pace.quiet !== before.quiet || next.pace.paused_at !== before.paused_at) this.repo.putRoomPace(room, next.pace)
+    if (next.paused) this.system(row, `MASP paused this continuous room: ${ROOM_QUIET_TURNS} turns in a row brought no progress (no message over ${ROOM_SUBSTANCE_CHARS} characters, field change or secret). Messages now wait for each member's next turn. It resumes when a member posts progress or a member's user prompts it.`, now, this.recipients(room, LOCAL_PRINCIPAL_ID))
+    if (next.resumed) this.system(row, "MASP resumed this continuous room.", now, this.recipients(room, LOCAL_PRINCIPAL_ID))
+  }
+
+  // A user prompt in a member's thread resumes that member's paused continuous rooms (§13.2: the user always wins).
+  userPrompt(agentID: string): void {
+    for (const room of this.repo.listSubspaces({ member: agentID, state: "open", limit: 1000 }).map((s) => s.id)) {
+      if (this.repo.getMember(room, agentID)?.ended_at === null) this.pace(room, "prompt")
+    }
+  }
 
   // ---- open, list, read
 
@@ -318,6 +343,7 @@ export class SubspaceService {
       this.repo.advanceRead(id, sender.member, msg.seq)
       this.ledger.append({ type: "subspace.message", actor: sender.member, subject_kind: "subspace", subject_id: id, now, payload: { message_id: msg.id, seq: msg.seq, kind: "say", to: to ?? null, text_hash: hash(req.text), length: req.text.length } })
       this.fanOut(row, msg, to)
+      if (isProgress(req.text)) this.pace(id, "progress")
       return this.message(msg)
     })
   }
@@ -331,8 +357,16 @@ export class SubspaceService {
     const operation = `field:${id}:${name}`
     const previous = req.idempotency_key ? this.repo.getSubspaceReceipt(setter.id, operation, req.idempotency_key) : undefined
     if (previous) return JSON.parse(previous) as Field
+    // LLD 14 §13.2: the room field `mode` is the owner's, a text value of "attended" or "continuous"; never on a self-space.
+    if (name === ROOM_MODE_FIELD) {
+      if (row.kind === "self") throw err("SELF_SPACE_PRIVATE", 403)
+      if (row.created_by !== setter.id) throw err("NOT_OWNER", 403)
+      if (req.type !== "text" || !(ROOM_MODES as readonly unknown[]).includes(req.value)) throw err("VALIDATION", 400, { field: ROOM_MODE_FIELD, values: ROOM_MODES })
+    }
     const now = this.clock()
     return this.repo.transaction(() => {
+      if (name === ROOM_MODE_FIELD) this.repo.putRoomPace(id, FRESH_PACE)
+      else this.pace(id, "progress")
       const result = this.setField(row, setter, name, req.type, req.value, now, true)
       if (req.idempotency_key) this.repo.insertSubspaceReceipt(setter.id, operation, req.idempotency_key, JSON.stringify(result))
       return result
@@ -361,6 +395,7 @@ export class SubspaceService {
       this.ledger.append({ type: "subspace.secret_put", actor: putter.id, subject_kind: "subspace", subject_id: id, now, payload: { secret_id: srow.id, name: req.name, for: forMember } })
       const text = `${putter.handle} put a secret named "${req.name}" for ${forMember === "*" ? "any member" : this.handleOf(forMember)}: take it once with masp_secret_take {subspace_id: "${id}", name: "${req.name}"}.`
       this.system(row, text, now, forMember === "*" ? this.recipients(id, putter.id) : [forMember])
+      this.pace(id, "progress")
       const result = this.secretRef(srow)
       if (req.idempotency_key) this.repo.insertSubspaceReceipt(putter.id, operation, req.idempotency_key, JSON.stringify(result))
       return result
@@ -731,6 +766,7 @@ export class SubspaceService {
       relation,
       unread,
       kind: row.kind ?? "room",
+      ...(row.kind !== "self" && this.dispatch.isContinuous(row.id) ? { mode: "continuous" as const, paused_at: this.repo.getRoomPace(row.id)?.paused_at ?? null } : {}),
     }
   }
 

@@ -14,7 +14,8 @@ const count = z.number().int().nonnegative().max(1e10)
 // What a request was. LLD 13 §8: `keepalive` and `closeout` mark the requests of turns MASP itself caused (a keep-alive, a
 // close-out's checkpoint, a `Stop` checkpoint), so the report counts them apart and the added-token budget can be kept.
 // `checkpoint`: the requests of a Stop checkpoint on Claude Code or Codex (LLD 13 §7.2).
-export const SampleKind = z.enum(["turn", "compaction", "keepalive", "closeout", "checkpoint"])
+// `room` (LLD 14 §13.4): a request of a turn MASP started or continued for a continuous room's message.
+export const SampleKind = z.enum(["turn", "compaction", "keepalive", "closeout", "checkpoint", "room"])
 export type SampleKind = z.infer<typeof SampleKind>
 
 // One model request. `input` is the uncached input only: input neither read from nor written to the cache.
@@ -87,7 +88,7 @@ export const RECORD_ONLY_RULES: readonly UsageRule[] = ["model_switch", "cold_re
 // LLD 13 §8: `keepalive`, `closeout` and `checkpoint` count MASP's own requests; `pause_return` and `pause_late` count the first request
 // after a pause long enough for a keep-alive, by whether it came inside the warm window. Their share is how often returns
 // inside the window happen (§5.1), measured from recorded requests only.
-export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "checkpoint", "pause_return", "pause_late"])
+export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "checkpoint", "pause_return", "pause_late", "room"])
 export type UsageCondition = z.infer<typeof UsageCondition>
 // The conditions that count MASP's own requests: the added tokens of the budget (LLD 13 §5.2).
 export const ADDED_CONDITIONS: readonly UsageCondition[] = ["keepalive", "closeout", "checkpoint"]

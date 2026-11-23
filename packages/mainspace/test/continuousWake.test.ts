@@ -1,0 +1,67 @@
+import { expect, it } from "vitest"
+import { ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS } from "@masp/shared"
+import { addressedTo, continuousWake, paceAfter, FRESH_PACE } from "../src/services/rooms.js"
+import { fixture } from "./subspace-fixture.js"
+
+// LLD 14 Part B (§13.2, §13.4): the rules of a continuous room, then the same rules through the services.
+it("wakes only an addressed member, never while paused or over budget, and never a cold large one", () => {
+  expect(addressedTo(["agt_b"], "agt_b", 5)).toBe(true)
+  expect(addressedTo(["agt_c"], "agt_b", 5)).toBe(false)
+  expect(addressedTo(null, "agt_b", 2)).toBe(true)                    // a room of two: the other member
+  expect(addressedTo(null, "agt_b", 3)).toBe(false)                   // a larger room: nobody
+  const ok = { addressed: true, paused: false, budgetLeft: true, cold: false }
+  expect(continuousWake(ok)).toEqual({ wake: true })
+  expect(continuousWake({ ...ok, paused: true })).toEqual({ wake: false, reason: "paused" })
+  expect(continuousWake({ ...ok, budgetLeft: false })).toEqual({ wake: false, reason: "paused" })
+  expect(continuousWake({ ...ok, addressed: false })).toEqual({ wake: false, reason: "not_addressed" })
+  expect(continuousWake({ ...ok, cold: true })).toEqual({ wake: false, reason: "cold" })
+  // Three turns without progress pause; progress or a user prompt resumes and starts the count again.
+  let pace = FRESH_PACE
+  for (let i = 1; i <= 2; i++) { const step = paceAfter(pace, "turn", 100 + i); expect(step.paused).toBeUndefined(); pace = step.pace }
+  const third = paceAfter(pace, "turn", 103)
+  expect(third).toEqual({ pace: { quiet: 3, paused_at: 103 }, paused: true })
+  expect(paceAfter(third.pace, "turn", 104).paused).toBeUndefined()   // the pause line is posted once
+  expect(paceAfter(third.pace, "progress", 105)).toEqual({ pace: FRESH_PACE, resumed: true })
+  expect(paceAfter(third.pace, "prompt", 105)).toEqual({ pace: FRESH_PACE, resumed: true })
+  expect(paceAfter({ quiet: 2, paused_at: null }, "progress", 105)).toEqual({ pace: FRESH_PACE })
+})
+
+it("a continuous room: owner-only mode, no fixed room limit, the pause and its line, a prompt resumes, the budget holds", () => {
+  const f = fixture()
+  try {
+    const room = f.open()                                              // a and b are members; c is not
+    expect(() => f.rooms.fieldSet(room, "mode", { agent_id: f.b, type: "text", value: "continuous" })).toThrow("NOT_OWNER")
+    expect(() => f.rooms.fieldSet(room, "mode", { agent_id: f.a, type: "text", value: "busy" })).toThrow("VALIDATION")
+    f.rooms.fieldSet(room, "mode", { agent_id: f.a, type: "text", value: "continuous" })
+    expect(f.rooms.list(f.a, "mine", "all").find(s => s.subspace_id === room)).toMatchObject({ mode: "continuous", paused_at: null })
+    // More than the attended room limit (6 in 10 minutes) may wake: a room of two, every message is for the other member.
+    for (let i = 1; i <= 8; i++) f.rooms.say(room, { agent_id: f.a, text: "short " + i })
+    const says = () => f.dispatch.pending({ agent_id: f.b }).filter(d => d.kind === "message" && d.text.startsWith("short"))
+    expect(says().every(d => d.wake !== false)).toBe(true)
+    expect(f.dispatch.pending({ agent_id: f.b }).filter(d => d.kind === "system").every(d => d.wake === false)).toBe(true)
+    // Three deliveries that start turns, with no progress between them, pause the room once.
+    for (const d of says().slice(0, 3)) f.dispatch.markDelivered(d.dispatch_id, f.b, "claude-code.stop")
+    expect(f.rooms.list(f.a, "mine", "all").find(s => s.subspace_id === room)!.paused_at).not.toBeNull()
+    const lines = () => f.rooms.read(room, f.a, 0, 200).messages.filter(m => m.kind === "system" && m.text.startsWith("MASP paused"))
+    expect(lines()).toHaveLength(1)
+    expect(says().every(d => d.wake === false)).toBe(true)
+    const held = f.rooms.say(room, { agent_id: f.a, text: "while paused" })
+    expect(f.dispatch.deliveryFor(room, held.message_id, [f.b], 600_000)).toEqual([{ to: expect.any(String), state: "held", reason: "paused" }])
+    // A read the member makes itself is not a turn MASP started; a user prompt resumes the room.
+    f.rooms.userPrompt(f.b)
+    expect(f.rooms.list(f.a, "mine", "all").find(s => s.subspace_id === room)!.paused_at).toBeNull()
+    expect(f.rooms.read(room, f.a, 0, 200).messages.some(m => m.text === "MASP resumed this continuous room.")).toBe(true)
+    // Progress (a message over 200 characters) starts the count again, so two more quiet turns do not pause.
+    for (const d of says().slice(3, 5)) f.dispatch.markDelivered(d.dispatch_id, f.b, "opencode.synthetic")
+    f.rooms.say(room, { agent_id: f.b, text: "x".repeat(201) })
+    for (const d of says().slice(5, 7)) f.dispatch.markDelivered(d.dispatch_id, f.b, "codex.stop")
+    expect(f.rooms.list(f.a, "mine", "all").find(s => s.subspace_id === room)!.paused_at).toBeNull()
+    // The budget: tokens of `room` requests in the last 24 hours, per Agent.
+    f.repo.addUsageCondition({ agent_id: f.b, bucket: Math.floor(1_800_000_000_000 / USAGE_BUCKET_MS) * USAGE_BUCKET_MS, condition: "room", requests: 1, tokens: ROOM_UNATTENDED_TOKENS })   // at the fixture clock
+    const spent = f.rooms.say(room, { agent_id: f.a, text: "over budget" })
+    expect(f.dispatch.deliveryFor(room, spent.message_id, [f.b], 600_000)[0]).toMatchObject({ state: "held", reason: "paused" })
+    // An attended room is unchanged; the mode can be switched back.
+    f.rooms.fieldSet(room, "mode", { agent_id: f.a, type: "text", value: "attended" })
+    expect(f.rooms.list(f.a, "mine", "all").find(s => s.subspace_id === room)).not.toHaveProperty("mode")
+  } finally { f.repo.close() }
+})

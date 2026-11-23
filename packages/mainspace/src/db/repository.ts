@@ -193,6 +193,11 @@ export interface PrincipalRow {
 export interface Repository {
   insertApproval(row: ApprovalRow): void
   getApproval(id: string): ApprovalRow | undefined
+  // LLD 14 §13.4: a continuous room's pace (a counter and a pause mark, set forward by its events) and the tokens an Agent
+  // spent under one condition since a bucket (the unattended-turn budget reads `room`).
+  getRoomPace(subspaceID: string): { quiet: number; paused_at: number | null } | undefined
+  putRoomPace(subspaceID: string, pace: { quiet: number; paused_at: number | null }): void
+  sumConditionTokens(agentID: string, condition: string, sinceBucket: number): number
   // LLD 14 §4.6: typed confirmation codes. UPDATEs: used_at once, notified_at once.
   insertTypedCode(row: TypedCodeRow): void
   findTypedCodes(where: { agent_id?: string; approval_id?: string; open_at?: number; unnotified?: boolean }): TypedCodeRow[]

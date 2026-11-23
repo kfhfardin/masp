@@ -4,6 +4,10 @@ import {
   ROOM_WAKE_LIMIT,
   ROOM_WAKE_WINDOW_MS,
   OPT_NOTICE_REF,
+  ROOM_BUDGET_WINDOW_MS,
+  ROOM_MODE_FIELD,
+  ROOM_UNATTENDED_TOKENS,
+  USAGE_BUCKET_MS,
   dispatchID,
   dispatchState,
   type CreateDispatchRequest,
@@ -17,6 +21,10 @@ import {
 } from "@masp/shared"
 import type { DispatchRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
+import { addressedTo, continuousWake } from "./rooms.js"
+
+// LLD 14 §13.4: deliveries that start or continue a turn of the Agent's (not a read or a tool the Agent called itself).
+const TURN_CHANNELS = new Set<DeliveredVia>(["opencode.synthetic", "opencode.steer", "claude-code.stop", "claude-code.rewake", "codex.stop"])
 
 export class DispatchNotYours extends Error {
   override readonly name = "DispatchNotYours"
@@ -54,12 +62,15 @@ export interface DeliveryFacts {
   waiting: boolean
   withinRoomLimit: boolean
   cache: AgentCache | undefined
+  // LLD 14 §13.2: why a continuous room holds this message for this member, when it does.
+  held?: NonNullable<Delivery["reason"]> | undefined
 }
 
 // LLD 12 §9.5: the receipt for one recipient. Pure.
 export function deliveryOf(f: DeliveryFacts, coldWakeMax: number): Delivery {
   if (f.waiting) return { to: f.handle, state: "delivered" }
   if (!f.online) return { to: f.handle, state: "held", reason: "not_running" }
+  if (f.held) return { to: f.handle, state: "held", reason: f.held }
   if (!f.withinRoomLimit) return { to: f.handle, state: "held", reason: "wake_limit" }
   if (holdsFor(f.cache, coldWakeMax)) return { to: f.handle, state: "held", reason: "cold" }
   if (f.platform === "opencode" || f.inTurn) return { to: f.handle, state: "will_wake" }
@@ -92,6 +103,26 @@ export class DispatchService {
     return this.consent(row.subspace_id, row.agent_id)
   }
   private waiters = new Set<(row: DispatchRow) => void>()
+
+  // LLD 14 Part B: the continuous-room rules. SubspaceService moves the room's pace when a delivery starts a turn.
+  private roomTurn: ((room: string) => void) | undefined
+  onRoomTurn(cb: (room: string) => void): void { this.roomTurn = cb }
+  private roomBudget = ROOM_UNATTENDED_TOKENS
+  useRoomBudget(tokens: number): void { this.roomBudget = tokens }
+  isContinuous(room: string): boolean {
+    const field = this.repo.listFields(room).find((f) => f.name === ROOM_MODE_FIELD)
+    try { return field !== undefined && JSON.parse(field.value) === "continuous" } catch { return false }
+  }
+  private continuousFor(room: string, agentID: string, toMembers: string | null): ReturnType<typeof continuousWake> {
+    const active = this.repo.listMembers(room).filter((m) => m.ended_at === null && m.member !== LOCAL_PRINCIPAL_ID).length
+    const since = Math.floor((this.clock() - ROOM_BUDGET_WINDOW_MS) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS
+    return continuousWake({
+      addressed: addressedTo(toMembers ? JSON.parse(toMembers) as string[] : null, agentID, active),
+      paused: (this.repo.getRoomPace(room)?.paused_at ?? null) !== null,
+      budgetLeft: this.repo.sumConditionTokens(agentID, "room", since) < this.roomBudget,
+      cold: Boolean(this.cacheOf && holdsFor(this.cacheOf(agentID), this.coldWakeMax)),
+    })
+  }
 
   constructor(
     private readonly repo: Repository,
@@ -213,6 +244,7 @@ export class DispatchService {
       if (!this.repo.markDelivered(id, now, via)) throw new AlreadyDelivered(row.delivered_via, row.delivered_at)
       this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via } })
       this.markRead(row, now)
+      if (row.kind === "message" && row.subspace_id && TURN_CHANNELS.has(via) && this.isContinuous(row.subspace_id)) this.roomTurn?.(row.subspace_id)
       return this.toPublic(this.repo.getDispatch(id)!)
     })
   }
@@ -295,7 +327,7 @@ export class DispatchService {
   useCacheModel(cacheOf: (agentID: string) => AgentCache, coldWakeMax: number): void { this.cacheOf = cacheOf; this.coldWakeMax = coldWakeMax }
 
   // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT and LLD 12 §9.2).
-  private wakes(r: DispatchRow, message: { kind: string; seq: number; created_at: number } | undefined): boolean {
+  private wakes(r: DispatchRow, message: { kind: string; seq: number; created_at: number; to_members: string | null } | undefined): boolean {
     // MASP's own notices about an Agent's session (LLD 12 §7.2) never start a turn.
     if (!r.subspace_id) return !(r.kind === "system" && r.ref?.startsWith(OPT_NOTICE_REF))
     if (r.kind === "system") return false
@@ -307,6 +339,8 @@ export class DispatchService {
     }
     if (r.kind !== "message" || !message) return true
     if (message.kind !== "say") return false
+    // LLD 14 §13.2, §13.4: a continuous room replaces the fixed room limit with its own rules.
+    if (this.isContinuous(r.subspace_id)) return this.continuousFor(r.subspace_id, r.agent_id, message.to_members).wake
     if (!this.withinRoomLimit(r.subspace_id, message)) return false
     return !(this.cacheOf && holdsFor(this.cacheOf(r.agent_id), this.coldWakeMax))
   }
@@ -345,13 +379,15 @@ export class DispatchService {
   deliveryFor(room: string, messageID: string, recipients: readonly string[], activeWindowMs: number): Delivery[] {
     const message = this.repo.getMessage(messageID)
     const now = this.clock()
+    const continuous = message?.kind === "say" && this.isContinuous(room)
     return recipients.flatMap((id) => {
       const agent = this.repo.getAgent(id)
       if (!agent) return []
       return [deliveryOf({
         handle: agent.handle, platform: agent.platform, online: now - agent.last_seen < activeWindowMs, inTurn: now - agent.last_seen < IN_TURN_MS,
-        waiting: this.waitingIn(room, id), withinRoomLimit: message ? this.withinRoomLimit(room, message) : true,
+        waiting: this.waitingIn(room, id), withinRoomLimit: message ? continuous || this.withinRoomLimit(room, message) : true,
         cache: this.cacheOf?.(id),
+        ...(continuous && message ? (() => { const c = this.continuousFor(room, id, message.to_members); return c.wake ? {} : { held: c.reason } })() : {}),
       }, this.coldWakeMax)]
     })
   }

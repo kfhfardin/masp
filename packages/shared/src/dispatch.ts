@@ -9,6 +9,15 @@ export const ACK_NOTE_MAX = 1000
 // the recipient's next turn, which bounds agents answering each other without a user.
 export const ROOM_WAKE_LIMIT = 6
 export const ROOM_WAKE_WINDOW_MS = 10 * 60_000
+// LLD 14 Part B (§13): a continuous room. The room field `mode` (owner only) is "attended" (default, the limits above) or
+// "continuous": a message for a member gives it a turn at the first moment its host allows, inside these bounds.
+export const ROOM_MODE_FIELD = "mode"
+export const ROOM_MODES = ["attended", "continuous"] as const
+export type RoomMode = typeof ROOM_MODES[number]
+export const ROOM_UNATTENDED_TOKENS = 5_000_000          // per Agent per rolling 24 hours, in turns MASP started for room messages
+export const ROOM_BUDGET_WINDOW_MS = 24 * 60 * 60_000
+export const ROOM_QUIET_TURNS = 3                         // unattended turns in a row without progress pause the room
+export const ROOM_SUBSTANCE_CHARS = 200                   // a message longer than this is progress; so is a field change or a secret
 
 // LLD 12 §7.2: an optimization notice is a `system` dispatch with no room whose ref starts with this; it never wakes.
 export const OPT_NOTICE_REF = "opt_"
@@ -25,7 +34,7 @@ export type DispatchState = z.infer<typeof DispatchState>
 export const DispatchKind = z.enum(["owner", "message", "invitation", "request", "system"])
 export type DispatchKind = z.infer<typeof DispatchKind>
 
-export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "tool.inbox", "tool.ack", "tool.read", "tool.wait", "tool.approval"])
+export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "claude-code.rewake", "tool.inbox", "tool.ack", "tool.read", "tool.wait", "tool.approval"])
 export type DeliveredVia = z.infer<typeof DeliveredVia>
 
 export const Dispatch = z.object({

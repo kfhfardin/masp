@@ -353,8 +353,24 @@ export class SqliteRepository implements Repository {
       );
       CREATE INDEX IF NOT EXISTS typed_code_agent_idx ON typed_code(agent_id, code);
       CREATE INDEX IF NOT EXISTS typed_code_approval_idx ON typed_code(approval_id);
+      -- LLD 14 §13.4: a continuous room's pace: unattended turns in a row without progress, and since when it is paused.
+      CREATE TABLE IF NOT EXISTS room_pace (
+        subspace_id TEXT PRIMARY KEY REFERENCES subspace(id),
+        quiet       INTEGER NOT NULL,
+        paused_at   INTEGER
+      );
       UPDATE schema_version SET version = 10 WHERE version < 10;
     `)
+  }
+
+  getRoomPace(subspaceID: string): { quiet: number; paused_at: number | null } | undefined {
+    return this.db.prepare(`SELECT quiet, paused_at FROM room_pace WHERE subspace_id = ?`).get(subspaceID) as { quiet: number; paused_at: number | null } | undefined
+  }
+  putRoomPace(subspaceID: string, pace: { quiet: number; paused_at: number | null }): void {
+    this.db.prepare(`INSERT INTO room_pace (subspace_id, quiet, paused_at) VALUES (?, ?, ?) ON CONFLICT(subspace_id) DO UPDATE SET quiet = excluded.quiet, paused_at = excluded.paused_at`).run(subspaceID, pace.quiet, pace.paused_at)
+  }
+  sumConditionTokens(agentID: string, condition: string, sinceBucket: number): number {
+    return (this.db.prepare(`SELECT COALESCE(SUM(tokens), 0) AS n FROM usage_condition WHERE agent_id = ? AND condition = ? AND bucket >= ?`).get(agentID, condition, sinceBucket) as { n: number }).n
   }
 
   insertTypedCode(row: TypedCodeRow): void {

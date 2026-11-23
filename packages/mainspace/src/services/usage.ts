@@ -209,7 +209,7 @@ export class UsageService {
       // LLD 13 §8: MASP's own requests are counted in the totals and renew the cache model, but the rules judge the Agent's own
       // work only, so they stay out of the recent requests.
       const own = accepted.filter((s): s is typeof s & { kind: RecentSample["kind"] } => s.kind === "turn" || s.kind === "compaction")
-      for (const s of accepted) if (s.kind === "keepalive" || s.kind === "closeout" || s.kind === "checkpoint") this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(s.at), condition: s.kind, requests: 1, tokens: contextOf(s) + s.output })
+      for (const s of accepted) if (s.kind === "keepalive" || s.kind === "closeout" || s.kind === "checkpoint" || s.kind === "room") this.repo.addUsageCondition({ agent_id: agent.id, bucket: bucketOf(s.at), condition: s.kind, requests: 1, tokens: contextOf(s) + s.output })
       const fresh: RecentSample[] = own.map(s => ({ at: s.at, input: s.input, cache_write: s.cache_write, cache_read: s.cache_read, output: s.output, kind: s.kind, reasoning: s.reasoning, model: s.model || undefined, ttl: s.cache_ttl_s }))
       this.countPauses(agent.id, previous, fresh, state?.cache_ttl_s ?? null)
       // A host that records its compaction request (OpenCode) also reports the compaction as activity, which leaves a marker
