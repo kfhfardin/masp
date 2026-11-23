@@ -22,13 +22,15 @@ for (const h of harnesses) it.skipIf(!h.available())(`I35 [${h.platform}]: uncol
       return String(response.body.approval_id)
     }
     const notices = async (actor: string) => (await ok<{ dispatches: Dispatch[] }>(base, "/v1/dispatches?agent_id=" + actor + "&limit=100")).dispatches.filter(d => d.ref?.startsWith("apr_"))
-    const open = await prepare(aID, "/v1/subspaces", { purpose: "Notification fixture", members: [bID] })
+    // LLD 14 §3: opening runs at once; the owner's first form-backed action is a secret.
+    expect((await request(base, "/v1/subspaces", { agent_id: aID, purpose: "Notification fixture", members: [bID] })).status).toBe(200)
+    const room = (await ok<{ subspaces: SubspaceSummary[] }>(base, "/v1/subspaces?scope=mine&agent_id=" + aID)).subspaces[0]!.subspace_id
+    const root = "/v1/subspaces/" + room
+    const open = await prepare(aID, root + "/secrets", { name: "first", for: "*", value: "I35-synthetic-private-value" })
     rig.recordOutcome(base, aID, open, "approve_once")
     rig.recordOutcome(base, aID, open, "approve_once")
     expect((await notices(aID)).filter(d => d.ref === open)).toHaveLength(1)
     expect(await notices(bID)).toEqual([])
-    const room = (await ok<{ subspaces: SubspaceSummary[] }>(base, "/v1/subspaces?scope=mine&agent_id=" + aID)).subspaces[0]!.subspace_id
-    const root = "/v1/subspaces/" + room
     const accept = await prepare(bID, root + "/invitations/answer", { answer: "accept" })
     rig.recordOutcome(base, bID, accept, "approve_once", true)
     expect((await notices(bID)).find(d => d.ref === accept)).toMatchObject({ state: "delivered", delivered_via: "tool.approval" })
@@ -36,7 +38,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I35 [${h.platform}]: uncol
     rig.recordOutcome(base, aID, put, "approve_once", true)
     const take = await prepare(bID, root + "/secrets/token/take", {})
     rig.recordOutcome(base, bID, take, "approve_once")
-    const denied = await prepare(aID, "/v1/subspaces", { purpose: "Declined action" })
+    const denied = await prepare(aID, root + "/secrets", { name: "declined", for: "*", value: "I35-synthetic-private-value" })
     rig.recordOutcome(base, aID, denied, "deny")
     expect(JSON.stringify([...await notices(aID), ...await notices(bID)])).not.toContain("I35-synthetic-private-value")
 

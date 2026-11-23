@@ -40,13 +40,16 @@ for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: nativ
       if (h.platform === "opencode" && name === "masp_subspace_accept" && "status" in value && value.status === "stale" && !refreshed) return prompted(s, name, input, decision, true)
       return value
     }
-    const denied = await prompted(a, "masp_subspace_open", { purpose: "Denied room" }, "deny")
-    expect(denied.subspace_id).toBeFalsy()
-    expect((await (await fetch(server.baseUrl + "/v1/subspaces?scope=all")).json()).subspaces).toEqual([])
-    const room = await prompted(a, "masp_subspace_open", { purpose: "Native permission roundtrip", members: [bID, childID] })
+    // LLD 14 §3: the creator is not asked; opening runs at once and shows its own user nothing.
+    const room = await rig.callTool(a, "masp_subspace_open", { purpose: "Native permission roundtrip", members: [bID, childID] })
     expect(room.error, JSON.stringify(room)).toBeUndefined()
     const subspace_id = room.subspace_id
     expect(typeof subspace_id).toBe("string")
+    expect(await rig.consentPrompts(a)).toEqual([])
+    // Joining asks the invited thread's user; a refusal joins nothing.
+    const denied = await prompted(b, "masp_subspace_accept", { subspace_id }, "deny")
+    expect(denied.relation).toBeUndefined()
+    expect(await rig.callTool(b, "masp_subspace_say", { subspace_id, text: "Not joined yet" })).toHaveProperty("error")
     expect(await rig.callTool(child, "masp_whoami", { agent_id: aID })).toMatchObject({ agent_id: childID })
     expect(await rig.callTool(child, "masp_subspace_say", { subspace_id, text: "Parent consent is not mine" })).toHaveProperty("error")
     expect(await prompted(b, "masp_subspace_accept", { subspace_id })).toMatchObject({ relation: "member" })

@@ -23,14 +23,17 @@ describe.skipIf(!codexBinary())("I41 native Codex caller metadata", () => {
       const other = await host.tool(fork.id, "masp_describe", { agent_id: self.agent_id, agent_token: stolen, summary: "fork only" })
       expect(other.agent_id).not.toBe(self.agent_id)
       expect((await host.tool(thread.id, "masp_whoami", {})).summary).not.toBe("fork only")
-      const creating = host.tool(thread.id, "masp_subspace_open", { purpose: "Native Codex fixture" })
-      await waitFor(async () => host.permissions.size > 0, 15000, "native Codex participation form")
+      // LLD 14 §3: opening runs at once; a secret is the action that asks this thread's user.
+      const room = await host.tool(thread.id, "masp_subspace_open", { purpose: "Native Codex fixture" })
+      expect(room.subspace_id).toMatch(/^sub_/)
+      expect(host.permissions.size).toBe(0)
+      const sharing = host.tool(thread.id, "masp_secret_put", { subspace_id: room.subspace_id, name: "fixture", value: "I41-synthetic-value", for: "*" })
+      await waitFor(async () => host.permissions.size > 0, 15000, "native Codex secret form")
       const [id, request] = [...host.permissions][0]!
       expect((request.params as Record<string, unknown>).threadId).toBe(thread.id)
       host.reply(Number(id), { action: "accept", content: { decision: "Allow" } })
       host.permissions.delete(id)
-      const room = await creating
-      expect(room.subspace_id).toMatch(/^sub_/)
+      expect((await sharing).name).toBe("fixture")
       expect((await host.tool(fork.id, "masp_subspace_read", { subspace_id: room.subspace_id })).error).toBeDefined()
       const messagesBefore = host.messages.filter(m => m.method === "mcpServer/elicitation/request").length
       expect((await host.tool(thread.id, "masp_subspace_say", { subspace_id: room.subspace_id, text: "ordinary post-join message" })).error).toBeUndefined()
@@ -99,7 +102,10 @@ describe.skipIf(!codexBinary())("I41 native Codex caller metadata", () => {
       await waitFor(async () => !(await call()).error, 15000, "bound relay ready")
       expect((await call("masp_whoami", {}, null)).error).toBe("CODEX_IDENTITY_UNSUPPORTED")
       expect((await call("masp_whoami", {}, { ...meta, threadId: "01900000-0000-7000-8000-000000000001" })).error).toBe("CODEX_IDENTITY_UNSUPPORTED")
-      const automatic = await call("masp_subspace_open", { purpose: "No automatic consent" }, { ...meta, "x-codex-turn-metadata": { ...meta["x-codex-turn-metadata"], auto_review_enabled: true } })
+      const ownRoom = await call("masp_subspace_open", { purpose: "No automatic consent" })
+      expect(ownRoom.subspace_id).toMatch(/^sub_/)
+      expect(prompts).toBe(0)
+      const automatic = await call("masp_secret_put", { subspace_id: ownRoom.subspace_id, name: "auto", value: "I41-auto-value", for: "*" }, { ...meta, "x-codex-turn-metadata": { ...meta["x-codex-turn-metadata"], auto_review_enabled: true } })
       expect(automatic.status).toBe("approval_required")
       expect(prompts).toBe(0)
       const pending = call("masp_approval_status")
