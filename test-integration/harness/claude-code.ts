@@ -1,7 +1,7 @@
 // The Claude Code harness: no Anthropic account needed. It drives the real built hook (dist/adapters/claude-code/
 // hook.js, installed by the real `masp setup`) with the documented hook payloads, and writes transcripts in the
 // record shapes verified on Claude Code 2.1.308 (LLD §8.4–8.5). A `claude` shim on PATH answers --version.
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
@@ -11,7 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js"
-import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
+import type { AdapterHarness, HostSession, Rewake, Rig, Seed } from "./harness.js"
 import { installCredentials, waitFor } from "../helpers/server.js"
 import { recordOutcome } from "../helpers/approval-outcome.js"
 import { configureHarnessAdapter, harnessCommand, runNode, runtime, versionExecutable } from "../helpers/universal.js"
@@ -104,6 +104,19 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
       windowsHide: true,
       encoding: "utf8",
     })
+  }
+
+  // LLD 14 §13.3: the installed background Stop hook, spawned as Claude Code spawns an `async` + `asyncRewake` handler: the Stop
+  // payload on stdin, running beside the session until it exits (2 wakes the session with its stderr) or is ended.
+  private readonly rewakes = new Set<ChildProcess>()
+  armRewake(s: HostSession): Rewake {
+    const child = spawn(process.execPath, [join(this.home, ".masp", "runtime", "adapter-launcher.cjs"), "hook", "--rewake"], { env: this.env, cwd: s.directory, stdio: ["pipe", "ignore", "pipe"], windowsHide: true })
+    this.rewakes.add(child)
+    let stderr = ""
+    child.stderr!.on("data", (c: Buffer) => { stderr += String(c) })
+    const done = new Promise<{ code: number | null; stderr: string }>((resolve) => child.once("exit", (code) => { this.rewakes.delete(child); resolve({ code, stderr }) }))
+    child.stdin!.end(JSON.stringify({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "Stop", stop_hook_active: false }))
+    return { done, running: () => child.exitCode === null && child.signalCode === null, kill: () => { if (child.exitCode === null) child.kill() } }
   }
 
   private static context(stdout: string): string | undefined {
@@ -314,7 +327,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
   ourEntries(): number {
     const doc = parse(this.configText(), [], { allowTrailingComma: true }) as { hooks?: Record<string, { hooks?: { command?: string; args?: string[] }[] }[]> }
     const counts = HOOK_EVENTS.map((ev) =>
-      (doc.hooks?.[ev] ?? []).reduce((n, g) => n + (g.hooks ?? []).filter((h) => String(h.args?.[0] ?? h.command ?? "").endsWith("adapter-launcher.cjs")).length, 0),
+      (doc.hooks?.[ev] ?? []).reduce((n, g) => n + (g.hooks ?? []).filter((h) => String(h.args?.[0] ?? h.command ?? "").endsWith("adapter-launcher.cjs") && !(h.args ?? []).includes("--rewake")).length, 0),   // LLD 14 §13.3: the rewake Stop handler is counted by I71
     )
     return counts.every((c) => c >= 1) ? Math.max(...counts) : 0
   }
@@ -349,6 +362,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
   }
 
   async close(): Promise<void> {
+    for (const child of this.rewakes) if (child.exitCode === null && child.signalCode === null) { const exited = new Promise((r) => child.once("exit", r)); child.kill(); await exited }
     rmSync(this.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 }
