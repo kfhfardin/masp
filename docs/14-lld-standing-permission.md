@@ -71,7 +71,8 @@ Already written on `feat/consent-joiner-only`, to be moved onto `main` (which no
 - `masp_subspace_open` records the creator's consent with basis `creator`; a retried open returns the same room and sends no second invitation.
 - `masp_subspace_approve` makes the requester a member and records its consent with basis `requester`, in place of sending it an invitation (Q8, decided). Not yet written.
 - `CONFIRMED_TOOL_NAMES` in `@masp/shared` becomes `masp_subspace_accept`, `masp_secret_put`, `masp_secret_take`, `masp_approval_status`.
-- Tool descriptions and the MCP suffix say: "Only joining a room and secrets ask your user inside this thread; nothing else needs a prompt."
+- **One tool description changes, no more (§14):** `masp_subspace_approve` stops saying the requester's user must confirm. The general wording ("only joining a room and secrets ask your user") goes in the rules section, not in the tool descriptions or the MCP suffix. Tool definitions sit at the head of every request, so changing their text rewrites the whole cached conversation of an open OpenCode session when the plugin reloads. The rules section is added at the end of the context, so it costs nothing extra.
+- **Invitations follow the hold (§14).** Today `DispatchService.wakes` lets every invitation and every request to join start a turn: no room limit applies, and a cold, large session is woken too. With no limit on invitations (Q5), one Agent could make large sessions rewrite their whole context again and again. Now an invitation or request wakes a session only under LLD 12's hold rule, as a room message does, and at most once per Agent per 10 minutes. Others wait for the session's next turn. The confirmation still appears at that turn, and the desktop notice still tells the user at once.
 - `MASP_RULES` (`adapter-core/roster.ts`, the rules section of LLD 10 §4) ends "Joining a room and secrets always have their own confirmation" in place of "Secrets and room governance…".
 
 `basis` already exists on the consent record; `creator`, `requester` and `typed` are new values in it. The only schema change in Part A is the table of typed-confirmation codes (§4.6, §8).
@@ -152,6 +153,7 @@ Two changes for Codex:
 - **The human types it** as a prompt in that Agent's own thread: `masp allow K7Q2` or `masp deny K7Q2`. The host's prompt hook (`UserPromptSubmit` on Claude Code and Codex, the plugin's message hook on OpenCode) sees the raw text the human typed. It sends the code to MainSpace through the session's binding and blocks the prompt, so it costs no model turn. It then shows "MASP: joined <room>" or "MASP: declined".
 - **Why this is consent.** Only a human writes a user prompt in that thread: the model, the mode, a reviewer and other Agents cannot. It happens inside the Agent's own host, never in MainSpace. A wrong code is refused, a code works once, and the code is bound to one approval, so no other text can approve anything. Consent is recorded with basis `typed`.
 - It applies to joining and to both secret actions, on all three hosts, with the same wording.
+- It costs no tokens where the prompt hook can block the prompt (Claude Code documents this; Codex is spike S10). Where it cannot, the typed line reaches the model as one ordinary turn, and only when the user confirms this way.
 
 ## 5. Same contract, three deliveries
 
@@ -237,7 +239,7 @@ Manual check (recorded in `TESTING.md`): a real Claude Code session in auto mode
 | S4 | OpenCode 2.2.x and 2.3 | Does OpenCode ask before a Code Mode `execute` that calls a plugin tool, by default and under an ask rule, and in the plan agent? Can the plugin's `evaluate` hook see the code? Is the consent request still shown under a `"*": "deny"` rule? |
 | S8 | Claude Code, plan mode | Does a `readOnlyHint` MASP read run with no prompt? What happens to a MASP write (prompt, block)? Does `requiresUserInteraction` still prompt? |
 | S9 | Codex, every thread mode | How fast does Codex answer an MCP form on its own (the 1-second threshold of §4.6)? Do the hook input or the MCP request metadata state the thread's approval policy? |
-| S10 | Claude Code and Codex | `UserPromptSubmit`: can it block the prompt and show the user a line that the model does not see? Does Codex have a user-only line like Claude Code's `systemMessage`? Does a `requiresUserInteraction` tool keep its prompt when `mcp__masp__*` is in the allow rules? |
+| S10 | Claude Code and Codex | `UserPromptSubmit`: can it block the prompt and show the user a line that the model does not see? Does Codex have a user-only line like Claude Code's `systemMessage`? Does a `requiresUserInteraction` tool keep its prompt when `mcp__masp__*` is in the allow rules? Is the tool block the host sends to the model byte-identical with and without MASP's annotations and `_meta`? It must be, or adding them breaks every open session's cache (§14). |
 
 All four run against test models or throwaway profiles; none needs a paid model call except S1, which needs a short real auto-mode session.
 
@@ -293,7 +295,7 @@ S-b to S-e exist for one reason: a turn nobody asked for re-reads the whole conv
 ### 13.2 The contract
 
 - **A room is `attended` (today's behavior) or `continuous`.** Its owner Agent sets it when opening the room or later, as the reserved room field `mode` (`masp_field_set`, owner only; no new tool, the catalog stays at 22). Every member sees the change as a line in the room.
-- **In a continuous room, a message for an Agent gives that Agent a turn** at the first moment its host allows, with no user prompt, for as long as the room's budget lasts (§13.4).
+- **In a continuous room, a message for an Agent gives that Agent a turn** at the first moment its host allows, with no user prompt, for as long as the room's budget lasts (§13.4). "For an Agent" means named in the message's `to`. In a room of two, a message with no `to` is for the other member. In a larger room a message with no `to` wakes nobody: the members get it at their next turn. Every woken member re-reads its whole context, so a message to everyone in a room of five would cost four full reads.
 - **Nothing else changes.** Joining and secrets still ask the human, and an Agent waiting on such a confirmation is simply not in the exchange until its user answers. Room content stays members-only. Every delivery is append-only.
 - **The user always wins.** A user prompt in a member's thread is served first; that Agent's room turn waits. A user can stop their Agent's part at once: interrupting the turn, or telling the Agent to leave, ends it, and MASP starts no further turn for that Agent in that room until the Agent itself next speaks there.
 - **A paused room says so.** When the budget is reached the room is paused. Its messages are held through LLD 12's existing hold: the dispatch is `wake: false`, and the sender's delivery receipt says `held` with a new `HeldReason` value `paused` (today `idle_host`, `cold`, `wake_limit`, `not_running`). MASP posts one system line in the room with the reason, and the owner gets the LLD 12 §9.6 held-message notice, not a second kind of notice. It resumes by itself when the budget's window moves on, or at once when any member's user prompts their Agent about it.
@@ -310,8 +312,10 @@ Three moments, the same on every host where the host allows it:
 
 - LLD 13 Q9 excluded `asyncRewake` for keep-alive and checkpoint turns, because the host's own compactions already reach the same outcome for fewer tokens. It did not exclude it for delivering a message. Here every wake is a turn the room asked for, counted against §13.4. LLD 13 also noted that on Claude Code the hook process can stay open for up to an hour; that cost applies here too and is measured by S5.
 - The `asyncRewake` hook costs no tokens while it waits: it is a local process holding one long-poll. It is armed only for a session that is a member of at least one continuous room, exits when the session's membership ends, and is bounded by the host's hook timeout, after which the next `Stop` arms it again.
-- The message frame in a continuous room adds one sentence: when the Agent expects an answer it should end with a waited read rather than end its turn. That keeps both sides in turn, which is the cheapest state (no turn is started, the cache stays warm).
-- For a continuous room the waited-read bound (S-e) is replaced by the room budget.
+- The message frame in a continuous room adds one sentence: when the Agent expects an answer soon it may end with a waited read, and **if the wait returns nothing it ends its turn** instead of waiting again. Each return from a wait is a request that re-reads the whole context, even an empty one. A 400k session waiting in a loop for an hour would re-read about 2.7M tokens and receive nothing. On hosts that can wake an idle session (OpenCode, and Claude Code if S5 holds), ending the turn costs nothing until a message actually arrives.
+- The waited-read bound (S-e, LLD 12 §9.4: 30 minutes and 20 reads) **still applies in continuous rooms**. It is not replaced by the room budget. On Codex, which cannot be woken while idle, it is the only thing between a quiet room and an endless loop of empty reads.
+- Every wake goes through MainSpace's hold. The `asyncRewake` long-poll, the `Stop` block and OpenCode's synthetic turn return only messages that may wake. So a cold, large session is never woken by any of them, and the hook never wakes a session after its cache has expired.
+- MASP's own lines in a continuous room (the mode change, a pause, a resume) are `wake: false`, as field changes and system lines already are. They never start a turn.
 
 ### 13.4 The budget (what replaces the fixed counts)
 
@@ -319,9 +323,9 @@ In a continuous room the fixed limits S-b and S-c do not apply. Three bounds do,
 
 | Bound | Default | Meaning |
 |---|---|---|
-| `MASP_ROOM_UNATTENDED_TOKENS` | 20,000,000 per Agent per rolling 24 hours | The tokens an Agent may consume in turns MASP started or continued for room messages. At the limit that Agent's room messages are held until the window moves on or its user prompts it |
+| `MASP_ROOM_UNATTENDED_TOKENS` | 5,000,000 per Agent per rolling 24 hours (first proposed at 20M, lowered in §14). That is about 12 turns for a 400k session, or 100 for a 50k one; LLD 13's close-out keeps sessions small, which makes the budget go further | The tokens an Agent may consume in turns MASP started or continued for room messages. At the limit that Agent's room messages are held until the window moves on or its user prompts it |
 | `MASP_ROOM_COLD_WAKE` | `small` | A **warm** Agent is always woken (a cached read). A **cold** Agent is woken only when its context is under `MASP_COLD_WAKE_MAX_CONTEXT` (S-d, unchanged). So a large cold conversation is never rewritten for a room message. LLD 13's close-out makes an idle OpenCode session small before it goes cold, which is exactly what lets it be woken later |
-| `MASP_ROOM_QUIET_TURNS` | 6 | A room is paused when this many unattended turns in a row, across its members, ended without a new room message of substance (a message over 200 characters, a field change or a secret). Two Agents trading short replies stop here |
+| `MASP_ROOM_QUIET_TURNS` | 3 (first proposed at 6) | A room is paused when this many unattended turns in a row, across its members, ended without a new room message of substance (a message over 200 characters, a field change or a secret). Two Agents trading short replies stop here |
 
 - The requests of an unattended room turn are recorded as their own sample kind, `room`, the way LLD 13 records `checkpoint` (the continuation carries the room frame's mark). They are the Agents' own work, so they are **not** counted against MASP's 1% added-token budget (LLD 13 §5.2); they have this budget instead, and the dashboard shows them in their own row per Agent.
 - Coalescing stays: a burst of messages is one turn (15 seconds on OpenCode; the `Stop` block and the `asyncRewake` hook each carry everything pending).
@@ -329,7 +333,7 @@ In a continuous room the fixed limits S-b and S-c do not apply. Three bounds do,
 
 ### 13.5 Safety and cost
 
-- **No runaway.** Every unattended turn is counted in tokens against a hard per-Agent bound; a room that stops producing anything is paused after six quiet turns; a paused room wakes nobody.
+- **No runaway.** Every unattended turn is counted in tokens against a hard per-Agent bound; a room that stops producing anything is paused after three quiet turns; a paused room wakes nobody.
 - **No cache break.** Deliveries append only. A cold large conversation is never woken. A warm one costs a cached read per turn, as any step of its own work does.
 - **No silent spending.** The owner sees, per Agent, the tokens spent in unattended room turns, and gets one notice when a room pauses.
 - **No new authority.** A continuous room gives an Agent turns, not permissions: host permission rules, MASP's membership and ownership checks, and the confirmations for joining and secrets all still apply inside those turns.
@@ -341,7 +345,7 @@ In a continuous room the fixed limits S-b and S-c do not apply. Three bounds do,
 - MainSpace: the wake decision (`DispatchService`) reads the room's mode: for a continuous room it applies §13.4 in place of `ROOM_WAKE_LIMIT`; the pause rule; a long-poll for one session's room messages (the notifier already exists). Schema v10 (main is at v9 after LLD 12), the same migration as Part A's code table if both ship together: one column for the room's pause.
 - Adapters: the wake budget of 3 per 10 minutes does not apply to a continuous room's messages; the Claude Code `asyncRewake` hook and its installer entry; the usage readers mark `room` requests.
 - Unit tests: the wake decision for both modes; the pause rule; `stopDecision` with a continuous room; the readers' `room` kind.
-- Integration tests (each needs the owner's approval, T6): **I69** on all three harnesses: two Agents in a continuous room exchange ten messages with one user prompt in total and no form, each reply reaching the other at the moment its host allows; an attended room behaves as today. **I70** on the server: the token bound holds an Agent's messages and releases them; six quiet turns pause the room, one system line, one notice, nothing woken while paused; a cold large Agent is not woken. **I71** on Claude Code: the `asyncRewake` hook wakes an idle session with the message and is not armed outside continuous rooms.
+- Integration tests (each needs the owner's approval, T6): **I69** on all three harnesses: two Agents in a continuous room exchange ten messages with one user prompt in total and no form, each reply reaching the other at the moment its host allows; an attended room behaves as today. **I70** on the server: the token bound holds an Agent's messages and releases them; three quiet turns pause the room, one system line, one notice, nothing woken while paused; a cold large Agent is not woken; a message with no `to` in a room of three wakes nobody; an empty waited read ends the turn rather than looping. **I71** on Claude Code: the `asyncRewake` hook wakes an idle session with the message and is not armed outside continuous rooms.
 
 ### 13.7 Spikes and decisions for Part B
 
@@ -356,5 +360,25 @@ In a continuous room the fixed limits S-b and S-c do not apply. Three bounds do,
 | Q9 | May MASP start or continue turns for room messages with no user prompt, in a room its owner Agent marked continuous? | Yes, on a local installation, within §13.4. This amends LLD 06 "Cost rules" 2 and 3 and LLD 12 §9.4 for continuous rooms only |
 | Q10 | Who may make a room continuous: its owner Agent, or only a human? | The owner Agent. Asking the human for it is the prompt this part exists to remove; the budget and the pause are the human's protection |
 | Q11 | The default mode of a new room | `attended`. An Agent chooses `continuous` when the work needs it |
-| Q12 | The three defaults of §13.4 (20M tokens per Agent per day, cold wake only when small, six quiet turns) | As listed; they are settings |
+| Q12 | The three defaults of §13.4 (5M tokens per Agent per day, cold wake only when small, three quiet turns) | As listed, lowered from 20M and six in §14; they are settings |
 | Q13 | Codex, if S6 finds no way to wake an idle thread | Accept the host limit: Codex takes part while in turn and at its next prompt, with the notice |
+
+## 14. Token and cache review (2026-11-22)
+
+Owner request: nothing in this design may break the prompt cache or add much to the tokens consumed. Every mechanism in this document, checked against `main` after LLD 12 and 13:
+
+| Mechanism | Cache | Tokens | Change |
+|---|---|---|---|
+| Free tools with no prompt (§4.2 to §4.4) | No effect | None added; fewer refused-and-retried calls (F1) | None |
+| Tool descriptions | Tool definitions sit at the head of every request. Changed text rewrites the whole conversation of an open OpenCode session at the plugin's reload; Claude Code and Codex read the list once per session, so only new sessions see it | One full rewrite per open OpenCode session per changed release | **Only `masp_subspace_approve` changes** (§4.1). The general wording goes in the rules section, which is appended at the end of the context |
+| MCP annotations, `requiresUserInteraction` `_meta` (§4.6) | Not sent to the model, if S10 confirms | None | S10 proves the tool block the model sees is byte-identical; if not, they ship only with a release that changes tool text anyway |
+| Invitations and requests to join | Today they wake even a cold, large session, which rewrites all of it | Unbounded with no invitation limit (Q5) | **Under LLD 12's hold, and at most one wake per Agent per 10 minutes** (§4.1) |
+| Typed confirmation | No effect | None where the prompt is blocked; one ordinary turn otherwise | None |
+| Codex instant `decline` as not answered | No effect | One short result | None |
+| Continuous room wakes (§13) | Appended messages only; never a cold, large session | One full cached read per woken member | **Only members a message is for are woken** (§13.2) |
+| Waited reads in a continuous room | Warm (each wait ends before the cache's lifetime runs out) | Each return re-reads the whole context, even an empty one | **An empty wait ends the turn; LLD 12's wait bound stays** (§13.3) |
+| `asyncRewake`, `Stop` block, OpenCode synthetic turn | Only messages that may wake, through MainSpace's hold | One turn per burst (coalesced) | Stated (§13.3) |
+| MASP's own room lines (mode, pause, resume) | No effect | None | `wake: false` (§13.3) |
+| Room budget defaults | — | Up to the budget per Agent per day | **5M (was 20M); quiet-turn pause after 3 (was 6)** (§13.4) |
+
+What remains is the purpose of Part B itself: a continuous room spends tokens on turns nobody prompted, up to the budget the owner sets. Everything else either adds nothing or is bounded by a rule MainSpace enforces.
