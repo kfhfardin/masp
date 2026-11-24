@@ -2,6 +2,7 @@ import { Hono } from "hono"
 import { IdleAction, Platform, UsageConditionGroup, UsageGroup, UsageMeasure, UsageReport } from "@masp/shared"
 import type { AuthService } from "../services/auth.js"
 import type { UsageService } from "../services/usage.js"
+import { viewerOf } from "../services/viewer.js"
 
 // LLD 11. The report route belongs to the Agent (its adapter); every read is the owner's, apart from the adapter's notice
 // worker, which lists unnotified warnings of its own host's Agents and marks them shown. No route answers an Agent with
@@ -61,7 +62,7 @@ export function usageRoutes(usage: UsageService, auth: AuthService): Hono {
   r.get("/usage/held", (c) => {
     const platform = Platform.safeParse(c.req.query("platform"))
     if (!platform.success) return c.json({ error: "VALIDATION", issues: [{ path: ["platform"] }] }, 400)
-    return c.json(usage.held(platform.data))
+    return c.json(usage.held(platform.data, viewerOf(auth.identify(c.req.raw))))
   })
 
   // LLD 12 §9.1: one Agent's cache model, for the owner and that host's adapter.

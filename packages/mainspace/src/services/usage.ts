@@ -7,6 +7,7 @@ import {
 import { DEFAULT_OPT_LIMITS, DEFAULT_USAGE_LIMITS, type OptLimits, type UsageLimits } from "../config.js"
 import type { AgentRow, Repository, UsageStateRow, UsageWarningRow } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
+import type { Viewer } from "./viewer.js"
 import { budgetSince, roomBudgetWarning, warnedKey } from "./rooms.js"
 import type { RoomBudgetRoom } from "./dispatch.js"
 import {
@@ -196,7 +197,10 @@ export class UsageService {
   // The cache model of one Agent (LLD 12 §9.1). Derived, never stored.
   cacheOf(agentID: string): AgentCache {
     const s = this.repo.getUsageState(agentID)
-    return cacheState(s ? { last_at: s.last_at, last_context: s.last_context, cache_ttl_s: s.cache_ttl_s ?? null } : undefined, this.clock(), this.opt.cacheTtlDefaultS)
+    const cache = cacheState(s ? { last_at: s.last_at, last_context: s.last_context, cache_ttl_s: s.cache_ttl_s ?? null } : undefined, this.clock(), this.opt.cacheTtlDefaultS)
+    // LLD 14 §13.8 rule 3: Claude Code records each request's cache lifetime; on Codex and OpenCode the lifetime is LLD 12's
+    // measured value, so it is stated once a request is recorded.
+    return { ...cache, ttl_stated: s?.cache_ttl_s != null || (s !== undefined && this.repo.getAgent(agentID)?.platform !== "claude-code") }
   }
 
   // A report from the Agent's adapter. Counted only when it starts at the cursor MainSpace holds, so the same request is never
@@ -613,11 +617,29 @@ export class UsageService {
   }
 
   // GET /v1/usage/held?platform= (LLD 12 §9.6): recipients on one host with a room message held longer than the notice delay.
-  held(platform: Platform): HeldMessages {
+  // LLD 14 §13.8 (amends §9.6): only messages addressed to the recipient that MASP will not deliver itself (`useHeldFilter`,
+  // DispatchService.heldNotice); where to go (the session's title as the viewer may see it, the space); what the next prompt
+  // re-reads when the cache has expired; whether the host ended the session (`sessionEnded`, until it is active again).
+  private heldFilter: (row: { agent_id: string; subspace_id: string; ref: string | null }) => boolean = () => true
+  useHeldFilter(filter: (row: { agent_id: string; subspace_id: string; ref: string | null }) => boolean): void { this.heldFilter = filter }
+  private readonly ended = new Map<string, number>()
+  sessionEnded(agentID: string, at: number): void { this.ended.set(agentID, at) }
+  held(platform: Platform, viewer: Viewer = "owner"): HeldMessages {
     const now = this.clock()
-    return { held: this.repo.listHeldRoomMessages(platform, now - this.opt.heldNoticeS * 1000).flatMap(h => {
-      const a = this.repo.getAgent(h.agent_id)
-      return a ? [{ agent_id: a.id, agent_handle: a.handle, count: h.count, oldest_at: h.oldest_at }] : []
+    const by = new Map<string, { count: number; oldest_at: number }>()
+    for (const h of this.repo.listHeldRoomMessages(platform, now - this.opt.heldNoticeS * 1000)) {
+      if (!this.heldFilter(h)) continue
+      const g = by.get(h.agent_id) ?? { count: 0, oldest_at: h.created_at }
+      by.set(h.agent_id, { count: g.count + 1, oldest_at: Math.min(g.oldest_at, h.created_at) })
+    }
+    return { held: [...by].flatMap(([id, g]) => {
+      const a = this.repo.getAgent(id)
+      if (!a) return []
+      const cache = this.cacheOf(a.id)
+      const title = viewer === "agent" ? a.agent_title ?? a.title : a.agent_title
+      const endedAt = this.ended.get(a.id)
+      return [{ agent_id: a.id, agent_handle: a.handle, count: g.count, oldest_at: g.oldest_at, title: title ?? null, space: spaceOf(a.directory).name || null,
+        cold_cost: !cache.warm && cache.cold_cost ? cache.cold_cost : null, ended: endedAt !== undefined && endedAt >= a.last_seen }]
     }) }
   }
 

@@ -86,7 +86,8 @@ export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: 
   // LLD 14 §13.4: a continuous room's message is bounded by that room's budget and pause (applied by MainSpace), not by this one.
   if (d.kind !== "invitation" && !d.continuous && d.budgetLeft === false) return "hold"
   if ((d.kind === "message" || d.kind === "system") && d.cache === undefined && d.idleMs !== undefined && d.idleMs > IDLE_HOLD_MS) return "hold"
-  if (d.kind === "message" && d.coalescing) return "hold"
+  // LLD 14 §13.8 rule 3: MainSpace collects a continuous room's messages itself, so they are not grouped again here.
+  if (d.kind === "message" && d.coalescing && !d.continuous) return "hold"
   return { channel: "opencode.synthetic", delivery: "queue" }
 }
 

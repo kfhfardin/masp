@@ -177,6 +177,7 @@ function serveForever(): number {
   // LLD 12: notices go through the dispatch path; the hold decision and waiting in turn follow each Agent's cache model.
   usage.sendNoticesTo({ create: (agentID, text, rule) => { dispatch.create(agentID, { text, mode: "queue" }, "system", { kind: "system", ref: `${OPT_NOTICE_REF}${rule}` }) } })
   dispatch.useCacheModel((id) => usage.cacheOf(id), config.opt.coldWakeMaxContext)
+  usage.useHeldFilter((row) => dispatch.heldNotice(row))
   dispatch.useRoomBudget(config.roomUnattendedTokens)
   usage.useRoomBudget(config.roomUnattendedTokens, (id) => dispatch.roomBudgetOf(id))
   const roomWait = new RoomWait(repo, dispatch, Date.now, { seconds: config.opt.waitBudgetS, reads: config.opt.waitBudgetReads }, (id) => usage.cacheOf(id).ttl_s)

@@ -1,4 +1,4 @@
-import { ROOM_BUDGET_WINDOW_MS, ROOM_HOLD_FACTOR, ROOM_PACE_WINDOW_MS, ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, USAGE_BUCKET_MS, type Delivery } from "@masp/shared"
+import { ROOM_BUDGET_WINDOW_MS, ROOM_COLLECT_CHARS, ROOM_COLLECT_GUARD_MS, ROOM_HOLD_FACTOR, ROOM_PACE_WINDOW_MS, ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, USAGE_BUCKET_MS, type Delivery } from "@masp/shared"
 type HeldReason = NonNullable<Delivery["reason"]>
 
 // LLD 14 Part B (§13): the rules of a continuous room, pure. DispatchService asks `continuousWake` whether a room message may
@@ -61,4 +61,23 @@ export function roomBudgetWarning(spent: number, budget: number, warned: Readonl
   if (spent >= budget * ROOM_HOLD_FACTOR) return due("room_budget_held") ? { rule: "room_budget_held", detail } : undefined
   if (spent >= budget && due("room_budget")) return { rule: "room_budget", detail }
   return undefined
+}
+
+// §13.8 rule 3: whether a warm member's collected continuous-room messages wake it now, carrying all of them: at its last warm
+// moment (`warmUntil` less ROOM_COLLECT_GUARD_MS, as in LLD 13), on a message addressed to it alone (`urgent`), or once
+// ROOM_COLLECT_CHARS are waiting. A keep-alive moves `warmUntil` on, so no message waits longer than one cache lifetime from
+// when it arrived. Collecting applies only when the host's own record states the lifetime (the caller checks `ttl_stated`).
+export function collectDue(f: { now: number; warmUntil: number; oldestAt: number; ttlS: number; chars: number; urgent: boolean }): boolean {
+  if (f.urgent || f.chars >= ROOM_COLLECT_CHARS) return true
+  return f.now >= Math.min(f.warmUntil, f.oldestAt + f.ttlS * 1000 - ROOM_COLLECT_GUARD_MS) - ROOM_COLLECT_GUARD_MS
+}
+
+// §13.8 rule 4: in a room of three or more, a message with no `to` wakes exactly one member, the cheapest to wake. The candidates
+// are those that may wake (the caller leaves out a cold, large member, one its host cannot wake, a paused or held one). In order:
+// a member already in a waited read (no new turn), a warm member by context size, smallest first, a member whose cache is
+// unknown, a cold small one. Ties go to the member who spoke in the room most recently (`lastSeq`), then by id.
+export interface WakeCandidate { id: string; waiting: boolean; warm: boolean; context: number | null; lastSeq: number }
+export function cheapestMember(candidates: readonly WakeCandidate[]): string | undefined {
+  const tier = (c: WakeCandidate) => c.waiting ? 0 : c.context === null ? 2 : c.warm ? 1 : 3
+  return [...candidates].sort((a, b) => tier(a) - tier(b) || (tier(a) === 1 || tier(a) === 3 ? a.context! - b.context! : 0) || b.lastSeq - a.lastSeq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0]?.id
 }

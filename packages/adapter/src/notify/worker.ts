@@ -79,7 +79,7 @@ export async function checkHeldMessages(data: string, server: string, show: (not
       if (!res.ok) continue
       list = HeldMessages.parse(await res.json())
     } catch { continue }
-    const plan = planHeldNotices(list.held, shown, now)
+    const plan = planHeldNotices(list.held, shown, now, platform)
     shown = plan.shown
     for (const notice of plan.notices) if (await show(notice)) count++
   }

@@ -26,6 +26,10 @@ export const ROOM_HOUR_SHARE = 8
 export const ROOM_PACE_WINDOW_MS = 60 * 60_000
 export const ROOM_QUIET_TURNS = 3                         // unattended turns in a row without progress pause the room
 export const ROOM_SUBSTANCE_CHARS = 200                   // a message longer than this is progress; so is a field change or a secret
+// LLD 14 §13.8 rule 3: a warm member's continuous-room messages are collected and wake it once, at its last warm moment
+// (warm_until less this guard), on a message addressed to it alone, or when this many characters are waiting.
+export const ROOM_COLLECT_CHARS = 20_000
+export const ROOM_COLLECT_GUARD_MS = 30_000
 
 // LLD 12 §7.2: an optimization notice is a `system` dispatch with no room whose ref starts with this; it never wakes.
 export const OPT_NOTICE_REF = "opt_"

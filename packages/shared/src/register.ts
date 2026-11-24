@@ -71,6 +71,8 @@ export const ActivityRequest = z.object({
   compacted: z.boolean().optional(),
   // LLD 12 §9.4: this activity is a new prompt from the user; it resets the Agent's unattended waiting bound.
   prompt: z.boolean().optional(),
+  // LLD 14 §13.8: the host ended this session (SessionEnd); its held-message notice is then shown once, until it is active again.
+  ended: z.boolean().optional(),
 })
 export type ActivityRequest = z.infer<typeof ActivityRequest>
 

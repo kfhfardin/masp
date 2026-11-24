@@ -32,7 +32,7 @@ afterAll(async () => { await server.stop() })
 it("I56a: GET /v1/agents/{id}/cache gives the cache model to the owner and that host's adapter, never to an Agent", async () => {
   expect(await (await cache(warm)).json()).toMatchObject({ warm: true, ttl_s: 300, cold_cost: 300_000 })
   expect(await (await cache(coldLarge)).json()).toMatchObject({ warm: false, cold_cost: 300_000 })
-  expect(await (await cache(quiet)).json()).toEqual({ warm: false, warm_until: null, ttl_s: 300, cold_cost: null } satisfies AgentCache)
+  expect(await (await cache(quiet)).json()).toEqual({ warm: false, warm_until: null, ttl_s: 300, cold_cost: null, ttl_stated: false } satisfies AgentCache)
   expect((await cache(warm, registrationHeaders(base(), "opencode"))).status).toBe(200)
   expect((await cache(warm, registrationHeaders(base(), "codex"))).status).toBe(403)          // another host's adapter
   expect((await cache(warm, authHeaders(base(), warm, "opencode"))).status).toBe(403)         // an Agent, even about itself

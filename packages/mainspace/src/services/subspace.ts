@@ -72,6 +72,7 @@ export class SubspaceService {
     private readonly digest: { max: number; notes: number } = { max: 4000, notes: 5 },
   ) {
     dispatch.onRoomTurn((room) => this.pace(room, "turn"))
+    dispatch.useActiveWindow(activeWindowMs)
   }
 
   // ---- LLD 14 Part B: a continuous room's pace (§13.4). The pause and the resume are one system line each, which never wakes.

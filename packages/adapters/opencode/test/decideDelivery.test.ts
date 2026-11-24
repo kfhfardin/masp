@@ -102,6 +102,8 @@ describe("decideDelivery: a burst of room messages is one turn (LLD 12 §9.3)", 
     expect(c.ready("ses")).toBe(false)                                       // the next burst waits again
     expect(new Coalescer(0, () => now).ready("ses")).toBe(true)
     expect(decideDelivery("idle", "queue", false, { kind: "owner", coalescing: true })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
+    // LLD 14 §13.8 rule 3: MainSpace collects a continuous room's messages, so the plugin does not group them again.
+    expect(decideDelivery("idle", "queue", false, { kind: "message", continuous: true, coalescing: true })).toEqual({ channel: "opencode.synthetic", delivery: "queue" })
   })
 })
 

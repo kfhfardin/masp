@@ -101,16 +101,22 @@ it("I70b: three quiet turns pause the room with one system line, nothing is woke
   expect((await pending(c, room)).find(x => x.text === "after the prompt")!.wake).toBeUndefined()
 })
 
-it("I70c: a cold Agent with a large context is not woken; in a room of three a message with no `to` wakes nobody", async () => {
+it("I70c: a cold Agent with a large context is not woken; in a room of three a message with no `to` wakes only the cheapest member, whose warm messages are collected until one is for it alone", async () => {
   await reportUsage(base(), cold, "opencode", [usageSample(Date.now() - 400_000, { cache_read: 300_000 })])   // older than its 300 s cache
   const chilly = await open("I70 cold", [cold])
   expect(receipt(await say(chilly, a, "I70 to the cold one"))).toEqual({ "@i70-cold": "held:cold" })
   expect((await pending(cold, chilly))[0]).toMatchObject({ wake: false, cache: "cold", continuous: true })
 
+  // §13.8 rule 4: f is warm with a small context (its host's lifetime is known), e's cache is unknown, so f is the cheapest to wake
+  // and the only one woken. Rule 3: f is warm, so the message is collected (it will wake, not yet), until a message for f alone.
+  await reportUsage(base(), f, "opencode", [usageSample(Date.now() - 10_000, { cache_read: 20_000 })])
   const three = await open("I70 three", [e, f])
-  expect(receipt(await say(three, a, "I70 to everyone"))).toEqual({ "@i70-e": "held:not_addressed", "@i70-f": "held:not_addressed" })
-  expect([...await pending(e, three), ...await pending(f, three)].every(d => d.wake === false)).toBe(true)
-  // Naming one member wakes that member, and only it receives the message.
+  expect(receipt(await say(three, a, "I70 to everyone"))).toEqual({ "@i70-e": "held:not_addressed", "@i70-f": "will_wake" })
+  expect((await pending(e, three)).every(d => d.wake === false)).toBe(true)
+  expect((await pending(f, three)).find(d => d.text === "I70 to everyone")!.wake).toBe(false)
+  expect(receipt(await say(three, a, "I70 to f", [f]))).toEqual({ "@i70-f": "will_wake" })
+  expect((await pending(f, three)).filter(d => d.text.startsWith("I70 to")).map(d => [d.text, d.wake]).sort()).toEqual([["I70 to everyone", undefined], ["I70 to f", undefined]])
+  // Naming one member wakes that member, and only it receives the message; e has no known cache, so nothing is collected.
   expect(receipt(await say(three, a, "I70 to e", [e]))).toEqual({ "@i70-e": "will_wake" })
   expect((await pending(e, three)).find(d => d.text === "I70 to e")!.wake).toBeUndefined()
   expect((await pending(f, three)).find(d => d.text === "I70 to e")).toBeUndefined()

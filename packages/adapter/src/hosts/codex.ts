@@ -6,7 +6,7 @@ import { home } from "../install/state.js"
 import { findExecutable, run } from "../install/process.js"
 import { edit, parseConfig, type HostConfigOptions } from "./config.js"
 import type { HostEvidence } from "../install/policy.js"
-import { CODEX_LATEST_TESTED } from "@masp/shared"
+import { CODEX_LATEST_TESTED, codexAccepted } from "@masp/shared"
 import { canonicalPath as canonical, codexHomeDir, type CodexEnrollment } from "@masp/adapter-core"
 export type { CodexEnrollment }
 
@@ -24,10 +24,45 @@ export function codexBinary(): string | undefined {
     return candidates.find(file => existsSync(file) && statSync(file).isFile())
   }
   const root = join(process.env.LOCALAPPDATA ?? join(home(), "AppData/Local"), "OpenAI/Codex/bin")
-  if (!existsSync(root)) return undefined
-  const files = readdirSync(root).map(name => join(root, name, "codex.exe")).filter(existsSync)
-  files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
-  return files[0]
+  const files = [...(existsSync(root) ? readdirSync(root).map(name => join(root, name, "codex.exe")).filter(existsSync) : []), ...windowsAppEngines()]
+  return newestCodexEngine(files.map(file => ({ file, version: engineVersion(file) })))
+}
+const engineVersion = (file: string): string | undefined => { try { return /codex-cli\s+(\S+)/.exec(run(file, ["--version"], process.env, 5_000))?.[1] } catch { return undefined } }
+
+// The Codex desktop app installed from the Microsoft Store keeps its engine in its package (observed 2026-11-24: the app's
+// 0.171 engine in `<package root>\app\resources\codex.exe`, while `%LOCALAPPDATA%\OpenAI\Codex\bin` still held a 0.146 engine
+// from an older app, so setup recorded that and doctor reported Codex incompatible). The packages' folders cannot be listed;
+// their roots are in the user's package repository in the registry, read with the system's own reg.exe by absolute path.
+const PACKAGES = String.raw`HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages`
+function windowsAppEngines(): string[] {
+  const reg = join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32", "reg.exe")
+  if (!existsSync(reg)) return []
+  try {
+    const keys = run(reg, ["query", PACKAGES, "/f", "OpenAI.Codex", "/k"], process.env, 5_000).split(/\r?\n/).map(l => l.trim()).filter(l => /\\OpenAI\.Codex(Beta)?_[^\\]+$/.test(l))
+    return keys.flatMap(key => {
+      const folder = /PackageRootFolder\s+REG_SZ\s+(.+)$/m.exec(run(reg, ["query", key, "/v", "PackageRootFolder"], process.env, 5_000))?.[1]?.trim()
+      const file = folder ? join(folder, "app", "resources", "codex.exe") : undefined
+      return file && existsSync(file) ? [file] : []
+    })
+  } catch { return [] }
+}
+
+// The engine to record: the newest version MASP accepts; with none accepted, the newest readable one, so doctor reports what
+// is installed (an update leaves the older engine where it was, so a file's date says nothing). Pure.
+export function newestCodexEngine(candidates: readonly { file: string; version?: string | undefined }[]): string | undefined {
+  const parts = (v: string) => { const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v.trim()); return m ? { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] } : undefined }
+  const newer = (a: string, b: string): number => {
+    const x = parts(a), y = parts(b)
+    if (!x || !y) return x ? -1 : y ? 1 : 0
+    for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return y.n[i]! - x.n[i]!
+    if (x.pre === y.pre) return 0
+    if (x.pre === undefined) return -1
+    if (y.pre === undefined) return 1
+    return y.pre.localeCompare(x.pre, "en", { numeric: true })
+  }
+  const readable = candidates.filter((c): c is { file: string; version: string } => c.version !== undefined && parts(c.version) !== undefined)
+  const pool = readable.some(c => codexAccepted(c.version)) ? readable.filter(c => codexAccepted(c.version)) : readable
+  return [...pool].sort((a, b) => newer(a.version, b.version))[0]?.file ?? candidates[0]?.file
 }
 export async function detectCodex(): Promise<HostEvidence> {
   const binary = codexBinary()

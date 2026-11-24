@@ -56,5 +56,10 @@ describe("ActivityReporter.report", () => {
     // A compaction is never throttled (its next context carries the recovery digest); prompts are never sent.
     expect(await reporter.report("ses_a", undefined, { compacted: true })).toBe(true)
     expect(sent.at(-1)).toEqual(["agt_a", now, undefined, true])
+    // LLD 14 §13.8: the host's session end is never throttled and says so, for the held-message notice.
+    let ended: boolean | undefined
+    const endReporter = new ActivityReporter({ client: { activity: async (_id, _at, _t, _c, _p, e) => { ended = e; return true } }, store, log: silent, now: () => now, throttleMs: 30_000 })
+    expect(await endReporter.report("ses_a", undefined, { ended: true })).toBe(true)
+    expect(ended).toBe(true)
   })
 })

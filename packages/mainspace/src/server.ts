@@ -166,7 +166,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     await next()
   })
 
-  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id) } }))
+  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: usage ? (id, at) => usage.sessionEnded(id, at) : undefined, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id) } }))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
   app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))

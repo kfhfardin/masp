@@ -86,7 +86,7 @@ export class CodexAdapter {
       const approvedLine = input.hook_event_name === "UserPromptSubmit" && parseRoomApproval(input.prompt) ? roomApprovalLine(await client.continueRooms(record.agentID)) : undefined
       const reporter = new ActivityReporter({ client, store: files, log: silentLogger })
       // The prompt is never reported (LLD 09 §16). A compaction marks the next context for the recovery digest.
-      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact", prompt: input.hook_event_name === "UserPromptSubmit" })
+      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact", prompt: input.hook_event_name === "UserPromptSubmit", ended: input.hook_event_name === "SessionEnd" })
       if (input.hook_event_name === "SessionEnd" || input.hook_event_name === "Interrupt") return {}
       // LLD 13 §7.2: after the host compacted, the next compaction may have its own checkpoint.
       if (input.hook_event_name === "SessionStart" && input.source === "compact" && (record.meta?.checkpoint !== undefined || record.meta?.checkpointed !== undefined)) await files.setAgent(key, { ...record, meta: afterCompaction(record.meta) })

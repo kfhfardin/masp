@@ -462,14 +462,14 @@ export class SqliteRepository implements Repository {
   resetWaits(agentID: string, since: number): void {
     this.db.prepare(`UPDATE subspace_wait SET since = ?, waited_s = 0, reads = 0 WHERE agent_id = ? AND since < ?`).run(since, agentID, since)
   }
-  listHeldRoomMessages(platform: Platform, before: number): { agent_id: string; count: number; oldest_at: number }[] {
+  listHeldRoomMessages(platform: Platform, before: number): { id: string; agent_id: string; subspace_id: string; ref: string | null; created_at: number }[] {
     // Only what the recipient could be given: a current member, with participation consent, of a room that is still open (the
     // same readability rule as DispatchService.pending), so a member who left, or never confirmed, is never announced.
-    return this.db.prepare(`SELECT d.agent_id AS agent_id, COUNT(*) AS count, MIN(d.created_at) AS oldest_at FROM dispatch d JOIN agent a ON a.id = d.agent_id
+    return this.db.prepare(`SELECT d.id AS id, d.agent_id AS agent_id, d.subspace_id AS subspace_id, d.ref AS ref, d.created_at AS created_at FROM dispatch d JOIN agent a ON a.id = d.agent_id
       JOIN subspace s ON s.id = d.subspace_id AND s.closed_at IS NULL
       JOIN subspace_member m ON m.subspace_id = d.subspace_id AND m.member = d.agent_id AND m.ended_at IS NULL
       JOIN membership_consent c ON c.subspace_id = d.subspace_id AND c.agent_id = d.agent_id AND c.generation = m.generation
-      WHERE a.platform = ? AND d.kind = 'message' AND d.delivered_at IS NULL AND d.created_at < ? AND d.created_at >= ? GROUP BY d.agent_id`).all(platform, before, before - 86_400_000) as { agent_id: string; count: number; oldest_at: number }[]
+      WHERE a.platform = ? AND d.kind = 'message' AND d.delivered_at IS NULL AND d.created_at < ? AND d.created_at >= ? ORDER BY d.created_at LIMIT 2000`).all(platform, before, before - 86_400_000) as { id: string; agent_id: string; subspace_id: string; ref: string | null; created_at: number }[]
   }
   addUsage(row: UsageRow): void {
     this.db.prepare(`INSERT INTO agent_usage (agent_id, bucket, provider, model, requests, input, cache_write, cache_read, output, reasoning)

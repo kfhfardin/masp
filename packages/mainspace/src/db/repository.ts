@@ -318,7 +318,7 @@ export interface Repository {
   putWait(row: SubspaceWaitRow): void
   resetWaits(agentID: string, since: number): void
   // Room message dispatches still pending for one platform's Agents, created before `before`: per recipient, a count.
-  listHeldRoomMessages(platform: Platform, before: number): { agent_id: string; count: number; oldest_at: number }[]
+  listHeldRoomMessages(platform: Platform, before: number): { id: string; agent_id: string; subspace_id: string; ref: string | null; created_at: number }[]
   health(): boolean
   close(): void
 }

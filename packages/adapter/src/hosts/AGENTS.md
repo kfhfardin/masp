@@ -8,6 +8,7 @@
 
 ## Core functions
 - `patchHostConfig` → `test/patchHostConfig.test.ts` (JSONC and the Codex TOML/JSON path). Semantic no-op edits preserve the original text.
+- `newestCodexEngine` (`codex.ts`) → `test/newestCodexEngine.test.ts`: the engine `codexBinary` returns, after `CODEX_BIN` and PATH, is the newest accepted version among `%LOCALAPPDATA%OpenAICodexin*` and, on Windows, the Codex Store app's `<package root>appesourcescodex.exe` (package roots read with the system's `reg.exe` from the user's AppModel package repository; the WindowsApps folder cannot be listed). An update leaves the older engine in place, so file dates decide nothing (2026-11-24).
 
 ## Boundaries
 - No host restart, native approval or host application upgrade is implicit. Config-only discovery is not verified compatibility.
