@@ -13,6 +13,7 @@ LLD 14 §13.4: on `UserPromptSubmit`, a prompt that is exactly `approved` (`pars
 ## Core functions (the only unit-test targets)
 - `normalizeThread` (store-scoped identity, parents, timestamp units) → `test/normalizeThread.test.ts`
 - `callerThread` (reserved native call metadata validation) → `test/callerThread.test.ts`
+- `staleLock` (`src/state.ts`, for `withThread`) → `test/staleLock.test.ts`: a lock whose holder ended, that stayed empty for 5 s, or older than 60 s, is removed; `drain` skips a busy thread rather than failing the hook's own event
 - `usageFromRollout` (with `findRollout`, `src/usage.ts`) → `test/usageFromRollout.test.ts` (LLD 12: `context_window` from the turn's `model_context_window`)
 - `CodexAdapter.handle` (lifecycle/context) is core but has no unit file; it is covered by I40/I41 and the shared `test-integration/adapters/` duties on the Codex harness.
 

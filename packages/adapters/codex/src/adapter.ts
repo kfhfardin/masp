@@ -48,10 +48,11 @@ export class CodexAdapter {
     const deadline = Date.now() + 1000
     for (const id of nativeThreads(this.store)) {
       if (Date.now() > deadline) break
+      // A busy thread's queue waits for the next pass; it never stops this hook's own event.
       await withThread(this.store, id, async files => {
         const queue = new RegistrationQueue({ client: clientFor(this.store), store: files, log: silentLogger, retry: "next-drain" })
         for (const request of await files.scanPending()) await queue.attempt(request, 0)
-      })
+      }).catch((e: unknown) => { if (!(e instanceof Error && e.message === "CODEX_THREAD_BUSY")) throw e })
     }
   }
   async handle(value: unknown): Promise<Record<string, unknown>> {

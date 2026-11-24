@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync, readdirSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync, unlinkSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { parse } from "smol-toml"
 import { CodexEnrollment, FileStore, MainSpaceClient, adapterHeaders, canonicalPath, codexHomeDir, codexStoreFile, maspDataDir } from "@masp/adapter-core"
@@ -25,6 +25,18 @@ export function writeJson(path: string, value: unknown): void {
 export function nativeThreads(store: Enrollment): string[] {
   try { return readdirSync(join(dataDir(), "codex/threads", store.id)).filter(id => NativeID.safeParse(id).success) } catch { return [] }
 }
+// A thread's lock is left behind when its holder died: its process has ended, or it was killed between creating the file and
+// writing its pid, which leaves the file empty (observed 2026-11-24: empty locks failed every Codex hook for five days, since
+// the hook's queue pass stopped at the first busy thread). Empty or unreadable after STALE_EMPTY_MS, or older than
+// STALE_HELD_MS whatever it says (a Windows pid is reused, and no holder keeps a lock longer than a hook may run), it is stale.
+export const STALE_EMPTY_MS = 5_000
+export const STALE_HELD_MS = 60_000
+export function staleLock(content: string, ageMs: number, alive: (pid: number) => boolean): boolean {
+  if (ageMs >= STALE_HELD_MS) return true
+  const pid = Number(content.trim())
+  if (!content.trim() || !Number.isSafeInteger(pid) || pid <= 0) return ageMs >= STALE_EMPTY_MS
+  return !alive(pid)
+}
 export async function withThread<T>(store: Enrollment, id: string, run: (files: FileStore) => Promise<T>): Promise<T> {
   const dir = threadDir(store, id)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -35,10 +47,9 @@ export async function withThread<T>(store: Enrollment, id: string, run: (files: 
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
       try {
-        const pid = Number(readFileSync(path, "utf8"))
-        if (Number.isSafeInteger(pid) && pid > 0) {
-          try { process.kill(pid, 0) } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") unlinkSync(path) }
-        }
+        const content = readFileSync(path, "utf8")
+        const ageMs = Date.now() - statSync(path).mtimeMs
+        if (staleLock(content, ageMs, (p) => { try { process.kill(p, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH" } })) unlinkSync(path)
       } catch { /* Another caller may have released the lock. */ }
       if (Date.now() >= deadline) throw new Error("CODEX_THREAD_BUSY")
       await new Promise(resolve => setTimeout(resolve, 25))
