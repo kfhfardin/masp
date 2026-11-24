@@ -21,6 +21,7 @@ import {
 import type { DispatchRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import { addressedTo, budgetSince, continuousWake } from "./rooms.js"
+export interface RoomBudgetRoom { subspace_id: string; purpose: string; owner_handle: string; approvedAt: number | null }
 
 // LLD 14 §13.4: deliveries that start or continue a turn of the Agent's (not a read or a tool the Agent called itself).
 const TURN_CHANNELS = new Set<DeliveredVia>(["opencode.synthetic", "opencode.steer", "claude-code.stop", "claude-code.rewake", "codex.stop"])
@@ -126,12 +127,12 @@ export class DispatchService {
     const since = budgetSince(this.clock(), this.repo.getRoomPace(room)?.budget_approved_at ?? null)
     return this.repo.sumConditionTokens(agentID, "room", since) >= this.roomBudget * ROOM_HOLD_FACTOR
   }
-  // The open continuous rooms an Agent is an active member of, and the latest approval among them (for the budget's warnings).
-  roomBudgetOf(agentID: string): { approvedAt: number | null; rooms: { purpose: string; owner_handle: string }[] } {
-    const rooms = this.repo.listSubspaces({ member: agentID, state: "open", limit: 1000 })
+  // The open continuous rooms an Agent is an active member of, each with its own latest approval (for the budget's warnings,
+  // which are per Agent and room).
+  roomBudgetOf(agentID: string): RoomBudgetRoom[] {
+    return this.repo.listSubspaces({ member: agentID, state: "open", limit: 1000 })
       .filter((s) => this.repo.getMember(s.id, agentID)?.ended_at === null && this.isContinuous(s.id))
-    const approvals = rooms.map((s) => this.repo.getRoomPace(s.id)?.budget_approved_at ?? null).filter((t): t is number => t !== null)
-    return { approvedAt: approvals.length ? Math.max(...approvals) : null, rooms: rooms.map((s) => ({ purpose: s.purpose, owner_handle: this.repo.getAgent(s.created_by)?.handle ?? s.created_by })) }
+      .map((s) => ({ subspace_id: s.id, purpose: s.purpose, owner_handle: this.repo.getAgent(s.created_by)?.handle ?? s.created_by, approvedAt: this.repo.getRoomPace(s.id)?.budget_approved_at ?? null }))
   }
   // Held messages become wakeable when the hold ends: a long-poll parked for one of these Agents answers again, as on a new dispatch.
   release(agentIDs: readonly string[]): void {

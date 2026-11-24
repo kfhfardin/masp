@@ -7,7 +7,8 @@ import {
 import { DEFAULT_OPT_LIMITS, DEFAULT_USAGE_LIMITS, type OptLimits, type UsageLimits } from "../config.js"
 import type { AgentRow, Repository, UsageStateRow, UsageWarningRow } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import { budgetSince, roomBudgetWarning } from "./rooms.js"
+import { budgetSince, roomBudgetWarning, warnedKey } from "./rooms.js"
+import type { RoomBudgetRoom } from "./dispatch.js"
 import {
   cacheState, compactionFloor, conditionsAt, growthOf, longStopDue, noticeText, optChannels, optGroup, optRules, parseOpt, planOptNotice, regrowthOf,
   type OptState, type RecentSample,
@@ -181,8 +182,8 @@ export class UsageService {
 
   // LLD 14 §13.4: the continuous-room budget per Agent and 24 hours (MASP_ROOM_UNATTENDED_TOKENS); DispatchService holds at twice it.
   private roomBudget = ROOM_UNATTENDED_TOKENS
-  private roomBudgetOf: ((agentID: string) => { approvedAt: number | null; rooms: { purpose: string; owner_handle: string }[] }) | undefined
-  useRoomBudget(tokens: number, of?: (agentID: string) => { approvedAt: number | null; rooms: { purpose: string; owner_handle: string }[] }): void { this.roomBudget = tokens; this.roomBudgetOf = of }
+  private roomBudgetOf: ((agentID: string) => readonly RoomBudgetRoom[]) | undefined
+  useRoomBudget(tokens: number, of?: (agentID: string) => readonly RoomBudgetRoom[]): void { this.roomBudget = tokens; this.roomBudgetOf = of }
 
   // LLD 12 §7.2: where optimization notices go. Without a sink the rules still write their warnings.
   sendNoticesTo(sink: NoticeSink): void { this.notices = sink }
@@ -226,11 +227,13 @@ export class UsageService {
       const warned = state ? JSON.parse(state.warned) as Record<string, number> : {}
       // LLD 14 §13.4: the room budget's warnings are not optimization advice, so they are raised even with the rules switched off.
       if (accepted.some(s => s.kind === "room")) {
-        // Counted from the latest approval of more by an owner Agent's user, when there is one (§13.4), so the warnings come again.
-        const of = this.roomBudgetOf?.(agent.id) ?? { approvedAt: null, rooms: [] }
-        const about = of.rooms.length ? { purpose: of.rooms.map(r => r.purpose).join("; ").slice(0, 300), owner_handle: [...new Set(of.rooms.map(r => r.owner_handle))].join(", ") } : {}
-        const fired = roomBudgetWarning(this.repo.sumConditionTokens(agent.id, "room", budgetSince(now, of.approvedAt)), this.roomBudget, warned, now, of.approvedAt, about)
-        if (fired) this.warn(agent, fired, now, warned)
+        // One warning per room the Agent is in, saying which room (owner, 2026-11-23), each counted from that room's own latest
+        // approval by its owner Agent's user (§13.4), so approving one room does not move another room's warnings.
+        for (const room of this.roomBudgetOf?.(agent.id) ?? []) {
+          const about = { subspace_id: room.subspace_id, purpose: room.purpose.slice(0, 200), owner_handle: room.owner_handle }
+          const fired = roomBudgetWarning(this.repo.sumConditionTokens(agent.id, "room", budgetSince(now, room.approvedAt)), this.roomBudget, warned, now, room.approvedAt, about)
+          if (fired) { this.warn(agent, fired, now, warned); warned[warnedKey(fired.rule, room.subspace_id)] = now }
+        }
       }
       const ats = accepted.map(s => s.at)
       const stated = accepted.map(s => s.context_window).filter((w): w is number => w !== undefined)

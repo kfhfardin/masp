@@ -38,6 +38,6 @@ it("continues only the owner's held continuous rooms, with a new allowance, and 
     expect(f.dispatch.budgetHeld(room, f.b)).toBe(false)
     f.repo.addUsageCondition({ agent_id: f.b, bucket: bucket + USAGE_BUCKET_MS, condition: "room", requests: 1, tokens: 1 })
     expect(f.dispatch.budgetHeld(room, f.b)).toBe(true)
-    expect(f.dispatch.roomBudgetOf(f.b)).toEqual({ approvedAt: 1_800_000_000_000, rooms: [{ purpose: "Review", owner_handle: "@owner-agent" }] })
+    expect(f.dispatch.roomBudgetOf(f.b)).toEqual([{ subspace_id: room, purpose: "Review", owner_handle: "@owner-agent", approvedAt: 1_800_000_000_000 }])
   } finally { f.repo.close() }
 })

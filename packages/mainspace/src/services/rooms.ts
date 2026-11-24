@@ -48,9 +48,11 @@ export function paceAfter(pace: RoomPace, event: "turn" | "progress" | "prompt",
 // §13.4 (owner, 2026-11-23): the user is warned when an Agent's continuous-room tokens of the last 24 hours reach its budget, and
 // the room goes on; at ROOM_HOLD_FACTOR times the budget its room messages stop starting turns (DispatchService) and the user is
 // warned again. Each warning at most once per window, and again after the owner Agent's user approved more (`approvedAt`, with
-// `spent` counted from `budgetSince`). `about` names the rooms for the held warning's wording (purpose and owner handle: metadata).
+// `spent` counted from `budgetSince`). `about` names the room the warning is for (owner, 2026-11-23: a warning says which room):
+// its id, purpose and owner handle (metadata). With a room id, "once" is per Agent and room (`warnedKey`).
+export const warnedKey = (rule: string, room?: string): string => room ? `${rule}:${room}` : rule
 export function roomBudgetWarning(spent: number, budget: number, warned: Readonly<Record<string, number>>, now: number, approvedAt: number | null = null, about: Readonly<Record<string, string>> = {}): { rule: "room_budget" | "room_budget_held"; detail: Record<string, number | string> } | undefined {
-  const due = (rule: string) => { const at = warned[rule] ?? -Infinity; return at <= now - ROOM_BUDGET_WINDOW_MS || (approvedAt !== null && at < approvedAt) }
+  const due = (rule: string) => { const at = warned[warnedKey(rule, about.subspace_id)] ?? -Infinity; return at <= now - ROOM_BUDGET_WINDOW_MS || (approvedAt !== null && at < approvedAt) }
   const detail = { tokens: spent, budget, hold_at: budget * ROOM_HOLD_FACTOR, ...about }
   if (spent >= budget * ROOM_HOLD_FACTOR) return due("room_budget_held") ? { rule: "room_budget_held", detail } : undefined
   if (spent >= budget && due("room_budget")) return { rule: "room_budget", detail }

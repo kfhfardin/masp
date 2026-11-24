@@ -96,3 +96,12 @@ it("counts from the approval and warns again after it", () => {
   expect(roomBudgetWarning(120, 100, warned, now, now - 10_000)).toMatchObject({ rule: "room_budget" })
   expect(roomBudgetWarning(120, 100, warned, now, now - 90_000)).toBeUndefined()     // warned after that approval
 })
+
+// Owner (2026-11-23): a warning says which room it is for, and "once" is per Agent and room.
+it("raises the budget warning once per room, naming it", () => {
+  const day = 24 * 60 * 60_000
+  const x = { subspace_id: "sub_x", purpose: "Room X", owner_handle: "@owner" }, y = { ...x, subspace_id: "sub_y", purpose: "Room Y" }
+  expect(roomBudgetWarning(100, 100, {}, day, null, x)).toEqual({ rule: "room_budget", detail: { tokens: 100, budget: 100, hold_at: 200, ...x } })
+  expect(roomBudgetWarning(100, 100, { "room_budget:sub_x": day }, day + 1, null, x)).toBeUndefined()
+  expect(roomBudgetWarning(100, 100, { "room_budget:sub_x": day }, day + 1, null, y)).toMatchObject({ rule: "room_budget", detail: { purpose: "Room Y" } })
+})
