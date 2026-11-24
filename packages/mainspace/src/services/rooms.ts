@@ -1,4 +1,4 @@
-import { ROOM_BUDGET_WINDOW_MS, ROOM_HOLD_FACTOR, ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, USAGE_BUCKET_MS, type Delivery } from "@masp/shared"
+import { ROOM_BUDGET_WINDOW_MS, ROOM_HOLD_FACTOR, ROOM_PACE_WINDOW_MS, ROOM_QUIET_TURNS, ROOM_SUBSTANCE_CHARS, USAGE_BUCKET_MS, type Delivery } from "@masp/shared"
 type HeldReason = NonNullable<Delivery["reason"]>
 
 // LLD 14 Part B (§13): the rules of a continuous room, pure. DispatchService asks `continuousWake` whether a room message may
@@ -11,10 +11,12 @@ export const FRESH_PACE: RoomPace = { quiet: 0, paused_at: null }
 // owner Agent's user typed `approved` for the room at `approvedAt`, the bucket after the one that holds the approval, so the room
 // gets another full allowance (up to twice the budget again). Usage is kept per 10-minute bucket; the tokens of the rest of the
 // approval's bucket are not counted, which errs towards the user's decision.
-export function budgetSince(now: number, approvedAt: number | null): number {
-  const window = Math.floor((now - ROOM_BUDGET_WINDOW_MS) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS
+// With `windowMs` ROOM_PACE_WINDOW_MS it is the first bucket of the hourly pace, which an approval also starts again.
+export function budgetSince(now: number, approvedAt: number | null, windowMs = ROOM_BUDGET_WINDOW_MS): number {
+  const window = Math.floor((now - windowMs) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS
   return approvedAt === null ? window : Math.max(window, Math.floor(approvedAt / USAGE_BUCKET_MS) * USAGE_BUCKET_MS + USAGE_BUCKET_MS)
 }
+export const paceSince = (now: number, approvedAt: number | null): number => budgetSince(now, approvedAt, ROOM_PACE_WINDOW_MS)
 
 // §13.2: a message is for a member when its `to` names that member; in a room of two, a message with no `to` is for the other
 // member. In a larger room a message with no `to` wakes nobody: the members get it at their next turn.
@@ -23,9 +25,11 @@ export function addressedTo(to: readonly string[] | null, member: string, active
 }
 
 // Whether a continuous room's message may wake this member now, and if not, why (the sender's receipt says it).
-export function continuousWake(f: { addressed: boolean; paused: boolean; budgetLeft: boolean; cold: boolean }): { wake: true } | { wake: false; reason: HeldReason } {
+// `paced`: the member's continuous-room tokens of the last hour reached the hourly pace (ROOM_HOUR_SHARE).
+export function continuousWake(f: { addressed: boolean; paused: boolean; budgetLeft: boolean; cold: boolean; paced?: boolean }): { wake: true } | { wake: false; reason: HeldReason } {
   if (f.paused || !f.budgetLeft) return { wake: false, reason: "paused" }
   if (!f.addressed) return { wake: false, reason: "not_addressed" }
+  if (f.paced) return { wake: false, reason: "wake_limit" }
   if (f.cold) return { wake: false, reason: "cold" }
   return { wake: true }
 }

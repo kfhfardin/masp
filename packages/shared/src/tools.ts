@@ -57,6 +57,7 @@ export type RosterView = z.infer<typeof RosterView>
 export const WhoamiInput = z.object({ agent_id: z.string().min(1) })
 export const WhoamiOutput = RosterEntry.extend({ created_at: z.number().int(), origin: z.enum(["live", "backfill"]) })
 
+export const AGENTS_PAGE = 20
 export const AgentsInput = z.object({
   agent_id: z.string().min(1).optional(),
   active_only: z.boolean().default(false),
@@ -65,11 +66,15 @@ export const AgentsInput = z.object({
   kind: AgentKind.optional(),
   query: z.string().max(200).optional(),
   cursor: z.string().optional(),
-  limit: z.number().int().min(1).max(200).default(50),
+  limit: z.number().int().min(1).max(200).default(AGENTS_PAGE),
 })
 export type AgentsInput = z.infer<typeof AgentsInput>
+// A masp_agents row: the roster entry without the full directory path (the space names it) and the absolute last_seen
+// (seen_ago_s says it). Every byte of a tool result stays in the conversation and is read back on every later request.
+export const DirectoryEntry = RosterEntry.omit({ directory: true, last_seen: true })
+export type DirectoryEntry = z.infer<typeof DirectoryEntry>
 export const AgentsOutput = z.object({
-  agents: z.array(RosterEntry),
+  agents: z.array(DirectoryEntry),
   next_cursor: z.string().nullable(),
   total: z.number().int(),
   total_active: z.number().int(),
@@ -109,12 +114,12 @@ export const DISCOVERY_TOOLS = {
     output: WhoamiOutput,
   },
   masp_agents: {
-    description: "Other agents in this MainSpace. By default every agent (any presence, newest activity first, paginated); active_only: true gives the small table of agents seen in the last few minutes. Filters: platform, space, kind, query (handle, title, summary, space). Pass your agent_id so you are marked as self.",
+    description: "Other agents in this MainSpace, newest activity first, paginated; active_only: true lists only those seen in the last few minutes. Filters: platform, space, kind, query (handle, title, summary, space). Pass your agent_id so you are marked as self.",
     input: AgentsInput,
     output: AgentsOutput,
   },
   masp_describe: {
-    description: "Set your own header: a title naming your current work (max 80 chars; it replaces your host's session title for every agent and the owner), a one-line summary of what you are doing now (max 280 chars), and/or your handle (@name, lowercase letters, digits, dashes; must not be in use by another active agent). Set the title and summary when you start and update them whenever your work changes. Describe the task, never secrets or your user's words; an empty string clears a field. Others see it at once.",
+    description: "Set your own header, which other agents and the owner see at once: a title naming your current task (it replaces your host's session title), a one-line summary of what you are doing, and/or your handle. Set them when a task starts and when it changes. Describe the work, never secrets or your user's words; an empty string clears a field.",
     input: DescribeInput,
     output: RosterEntry,
   },
@@ -137,29 +142,29 @@ export const DISCOVERY_TOOL_JSON_SCHEMAS: Record<DiscoveryToolName, Record<strin
   masp_agents: {
     type: "object",
     properties: {
-      active_only: { type: "boolean", description: "Only agents seen in the last few minutes (the active table). Default false: every agent." },
-      platform: str("Filter by platform", { enum: [...Platform.options] }),
-      space: str("Filter by space key (the normalised project directory)"),
-      kind: str("thread or subagent", { enum: [...AgentKind.options] }),
-      query: str("Substring over handle, title, summary, work line and space name", { maxLength: 200 }),
-      cursor: str("Pagination cursor from a previous call"),
-      limit: { type: "integer", minimum: 1, maximum: 200, description: "Page size, default 50" },
+      active_only: { type: "boolean", description: "Only agents seen in the last few minutes" },
+      platform: { type: "string", enum: [...Platform.options] },
+      space: str("Space key"),
+      kind: { type: "string", enum: [...AgentKind.options] },
+      query: str("Text in handle, title, summary or space", { maxLength: 200 }),
+      cursor: str("next_cursor of the previous page"),
+      limit: { type: "integer", minimum: 1, maximum: 200, description: `Page size, default ${AGENTS_PAGE}` },
     },
     additionalProperties: false,
   },
   masp_describe: {
     type: "object",
     properties: {
-      handle: str("Your new handle: @ plus lowercase letters, digits and dashes; must not be in use by another active agent", { pattern: HANDLE_PATTERN.source }),
-      title: str("A short title naming your current work (max 80 chars); replaces your host's session title; empty string clears it", { maxLength: TITLE_MAX }),
-      summary: str("One line about what you are doing (max 280 chars); empty string clears it", { maxLength: SUMMARY_MAX }),
+      handle: str("@name, not in use by another active agent", { pattern: HANDLE_PATTERN.source }),
+      title: str("A few words naming your current task", { maxLength: TITLE_MAX }),
+      summary: str("One line on what you are doing", { maxLength: SUMMARY_MAX }),
     },
     additionalProperties: false,
   },
   masp_inbox: {
     type: "object",
     properties: {
-      state: str("pending (default): only what you have not seen; all: every dispatch sent to you", { enum: ["pending", "all"] }),
+      state: str("pending (default): unseen only; all: every dispatch", { enum: ["pending", "all"] }),
       limit: { type: "integer", minimum: 1, maximum: 100, description: "Default 20" },
     },
     additionalProperties: false,

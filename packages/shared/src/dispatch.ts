@@ -19,6 +19,11 @@ export const ROOM_BUDGET_WINDOW_MS = 24 * 60 * 60_000
 // LLD 14 §13.4 (owner, 2026-11-23): at the budget the user is warned and the room goes on; only at this multiple of it does MASP
 // stop starting turns for that Agent's room messages, and warn again. Held messages reach the Agent at its next turn.
 export const ROOM_HOLD_FACTOR = 2
+// LLD 14 §13.4 (owner, 2026-11-24): the hourly pace. In any hour an Agent's continuous rooms may use at most 1/ROOM_HOUR_SHARE of
+// the daily budget before their messages stop starting turns for it until the hour has passed (held as `wake_limit`), so a
+// runaway room is stopped within the hour instead of running through the whole budget in a few hours.
+export const ROOM_HOUR_SHARE = 8
+export const ROOM_PACE_WINDOW_MS = 60 * 60_000
 export const ROOM_QUIET_TURNS = 3                         // unattended turns in a row without progress pause the room
 export const ROOM_SUBSTANCE_CHARS = 200                   // a message longer than this is progress; so is a field change or a secret
 

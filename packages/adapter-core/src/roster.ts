@@ -6,10 +6,14 @@ import type { Logger } from "./log.js"
 // the provenance rule. Pure; identical on every platform.
 
 export interface RenderOptions {
-  maxLines?: number | undefined   // active entries shown inline; the rest become a count
+  maxLines?: number | undefined   // active entries shown inline; the rest become a count (at most ROSTER_LINES_MAX)
   saysMax?: number | undefined    // chars of `says:` shown
-  recovery?: boolean | undefined  // false leaves out the one-time recovery digest (for a text that is reused)
 }
+
+// One line cap on every host (platform uniformity): ROSTER_LINES by default, configurable up to ROSTER_LINES_MAX, so no host's
+// context block can grow past a bounded size. Every byte of it is read back on every later request of the context.
+export const ROSTER_LINES = 10
+export const ROSTER_LINES_MAX = 25
 
 export const PLATFORM_LABEL: Record<string, string> = { opencode: "OpenCode", "claude-code": "Claude Code", codex: "Codex" }
 const label = (p: string) => PLATFORM_LABEL[p] ?? p
@@ -33,7 +37,7 @@ export const WORKING_RULES = "Working efficiently (this does not limit your reas
 const cut = (s: string, max: number) => (s.length <= max ? s : s.slice(0, Math.max(0, max - 1)).trimEnd() + "…")
 
 export function renderContext(view: RosterView, selfID: string, opts: RenderOptions = {}): string {
-  const maxLines = opts.maxLines ?? 10
+  const maxLines = Math.min(opts.maxLines ?? ROSTER_LINES, ROSTER_LINES_MAX)
   const saysMax = opts.saysMax ?? 80
   const self = view.active.find((e) => e.agent_id === selfID)
   const others = view.active.filter((e) => e.agent_id !== selfID)
@@ -73,7 +77,7 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
     if (own) {
       const vault = own.vault.length ? own.vault.join(", ") + " (values hidden)" : "empty"
       lines.push(`Your private memory (only you can read it; it survives compaction): ${own.notes} notes, fields: ${own.fields.length ? own.fields.join(", ") : "none"}, vault: ${vault}. Use subspace_id "self" with masp_subspace_read, masp_subspace_say (a note), masp_field_set (current state), masp_secret_put (a secret) and masp_secret_take (reveal it again). Save there only what you would need after a compaction: a decision, the task state when it changes materially, a secret you receive.`)
-      if (own.recovery && opts.recovery !== false) lines.push(own.recovery)
+      if (own.recovery) lines.push(own.recovery)
     }
   }
   if (view.subspaces?.working_rules) lines.push(WORKING_RULES)

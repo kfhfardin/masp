@@ -11,8 +11,8 @@ export function relayTools(bound = false): Tool[] {
         name, description: definition.description,
         inputSchema: { ...input, type: "object" as const, properties: {
           ...(input.properties as Record<string, unknown>),
-          agent_id: { type: "string", description: "Bound by the host hook" },
-          agent_token: { type: "string", description: "Injected by the host hook; leave unset" },
+          agent_id: { type: "string" },
+          agent_token: { type: "string", description: "Set by the host hook; leave unset" },
         } },
       }
     }),

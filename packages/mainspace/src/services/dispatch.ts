@@ -5,6 +5,7 @@ import {
   ROOM_WAKE_WINDOW_MS,
   OPT_NOTICE_REF,
   ROOM_HOLD_FACTOR,
+  ROOM_HOUR_SHARE,
   ROOM_MODE_FIELD,
   ROOM_UNATTENDED_TOKENS,
   dispatchID,
@@ -20,7 +21,7 @@ import {
 } from "@masp/shared"
 import type { DispatchRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import { addressedTo, budgetSince, continuousWake } from "./rooms.js"
+import { addressedTo, budgetSince, continuousWake, paceSince } from "./rooms.js"
 export interface RoomBudgetRoom { subspace_id: string; purpose: string; owner_handle: string; approvedAt: number | null }
 
 // LLD 14 §13.4: deliveries that start or continue a turn of the Agent's (not a read or a tool the Agent called itself).
@@ -119,6 +120,7 @@ export class DispatchService {
       addressed: addressedTo(toMembers ? JSON.parse(toMembers) as string[] : null, agentID, active),
       paused: (this.repo.getRoomPace(room)?.paused_at ?? null) !== null,
       budgetLeft: !this.budgetHeld(room, agentID),
+      paced: this.paced(room, agentID),
       cold: Boolean(this.cacheOf && holdsFor(this.cacheOf(agentID), this.coldWakeMax)),
     })
   }
@@ -126,6 +128,11 @@ export class DispatchService {
   budgetHeld(room: string, agentID: string): boolean {
     const since = budgetSince(this.clock(), this.repo.getRoomPace(room)?.budget_approved_at ?? null)
     return this.repo.sumConditionTokens(agentID, "room", since) >= this.roomBudget * ROOM_HOLD_FACTOR
+  }
+  // §13.4 hourly pace: this member's `room` tokens of the last hour (or since the room's latest approval) reached the share.
+  paced(room: string, agentID: string): boolean {
+    const since = paceSince(this.clock(), this.repo.getRoomPace(room)?.budget_approved_at ?? null)
+    return this.repo.sumConditionTokens(agentID, "room", since) >= this.roomBudget / ROOM_HOUR_SHARE
   }
   // The open continuous rooms an Agent is an active member of, each with its own latest approval (for the budget's warnings,
   // which are per Agent and room).

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
-import { ROOM_HOLD_FACTOR, ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS } from "@masp/shared"
-import { addressedTo, budgetSince, continuousWake, paceAfter, roomBudgetWarning, FRESH_PACE } from "../src/services/rooms.js"
+import { ROOM_HOLD_FACTOR, ROOM_HOUR_SHARE, ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS } from "@masp/shared"
+import { addressedTo, budgetSince, continuousWake, paceAfter, paceSince, roomBudgetWarning, FRESH_PACE } from "../src/services/rooms.js"
 import { fixture } from "./subspace-fixture.js"
 
 // LLD 14 Part B (§13.2, §13.4): the rules of a continuous room, then the same rules through the services.
@@ -104,4 +104,29 @@ it("raises the budget warning once per room, naming it", () => {
   expect(roomBudgetWarning(100, 100, {}, day, null, x)).toEqual({ rule: "room_budget", detail: { tokens: 100, budget: 100, hold_at: 200, ...x } })
   expect(roomBudgetWarning(100, 100, { "room_budget:sub_x": day }, day + 1, null, x)).toBeUndefined()
   expect(roomBudgetWarning(100, 100, { "room_budget:sub_x": day }, day + 1, null, y)).toMatchObject({ rule: "room_budget", detail: { purpose: "Room Y" } })
+})
+
+// Owner (2026-11-24): the hourly pace. A member whose continuous-room tokens of the last hour reach an eighth of the daily budget
+// is not woken until the hour has passed (`wake_limit`); an approval starts the hour again. The budget's hold still comes first.
+it("paces a member per hour: held as wake_limit at the hourly share, free again after the hour or an approval", () => {
+  const hour = 60 * 60_000, now = 1_000 * hour + 7 * 60_000
+  expect(paceSince(now, null)).toBe(Math.floor((now - hour) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS)
+  expect(paceSince(now, now - 1000)).toBe(Math.floor((now - 1000) / USAGE_BUCKET_MS) * USAGE_BUCKET_MS + USAGE_BUCKET_MS)
+  const ok = { addressed: true, paused: false, budgetLeft: true, cold: false }
+  expect(continuousWake({ ...ok, paced: true })).toEqual({ wake: false, reason: "wake_limit" })
+  expect(continuousWake({ ...ok, paced: true, budgetLeft: false })).toEqual({ wake: false, reason: "paused" })
+  const f = fixture()
+  try {
+    const room = f.open()
+    f.rooms.fieldSet(room, "mode", { agent_id: f.a, type: "text", value: "continuous" })
+    const bucket = Math.floor(1_800_000_000_000 / USAGE_BUCKET_MS) * USAGE_BUCKET_MS   // at the fixture clock
+    const reason = (text: string) => f.dispatch.deliveryFor(room, f.rooms.say(room, { agent_id: f.a, text }).message_id, [f.b], 600_000)[0]!.reason
+    // Tokens older than the hour count for the day only.
+    f.repo.addUsageCondition({ agent_id: f.b, bucket: bucket - 2 * hour, condition: "room", requests: 1, tokens: ROOM_UNATTENDED_TOKENS })
+    expect(reason("old tokens")).not.toBe("wake_limit")
+    f.repo.addUsageCondition({ agent_id: f.b, bucket, condition: "room", requests: 1, tokens: ROOM_UNATTENDED_TOKENS / ROOM_HOUR_SHARE - 1 })
+    expect(reason("just under")).not.toBe("wake_limit")
+    f.repo.addUsageCondition({ agent_id: f.b, bucket, condition: "room", requests: 1, tokens: 1 })
+    expect(reason("at the pace")).toBe("wake_limit")
+  } finally { f.repo.close() }
 })

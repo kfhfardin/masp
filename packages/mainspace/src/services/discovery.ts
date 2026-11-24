@@ -82,7 +82,7 @@ export class DiscoveryService {
       .map((r) => forViewer(this.entry(r, now, cutoff, handles), viewer))
       .filter((e) => (input.space ? e.space.key === input.space : true))
       .filter((e) => (q ? [e.handle, e.title ?? "", e.summary ?? "", e.space.name].some((v) => v.toLowerCase().includes(q)) : true))
-      .map((e) => (input.agent_id && e.agent_id === input.agent_id ? { ...e, self: true } : e))
+      .map(({ directory: _d, last_seen: _l, ...e }) => (input.agent_id && e.agent_id === input.agent_id ? { ...e, self: true } : e))
     const counts = this.repo.countAgents("prn_local", cutoff)
     return { agents: entries, next_cursor: page.next_cursor, total: counts.total, total_active: counts.online ?? 0, window_min: this.windowMin() }
   }

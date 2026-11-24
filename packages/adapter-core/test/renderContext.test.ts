@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { RosterEntry, RosterView } from "@masp/shared"
-import { MASP_RULES, WORKING_RULES, renderContext, RosterClient } from "../src/roster.js"
+import { MASP_RULES, ROSTER_LINES, ROSTER_LINES_MAX, WORKING_RULES, renderContext, RosterClient } from "../src/roster.js"
 
 const entry = (over: Partial<RosterEntry>): RosterEntry => ({
   agent_id: "agt_x", handle: "@opencode-xxxx", platform: "opencode", kind: "thread", parent_handle: null,
@@ -157,4 +157,14 @@ it("carries the working rules once when MainSpace says so, and never otherwise",
   expect(WORKING_RULES).toMatch(/^Working efficiently \(this does not limit your reasoning or your checks\)/)
   expect(renderContext(section(false), "agt_me")).not.toContain(WORKING_RULES)
   expect(renderContext(section(), "agt_me")).not.toContain(WORKING_RULES)
+})
+
+// One line cap on every host (owner, 2026-11-24): ROSTER_LINES by default and never more than ROSTER_LINES_MAX, whatever a host's
+// configuration asks for, so the block every request reads back stays bounded and the same across hosts.
+it("shows ROSTER_LINES active agents by default and at most ROSTER_LINES_MAX on any host", () => {
+  const others = Array.from({ length: 60 }, (_, i) => entry({ agent_id: `agt_${i}`, handle: `@opencode-${String(i).padStart(4, "0")}` }))
+  const shown = (maxLines?: number) => renderContext(view([entry({ agent_id: "agt_me", handle: "@opencode-7f3a" }), ...others]), "agt_me", { maxLines }).split("\n").filter((l) => l.startsWith("- @")).length
+  expect(shown()).toBe(ROSTER_LINES)
+  expect(shown(3)).toBe(3)
+  expect(shown(200)).toBe(ROSTER_LINES_MAX)
 })

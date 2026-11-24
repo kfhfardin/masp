@@ -147,7 +147,7 @@ Shared schemas: `tools.ts`, `agent.ts` (including `spaceOf`) and room-context sc
 
 ## 10. Configuration
 
-`MASP_ACTIVE_WINDOW_MIN`, `MASP_ROSTER_MAX`, `MASP_MCP`, `MASP_SELF_DIGEST_MAX`/`MASP_SELF_DIGEST_NOTES` and the OpenCode `roster` options (`enabled`, `maxLines`; `refreshMs` is retired) govern the current behavior. See DEPLOY.md for defaults and host configuration. No OAuth or capability-key configuration is implemented.
+`MASP_ACTIVE_WINDOW_MIN`, `MASP_ROSTER_MAX`, `MASP_MCP`, `MASP_SELF_DIGEST_MAX`/`MASP_SELF_DIGEST_NOTES` and the OpenCode `roster` options (`enabled`, `maxLines`; `refreshMs` is retired). The active table shows `ROSTER_LINES` (10) agents on every host by default, and `renderContext` never shows more than `ROSTER_LINES_MAX` (25) whatever a host's configuration asks for (owner, 2026-11-24: one cap on every host; OpenCode's default was 25, and up to 200 could be configured). The same cap bounds the rooms and invitations listed. OpenCode repeats the block it sent, recovery digest included, on later requests of the same context, as Claude Code and Codex keep it in their history (it was saved without the digest, so the model lost the digest after one request and the cache was rewritten once from that turn) govern the current behavior. See DEPLOY.md for defaults and host configuration. No OAuth or capability-key configuration is implemented.
 
 ## 11. Security notes
 

@@ -167,8 +167,9 @@ export default Plugin.define({
               appendText(users[users.length - 1]!, part.text)
               injected = true
               if (view?.active.some((e) => e.agent_id === rec.agentID)) {
-                // The recovery digest is delivered once, with this request; the text repeated afterwards leaves it out.
-                await store.setAgent(c.sessionID, { ...rec, meta: { ...rec.meta, contextAnchor: { turn: users.length, text: renderContext(view, rec.agentID, { maxLines: options.roster.maxLines, recovery: false }) } } })
+                // The text repeated afterwards is exactly the text sent, recovery digest included: the model keeps the digest
+                // for the rest of this context, as on Claude Code and Codex, and every later request repeats this one byte for byte.
+                await store.setAgent(c.sessionID, { ...rec, meta: { ...rec.meta, contextAnchor: { turn: users.length, text: part.text } } })
               }
             }
           }

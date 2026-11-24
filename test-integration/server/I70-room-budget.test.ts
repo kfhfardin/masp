@@ -45,8 +45,9 @@ it("I70a: the 24-hour room token budget warns the user at the budget, holds an A
   expect(receipt(first)).toEqual({ "@i70-spender": "will_wake" })
   expect((await pending(b, room))[0]).toMatchObject({ continuous: true })
   expect((await pending(b, room))[0]!.wake).toBeUndefined()
-  // Over the budget inside the window (owner, 2026-11-23): the user is warned once and the room goes on.
-  await reportUsage(base(), b, "opencode", [usageSample(Date.now(), { kind: "room", cache_read: 150_000 })])
+  // Over the budget inside the window (owner, 2026-11-23): the user is warned once and the room goes on. The tokens are two hours
+  // old, so the hourly pace (an eighth of the budget in any hour, owner 2026-11-24) does not hold the message.
+  await reportUsage(base(), b, "opencode", [usageSample(Date.now() - 2 * 60 * 60_000, { kind: "room", cache_read: 150_000 })])
   expect(receipt(await say(room, a, "I70 budget warned"))).toEqual({ "@i70-spender": "will_wake" })
   expect((await warnings(b)).map(w => w.rule)).toEqual(["room_budget"])
   expect((await warnings(b))[0]!.detail).toMatchObject({ budget: BUDGET, hold_at: 2 * BUDGET })

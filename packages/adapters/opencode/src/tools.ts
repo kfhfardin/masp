@@ -19,7 +19,7 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
     execute: async (_input, ctx) => {
       const id = await self(ctx.sessionID)
       const out = id ? await deps.client.whoami(id) : notRegistered
-      return { content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out) }
     },
   }
 
@@ -33,7 +33,7 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
       const args: Partial<AgentsInput> = parsed.success ? parsed.data : {}
       if (id) args.agent_id = id
       const out = await deps.client.agents(args)
-      return { content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out) }
     },
   }
 
@@ -52,7 +52,7 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
       if (parsed.data.summary !== undefined) patch.summary = parsed.data.summary
       const r = await deps.client.describe(id, patch)
       const out = r.kind === "ok" ? r.value : { error: (r.body as { error?: string } | null)?.error ?? `HTTP ${r.status}`, ...(typeof r.body === "object" && r.body ? r.body : {}) }
-      return { content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out) }
     },
   }
 
@@ -67,7 +67,7 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
       const parsed = DISCOVERY_TOOLS.masp_inbox.input.omit({ agent_id: true }).safeParse(input ?? {})
       const args = parsed.success ? parsed.data : { state: "pending" as const, limit: 20 }
       const out = await deps.client.inbox(id, args.state, args.limit)
-      return { content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out) }
     },
   }
 
@@ -81,7 +81,7 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
       const parsed = DISCOVERY_TOOLS.masp_ack.input.omit({ agent_id: true }).safeParse(input ?? {})
       if (!parsed.success) return { content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
       const out = await deps.client.ack(parsed.data.dispatch_id, id, parsed.data.note)
-      return { content: JSON.stringify(out, null, 2) }
+      return { content: JSON.stringify(out) }
     },
   }
 
