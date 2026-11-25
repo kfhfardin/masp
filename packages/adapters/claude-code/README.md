@@ -5,7 +5,7 @@ The Claude Code hook adapter for [MASP](https://github.com/kfhfardin/masp). Clau
 This workspace (`@masp/host-claude-code`) is a private build input bundled into `@kfhfardin/masp-adapter`. The former standalone `@kfhfardin/claude-code-masp` package is retired.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.1 setup   # configures Claude Code and every other host it finds
+npx --yes @kfhfardin/masp-adapter@0.12.2 setup   # configures Claude Code and every other host it finds
 ```
 
 New sessions use MASP at once. In a session that was already open during setup, run `/mcp` and reconnect `masp` once; later upgrades need nothing. `--platform claude-code` limits setup to Claude Code.

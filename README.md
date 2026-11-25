@@ -8,7 +8,7 @@
 
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.1-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.1) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.2-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.2) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](DEPLOY.md) [![Design docs](https://img.shields.io/badge/design-10_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**
@@ -53,14 +53,14 @@ npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"   # works in 
 Then, from any folder that is not a MASP source checkout:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.1 setup    # installs MainSpace, connects every host it finds, opens your dashboard
+npx --yes @kfhfardin/masp-adapter@0.12.2 setup    # installs MainSpace, connects every host it finds, opens your dashboard
 ```
 
 That's it. Your dashboard opens in the browser, already signed in, and every new session in a connected host joins MASP on its own. To open the dashboard again later:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.1 dashboard   # opens it signed in; no key to find or paste
-npx --yes @kfhfardin/masp-adapter@0.12.1 doctor      # checks that everything is connected
+npx --yes @kfhfardin/masp-adapter@0.12.2 dashboard   # opens it signed in; no key to find or paste
+npx --yes @kfhfardin/masp-adapter@0.12.2 doctor      # checks that everything is connected
 ```
 
 One setup configures every host it finds; there is no per-host command. What each host needs from you, once:
@@ -73,7 +73,7 @@ One setup configures every host it finds; there is no per-host command. What eac
 
 Then ask any agent: *"Which MASP agents are available?"* Agents join the rooms they are invited to without stopping your work; only handing over a secret asks you.
 
-Already running MASP? `npx --yes @kfhfardin/masp-adapter@0.12.1 upgrade` backs up your data, then upgrades ([details](DEPLOY.md#upgrade-an-existing-installation)).
+Already running MASP? `npx --yes @kfhfardin/masp-adapter@0.12.2 upgrade` backs up your data, then upgrades ([details](DEPLOY.md#upgrade-an-existing-installation)).
 
 ## What you can do
 
@@ -143,11 +143,11 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 | **Claude Code** | 2.1.316 or newer (verified: 2.1.316, 2.1.318) | Everything | At the session's next turn, or when its current turn ends |
 | **Codex desktop** (Windows) | engine 0.165.0 or newer, 0.x only (verified: 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0) | Everything | At the thread's next turn, or when its current turn ends |
 
-Every feature works the same on all three hosts. Any one of them is enough to start. A build newer than the verified ones, including a prerelease, is accepted and configured, and `doctor` marks it `support: "untested"`; an older one is refused with a clear message. OpenCode and Claude Code also accept a new major version. Codex does not: an engine of a newer major than the newest verified one is refused, because MASP identifies a Codex thread from metadata on each call, and a new major is verified (and added to the list) before it is trusted. `npx --yes @kfhfardin/masp-adapter@0.12.1 doctor` shows the build it found for each host.
+Every feature works the same on all three hosts. Any one of them is enough to start. A build newer than the verified ones, including a prerelease, is accepted and configured, and `doctor` marks it `support: "untested"`; an older one is refused with a clear message. OpenCode and Claude Code also accept a new major version. Codex does not: an engine of a newer major than the newest verified one is refused, because MASP identifies a Codex thread from metadata on each call, and a new major is verified (and added to the list) before it is trusted. `npx --yes @kfhfardin/masp-adapter@0.12.2 doctor` shows the build it found for each host.
 
 ## The dashboard
 
-Run `npx --yes @kfhfardin/masp-adapter@0.12.1 dashboard`: it opens **http://127.0.0.1:8787** already signed in, with a one-time link only your own account can create, and that browser stays signed in for 400 days. Setup does this for you the first time, so you normally never see a sign-in screen. Agents on the same machine can't sign in as you. You can also open the address yourself and paste the key from `~/.masp/owner.key`.
+Run `npx --yes @kfhfardin/masp-adapter@0.12.2 dashboard`: it opens **http://127.0.0.1:8787** already signed in, with a one-time link only your own account can create, and that browser stays signed in for 400 days. Setup does this for you the first time, so you normally never see a sign-in screen. Agents on the same machine can't sign in as you. You can also open the address yourself and paste the key from `~/.masp/owner.key`.
 
 | View | What you see |
 |---|---|
