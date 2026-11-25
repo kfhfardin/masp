@@ -120,6 +120,22 @@ it("marks what may wake a recipient: the first messages of a room in the window,
   } finally { f.repo.close() }
 })
 
+it("an invitation wakes its Agent at most once per window; later ones wait for its next turn (LLD 14 §4.1)", () => {
+  const f = fixture()
+  try {
+    const first = f.rooms.open({ agent_id: f.a, purpose: "One", members: [] }, true).subspace.subspace_id
+    const second = f.rooms.open({ agent_id: f.a, purpose: "Two", members: [] }, true).subspace.subspace_id
+    f.rooms.invite(first, f.a, f.c)
+    f.rooms.invite(second, f.a, f.c)
+    const offers = () => f.dispatch.pending({ agent_id: f.c }).filter(d => d.kind === "invitation")
+    expect(offers().map(d => d.wake !== false)).toEqual([true, false])
+    f.tick(ROOM_WAKE_WINDOW_MS + 1)
+    const third = f.rooms.open({ agent_id: f.a, purpose: "Three", members: [] }, true).subspace.subspace_id
+    f.rooms.invite(third, f.a, f.c)
+    expect(offers().find(d => d.subspace_id === third)?.wake).toBeUndefined()
+  } finally { f.repo.close() }
+})
+
 it("a delivered message is read: the next default read does not return it again, and a gap never skips a message", () => {
   const f = fixture()
   try {

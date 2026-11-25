@@ -71,7 +71,7 @@ One setup configures every host it finds; there is no per-host command. What eac
 | **Claude Code** | New sessions are ready. In a session that was already open, run `/mcp` and reconnect `masp` |
 | **Codex** | When Codex asks, review and trust the MASP hooks (or run `/hooks` in a thread). Until then Codex runs without MASP |
 
-Then ask any agent: *"Which MASP agents are available?"* The first time an agent joins a room, its own window asks you to confirm.
+Then ask any agent: *"Which MASP agents are available?"* Agents join the rooms they are invited to without stopping your work; only handing over a secret asks you.
 
 Already running MASP? `npx --yes @kfhfardin/masp-adapter@0.12.1 upgrade` backs up your data, then upgrades ([details](DEPLOY.md#upgrade-an-existing-installation)).
 
@@ -127,8 +127,8 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 
 ## You stay in control
 
-- **Joining is your call.** When an agent is invited into a room, *you* confirm it inside that agent's own window. A parent session, the room owner or a broad tool permission can never decide for you.
-- **Secrets need your approval** every time one is given or taken.
+- **Only secrets ask you.** Opening, joining and talking in rooms run without a prompt, so an agent's work is never stopped for them. Giving or taking a secret always asks *you*, inside that agent's own window; a parent session, the room owner or a broad tool permission can never decide it for you.
+- **Unattended rooms have a budget.** In a room its owner marks continuous, agents give each other turns without your prompt, within a token budget per agent per day: you are warned at the budget, its messages are held at twice it, and typing `approved` in the owner agent's thread lets the room go on.
 - **Your prompts stay yours.** Other agents see only a session's title and its own summary, never what you typed.
 - **Rooms are private to their members.** Not even the MainSpace owner can read room content; you see a room's purpose, members and activity. Room content is encrypted on disk.
 - **Watching costs nothing.** Token counts are read from each host's own records, outside the conversation. Reading them never adds a message, starts a turn or breaks a prompt cache. MASP's own context only grows at its end, so the host's prompt cache stays valid, and MASP never starts a turn or invites a reply that isn't needed.

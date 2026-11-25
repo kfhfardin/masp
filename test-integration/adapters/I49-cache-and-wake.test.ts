@@ -73,7 +73,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I49 [${h.platform}]: conte
     } else {
       await waitFor(async () => (await rig.modelInputs(b)).some(t => t.includes("I49-first-message")), 30000, "the message in the session")   // OpenCode coalesces a burst for 15 s (LLD 12 §9.3)
     }
-    expect(j(await rig.modelInputs(b))).toContain("only if you have something the others need")
+    expect(j(await rig.modelInputs(b))).toContain("only if the others need something")
 
     // What was put in front of the model has been read: a default read does not return it again.
     await waitFor(async () => (await pending()).filter(d => d.subspace_id === id).length === 0, 20000, "held dispatches delivered with the turn")

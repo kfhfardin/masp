@@ -37,6 +37,8 @@ export class NativeHost {
   private stderr = ""
   onRequest?: (message: Json) => void
   readonly permissions = new Map<string, Json>()
+  // Codex's own approval prompts for an MCP tool call, answered by the harness; I68 proves standing permission needs none.
+  readonly toolApprovals: Json[] = []
   storeID = ""
   disableHooks = false
   // LLD 11: what the loopback model reports for each response (OpenAI Responses usage: cached tokens inside input_tokens).
@@ -134,7 +136,7 @@ export class NativeHost {
     this.env.MASP_CODEX_STORE = this.storeID
     this.onRequest = message => {
       const params = message.params as Json
-      if ((params._meta as Json)?.codex_approval_kind === "mcp_tool_call") this.reply(message.id, { action: "accept", content: {} })
+      if ((params._meta as Json)?.codex_approval_kind === "mcp_tool_call") { this.toolApprovals.push(params); this.reply(message.id, { action: "accept", content: {} }) }
       else this.permissions.set(String(message.id), message)
     }
     await this.start()

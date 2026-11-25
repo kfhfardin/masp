@@ -85,6 +85,9 @@ export interface Rig {
   // the host's PreCompact, and what a resume of a session the host reports as cold prints (the user's line, the model's context).
   preCompact?(s: HostSession): Promise<string>
   resume?(s: HostSession, contextTokens: number, expired: boolean): Promise<{ systemMessage?: string | undefined; context?: string | undefined }>
+  // LLD 14 §13.3, where the host has the mechanism (Claude Code): the background hook armed as a turn ends, which may wake the
+  // idle session with a continuous room's message (`hook --rewake`, async + asyncRewake). Exit 2 wakes it with `stderr`.
+  armRewake?(s: HostSession): Rewake
 
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup
@@ -99,6 +102,12 @@ export interface Rig {
   toolsConfigured(serverUrl: string): boolean
 
   close(): Promise<void>
+}
+
+export interface Rewake {
+  done: Promise<{ code: number | null; stderr: string }>
+  running(): boolean
+  kill(): void
 }
 
 // Normalise a directory for comparison across OS path styles.

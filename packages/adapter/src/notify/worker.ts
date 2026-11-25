@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { adapterHeaders, planInviteNotices, type InviteNotice } from "@masp/adapter-core"
+import { MainSpaceClient, adapterHeaders, planInviteNotices, typedNotice, type InviteNotice } from "@masp/adapter-core"
 import { HeldMessages, PendingInvitationList, Platform, UsageWarningList } from "@masp/shared"
 import { atomicWrite } from "../install/state.js"
 import { showNotice } from "./desktop.js"
@@ -79,12 +79,26 @@ export async function checkHeldMessages(data: string, server: string, show: (not
       if (!res.ok) continue
       list = HeldMessages.parse(await res.json())
     } catch { continue }
-    const plan = planHeldNotices(list.held, shown, now)
+    const plan = planHeldNotices(list.held, shown, now, platform)
     shown = plan.shown
     for (const notice of plan.notices) if (await show(notice)) count++
   }
   atomicWrite(file, JSON.stringify(shown, null, 2) + "\n")
   return count
+}
+
+// LLD 14 §4.6 (Q16): a local notice with the typed-confirmation code when MASP's form could not reach the human in that
+// session. The code goes to the human only, never into a conversation; MainSpace returns each code once. Shown even when
+// notices are switched off, because without it the user cannot confirm at all.
+export async function checkTypedCodes(data: string, server: string, show: (notice: { title: string; body: string }) => Promise<boolean> = showNotice): Promise<number> {
+  let shown = 0
+  for (const platform of Platform.options) {
+    const headers = adapterHeaders(platform, data, server)()
+    if (!headers.authorization) continue
+    const client = new MainSpaceClient(server, 5_000, fetch, () => headers)
+    for (const entry of await client.typedCodes(platform)) if (await show(typedNotice(entry))) shown++
+  }
+  return shown
 }
 
 // LLD 11 §6.2: during a long turn no hook runs, so every 30 seconds the watcher asks each host's adapter to read what its

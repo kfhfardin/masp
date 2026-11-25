@@ -9,6 +9,27 @@ export const ACK_NOTE_MAX = 1000
 // the recipient's next turn, which bounds agents answering each other without a user.
 export const ROOM_WAKE_LIMIT = 6
 export const ROOM_WAKE_WINDOW_MS = 10 * 60_000
+// LLD 14 Part B (§13): a continuous room. The room field `mode` (owner only) is "attended" (default, the limits above) or
+// "continuous": a message for a member gives it a turn at the first moment its host allows, inside these bounds.
+export const ROOM_MODE_FIELD = "mode"
+export const ROOM_MODES = ["attended", "continuous"] as const
+export type RoomMode = typeof ROOM_MODES[number]
+export const ROOM_UNATTENDED_TOKENS = 5_000_000          // per Agent per rolling 24 hours, in turns MASP started for room messages
+export const ROOM_BUDGET_WINDOW_MS = 24 * 60 * 60_000
+// LLD 14 §13.4 (owner, 2026-11-23): at the budget the user is warned and the room goes on; only at this multiple of it does MASP
+// stop starting turns for that Agent's room messages, and warn again. Held messages reach the Agent at its next turn.
+export const ROOM_HOLD_FACTOR = 2
+// LLD 14 §13.4 (owner, 2026-11-24): the hourly pace. In any hour an Agent's continuous rooms may use at most 1/ROOM_HOUR_SHARE of
+// the daily budget before their messages stop starting turns for it until the hour has passed (held as `wake_limit`), so a
+// runaway room is stopped within the hour instead of running through the whole budget in a few hours.
+export const ROOM_HOUR_SHARE = 8
+export const ROOM_PACE_WINDOW_MS = 60 * 60_000
+export const ROOM_QUIET_TURNS = 3                         // unattended turns in a row without progress pause the room
+export const ROOM_SUBSTANCE_CHARS = 200                   // a message longer than this is progress; so is a field change or a secret
+// LLD 14 §13.8 rule 3: a warm member's continuous-room messages are collected and wake it once, at its last warm moment
+// (warm_until less this guard), on a message addressed to it alone, or when this many characters are waiting.
+export const ROOM_COLLECT_CHARS = 20_000
+export const ROOM_COLLECT_GUARD_MS = 30_000
 
 // LLD 12 §7.2: an optimization notice is a `system` dispatch with no room whose ref starts with this; it never wakes.
 export const OPT_NOTICE_REF = "opt_"
@@ -25,7 +46,7 @@ export type DispatchState = z.infer<typeof DispatchState>
 export const DispatchKind = z.enum(["owner", "message", "invitation", "request", "system"])
 export type DispatchKind = z.infer<typeof DispatchKind>
 
-export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "tool.inbox", "tool.ack", "tool.read", "tool.wait", "tool.approval"])
+export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "claude-code.rewake", "tool.inbox", "tool.ack", "tool.read", "tool.wait", "tool.approval"])
 export type DeliveredVia = z.infer<typeof DeliveredVia>
 
 export const Dispatch = z.object({
@@ -54,6 +75,9 @@ export const Dispatch = z.object({
   // false: deliver with the Agent's next turn, never start or continue a turn for it (room notices, field changes, messages
   // past the room's wake limit). Absent means it may wake.
   wake: z.boolean().optional(),
+  // LLD 14 §13: a message of a continuous room. MainSpace has already applied that room's rules to `wake`, so a host's own
+  // fixed wake budget does not apply to it.
+  continuous: z.boolean().optional(),
   // LLD 12 §9.2: on a room message, whether the recipient's cache is warm, when its usage is reported. Present means MainSpace
   // decided `wake` from the cache model, so an adapter's fixed idle rule no longer applies.
   cache: z.enum(["warm", "cold"]).optional(),

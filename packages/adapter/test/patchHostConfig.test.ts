@@ -45,6 +45,28 @@ describe("patchHostConfig", () => {
     expect(kept.startsWith(own)).toBe(true)
     expect(kept).not.toContain("MASP MANAGED SETTINGS")
   })
+  // LLD 14 §4.3 (spike S2): the approval for MASP's tools is written inside MASP's own entry and nowhere else.
+  it("writes standing approval only inside MASP's Codex entry, keeps the user's own value and removes only its own", () => {
+    const opts = { ...options, permissions: "standing" as const, codex: { id: "01900000-0000-7000-8000-000000000003", home: "/user/.codex", sqlite: "/user/.codex", server: options.server, binary: "/bin/codex", hostVersion: "0.167.0" } }
+    const source = 'approval_policy = "on-request"\n[mcp_servers.foreign]\ncommand = "foreign"\n'
+    const configured = patchHostConfig("codex", source, opts)
+    const doc = parseToml(configured) as { approval_policy: string; mcp_servers: Record<string, Record<string, unknown>> }
+    expect(doc.mcp_servers.masp!.default_tools_approval_mode).toBe("approve")
+    expect(doc.mcp_servers.foreign).toEqual({ command: "foreign" })
+    expect(doc.approval_policy).toBe("on-request")
+    expect(patchHostConfig("codex", configured, { ...opts, codexApprovalPrevious: true })).toBe(configured)
+    // ask takes away what MASP wrote; a value the user set stays, and so does a per-tool refusal.
+    const asked = patchHostConfig("codex", configured, { ...opts, permissions: "ask", codexApprovalPrevious: true })
+    expect((parseToml(asked) as typeof doc).mcp_servers.masp).not.toHaveProperty("default_tools_approval_mode")
+    expect(patchHostConfig("codex", source, { ...opts, permissions: "ask" })).not.toContain("default_tools_approval_mode")
+    const own = configured.replace('default_tools_approval_mode = "approve"', 'default_tools_approval_mode = "prompt"') + '[mcp_servers.masp.tools.masp_describe]\napproval_mode = "prompt"\n'
+    for (const permissions of ["standing", "ask"] as const) {
+      const kept = parseToml(patchHostConfig("codex", own, { ...opts, permissions, codexApprovalPrevious: true })) as typeof doc
+      expect(kept.mcp_servers.masp!.default_tools_approval_mode).toBe("prompt")
+      expect(kept.mcp_servers.masp!.tools).toEqual({ masp_describe: { approval_mode: "prompt" } })
+    }
+    expect(patchHostConfig("codex", configured, { ...opts, remove: true })).toBe(source)
+  })
   // Codex re-serializes config.toml when a setting changes in the app: tables move and comments go (observed 2026-11-19).
   it("reclaims its Codex entry and setting after Codex rewrote the file and dropped the markers", () => {
     const opts = { ...options, codexCompact: 50, codexCompactPrevious: 50, codex: { id: "01900000-0000-7000-8000-000000000003", home: "/user/.codex", sqlite: "/user/.codex", server: options.server, binary: "/bin/codex", hostVersion: "0.167.0" } }

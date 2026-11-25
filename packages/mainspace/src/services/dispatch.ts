@@ -4,6 +4,10 @@ import {
   ROOM_WAKE_LIMIT,
   ROOM_WAKE_WINDOW_MS,
   OPT_NOTICE_REF,
+  ROOM_HOLD_FACTOR,
+  ROOM_HOUR_SHARE,
+  ROOM_MODE_FIELD,
+  ROOM_UNATTENDED_TOKENS,
   dispatchID,
   dispatchState,
   type CreateDispatchRequest,
@@ -15,8 +19,13 @@ import {
   type AgentCache,
   type Delivery,
 } from "@masp/shared"
-import type { DispatchRow, Repository } from "../db/repository.js"
+import type { DispatchRow, MessageRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
+import { addressedTo, budgetSince, cheapestMember, collectDue, continuousWake, paceSince } from "./rooms.js"
+export interface RoomBudgetRoom { subspace_id: string; purpose: string; owner_handle: string; approvedAt: number | null }
+
+// LLD 14 §13.4: deliveries that start or continue a turn of the Agent's (not a read or a tool the Agent called itself).
+const TURN_CHANNELS = new Set<DeliveredVia>(["opencode.synthetic", "opencode.steer", "claude-code.stop", "claude-code.rewake", "codex.stop"])
 
 export class DispatchNotYours extends Error {
   override readonly name = "DispatchNotYours"
@@ -54,12 +63,15 @@ export interface DeliveryFacts {
   waiting: boolean
   withinRoomLimit: boolean
   cache: AgentCache | undefined
+  // LLD 14 §13.2: why a continuous room holds this message for this member, when it does.
+  held?: NonNullable<Delivery["reason"]> | undefined
 }
 
 // LLD 12 §9.5: the receipt for one recipient. Pure.
 export function deliveryOf(f: DeliveryFacts, coldWakeMax: number): Delivery {
   if (f.waiting) return { to: f.handle, state: "delivered" }
   if (!f.online) return { to: f.handle, state: "held", reason: "not_running" }
+  if (f.held) return { to: f.handle, state: "held", reason: f.held }
   if (!f.withinRoomLimit) return { to: f.handle, state: "held", reason: "wake_limit" }
   if (holdsFor(f.cache, coldWakeMax)) return { to: f.handle, state: "held", reason: "cold" }
   if (f.platform === "opencode" || f.inTurn) return { to: f.handle, state: "will_wake" }
@@ -92,6 +104,101 @@ export class DispatchService {
     return this.consent(row.subspace_id, row.agent_id)
   }
   private waiters = new Set<(row: DispatchRow) => void>()
+
+  // LLD 14 Part B: the continuous-room rules. SubspaceService moves the room's pace when a delivery starts a turn.
+  private roomTurn: ((room: string) => void) | undefined
+  onRoomTurn(cb: (room: string) => void): void { this.roomTurn = cb }
+  private roomBudget = ROOM_UNATTENDED_TOKENS
+  useRoomBudget(tokens: number): void { this.roomBudget = tokens }
+  isContinuous(room: string): boolean {
+    const field = this.repo.listFields(room).find((f) => f.name === ROOM_MODE_FIELD)
+    try { return field !== undefined && JSON.parse(field.value) === "continuous" } catch { return false }
+  }
+  private activeWindowMs = 10 * 60_000
+  useActiveWindow(ms: number): void { this.activeWindowMs = ms }
+  private holdsOf(room: string, agentID: string): { paused: boolean; budgetLeft: boolean; paced: boolean; cold: boolean } {
+    return {
+      paused: (this.repo.getRoomPace(room)?.paused_at ?? null) !== null,
+      budgetLeft: !this.budgetHeld(room, agentID),
+      paced: this.paced(room, agentID),
+      cold: Boolean(this.cacheOf && holdsFor(this.cacheOf(agentID), this.coldWakeMax)),
+    }
+  }
+  // §13.2, §13.4 and §13.8 rule 4 for one member, before collecting (rule 3).
+  private continuousBase(room: string, agentID: string, message: MessageRow): ReturnType<typeof continuousWake> {
+    const members = this.repo.listMembers(room).filter((m) => m.ended_at === null && m.member !== LOCAL_PRINCIPAL_ID)
+    const to = message.to_members ? JSON.parse(message.to_members) as string[] : null
+    const addressed = addressedTo(to, agentID, members.length) || (to === null && members.length >= 3 && this.chosenFor(room, message) === agentID)
+    return continuousWake({ addressed, ...this.holdsOf(room, agentID) })
+  }
+  // A collected message (rule 3) may not wake yet and has no hold reason: its receipt says it will wake.
+  private continuousFor(room: string, agentID: string, message: MessageRow): { wake: true } | { wake: false; reason?: NonNullable<Delivery["reason"]> } {
+    const c = this.continuousBase(room, agentID, message)
+    return c.wake && this.collecting(agentID) ? { wake: false } : c
+  }
+  // §13.8 rule 3: whether this member's wakeable continuous-room messages are being collected now, to wake it once before its
+  // cache expires. Only for a warm member whose host's own record states the cache's lifetime; otherwise they wake now.
+  private collecting(agentID: string): boolean {
+    const cache = this.cacheOf?.(agentID)
+    if (!cache || !cache.warm || cache.warm_until === null || cache.cold_cost === null || !cache.ttl_stated) return false
+    let chars = 0, oldest = Infinity, urgent = false
+    for (const r of this.repo.listDispatches({ limit: 200, agent_id: agentID, state: "pending", kind: "message", order: "asc" })) {
+      if (!r.subspace_id || !r.ref || this.waitingIn(r.subspace_id, agentID) || !this.isContinuous(r.subspace_id) || !this.readable(r)) continue
+      const m = this.repo.getMessage(r.ref)
+      if (!m || m.kind !== "say" || !this.continuousBase(r.subspace_id, agentID, m).wake) continue
+      chars += r.text.length; oldest = Math.min(oldest, r.created_at)
+      const to = m.to_members ? JSON.parse(m.to_members) as string[] : null
+      if (to?.length === 1 && to[0] === agentID) urgent = true
+    }
+    return oldest !== Infinity && !collectDue({ now: this.clock(), warmUntil: cache.warm_until, oldestAt: oldest, ttlS: cache.ttl_s, chars, urgent })
+  }
+  // §13.8 rule 4: the one member a message with no `to` wakes in a room of three or more, the cheapest to wake. Once any member
+  // has been given the message, nobody else is woken for it.
+  private chosenFor(room: string, message: MessageRow): string | undefined {
+    const copies = this.repo.listDispatches({ limit: 1000, subspace_id: room, kind: "message", accept: (r) => r.ref === message.id, take: 100 })
+    const given = copies.find((d) => d.delivered_at !== null)
+    if (given) return given.agent_id
+    const now = this.clock()
+    const recent = this.repo.listMessages(room, Math.max(0, message.seq - 200), 200, message.seq)
+    const candidates = copies.flatMap((d) => {
+      const a = this.repo.getAgent(d.agent_id)
+      if (!a || a.id === message.sender) return []
+      const waiting = this.waitingIn(room, a.id)
+      // An idle Codex Agent cannot be given a turn (LLD 14 §13.3, host limit); one gone longer than the active window is not running.
+      if (!waiting && (now - a.last_seen >= this.activeWindowMs || (a.platform === "codex" && now - a.last_seen >= IN_TURN_MS))) return []
+      if (!continuousWake({ addressed: true, ...this.holdsOf(room, a.id) }).wake) return []
+      const cache = this.cacheOf?.(a.id)
+      return [{ id: a.id, waiting, warm: cache?.warm ?? false, context: cache?.cold_cost ?? null, lastSeq: recent.reduce((s, m) => m.sender === a.id ? m.seq : s, 0) }]
+    })
+    return cheapestMember(candidates)
+  }
+  // §13.4: whether this member's `room` tokens, counted since the window start or the room's latest approval, reached twice the budget.
+  budgetHeld(room: string, agentID: string): boolean {
+    const since = budgetSince(this.clock(), this.repo.getRoomPace(room)?.budget_approved_at ?? null)
+    return this.repo.sumConditionTokens(agentID, "room", since) >= this.roomBudget * ROOM_HOLD_FACTOR
+  }
+  // §13.4 hourly pace: this member's `room` tokens of the last hour (or since the room's latest approval) reached the share.
+  paced(room: string, agentID: string): boolean {
+    const since = paceSince(this.clock(), this.repo.getRoomPace(room)?.budget_approved_at ?? null)
+    return this.repo.sumConditionTokens(agentID, "room", since) >= this.roomBudget / ROOM_HOUR_SHARE
+  }
+  // The open continuous rooms an Agent is an active member of, each with its own latest approval (for the budget's warnings,
+  // which are per Agent and room).
+  roomBudgetOf(agentID: string): RoomBudgetRoom[] {
+    return this.repo.listSubspaces({ member: agentID, state: "open", limit: 1000 })
+      .filter((s) => this.repo.getMember(s.id, agentID)?.ended_at === null && this.isContinuous(s.id))
+      .map((s) => ({ subspace_id: s.id, purpose: s.purpose, owner_handle: this.repo.getAgent(s.created_by)?.handle ?? s.created_by, approvedAt: this.repo.getRoomPace(s.id)?.budget_approved_at ?? null }))
+  }
+  // Held messages become wakeable when the hold ends: a long-poll parked for one of these Agents answers again, as on a new dispatch.
+  release(agentIDs: readonly string[]): void {
+    queueMicrotask(() => {
+      if (this.waiters.size === 0) return
+      for (const id of agentIDs) {
+        const row = this.repo.listDispatches({ limit: 1, agent_id: id, state: "pending", order: "asc" })[0]
+        if (row) for (const w of [...this.waiters]) w(row)
+      }
+    })
+  }
 
   constructor(
     private readonly repo: Repository,
@@ -213,6 +320,7 @@ export class DispatchService {
       if (!this.repo.markDelivered(id, now, via)) throw new AlreadyDelivered(row.delivered_via, row.delivered_at)
       this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via } })
       this.markRead(row, now)
+      if (row.kind === "message" && row.subspace_id && TURN_CHANNELS.has(via) && this.isContinuous(row.subspace_id)) this.roomTurn?.(row.subspace_id)
       return this.toPublic(this.repo.getDispatch(id)!)
     })
   }
@@ -295,12 +403,20 @@ export class DispatchService {
   useCacheModel(cacheOf: (agentID: string) => AgentCache, coldWakeMax: number): void { this.cacheOf = cacheOf; this.coldWakeMax = coldWakeMax }
 
   // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT and LLD 12 §9.2).
-  private wakes(r: DispatchRow, message: { kind: string; seq: number; created_at: number } | undefined): boolean {
+  private wakes(r: DispatchRow, message: MessageRow | undefined): boolean {
     // MASP's own notices about an Agent's session (LLD 12 §7.2) never start a turn.
     if (!r.subspace_id) return !(r.kind === "system" && r.ref?.startsWith(OPT_NOTICE_REF))
     if (r.kind === "system") return false
+    // LLD 14 §4.1: an invitation or a request to join follows the hold like a room message, and wakes an Agent at most once
+    // per ROOM_WAKE_WINDOW_MS; the others wait for its next turn. The desktop notice still tells the user at once.
+    if (r.kind === "invitation" || r.kind === "request") {
+      if (this.repo.countJoinOffers(r.agent_id, r.created_at - ROOM_WAKE_WINDOW_MS, r.created_seq) > 0) return false
+      return !(this.cacheOf && holdsFor(this.cacheOf(r.agent_id), this.coldWakeMax))
+    }
     if (r.kind !== "message" || !message) return true
     if (message.kind !== "say") return false
+    // LLD 14 §13.2, §13.4: a continuous room replaces the fixed room limit with its own rules.
+    if (this.isContinuous(r.subspace_id)) return this.continuousFor(r.subspace_id, r.agent_id, message).wake
     if (!this.withinRoomLimit(r.subspace_id, message)) return false
     return !(this.cacheOf && holdsFor(this.cacheOf(r.agent_id), this.coldWakeMax))
   }
@@ -335,17 +451,33 @@ export class DispatchService {
     })
   }
 
+  // LLD 14 §13.8 (amends LLD 12 §9.6): whether a held room message is announced to the user. In an attended room every one is.
+  // In a continuous room only one addressed to its recipient (or the member rule 4 chose) that MASP will not deliver itself:
+  // not one that may wake, or is collected for a wake, on a host that can be given a turn (an idle Codex Agent cannot).
+  heldNotice(row: { agent_id: string; subspace_id: string; ref: string | null }): boolean {
+    const m = row.ref ? this.repo.getMessage(row.ref) : undefined
+    if (!m || !this.isContinuous(row.subspace_id)) return true
+    if (m.kind !== "say") return false
+    const c = this.continuousFor(row.subspace_id, row.agent_id, m)
+    if (!c.wake && c.reason === "not_addressed") return false
+    const a = this.repo.getAgent(row.agent_id)
+    const canWake = a !== undefined && (a.platform !== "codex" || this.clock() - a.last_seen < IN_TURN_MS)
+    return !(canWake && (c.wake || c.reason === undefined))
+  }
+
   // LLD 12 §9.5: where a room message just said is now, per recipient.
   deliveryFor(room: string, messageID: string, recipients: readonly string[], activeWindowMs: number): Delivery[] {
     const message = this.repo.getMessage(messageID)
     const now = this.clock()
+    const continuous = message?.kind === "say" && this.isContinuous(room)
     return recipients.flatMap((id) => {
       const agent = this.repo.getAgent(id)
       if (!agent) return []
       return [deliveryOf({
         handle: agent.handle, platform: agent.platform, online: now - agent.last_seen < activeWindowMs, inTurn: now - agent.last_seen < IN_TURN_MS,
-        waiting: this.waitingIn(room, id), withinRoomLimit: message ? this.withinRoomLimit(room, message) : true,
+        waiting: this.waitingIn(room, id), withinRoomLimit: message ? continuous || this.withinRoomLimit(room, message) : true,
         cache: this.cacheOf?.(id),
+        ...(continuous && message ? (() => { const c = this.continuousFor(room, id, message); return c.wake || !c.reason ? {} : { held: c.reason } })() : {}),
       }, this.coldWakeMax)]
     })
   }
@@ -385,6 +517,7 @@ export class DispatchService {
       acknowledged_at: r.acknowledged_at,
       ack_note: r.ack_note,
       ...(this.wakes(r, message) ? {} : { wake: false }),
+      ...(room && r.kind === "message" && this.isContinuous(room.id) ? { continuous: true } : {}),
       ...(r.kind === "message" && r.subspace_id && this.cacheOf ? cacheMark(this.cacheOf(r.agent_id)) : {}),
     }
   }

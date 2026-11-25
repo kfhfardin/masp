@@ -32,7 +32,7 @@ afterAll(async () => { await server.stop() })
 it("I56a: GET /v1/agents/{id}/cache gives the cache model to the owner and that host's adapter, never to an Agent", async () => {
   expect(await (await cache(warm)).json()).toMatchObject({ warm: true, ttl_s: 300, cold_cost: 300_000 })
   expect(await (await cache(coldLarge)).json()).toMatchObject({ warm: false, cold_cost: 300_000 })
-  expect(await (await cache(quiet)).json()).toEqual({ warm: false, warm_until: null, ttl_s: 300, cold_cost: null } satisfies AgentCache)
+  expect(await (await cache(quiet)).json()).toEqual({ warm: false, warm_until: null, ttl_s: 300, cold_cost: null, ttl_stated: false } satisfies AgentCache)
   expect((await cache(warm, registrationHeaders(base(), "opencode"))).status).toBe(200)
   expect((await cache(warm, registrationHeaders(base(), "codex"))).status).toBe(403)          // another host's adapter
   expect((await cache(warm, authHeaders(base(), warm, "opencode"))).status).toBe(403)         // an Agent, even about itself
@@ -61,14 +61,14 @@ it("I56b: a room message does not wake a cold recipient over the context limit; 
   expect(fixed.wake).toBeUndefined()
   expect(fixed.cache).toBeUndefined()                                       // no usage: the adapter's fixed idle rule applies
 
-  // An owner dispatch and an invitation are not held for a cold recipient.
+  // An owner dispatch is not held for a cold recipient. An invitation is (LLD 14 §4.1): it waits for the recipient's next turn.
   const sent = await fetch(`${base()}/v1/agents/${coldLarge}/dispatches`, { method: "POST", headers: authHeaders(base()), body: JSON.stringify({ text: "I56 owner work" }) })
   expect(sent.status).toBe(201)
   const ownerDispatch = (await ok<{ dispatches: Dispatch[] }>(base(), `/v1/dispatches?state=pending&agent_id=${coldLarge}`)).dispatches.find(d => d.kind === "owner")!
   expect(ownerDispatch.wake).toBeUndefined()
   const second = await consented<{ subspace_id: string }>(base(), "/v1/subspaces", { agent_id: owner, purpose: "I56 invitation", members: [coldLarge] })
   const invitation = (await ok<{ dispatches: Dispatch[] }>(base(), `/v1/dispatches?state=pending&agent_id=${coldLarge}`)).dispatches.find(d => d.kind === "invitation" && d.subspace_id === second.subspace_id)!
-  expect(invitation.wake).toBeUndefined()
+  expect(invitation.wake).toBe(false)
 })
 
 it("I56c: past the room's wake limit the receipt says wake_limit", async () => {

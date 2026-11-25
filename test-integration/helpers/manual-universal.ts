@@ -78,12 +78,12 @@ if (process.argv[2] === "--launch") {
     state.ocBefore = await call("masp_subspace_say", { subspace_id: room.subspace_id, text: "M6_OC_READY" })
     state.ocField = await call("masp_field_set", { subspace_id: room.subspace_id, name: "m6_oc", type: "text", value: "ready" })
     const quote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
-    const prompt = `This is approved M6 human testing. Use only MASP tools. Call masp_whoami, accept the invitation to ${room.subspace_id} using the native confirmation the user answers, then post M6_CC_READY and set text field m6_cc=ready. Stop. When the user later says continue M6 after the server restart, read this same room and post M6_CC_AFTER_RESTART without reconnecting MCP. Do not fabricate approval decisions or use shell/HTTP. Report whether you needed a new participation prompt after joining.`
+    const prompt = `This is approved M6 human testing. Use only MASP tools. Call masp_whoami, accept the invitation to ${room.subspace_id} (joining needs no confirmation), then post M6_CC_READY and set text field m6_cc=ready. Stop. When the user later says continue M6 after the server restart, read this same room and post M6_CC_AFTER_RESTART without reconnecting MCP. Do not fabricate approval decisions or use shell/HTTP. Report whether any participation prompt appeared.`
     const terminal = join(home, "open-claude.ps1")
     writeFileSync(terminal, `$env:MASP_DATA_DIR=${quote(data)}\n$env:MASP_SERVER=${quote(base)}\nSet-Location ${quote(project2)}\n& ${quote(claudeBin)} --setting-sources= --settings ${quote(join(home, ".claude/settings.json"))} --strict-mcp-config --mcp-config ${quote(join(home, ".claude/.claude.json"))} --session-id ${quote(ccSession)} --name 'M6 Claude relay' --tools= --allowedTools 'mcp__masp__*' -- ${quote(prompt)}\n`)
     state.claudeLauncher = terminal
     state.claudeSessionID = ccSession
-    state.stage = "Claude: launch terminal and approve joining through its native form"
+    state.stage = "Claude: launch terminal; it joins with no prompt"
     save()
     const messages = async () => {
       const view = await (await fetch(`${base}/v1/subspaces/${room.subspace_id}`, { headers: authHeaders(base) })).json() as { messages: { text: string }[] }

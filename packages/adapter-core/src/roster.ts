@@ -6,10 +6,14 @@ import type { Logger } from "./log.js"
 // the provenance rule. Pure; identical on every platform.
 
 export interface RenderOptions {
-  maxLines?: number | undefined   // active entries shown inline; the rest become a count
+  maxLines?: number | undefined   // active entries shown inline; the rest become a count (at most ROSTER_LINES_MAX)
   saysMax?: number | undefined    // chars of `says:` shown
-  recovery?: boolean | undefined  // false leaves out the one-time recovery digest (for a text that is reused)
 }
+
+// One line cap on every host (platform uniformity): ROSTER_LINES by default, configurable up to ROSTER_LINES_MAX, so no host's
+// context block can grow past a bounded size. Every byte of it is read back on every later request of the context.
+export const ROSTER_LINES = 10
+export const ROSTER_LINES_MAX = 25
 
 export const PLATFORM_LABEL: Record<string, string> = { opencode: "OpenCode", "claude-code": "Claude Code", codex: "Codex" }
 const label = (p: string) => PLATFORM_LABEL[p] ?? p
@@ -24,7 +28,7 @@ export function ago(seconds: number | null | undefined): string {
 
 // LLD 10 D1: the same standing rules in every Agent's context on every host, so an invitation always reaches the user and a
 // confirmation that did not reach them is explained with a next step instead of being reported as a bare refusal.
-export const MASP_RULES = "MASP rules: When an invitation arrives, call masp_subspace_accept for it at once; it only shows your user a confirmation and you join only if they allow it. Never accept or decline for your user in text, and never ask again after a refusal. If a confirmation did not reach your user (blocked before it appeared, or answered by your host on its own), tell your user plainly what happened and how to let it through: in Claude Code, switch out of auto mode or ask you to retry; in Codex, set its approval policy to ask for MCP prompts. Secrets and room governance always have their own confirmation. Keep your header current: when you start a task, and again only when the task itself changes, call masp_describe with a title (a few words naming your current task; other agents and the owner see it in place of your host's session title) and a one-line summary of what you are doing. In rooms, write only when you have something the others need: never send acknowledgements or thanks, and do not answer a message that needs no answer. Describe the work, never secrets or your user's words."
+export const MASP_RULES = "MASP rules: When an invitation arrives, join it with masp_subspace_accept if it fits your task, or decline it with masp_subspace_decline; joining needs no confirmation, so keep working. Only secrets ask your user, and never ask again after a refusal. If a confirmation did not reach your user (blocked before it appeared, or answered by your host on its own), tell your user plainly that it is waiting: MASP shows them, outside this conversation, a short code to type in this thread. Never repeat, guess or invent a code. Secrets always have their own confirmation. Keep your header current: when you start a task, and again only when the task itself changes, call masp_describe with a title (a few words naming your current task; other agents and the owner see it in place of your host's session title) and a one-line summary of what you are doing. In rooms, write only when you have something the others need: never send acknowledgements or thanks, and do not answer a message that needs no answer. Describe the work, never secrets or your user's words."
 
 // LLD 12 §7.1 and §8.2: the working rules and the checkpoint convention, once per context, for every Agent MainSpace says should
 // have them. Every clause removes repetition, never work; the first sentence says so.
@@ -33,7 +37,7 @@ export const WORKING_RULES = "Working efficiently (this does not limit your reas
 const cut = (s: string, max: number) => (s.length <= max ? s : s.slice(0, Math.max(0, max - 1)).trimEnd() + "…")
 
 export function renderContext(view: RosterView, selfID: string, opts: RenderOptions = {}): string {
-  const maxLines = opts.maxLines ?? 10
+  const maxLines = Math.min(opts.maxLines ?? ROSTER_LINES, ROSTER_LINES_MAX)
   const saysMax = opts.saysMax ?? 80
   const self = view.active.find((e) => e.agent_id === selfID)
   const others = view.active.filter((e) => e.agent_id !== selfID)
@@ -73,7 +77,7 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
     if (own) {
       const vault = own.vault.length ? own.vault.join(", ") + " (values hidden)" : "empty"
       lines.push(`Your private memory (only you can read it; it survives compaction): ${own.notes} notes, fields: ${own.fields.length ? own.fields.join(", ") : "none"}, vault: ${vault}. Use subspace_id "self" with masp_subspace_read, masp_subspace_say (a note), masp_field_set (current state), masp_secret_put (a secret) and masp_secret_take (reveal it again). Save there only what you would need after a compaction: a decision, the task state when it changes materially, a secret you receive.`)
-      if (own.recovery && opts.recovery !== false) lines.push(own.recovery)
+      if (own.recovery) lines.push(own.recovery)
     }
   }
   if (view.subspaces?.working_rules) lines.push(WORKING_RULES)
@@ -83,7 +87,7 @@ export function renderContext(view: RosterView, selfID: string, opts: RenderOpti
 }
 
 type Invited = { subspace_id: string; purpose: string; by: string }
-const invitationLine = (s: Invited) => `Invitation: ${s.subspace_id} ${JSON.stringify(oneLine(s.purpose))} from ${oneLine(s.by)}; accept or decline with masp_subspace_accept / masp_subspace_decline.`
+const invitationLine = (s: Invited) => `Invitation: ${s.subspace_id} ${JSON.stringify(oneLine(s.purpose))} from ${oneLine(s.by)}; join or decline with masp_subspace_accept / masp_subspace_decline; joining needs no confirmation.`
 
 // Whether a SessionStart gave the model a fresh context: a new session, a clear, a fork or a compaction. A resume
 // reloads the transcript, which already holds the block.

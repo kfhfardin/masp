@@ -8,6 +8,8 @@ import {
   UniqueViolation,
   decodeCursor,
   type CompactionRow,
+  type ConsentBasis,
+  type TypedCodeRow,
   type ContentCipher,
   type PlaintextBatch,
   type AgentCounts,
@@ -333,6 +335,63 @@ export class SqliteRepository implements Repository {
     `)
     this.db.exec(`UPDATE schema_version SET version = 8 WHERE version < 8`)
     this.migrateV9()
+    this.migrateV10()
+  }
+
+  // Schema v10 (LLD 14 §4.6): the typed confirmation codes. A code is issued and used once and never deleted.
+  private migrateV10(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS typed_code (
+        id          TEXT PRIMARY KEY,
+        code        TEXT NOT NULL,
+        approval_id TEXT NOT NULL REFERENCES action_approval(id),
+        agent_id    TEXT NOT NULL REFERENCES agent(id),
+        created_at  INTEGER NOT NULL,
+        expires_at  INTEGER NOT NULL,
+        used_at     INTEGER,
+        notified_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS typed_code_agent_idx ON typed_code(agent_id, code);
+      CREATE INDEX IF NOT EXISTS typed_code_approval_idx ON typed_code(approval_id);
+      -- LLD 14 §13.4: a continuous room's pace: unattended turns in a row without progress, and since when it is paused.
+      CREATE TABLE IF NOT EXISTS room_pace (
+        subspace_id TEXT PRIMARY KEY REFERENCES subspace(id),
+        quiet       INTEGER NOT NULL,
+        paused_at   INTEGER
+      );
+      UPDATE schema_version SET version = 10 WHERE version < 10;
+    `)
+    // LLD 14 §13.4 (owner, 2026-11-23): when the owner Agent's user last let the room continue past the budget's hold.
+    if (!(this.db.prepare(`PRAGMA table_info(room_pace)`).all() as { name: string }[]).some((c) => c.name === "budget_approved_at")) this.db.exec(`ALTER TABLE room_pace ADD COLUMN budget_approved_at INTEGER`)
+  }
+
+  getRoomPace(subspaceID: string): { quiet: number; paused_at: number | null; budget_approved_at: number | null } | undefined {
+    return this.db.prepare(`SELECT quiet, paused_at, budget_approved_at FROM room_pace WHERE subspace_id = ?`).get(subspaceID) as { quiet: number; paused_at: number | null; budget_approved_at: number | null } | undefined
+  }
+  putRoomPace(subspaceID: string, pace: { quiet: number; paused_at: number | null; budget_approved_at?: number | null | undefined }): void {
+    this.db.prepare(`INSERT INTO room_pace (subspace_id, quiet, paused_at, budget_approved_at) VALUES (?, ?, ?, ?) ON CONFLICT(subspace_id) DO UPDATE SET quiet = excluded.quiet, paused_at = excluded.paused_at,
+      budget_approved_at = CASE WHEN excluded.budget_approved_at IS NULL THEN room_pace.budget_approved_at WHEN room_pace.budget_approved_at IS NULL THEN excluded.budget_approved_at ELSE MAX(room_pace.budget_approved_at, excluded.budget_approved_at) END`).run(subspaceID, pace.quiet, pace.paused_at, pace.budget_approved_at ?? null)
+  }
+  sumConditionTokens(agentID: string, condition: string, sinceBucket: number): number {
+    return (this.db.prepare(`SELECT COALESCE(SUM(tokens), 0) AS n FROM usage_condition WHERE agent_id = ? AND condition = ? AND bucket >= ?`).get(agentID, condition, sinceBucket) as { n: number }).n
+  }
+
+  insertTypedCode(row: TypedCodeRow): void {
+    this.db.prepare(`INSERT INTO typed_code (id, code, approval_id, agent_id, created_at, expires_at, used_at, notified_at) VALUES (@id, @code, @approval_id, @agent_id, @created_at, @expires_at, @used_at, @notified_at)`).run(row)
+  }
+  findTypedCodes(where: { agent_id?: string; approval_id?: string; open_at?: number; unnotified?: boolean }): TypedCodeRow[] {
+    const clauses: string[] = [], args: unknown[] = []
+    if (where.agent_id !== undefined) { clauses.push("agent_id = ?"); args.push(where.agent_id) }
+    if (where.approval_id !== undefined) { clauses.push("approval_id = ?"); args.push(where.approval_id) }
+    if (where.open_at !== undefined) { clauses.push("used_at IS NULL AND expires_at > ?"); args.push(where.open_at) }
+    if (where.unnotified) clauses.push("notified_at IS NULL")
+    return this.db.prepare(`SELECT * FROM typed_code${clauses.length ? " WHERE " + clauses.join(" AND ") : ""} ORDER BY created_at`).all(...args) as TypedCodeRow[]
+  }
+  useTypedCode(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE typed_code SET used_at = ? WHERE id = ? AND used_at IS NULL`).run(at, id).changes === 1
+  }
+  markTypedCodeNotified(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE typed_code SET notified_at = ? WHERE id = ? AND notified_at IS NULL`).run(at, id).changes === 1
   }
 
   // Schema v9 (LLD 12): the cache model's inputs and the optimization state per Agent, the condition counters, and the bound
@@ -403,14 +462,14 @@ export class SqliteRepository implements Repository {
   resetWaits(agentID: string, since: number): void {
     this.db.prepare(`UPDATE subspace_wait SET since = ?, waited_s = 0, reads = 0 WHERE agent_id = ? AND since < ?`).run(since, agentID, since)
   }
-  listHeldRoomMessages(platform: Platform, before: number): { agent_id: string; count: number; oldest_at: number }[] {
+  listHeldRoomMessages(platform: Platform, before: number): { id: string; agent_id: string; subspace_id: string; ref: string | null; created_at: number }[] {
     // Only what the recipient could be given: a current member, with participation consent, of a room that is still open (the
     // same readability rule as DispatchService.pending), so a member who left, or never confirmed, is never announced.
-    return this.db.prepare(`SELECT d.agent_id AS agent_id, COUNT(*) AS count, MIN(d.created_at) AS oldest_at FROM dispatch d JOIN agent a ON a.id = d.agent_id
+    return this.db.prepare(`SELECT d.id AS id, d.agent_id AS agent_id, d.subspace_id AS subspace_id, d.ref AS ref, d.created_at AS created_at FROM dispatch d JOIN agent a ON a.id = d.agent_id
       JOIN subspace s ON s.id = d.subspace_id AND s.closed_at IS NULL
       JOIN subspace_member m ON m.subspace_id = d.subspace_id AND m.member = d.agent_id AND m.ended_at IS NULL
       JOIN membership_consent c ON c.subspace_id = d.subspace_id AND c.agent_id = d.agent_id AND c.generation = m.generation
-      WHERE a.platform = ? AND d.kind = 'message' AND d.delivered_at IS NULL AND d.created_at < ? AND d.created_at >= ? GROUP BY d.agent_id`).all(platform, before, before - 86_400_000) as { agent_id: string; count: number; oldest_at: number }[]
+      WHERE a.platform = ? AND d.kind = 'message' AND d.delivered_at IS NULL AND d.created_at < ? AND d.created_at >= ? ORDER BY d.created_at LIMIT 2000`).all(platform, before, before - 86_400_000) as { id: string; agent_id: string; subspace_id: string; ref: string | null; created_at: number }[]
   }
   addUsage(row: UsageRow): void {
     this.db.prepare(`INSERT INTO agent_usage (agent_id, bucket, provider, model, requests, input, cache_write, cache_read, output, reasoning)
@@ -523,7 +582,7 @@ export class SqliteRepository implements Repository {
   hasConsent(subspaceID: string, agentID: string, generation: number): boolean {
     return Boolean(this.db.prepare(`SELECT 1 FROM membership_consent WHERE subspace_id = ? AND agent_id = ? AND generation = ?`).get(subspaceID, agentID, generation))
   }
-  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis: "native" | "self" = "native"): void {
+  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis: ConsentBasis = "native"): void {
     this.db.prepare(`INSERT OR IGNORE INTO membership_consent (subspace_id, agent_id, generation, approval_id, created_at, basis) VALUES (?, ?, ?, ?, ?, ?)`).run(subspaceID, agentID, generation, approvalID, at, basis)
   }
 
@@ -677,6 +736,10 @@ export class SqliteRepository implements Repository {
 
   countRoomSays(subspaceID: string, since: number, uptoSeq: number): number {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM subspace_message WHERE subspace_id = ? AND kind = 'say' AND created_at >= ? AND seq <= ?`).get(subspaceID, since, uptoSeq) as { n: number }).n
+  }
+
+  countJoinOffers(agentID: string, since: number, beforeSeq: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM dispatch WHERE agent_id = ? AND kind IN ('invitation', 'request') AND created_at >= ? AND created_seq < ?`).get(agentID, since, beforeSeq) as { n: number }).n
   }
 
   upsertField(row: FieldRow): void {

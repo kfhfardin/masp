@@ -90,7 +90,7 @@ export class HookDispatcher {
       }
       case "SessionEnd": {
         await this.ensureSession(input)
-        await this.deps.reporter.report(input.session_id, undefined, { force: true })
+        await this.deps.reporter.report(input.session_id, undefined, { force: true, ended: true })
         return undefined
       }
       default:

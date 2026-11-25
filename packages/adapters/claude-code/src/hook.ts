@@ -3,8 +3,12 @@
 // print nothing (LLD §8.3). A MASP problem must never block Claude, so every path ends in exit 0.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir } from "@masp/adapter-core"
+import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome } from "@masp/adapter-core"
+import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
+import { rewakeWait } from "./rewake.js"
+// The rewake hook's timeout is 600 s (the installer); it stops waiting a little before.
+const REWAKE_WAIT_MS = 570_000
 import { HookDispatcher } from "./dispatch.js"
 import { fileLogger } from "./log.js"
 import { MASP_TOOL_PREFIX, preToolUseDecision, type PreToolUseCall } from "./pretooluse.js"
@@ -73,6 +77,24 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       return
     }
 
+    // LLD 14 §13.3: the background Stop hook (async, asyncRewake). One waiter per session: a newer Stop takes over. On a
+    // message that may wake, print it on stderr and exit 2: Claude Code wakes the idle session with it.
+    if (argv.includes("--rewake")) {
+      const raw = await readStdin(1_000)
+      let sessionID: string | undefined
+      try { sessionID = (JSON.parse(raw) as { session_id?: string }).session_id } catch { sessionID = undefined }
+      const rec = sessionID ? await store.getAgent(sessionID) : undefined
+      if (!rec || permissionsFor(meta.permissions, server) !== "standing") return
+      const token = String(Date.now()) + Math.random()
+      const lock = join(dir, "rewake", rec.agentID.replace(/[^\w-]/g, "_"))
+      mkdirSync(join(dir, "rewake"), { recursive: true })
+      writeFileSync(lock, token)
+      const current = () => { try { return readFileSync(lock, "utf8") === token } catch { return false } }
+      const text = await rewakeWait(client, rec.agentID, { deadline: Date.now() + REWAKE_WAIT_MS, now: Date.now, current })
+      if (text) { process.stderr.write(text + "\n"); process.exitCode = 2 }
+      return
+    }
+
     // LLD 11 §6.2: the watcher's pass over transcripts written during long turns. No hook event, nothing printed.
     if (argv.includes("--usage-sweep")) {
       if (meta.usage?.enabled !== false) await sweepUsage(claudeConfigDir(env), store, new MainSpaceClient(server, 2_000, fetch, authHeaders), dir)
@@ -102,6 +124,20 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       // LLD 13 §7.2 step 4: needs the usage records (the budget counts what the Agent consumed), so it follows them.
       checkpoint: meta.usage?.enabled === false ? undefined : { client, context: (p) => newestContext(usageFromTranscript(readTail(p))) },
     })
+    // LLD 14 §4.6 (Q16): the human's typed confirmation. Exactly `masp allow <code>` or `masp deny <code>` is taken here,
+    // relayed under this host's adapter credential and blocked, so it costs no model turn; `reason` is shown to the user only.
+    const typed = input.hook_event_name === "UserPromptSubmit" ? parseTypedConfirmation((input as { prompt?: unknown }).prompt) : undefined
+    if (typed) {
+      const rec = await store.getAgent(input.session_id)
+      const result = rec ? await client.typedAnswer(rec.agentID, typed.code, typed.decision) : { status: "unknown_code" }
+      process.stdout.write(JSON.stringify({ decision: "block", reason: typedOutcome(result) }) + "\n")
+      return
+    }
+    // LLD 14 §13.4: `approved`, typed by the user, lets the rooms this Agent owns continue past the budget's hold. The prompt is
+    // not blocked or sent anywhere; it reaches the model as usual, with one line for the user and the same line for the model.
+    const prompt = input.hook_event_name === "UserPromptSubmit" ? (input as { prompt?: unknown }).prompt : undefined
+    const owner = parseRoomApproval(prompt) ? await store.getAgent(input.session_id) : undefined
+    const approvedLine = owner ? roomApprovalLine(await client.continueRooms(owner.agentID)) : undefined
     const out = await dispatcher.handle(input)
     if (input.hook_event_name === "PreToolUse") {
       const tool = input as unknown as PreToolUseCall & { agent_id?: string }
@@ -110,16 +146,28 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       // `preToolUseDecision` says when Claude Code's own permission layer stays in force (LLD 10 §6).
       const rec = await store.getAgent(tool.agent_id ?? input.session_id)
       const token = rec ? await client.sessionToken(rec.agentID) : undefined
-      const out = preToolUseDecision(tool, rec && token ? { agentID: rec.agentID, token } : undefined)
+      const out = preToolUseDecision(tool, rec && token ? { agentID: rec.agentID, token } : undefined, permissionsFor(meta.permissions, server))
+      // LLD 14 §4.6: dontAsk refuses a tool that requires the user (the secret tools) before MASP can show its form. MASP
+      // prepares the proposal itself, shows the human a typed-confirmation code (systemMessage reaches the user only) and
+      // tells the model only that the confirmation is waiting.
+      const name = tool.tool_name.slice(MASP_TOOL_PREFIX.length)
+      if (rec && out?.permissionDecision === "allow" && tool.permission_mode === "dontAsk" && (REQUIRES_USER_INTERACTION as readonly string[]).includes(name)) {
+        const prepared = await client.subspaceCall(name, { ...tool.tool_input }, rec.agentID) as { status?: unknown; approval_id?: unknown }
+        const code = prepared?.status === "approval_required" && typeof prepared.approval_id === "string" ? await client.typedCode(rec.agentID, prepared.approval_id) : undefined
+        const reason = code ? "MASP: this needs your user's confirmation, which Claude Code's dontAsk mode does not show. " + TYPED_CONFIRMATION_NOTE : "MASP completed or refused this call itself: " + JSON.stringify(prepared).slice(0, 2_000)
+        process.stdout.write(JSON.stringify({ ...(code ? { systemMessage: typedNotice({ agent_handle: "this session", code: code.code, prompt: code.prompt }).body } : {}), hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }) + "\n")
+        return
+      }
       if (out) process.stdout.write(JSON.stringify({ hookSpecificOutput: out }) + "\n")
       return
     }
     await queue.idle(5_000)
     // The only stdout this script ever produces: documented hook JSON, on the events Claude Code reads it from.
-    if ((out?.additionalContext || out?.systemMessage) && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
+    const additional = [out?.additionalContext, approvedLine].filter(Boolean).join("\n\n")
+    if ((additional || out?.systemMessage) && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
       // `systemMessage` is shown to the user only (LLD 13 §7.2); `additionalContext` reaches the model.
-      const system = input.hook_event_name === "SessionStart" && out.systemMessage ? { systemMessage: out.systemMessage } : {}
-      const context = out.additionalContext ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: out.additionalContext } } : {}
+      const system = input.hook_event_name === "SessionStart" && out?.systemMessage ? { systemMessage: out.systemMessage } : approvedLine ? { systemMessage: approvedLine } : {}
+      const context = additional ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: additional } } : {}
       process.stdout.write(JSON.stringify({ ...system, ...context }) + "\n")
     } else if (out?.compactInstructions && input.hook_event_name === "PreCompact") {
       // PreCompact: plain stdout becomes instructions for the summary (under the host's 10,000-character cap).
@@ -137,6 +185,6 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
 }
 
 main(process.argv.slice(2), process.env).then(
-  () => process.exit(0),
+  () => process.exit(process.exitCode === 2 ? 2 : 0),   // 2 only from the rewake hook, which wakes the session with its stderr
   () => process.exit(0),
 )

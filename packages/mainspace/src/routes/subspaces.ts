@@ -29,6 +29,9 @@ export function subspacesRoutes(rooms: SubspaceService, approvals: ApprovalServi
     const out = await approvals.command(auth.agent(c.req.raw, q.agent_id), "masp_subspace_read", { subspace_id: c.req.param("id"), since_seq: q.since_seq, limit: q.limit, details: q.details !== undefined, ...(q.wait_s !== undefined ? { wait_s: q.wait_s } : {}) }, c.req.raw.signal)
     return c.json(out as object, out && typeof out === "object" && "approval_id" in out ? 202 : 200)
   })
+  // LLD 14 §13.4 (owner, 2026-11-23): the owner Agent's user typed `approved`, relayed by its host's prompt hook under the host's
+  // adapter credential for that Agent (never a model-held call token). The prompt itself is not sent.
+  r.post("/continue", c => c.json(rooms.continueHeld(auth.adapterAgent(c.req.raw).actor.agentID)))
   const commands: [string, SubspaceToolName][] = [
     ["/", "masp_subspace_open"], ["/:id/messages", "masp_subspace_say"], ["/:id/secrets", "masp_secret_put"],
     ["/:id/invitations", "masp_subspace_invite"], ["/:id/requests", "masp_subspace_request"],

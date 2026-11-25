@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { CHECKPOINT_TEXT } from "@masp/adapter-core"
+import { CHECKPOINT_TEXT, ROOM_MARK } from "@masp/adapter-core"
 import { findRollout, usageFromRollout } from "../src/usage.js"
 
 // Record shapes as Codex 0.16x writes them (checked on the owner's rollouts, 2026-11-14), text removed.
@@ -39,6 +39,10 @@ describe("usageFromRollout", () => {
     const lines = [turn("turn_1", "m"), said("hi"), usage("r1", "turn_1", 10, 0, 5, 0), said('<hook_prompt hook_run_id="stop:2">' + CHECKPOINT_TEXT + "</hook_prompt>"), usage("r2", "turn_1", 10, 0, 5, 0), usage("r3", "turn_1", 10, 0, 5, 0), done, started, usage("r4", "turn_2", 10, 0, 5, 0)]
       .map((text, i) => ({ offset: i, text }))
     expect(usageFromRollout(lines, { provider: "openai", model: "m" }).map(r => r.sample.kind)).toEqual(["turn", "checkpoint", "checkpoint", "turn"])
+    // LLD 14 §13.4: a Stop continuation carrying a continuous room's message is the room's, closed the same way.
+    const room = [turn("turn_1", "m"), said("hi"), usage("q1", "turn_1", 10, 0, 5, 0), said('<hook_prompt hook_run_id="stop:2">[MASP subspace sub_1] hi ' + ROOM_MARK + "</hook_prompt>"), usage("q2", "turn_1", 10, 0, 5, 0), done, started, usage("q3", "turn_2", 10, 0, 5, 0)]
+      .map((text, i) => ({ offset: i, text }))
+    expect(usageFromRollout(room, { provider: "openai", model: "m" }).map(r => r.sample.kind)).toEqual(["turn", "room", "turn"])
   })
 
   it("finds a thread's rollout in the day folders around its start", () => {

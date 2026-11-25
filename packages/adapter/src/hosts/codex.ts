@@ -6,7 +6,7 @@ import { home } from "../install/state.js"
 import { findExecutable, run } from "../install/process.js"
 import { edit, parseConfig, type HostConfigOptions } from "./config.js"
 import type { HostEvidence } from "../install/policy.js"
-import { CODEX_LATEST_TESTED } from "@masp/shared"
+import { CODEX_LATEST_TESTED, codexAccepted } from "@masp/shared"
 import { canonicalPath as canonical, codexHomeDir, type CodexEnrollment } from "@masp/adapter-core"
 export type { CodexEnrollment }
 
@@ -24,10 +24,45 @@ export function codexBinary(): string | undefined {
     return candidates.find(file => existsSync(file) && statSync(file).isFile())
   }
   const root = join(process.env.LOCALAPPDATA ?? join(home(), "AppData/Local"), "OpenAI/Codex/bin")
-  if (!existsSync(root)) return undefined
-  const files = readdirSync(root).map(name => join(root, name, "codex.exe")).filter(existsSync)
-  files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
-  return files[0]
+  const files = [...(existsSync(root) ? readdirSync(root).map(name => join(root, name, "codex.exe")).filter(existsSync) : []), ...windowsAppEngines()]
+  return newestCodexEngine(files.map(file => ({ file, version: engineVersion(file) })))
+}
+const engineVersion = (file: string): string | undefined => { try { return /codex-cli\s+(\S+)/.exec(run(file, ["--version"], process.env, 5_000))?.[1] } catch { return undefined } }
+
+// The Codex desktop app installed from the Microsoft Store keeps its engine in its package (observed 2026-11-24: the app's
+// 0.171 engine in `<package root>\app\resources\codex.exe`, while `%LOCALAPPDATA%\OpenAI\Codex\bin` still held a 0.146 engine
+// from an older app, so setup recorded that and doctor reported Codex incompatible). The packages' folders cannot be listed;
+// their roots are in the user's package repository in the registry, read with the system's own reg.exe by absolute path.
+const PACKAGES = String.raw`HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages`
+function windowsAppEngines(): string[] {
+  const reg = join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32", "reg.exe")
+  if (!existsSync(reg)) return []
+  try {
+    const keys = run(reg, ["query", PACKAGES, "/f", "OpenAI.Codex", "/k"], process.env, 5_000).split(/\r?\n/).map(l => l.trim()).filter(l => /\\OpenAI\.Codex(Beta)?_[^\\]+$/.test(l))
+    return keys.flatMap(key => {
+      const folder = /PackageRootFolder\s+REG_SZ\s+(.+)$/m.exec(run(reg, ["query", key, "/v", "PackageRootFolder"], process.env, 5_000))?.[1]?.trim()
+      const file = folder ? join(folder, "app", "resources", "codex.exe") : undefined
+      return file && existsSync(file) ? [file] : []
+    })
+  } catch { return [] }
+}
+
+// The engine to record: the newest version MASP accepts; with none accepted, the newest readable one, so doctor reports what
+// is installed (an update leaves the older engine where it was, so a file's date says nothing). Pure.
+export function newestCodexEngine(candidates: readonly { file: string; version?: string | undefined }[]): string | undefined {
+  const parts = (v: string) => { const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v.trim()); return m ? { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] } : undefined }
+  const newer = (a: string, b: string): number => {
+    const x = parts(a), y = parts(b)
+    if (!x || !y) return x ? -1 : y ? 1 : 0
+    for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return y.n[i]! - x.n[i]!
+    if (x.pre === y.pre) return 0
+    if (x.pre === undefined) return -1
+    if (y.pre === undefined) return 1
+    return y.pre.localeCompare(x.pre, "en", { numeric: true })
+  }
+  const readable = candidates.filter((c): c is { file: string; version: string } => c.version !== undefined && parts(c.version) !== undefined)
+  const pool = readable.some(c => codexAccepted(c.version)) ? readable.filter(c => codexAccepted(c.version)) : readable
+  return [...pool].sort((a, b) => newer(a.version, b.version))[0]?.file ?? candidates[0]?.file
 }
 export async function detectCodex(): Promise<HostEvidence> {
   const binary = codexBinary()
@@ -61,6 +96,8 @@ const table = (v: unknown): TomlTable => v && typeof v === "object" && !Array.is
 // the machine; a value the user set themselves is left alone and nothing is written beside it.
 const settingsBegin = "# BEGIN MASP MANAGED SETTINGS\n", settingsEnd = "# END MASP MANAGED SETTINGS\n"
 export const CODEX_COMPACT_KEY = "model_post_turn_compact_threshold_percent"
+// LLD 14 §4.3: inside MASP's own `[mcp_servers.masp]` entry only, never a host-wide setting.
+export const CODEX_APPROVAL_KEY = "default_tools_approval_mode"
 // Codex rewrites `config.toml` itself (a setting changed in the app, a project trusted) and re-serializes it: tables move and
 // comments are dropped (observed 2026-11-19: the MCP block's BEGIN marker gone, its END marker left at the end of the file, and
 // the installer refusing every upgrade). So a marker is a convenience, never the proof of what is MASP's. For this key the
@@ -131,7 +168,10 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
   const ours = Array.isArray(old.args) && old.args.includes(options.launcher)
   if (Object.keys(old).length && !ours) throw new Error("Existing Codex masp entry belongs to another installation; adopt its enrollment explicitly")
   let start = text.indexOf(begin), finish = text.indexOf(end)
-  const enclosed = start >= 0 && finish > start && (!Object.keys(old).length || text.slice(start, finish).includes("[mcp_servers.masp]"))
+  // Enclosed only when every table of the entry is inside the markers: a `[mcp_servers.masp.tools.*]` table the user (or Codex,
+  // re-serializing) placed outside would otherwise be written a second time inside them.
+  const outside = start >= 0 && finish > start ? text.slice(0, start) + text.slice(finish + end.length) : text
+  const enclosed = start >= 0 && finish > start && (!Object.keys(old).length || text.slice(start, finish).includes("[mcp_servers.masp]")) && !/^\s*\[\s*mcp_servers\.masp[.\]]/m.test(outside)
   if (!enclosed && (start >= 0 || finish >= 0 || Object.keys(old).length)) { text = withoutMaspEntry(text); start = finish = -1 }
   if (options.remove && start < 0) {
     if (JSON.stringify(withoutMasp(doc)) !== JSON.stringify(withoutMasp(parse(text)))) throw new Error("Codex config could not be separated from the MASP entry")
@@ -139,9 +179,14 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
   }
   const env = { ...table(old.env) }
   delete env.CODEX_HOME; delete env.CODEX_SQLITE_HOME
-  const entry = { ...old, command: options.node, args: [options.launcher, "codex-relay", store.id], startup_timeout_sec: 15, tool_timeout_sec: 600,
+  const entry: TomlTable = { ...old, command: options.node, args: [options.launcher, "codex-relay", store.id], startup_timeout_sec: 15, tool_timeout_sec: 600,
     env_vars: [...new Set([...(Array.isArray(old.env_vars) ? old.env_vars as string[] : []), "HOME", "USERPROFILE", "CODEX_HOME", "CODEX_SQLITE_HOME"])],
     env: { ...env, MASP_DATA_DIR: options.data, MASP_SERVER: options.server, MASP_CODEX_STORE: store.id } }
+  // LLD 14 §4.3 (spike S2, engines 0.166 and 0.171): "approve" lets every MASP tool run with no Codex tool prompt under each
+  // approval policy, `never` included; MASP's own form for joining and secrets still appears. Other values change nothing.
+  // A value the user set is theirs and stays; a per-tool `approval_mode` (the user's refusal) still wins over it.
+  if (options.permissions === "standing" && entry[CODEX_APPROVAL_KEY] === undefined) entry[CODEX_APPROVAL_KEY] = "approve"
+  if (options.permissions !== "standing" && options.codexApprovalPrevious && entry[CODEX_APPROVAL_KEY] === "approve") delete entry[CODEX_APPROVAL_KEY]
   const block = options.remove ? "" : begin + stringify({ mcp_servers: { masp: entry } }) + end
   const result = start < 0 ? text + (text.endsWith("\n") || !text ? "" : "\n") + block : text.slice(0, start) + block + text.slice(finish + end.length)
   const after = parse(result)

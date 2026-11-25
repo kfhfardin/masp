@@ -9,7 +9,7 @@ import type { RegistryService } from "../services/registry.js"
 import { forViewer, viewerOf } from "../services/viewer.js"
 
 // LLD 12: what else an activity report tells MainSpace (the usage service's compaction count, the waiting bound's reset).
-export interface ActivityHooks { compacted?: ((agentID: string) => void) | undefined; prompt?: ((agentID: string) => void) | undefined }
+export interface ActivityHooks { compacted?: ((agentID: string) => void) | undefined; prompt?: ((agentID: string) => void) | undefined; ended?: ((agentID: string, at: number) => void) | undefined }
 
 export function agentsRoutes(registry: RegistryService, discovery: DiscoveryService, dispatch: DispatchService, subspaces: SubspaceService, auth: AuthService, hooks: ActivityHooks = {}): Hono {
   const r = new Hono()
@@ -61,6 +61,8 @@ export function agentsRoutes(registry: RegistryService, discovery: DiscoveryServ
     if (agent && parsed.data.compacted) { subspaces.recordCompaction(agent.agent_id, agent.platform); hooks.compacted?.(agent.agent_id) }
     // LLD 12 §9.4: a new prompt from the user ends the unattended stretch of waiting in turn.
     if (agent && parsed.data.prompt) hooks.prompt?.(agent.agent_id)
+    // LLD 14 §13.8: the host ended the session; its held-message notice is shown once until it is active again.
+    if (agent && parsed.data.ended) hooks.ended?.(agent.agent_id, parsed.data.at ?? Date.now())
     return agent ? c.json(agent) : c.json({ error: "NOT_FOUND" }, 404)
   })
 

@@ -12,6 +12,8 @@ export type StopDecision = { kind: "continue" } | { kind: "block"; reason: strin
 export function stopDecision(pending: Dispatch[], wakes: number[], stopHookActive: boolean, now: number, budget = DEFAULT_WAKE_BUDGET): StopDecision {
   if (stopHookActive || pending.length === 0) return { kind: "continue" }
   const recent = wakes.filter((t) => now - t < WAKE_WINDOW_MS)
-  if (recent.length >= budget) return { kind: "continue" }
+  // LLD 14 §13.4: a continuous room's messages are bounded by that room's own budget and pause, which MainSpace applied.
+  const continuous = pending.filter((d) => d.wake !== false).every((d) => d.continuous === true)
+  if (recent.length >= budget && !continuous) return { kind: "continue" }
   return { kind: "block", reason: frameDispatches(pending), wakes: [...recent, now] }
 }

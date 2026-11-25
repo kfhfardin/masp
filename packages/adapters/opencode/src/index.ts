@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
@@ -79,8 +79,11 @@ export default Plugin.define({
     const idle = options.dispatch.enabled && options.usage.enabled && typeof host.session.synthetic === "function"
       ? new IdleController({ host, client, agentOf: (id) => store.getAgent(id).then(r => r?.agentID), isIdle: (id) => statuses.get(id) === "idle", log })
       : undefined
+    // LLD 14 §13.4: sessions in a turn the deliverer started for a continuous room's message; its requests are `room`.
+    const roomTurns = new Set<string>()
     watcher.start({
       onEvent: (sessionID, type, data) => {
+        if (TURN_ENDS.has(type)) void (adding.get(sessionID) ?? Promise.resolve()).then(() => roomTurns.delete(sessionID))
         if (!idle) return
         // The plan reads the Agent's usage, so the turn that just ended is reported first, including a sample still waiting
         // for its model lookup (the end of the turn can arrive before it).
@@ -89,7 +92,7 @@ export default Plugin.define({
       },
       onUsage: (sessionID, event) => {
         if (!usage) return
-        const kind = idle?.kindOf(sessionID)
+        const kind = idle?.kindOf(sessionID) ?? (roomTurns.has(sessionID) ? "room" as const : undefined)
         const added = Promise.all([adding.get(sessionID), modelOf(sessionID)]).then(([, model]) => {          const item = usageFromEvent(event, model)
           if (item && kind && item.sample.kind === "turn") item.sample.kind = kind
           if (item) usage.add(sessionID, item)
@@ -116,6 +119,27 @@ export default Plugin.define({
     if (typeof host.permission?.hook === "function") registrations.push(await host.permission.hook("evaluate", event => {
       if (event.action === "masp.consent" && typeof event.metadata?.maspApprovalID === "string" && event.effect !== "deny") event.effect = "ask"
     }))
+    // LLD 14 §4.6 (Q16): the human's typed confirmation. OpenCode's prompt hook cannot drop a prompt, so the exact line
+    // `masp allow <code>` / `masp deny <code>` is relayed and replaced by its outcome: one short turn, and never the code.
+    if (typeof host.session.hook === "function") {
+      try {
+        registrations.push(await host.session.hook("prompt", async (p) => {
+          // LLD 14 §13.4: `approved` lets the rooms this Agent owns continue past the budget's hold. The prompt stays as typed;
+          // the line goes after it, so the model sees both.
+          if (parseRoomApproval(p.prompt?.text)) {
+            const owner = await store.getAgent(p.sessionID)
+            const line = owner ? roomApprovalLine(await client.continueRooms(owner.agentID)) : undefined
+            if (line) p.prompt.text = `${p.prompt.text}\n\n${line}`
+            return
+          }
+          const typed = parseTypedConfirmation(p.prompt?.text)
+          if (!typed) return
+          const rec = await store.getAgent(p.sessionID)
+          const result = rec ? await client.typedAnswer(rec.agentID, typed.code, typed.decision) : { status: "unknown_code" }
+          p.prompt.text = `[MASP] Your user answered a MASP confirmation by typing a code. ${typedOutcome(result)} No reply is needed beyond acknowledging it in one line.`
+        }))
+      } catch (e) { log.debug("no session prompt hook on this OpenCode", e) }
+    }
     if (options.roster.enabled && typeof host.session.hook === "function") {
       const roster = new RosterClient({ base: options.server, timeoutMs: options.requestTimeoutMs, log, cacheMs: 0, authHeaders })
       registrations.push(
@@ -143,8 +167,9 @@ export default Plugin.define({
               appendText(users[users.length - 1]!, part.text)
               injected = true
               if (view?.active.some((e) => e.agent_id === rec.agentID)) {
-                // The recovery digest is delivered once, with this request; the text repeated afterwards leaves it out.
-                await store.setAgent(c.sessionID, { ...rec, meta: { ...rec.meta, contextAnchor: { turn: users.length, text: renderContext(view, rec.agentID, { maxLines: options.roster.maxLines, recovery: false }) } } })
+                // The text repeated afterwards is exactly the text sent, recovery digest included: the model keeps the digest
+                // for the rest of this context, as on Claude Code and Codex, and every later request repeats this one byte for byte.
+                await store.setAgent(c.sessionID, { ...rec, meta: { ...rec.meta, contextAnchor: { turn: users.length, text: part.text } } })
               }
             }
           }
@@ -192,18 +217,7 @@ export default Plugin.define({
         host, client, statuses, budget: new WakeBudget(), coalescer: new Coalescer(options.dispatch.coalesceMs), findSession: (id: string) => store.findSession(id), log,
         acceptsSession: (session: SessionInfo) => filter.acceptsLive(session),
         signal: deliveryLifetime.signal,
-        ...(typeof host.permission?.assert === "function" && typeof host.permission.hook === "function" ? {
-          confirmInvitation: async (sessionID: string, agentID: string, subspaceID: string) => {
-            for (let attempt = 0; ; attempt++) {
-              if (deliveryLifetime.signal.aborted) return { status: "pending" }
-              const output = await client.subspaceCall("masp_subspace_accept", { subspace_id: subspaceID }, agentID)
-              const result = await confirmParticipation(host, client, sessionID, agentID, output, deliveryLifetime.signal)
-              // Another invitee may join while this preview is open. One fresh preview needs
-              // another real answer; refusal, expiry and a closed room are never retried.
-              if (attempt > 0 || !result || typeof result !== "object" || !("status" in result) || result.status !== "stale") return result
-            }
-          },
-        } : {}),
+        onRoomTurn: (sessionID: string) => { roomTurns.add(sessionID) },
       }
       poller = new DispatchPoller({
         client, log, platform: "opencode", waitS: options.dispatch.pollWaitS,

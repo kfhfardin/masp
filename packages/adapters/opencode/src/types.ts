@@ -115,7 +115,9 @@ export interface PluginHost {
     get(input: { sessionID: string }): Promise<SessionInfo>
     // Present from OpenCode 2.2.0; absent on older runtimes (the desktop-bundled 2.0.28 CLI). Backfill checks.
     list?: ((input?: SessionListInput) => Promise<SessionListOutput>) | undefined
-    hook?: ((name: "context" | "compaction" | "generate", cb: (c: SessionContextLike) => Promise<void> | void) => Promise<Registration>) | undefined
+    hook?: (((name: "context" | "compaction" | "generate", cb: (c: SessionContextLike) => Promise<void> | void) => Promise<Registration>)
+      // LLD 14 §4.6: the user's prompt before the model sees it (`SessionPrompt` in @opencode/plugin 2.2: `prompt.text` is mutable).
+      & ((name: "prompt", cb: (p: { sessionID: string; prompt: { text: string } }) => Promise<void> | void) => Promise<Registration>)) | undefined
     // Box 6 Part 1: a synthetic message is shown to the model as injected context (not the user's words) and
     // starts a turn on an idle session; `delivery: "steer"` reaches a running one between tool calls (S8).
     synthetic?:

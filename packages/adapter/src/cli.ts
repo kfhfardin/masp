@@ -5,13 +5,13 @@ import { loadCatalog, Platform } from "./catalog.js"
 import { doctor, install, setEnabled, type Options } from "./install/coordinator.js"
 import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
-import { checkHeldMessages, checkInvitations, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
+import { checkHeldMessages, checkInvitations, checkTypedCodes, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
 import { showNotice } from "./notify/desktop.js"
 import { openDashboard } from "./dashboard.js"
 
 const usage = `masp-adapter [setup|upgrade|reconcile|doctor|dashboard|watch|enable <platform>|disable <platform>|notify [on|off]]
   --server <origin> --platform opencode|claude-code|codex --plan --no-service --no-watch|--watch
-  --claude-transport http|relay --codex-compact <percent|off> --resume --json --no-open
+  --claude-transport http|relay --codex-compact <percent|off> --permissions standing|ask --resume --json --no-open
 Installation and credentials use MASP_DATA_DIR (default ~/.masp).
 dashboard opens the local dashboard already signed in (a one-time link; --no-open prints it instead). An interactive
 setup or upgrade opens it when it finishes; --no-open skips that.
@@ -47,7 +47,7 @@ async function main(args: string[]): Promise<number> {
   if (args[0] === "--version") { console.log(catalog.version); return 0 }
   const values = new Map<string, string>()
   const switches = new Set<string>()
-  const valueFlags = new Set(["--server", "--platform", "--claude-transport", "--codex-compact"])
+  const valueFlags = new Set(["--server", "--platform", "--claude-transport", "--codex-compact", "--permissions"])
   const flagFlags = new Set(["--plan", "--no-service", "--no-watch", "--watch", "--resume", "--json", "--no-open"])
   const positional: string[] = []
   for (let i = 0; i < args.length; i++) {
@@ -75,7 +75,10 @@ async function main(args: string[]): Promise<number> {
   const compactFlag = values.get("--codex-compact")
   const codexCompact = compactFlag === undefined ? state?.codexCompact ?? 50 : compactFlag === "off" ? 0 : Number(compactFlag)
   if (!Number.isInteger(codexCompact) || codexCompact < 0 || codexCompact > 95 || (codexCompact > 0 && codexCompact < 20)) throw new UsageError("--codex-compact takes a whole percentage from 20 to 95, or off")
-  const options: Options = { data, server: origin.origin, catalog, command: "setup", codexCompact, plan: switches.has("--plan"), service: !switches.has("--no-service"), watch: !switches.has("--no-watch") && (switches.has("--watch") || (state?.watch ?? true)), transport, resume: switches.has("--resume"), ...(platform ? { platform } : {}) }
+  // LLD 14 §4.5: "standing" (default for a local MainSpace) lets Agents use MASP with no host prompt; "ask" leaves hosts as they are.
+  const permissionsFlag = values.get("--permissions")
+  if (permissionsFlag !== undefined && permissionsFlag !== "standing" && permissionsFlag !== "ask") throw new UsageError("--permissions takes standing or ask")
+  const options: Options = { data, server: origin.origin, catalog, command: "setup", codexCompact, ...(permissionsFlag ? { permissions: permissionsFlag } : {}), plan: switches.has("--plan"), service: !switches.has("--no-service"), watch: !switches.has("--no-watch") && (switches.has("--watch") || (state?.watch ?? true)), transport, resume: switches.has("--resume"), ...(platform ? { platform } : {}) }
   if (command === "notify") {
     const toggle = positional[1]
     if (toggle === "on" || toggle === "off") { setNotify(data, toggle === "on"); console.log(`MASP invitation notices ${toggle}`); return 0 }
@@ -114,7 +117,7 @@ async function main(args: string[]): Promise<number> {
       if (checking || !current) return
       checking = true
       // LLD 11 §8 and LLD 12 §9.6: usage warnings and held-message notices travel the same path, in the same round.
-      void checkInvitations(data, current.server).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).then(() => checkHeldMessages(data, current.server)).catch(() => 0).finally(() => { checking = false })
+      void checkTypedCodes(data, current.server).catch(() => 0).then(() => checkInvitations(data, current.server)).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).then(() => checkHeldMessages(data, current.server)).catch(() => 0).finally(() => { checking = false })
     }, 5_000)
     // LLD 11 §6.2: token usage written during long turns, read every 30 seconds, one pass at a time.
     let sweeping = false

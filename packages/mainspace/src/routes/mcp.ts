@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import type { RequestHandlerExtra, RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js"
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js"
-import { DISCOVERY_TOOLS, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, type Platform } from "@masp/shared"
+import { DISCOVERY_TOOLS, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, TYPED_CONFIRMATION_NOTE, toolAnnotations, toolMeta, type Platform } from "@masp/shared"
 import { HandleTaken, type DiscoveryService } from "../services/discovery.js"
 import { AlreadyAcknowledged, DispatchNotYours, type DispatchService } from "../services/dispatch.js"
 import { SubspaceError } from "../services/subspace.js"
@@ -54,7 +54,11 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
 
 // LLD 10 D2: what the Agent is told when its user's confirmation did not come back, so it can say what to do next.
 const NOT_ANSWERED = { confirmation: "not_answered", next: "Your user's confirmation did not come back (closed, timed out, or not shown by your host). Tell your user, and call masp_approval_status to ask again when they are ready." }
+// LLD 14 §4.6 (Q15, amends LLD 10 D2): a Codex `decline` faster than a human can read the form is Codex answering by itself.
+const FAST_DECLINE_MS = 1_000
 const result = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value ?? null) }], ...(value && typeof value === "object" && !Array.isArray(value) ? { structuredContent: value as Record<string, unknown> } : {}), isError })
+// LLD 14 §4.6: the same annotations and `_meta` the relay advertises (Q14).
+const extras = (name: string) => { const meta = toolMeta(name); return { annotations: toolAnnotations(name), ...(meta ? { _meta: meta } : {}) } }
 const token = z.string().optional().describe("Injected by the host hook. Leave unset; it cannot approve user decisions.")
 
 export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, trusted?: Platform): McpServer {
@@ -78,6 +82,11 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     let source: ReturnType<AuthService["mcpDecisionSource"]>
     try { source = auth.mcpDecisionSource(actor, trusted) } catch { return out }
     const preview = approvals.preview(actor, id)
+    const notAnswered = () => {
+      const typed = approvals.typedCode(actor, id)
+      return { ...out, ...NOT_ANSWERED, ...(typed ? { typed_confirmation: TYPED_CONFIRMATION_NOTE } : {}) }
+    }
+    const asked = Date.now()
     let answer: Awaited<ReturnType<typeof server.server.elicitInput>>
     try {
       answer = await server.server.elicitInput({
@@ -86,9 +95,10 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
       }, { ...request, timeout: Math.max(1, preview.expires_at - Date.now()) })
     } catch {
       // No valid answer reached MASP (an answer that does not fit the form, a timeout, a disconnect): never a decision.
-      return { ...out, ...NOT_ANSWERED }
+      return notAnswered()
     }
-    if (answer.action === "cancel") return { ...out, ...NOT_ANSWERED }
+    if (answer.action === "cancel") return notAnswered()
+    if (answer.action === "decline" && trusted === "codex" && Date.now() - asked < FAST_DECLINE_MS) return notAnswered()
     // The user answered. From here on a failure is MASP's, not a missing answer: a proposal that went stale or expired is
     // returned as it now stands, and an error reaches the Agent with its own code through `guarded`. Neither tells the
     // Agent to ask the user again.
@@ -100,27 +110,37 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
   }
   // The anonymous listing stays open to local clients; once an identity is claimed it must be the authenticated caller.
   // Titles go to an authenticated Agent or a host's own relay transport, never to an anonymous client (privacy P1).
-  server.registerTool("masp_agents", { description: DISCOVERY_TOOLS.masp_agents.description, inputSchema: { ...DISCOVERY_TOOLS.masp_agents.input.shape, agent_token: token } }, input => guarded(() => {
+  server.registerTool("masp_agents", { ...extras("masp_agents"), description: DISCOVERY_TOOLS.masp_agents.description, inputSchema: { ...DISCOVERY_TOOLS.masp_agents.input.shape, agent_token: token } }, input => guarded(() => {
     const asked = DISCOVERY_TOOLS.masp_agents.input.parse(input)
     const claimed = input.agent_id !== undefined || input.agent_token !== undefined
     return discovery.directory(claimed ? { ...asked, agent_id: auth.mcp(input).agentID } : asked, claimed || trusted ? "agent" : "owner")
   }))
-  server.registerTool("masp_whoami", { description: DISCOVERY_TOOLS.masp_whoami.description, inputSchema: { agent_id: z.string().optional(), agent_token: token } }, input => guarded(() => discovery.whoami(auth.mcp(input).agentID)))
-  server.registerTool("masp_describe", { description: DISCOVERY_TOOLS.masp_describe.description, inputSchema: { ...DISCOVERY_TOOLS.masp_describe.input.shape, agent_token: token } }, input => guarded(() => discovery.describe(auth.mcp(input).agentID, input)))
-  server.registerTool("masp_inbox", { description: DISCOVERY_TOOLS.masp_inbox.description, inputSchema: { ...DISCOVERY_TOOLS.masp_inbox.input.shape, agent_token: token } }, input => guarded(() => dispatch.inbox(auth.mcp(input).agentID, input.state, input.limit)))
-  server.registerTool("masp_ack", { description: DISCOVERY_TOOLS.masp_ack.description, inputSchema: { ...DISCOVERY_TOOLS.masp_ack.input.shape, agent_token: token } }, input => guarded(() => {
+  server.registerTool("masp_whoami", { ...extras("masp_whoami"), description: DISCOVERY_TOOLS.masp_whoami.description, inputSchema: { agent_id: z.string().optional(), agent_token: token } }, input => guarded(() => discovery.whoami(auth.mcp(input).agentID)))
+  server.registerTool("masp_describe", { ...extras("masp_describe"), description: DISCOVERY_TOOLS.masp_describe.description, inputSchema: { ...DISCOVERY_TOOLS.masp_describe.input.shape, agent_token: token } }, input => guarded(() => discovery.describe(auth.mcp(input).agentID, input)))
+  server.registerTool("masp_inbox", { ...extras("masp_inbox"), description: DISCOVERY_TOOLS.masp_inbox.description, inputSchema: { ...DISCOVERY_TOOLS.masp_inbox.input.shape, agent_token: token } }, input => guarded(() => dispatch.inbox(auth.mcp(input).agentID, input.state, input.limit)))
+  server.registerTool("masp_ack", { ...extras("masp_ack"), description: DISCOVERY_TOOLS.masp_ack.description, inputSchema: { ...DISCOVERY_TOOLS.masp_ack.input.shape, agent_token: token } }, input => guarded(() => {
     const actor = auth.mcp(input)
     return dispatch.acknowledge(input.dispatch_id, actor.agentID, input.note)
   }))
   for (const name of SUBSPACE_TOOL_NAMES) {
     const definition = SUBSPACE_TOOLS[name]
-    server.registerTool(name, { description: definition.description + " Joining requires your user's permission inside this thread. Once joined, ordinary room messages and fields need no further prompt. Secrets need separate permission. Pending is not completed.", inputSchema: { ...definition.input.shape, agent_token: token } }, (raw: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => guarded(async () => {
+    server.registerTool(name, { ...extras(name), description: definition.description + " Joining and ordinary room messages and fields need no prompt. Secrets need your user's permission inside this thread. Pending is not completed.", inputSchema: { ...definition.input.shape, agent_token: token } }, (raw: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => guarded(async () => {
       const input = raw as Record<string, unknown> & { agent_id?: string; agent_token?: string }
       const actor = auth.mcp(input)
-      return confirmInThread(actor, await approvals.command(actor, name, input, extra.signal), { relatedRequestId: extra.requestId, signal: extra.signal })
+      // LLD 14 S7: Claude Code aborts a tool that sends "no response or progress for 300s". A waited read reports progress every
+      // 60 seconds while it waits (the relay forwards it), so a wait up to WAIT_MAX_S is not cut short. No text, no content.
+      const progressToken = extra._meta?.progressToken
+      let beat = 0
+      const timer = name === "masp_subspace_read" && typeof input.wait_s === "number" && progressToken !== undefined
+        ? setInterval(() => { void extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++beat } }).catch(() => {}) }, 60_000)
+        : undefined
+      try {
+        return confirmInThread(actor, await approvals.command(actor, name, input, extra.signal), { relatedRequestId: extra.requestId, signal: extra.signal })
+      } finally { if (timer) clearInterval(timer) }
     }))
   }
   server.registerTool("masp_approval_status", {
+    ...extras("masp_approval_status"),
     description: "Resume this thread's latest pending native confirmation; no ID is needed. Handle request IDs yourself rather than asking the user to copy them. An explicit approval_id checks a particular result, including a once-only secret result.",
     inputSchema: { approval_id: z.string().optional(), agent_id: z.string().optional(), agent_token: token },
   }, (input, extra) => guarded(async () => {

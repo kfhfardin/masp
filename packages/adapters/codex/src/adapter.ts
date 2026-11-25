@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, rebuildsContext, silentLogger, type ContextMark } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
 import { findRollout, usageFromRollout } from "./usage.js"
@@ -48,10 +48,11 @@ export class CodexAdapter {
     const deadline = Date.now() + 1000
     for (const id of nativeThreads(this.store)) {
       if (Date.now() > deadline) break
+      // A busy thread's queue waits for the next pass; it never stops this hook's own event.
       await withThread(this.store, id, async files => {
         const queue = new RegistrationQueue({ client: clientFor(this.store), store: files, log: silentLogger, retry: "next-drain" })
         for (const request of await files.scanPending()) await queue.attempt(request, 0)
-      })
+      }).catch((e: unknown) => { if (!(e instanceof Error && e.message === "CODEX_THREAD_BUSY")) throw e })
     }
   }
   async handle(value: unknown): Promise<Record<string, unknown>> {
@@ -78,9 +79,14 @@ export class CodexAdapter {
       const record = await files.getAgent(key)
       if (!record) return {}
       const client = clientFor(this.store)
+      // LLD 14 §4.6 (Q16): the human's typed confirmation, taken here and blocked before the model sees it. Not a user turn.
+      const typed = input.hook_event_name === "UserPromptSubmit" ? parseTypedConfirmation(input.prompt) : undefined
+      if (typed) return { decision: "block", reason: typedOutcome(await client.typedAnswer(record.agentID, typed.code, typed.decision)) }
+      // LLD 14 §13.4: `approved` lets the rooms this Agent owns continue past the budget's hold; the prompt reaches the model as usual.
+      const approvedLine = input.hook_event_name === "UserPromptSubmit" && parseRoomApproval(input.prompt) ? roomApprovalLine(await client.continueRooms(record.agentID)) : undefined
       const reporter = new ActivityReporter({ client, store: files, log: silentLogger })
       // The prompt is never reported (LLD 09 §16). A compaction marks the next context for the recovery digest.
-      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact", prompt: input.hook_event_name === "UserPromptSubmit" })
+      await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact", prompt: input.hook_event_name === "UserPromptSubmit", ended: input.hook_event_name === "SessionEnd" })
       if (input.hook_event_name === "SessionEnd" || input.hook_event_name === "Interrupt") return {}
       // LLD 13 §7.2: after the host compacted, the next compaction may have its own checkpoint.
       if (input.hook_event_name === "SessionStart" && input.source === "compact" && (record.meta?.checkpoint !== undefined || record.meta?.checkpointed !== undefined)) await files.setAgent(key, { ...record, meta: afterCompaction(record.meta) })
@@ -101,8 +107,8 @@ export class CodexAdapter {
         return out.block ? { decision: "block", reason: out.block } : {}
       }
       const wakes = Array.isArray(record.meta?.wakes) ? record.meta.wakes.filter((v): v is number => typeof v === "number" && Date.now() - v < 600_000) : []
-      if (stop && (input.stop_hook_active || wakes.length >= 3)) return checkpoint()
-      const parts: string[] = []
+      if (stop && input.stop_hook_active) return checkpoint()
+      const parts: string[] = approvedLine ? [approvedLine] : []
       if (!stop) {
         const roster = new RosterClient({ base: this.store.server, timeoutMs: 2000, log: silentLogger, cacheMs: 0, authHeaders: adapterHeaders("codex", dataDir(), this.store.server) })
         const view = await roster.get({ force: true, agentID: record.agentID })
@@ -114,6 +120,8 @@ export class CodexAdapter {
         }
       }
       const pending = await client.pending({ agentID: record.agentID }) ?? []
+      // At most 3 continued turns per 10 minutes, except for a continuous room's messages, which that room's budget bounds (LLD 14 §13.4).
+      if (stop && wakes.length >= 3 && !pending.filter(d => d.wake !== false).every(d => d.continuous === true)) return checkpoint()
       // A dispatch marked wake: false never continues a turn on its own; it rides along with one that does, or the next prompt.
       if (stop && !pending.some(d => d.wake !== false)) return checkpoint()
       for (const dispatch of pending) await claimAndDeliver(client, dispatch, stop ? "codex.stop" : "codex.context", async text => { parts.push(text) }, silentLogger)

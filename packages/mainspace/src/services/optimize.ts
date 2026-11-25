@@ -92,7 +92,7 @@ const lastCompactionBefore = (s: readonly RecentSample[], i: number): number => 
 const sameModel = (a: RecentSample, b: RecentSample) => !a.model || !b.model || a.model === b.model
 
 // The conditions a rule judges; LLD 13's counts of MASP's own requests and of pauses are not among them.
-export type RuleCondition = Exclude<UsageCondition, "keepalive" | "closeout" | "checkpoint" | "pause_return" | "pause_late">
+export type RuleCondition = Exclude<UsageCondition, "keepalive" | "closeout" | "checkpoint" | "pause_return" | "pause_late" | "room">
 export interface Held { condition: RuleCondition; tokens: number; detail: Record<string, number | string> }
 export interface AssessContext { limits: OptLimits; floor: number; ttlS: number; usualOutput: number | null }
 

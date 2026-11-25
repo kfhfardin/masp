@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { authHeaders, mcpTransport, registrationHeaders, registerBody, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 
-it("I33: authenticated native decisions, independent membership consent, free conversation and encrypted once-only results", async () => {
+it("I33: joining runs at once with standing consent; authenticated native secret decisions, free conversation and encrypted once-only results", async () => {
   const server = await startServer()
   const base = server.baseUrl
   const call = async (path: string, headers: Record<string, string>, body?: unknown, method = body === undefined ? "GET" : "POST") => {
@@ -30,12 +30,30 @@ it("I33: authenticated native decisions, independent membership consent, free co
     const a = await register("consent-owner"), b = await register("consent-member"), c = await register("consent-other")
     const payload = { purpose: "Consent integration", members: [b, c], idempotency_key: "create" }
     expect((await call("/v1/subspaces", { "content-type": "application/json" }, { ...payload, agent_id: a })).status).toBe(401)
-    const prepared = await act(a, "/v1/subspaces", payload)
-    expect(prepared.status).toBe(202)
-    const id = prepared.body.approval_id
+    // LLD 14 §3: opening needs no form; the creator is a member with consent basis `creator`. A retried open is the same room.
+    const opened = await act(a, "/v1/subspaces", payload)
+    expect(opened.status).toBe(200)
+    expect(opened.body.subspace_id).toMatch(/^sub_/)
+    expect((await act(a, "/v1/subspaces", payload)).body.subspace_id).toBe(opened.body.subspace_id)
+    expect((await call("/v1/subspaces?scope=all", {})).body.subspaces).toHaveLength(1)
+    expect((await act(a, "/v1/approvals/pending")).body.status).toBe("no_pending_approval")
+    const root = "/v1/subspaces/" + opened.body.subspace_id
+    expect((await act(b, root + "?agent_id=" + b)).status).toBe(403)
+    // LLD 14 §4.8: joining runs at once for the invited Agent, with no approval, form or code (consent basis `standing`).
+    const joined = await act(b, root + "/invitations/answer", { answer: "accept" })
+    expect(joined.status).toBe(200)
+    expect(joined.body).toMatchObject({ subspace_id: opened.body.subspace_id, relation: "member" })
+    expect(joined.body).not.toHaveProperty("approval_id")
+    expect((await act(b, "/v1/approvals/pending")).body.status).toBe("no_pending_approval")
+    const consentDB = new Database(join(server.dataDir, "masp.db"), { readonly: true })
+    try { expect(consentDB.prepare("SELECT basis FROM membership_consent WHERE subspace_id = ? AND agent_id = ?").get(opened.body.subspace_id, b)).toEqual({ basis: "standing" }) } finally { consentDB.close() }
+    expect((await act(b, root + "/invitations/answer", { answer: "accept" })).body).toMatchObject({ relation: "member" })
+    // A secret is the form-backed action: only the proposing Agent's own session may decide it.
+    const proposed = await act(a, root + "/secrets", { name: "i33_refused", value: "synthetic-I33-refused", for: b })
+    expect(proposed.status).toBe(202)
+    const id = proposed.body.approval_id
     expect((await act(a, "/v1/approvals/pending")).body.approval_id).toBe(id)
     expect((await act(b, "/v1/approvals/pending")).body.status).toBe("no_pending_approval")
-    expect((await call("/v1/subspaces?scope=all", {})).body.subspaces).toEqual([])
     expect((await decide(b, id)).status).toBe(403)
     expect((await call(`/v1/approvals/${id}/decision`, authHeaders(base), { decision: "approve_once" })).status).toBe(403)
     expect((await call("/v1/approvals", authHeaders(base))).status).toBe(404)
@@ -53,15 +71,11 @@ it("I33: authenticated native decisions, independent membership consent, free co
     expect((await call(`/v1/approvals/${id}/decision`, tokenHeaders, { decision: "approve_once" })).status).toBe(403)
     expect((await call(`/v1/approvals/${id}/preview`, tokenHeaders)).status).toBe(403)
     expect((await call(`/v1/agents/${b}/whoami`, tokenHeaders)).status).toBe(403)
-    const room = await finish(a, prepared.body), root = "/v1/subspaces/" + room.subspace_id
-    expect((await decide(a, id)).body.status).toBe("executed")
-    expect((await call("/v1/subspaces?scope=all", {})).body.subspaces).toHaveLength(1)
-    expect((await act(b, root + "?agent_id=" + b)).status).toBe(403)
-    const pending = await act(b, root + "/invitations/answer", { answer: "accept" })
-    expect((await decide(b, pending.body.approval_id, "deny")).body.status).toBe("denied")
-    expect((await act(b, root + "/messages", { text: "not authorized" })).status).toBe(403)
-    const joining = await act(b, root + "/invitations/answer", { answer: "accept" })
-    await finish(b, joining.body)
+    expect((await decide(a, id, "deny")).body.status).toBe("denied")
+    expect((await decide(a, id)).body.status).toBe("denied")
+    expect(JSON.stringify((await act(b, root + "?agent_id=" + b)).body)).not.toContain("i33_refused")
+    // An invited Agent that has not joined is not a member; a joined one converses freely.
+    expect((await act(c, root + "/messages", { text: "not joined" })).status).toBe(403)
     const eventsBefore = (await call("/v1/events?type=approval.requested&limit=500", authHeaders(base))).body.events
     expect((await act(b, root + "/messages", { text: "free room conversation" })).body).toMatchObject({ kind: "say", seq: expect.any(Number) })
     expect((await act(b, root + "/fields/status", { type: "text", value: "ready" }, "PUT")).status).toBe(200)
@@ -80,14 +94,16 @@ it("I33: authenticated native decisions, independent membership consent, free co
     expect(JSON.stringify((await call("/v1/events?limit=500", authHeaders(base))).body)).not.toContain(secret)
     expect(readFileSync(join(server.dataDir, "masp.db")).includes(Buffer.from(secret))).toBe(false)
     expect(readFileSync(join(server.dataDir, "masp.db-wal")).includes(Buffer.from(secret))).toBe(false)
-    const expiry = await act(c, root + "/invitations/answer", { answer: "accept" })
+    const expiry = await act(a, root + "/secrets", { name: "expiring", value: "synthetic-I33-expiring", for: b })
     const db = new Database(join(server.dataDir, "masp.db"))
     try { db.prepare("UPDATE action_approval SET expires_at = 1 WHERE id = ?").run(expiry.body.approval_id) } finally { db.close() }
-    expect((await decide(c, expiry.body.approval_id)).body.status).toBe("expired")
-    const stale = await act(c, root + "/invitations/answer", { answer: "accept" })
-    const close = await act(a, root + "/close", {})
-    await finish(a, close.body)
-    expect((await decide(c, stale.body.approval_id)).body.status).toBe("stale")
+    expect((await decide(a, expiry.body.approval_id)).body.status).toBe("expired")
+    const stale = await act(a, root + "/secrets", { name: "overtaken", value: "synthetic-I33-overtaken", for: b })
+    expect(stale.status).toBe(202)
+    // Closing runs at once for the owner (LLD 14 §3); the secret proposal it overtook goes stale, and nobody joins a closed room.
+    expect((await act(a, root + "/close", {})).status).toBe(200)
+    expect((await decide(a, stale.body.approval_id)).body.status).toBe("stale")
+    expect((await act(c, root + "/invitations/answer", { answer: "accept" })).status).toBe(409)
   } finally { await server.stop() }
 })
 
@@ -110,7 +126,7 @@ it("I33: owner sign-in behind a declared TLS proxy sets a Secure cookie; a forwa
   } finally { await plain.stop(); await proxied.stop() }
 })
 
-it("I33: v4 memberships survive restart but content and delivery await native consent", async () => {
+it("I33: v4 memberships survive restart; content and delivery wait for the member's own first call, which records standing consent", async () => {
   const dir = mkdtempSync(join(tmpdir(), "masp-legacy-consent-"))
   let server: RunningServer | undefined
   try {
@@ -138,13 +154,15 @@ it("I33: v4 memberships survive restart but content and delivery await native co
     const stranger = (await (await fetch(base + "/v1/agents", { method: "POST", headers: registrationHeaders(base), body: JSON.stringify(registerBody({ host_session_id: "stranger", handle: "@stranger" })) })).json() as { agent_id: string }).agent_id
     expect((await fetch(base + "/v1/dispatches/dsp_legacy", { headers: authHeaders(base, stranger) })).status).toBe(403)
     expect((await fetch(base + "/v1/dispatches/dsp_nothing", { headers: authHeaders(base, stranger) })).status).toBe(404)
-    const pending = await get(`/v1/subspaces/sub_legacy?agent_id=${agent}`)
-    expect(pending.status).toBe("approval_required")
-    expect(JSON.stringify(pending)).not.toContain("legacy-private-content")
-    const decision = await fetch(`${base}/v1/approvals/${pending.approval_id}/decision`, { method: "POST", headers, body: JSON.stringify({ decision: "approve_once" }) })
-    expect((await decision.json()).status).toBe("executed")
-    expect(((await get(`/v1/dispatches?state=pending&agent_id=${agent}`)).dispatches as { kind: string }[]).filter(d => d.kind === "message")).toHaveLength(1)
-    expect(JSON.stringify(await get(`/v1/subspaces/sub_legacy?agent_id=${agent}&since_seq=0`))).toContain("legacy-private-content")
+    // LLD 14 §4.8: the member's own first room call records consent (basis `standing`) and returns the content at once.
+    const first = await get(`/v1/subspaces/sub_legacy?agent_id=${agent}&since_seq=0`)
+    expect(first).not.toHaveProperty("approval_id")
+    expect(JSON.stringify(first)).toContain("legacy-private-content")
+    const consent = new Database(join(dir, "masp.db"), { readonly: true })
+    try { expect(consent.prepare("SELECT basis FROM membership_consent WHERE subspace_id = 'sub_legacy' AND agent_id = ?").get(agent)).toEqual({ basis: "standing" }) } finally { consent.close() }
+    expect((await get(`/v1/approvals/pending?agent_id=${agent}`)).status).toBe("no_pending_approval")
+    // The legacy delivery is the member's again (the read itself may have delivered it).
+    expect(await get("/v1/dispatches/dsp_legacy")).toMatchObject({ dispatch_id: "dsp_legacy", kind: "message" })
     await server.stop(); server = undefined
     server = await startServer({ dataDir: dir })
     const restored = await fetch(`${server.baseUrl}/v1/subspaces/sub_legacy?agent_id=${agent}&since_seq=0`, { headers: authHeaders(server.baseUrl, agent) })
@@ -178,13 +196,15 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
       return JSON.parse((result.content as { text: string }[])[0]!.text) as Record<string, unknown>
     }
     const headless = await connect()
-    const proposal = await call(headless, "masp_subspace_open", { purpose: "Headless pending" })
+    // LLD 14 §3: opening runs at once; a secret is the form-backed action here.
+    const ownRoom = await call(headless, "masp_subspace_open", { purpose: "Headless pending" })
+    expect(ownRoom.subspace_id).toMatch(/^sub_/)
+    const proposal = await call(headless, "masp_secret_put", { subspace_id: ownRoom.subspace_id, name: "headless", value: "synthetic-mcp-secret", for: "*" })
     expect(proposal.status).toBe("approval_required")
     // A client that holds the call token but is not the host's authenticated relay cannot answer its own question.
     const forged = await call(await connect("accept", false), "masp_approval_status", {})
     expect(forged.status).toBe("approval_required")
     expect((await (await fetch(`${server.baseUrl}/v1/approvals/${proposal.approval_id}`, { headers: authHeaders(server.baseUrl, agent, "claude-code") })).json()).status).toBe("pending")
-    expect((await (await fetch(server.baseUrl + "/v1/subspaces?scope=all")).json()).subspaces).toEqual([])
     // An answer that carries no choice is not the user's answer: the proposal stays pending and the Agent is told why (LLD 10 D2).
     const automatic = await call(await connect("empty"), "masp_approval_status", {})
     expect(automatic).toMatchObject({ status: "approval_required", confirmation: "not_answered" })
@@ -206,13 +226,19 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     const stillPending = await fetch(`${server.baseUrl}/v1/approvals/${proposal.approval_id}`, { headers: authHeaders(server.baseUrl, agent, "claude-code") })
     expect((await stillPending.json()).status).toBe("pending")
     const complete = await call(await connect("accept"), "masp_approval_status", {})
-    expect(complete).toMatchObject({ purpose: "Headless pending", relation: "owner" })
-    expect(await call(headless, "masp_subspace_say", { subspace_id: complete.subspace_id, text: "No elicitation after joining" })).toMatchObject({ kind: "say", message_id: expect.any(String) })
+    expect(complete).toMatchObject({ name: "headless", for: "*" })
+    expect(JSON.stringify(complete)).not.toContain("synthetic-mcp-secret")
+    expect(await call(headless, "masp_subspace_say", { subspace_id: ownRoom.subspace_id, text: "No elicitation for conversation" })).toMatchObject({ kind: "say", message_id: expect.any(String) })
 
-    // R2-4: the user answers Allow, but an invitee renames itself while the form is open, so the proposal is stale when
+    // R2-4: the user answers Allow, but the addressee renames itself while the form is open, so the proposal is stale when
     // MASP decides. That is MASP's outcome, not a missing answer: the Agent sees "stale" and is never told to ask again.
     const invitee = (await (await fetch(server.baseUrl + "/v1/agents", { method: "POST", headers: registrationHeaders(server.baseUrl), body: JSON.stringify(registerBody({ host_session_id: "consent-invitee", handle: "@consent-invitee" })) })).json() as { agent_id: string }).agent_id
-    const staleOpen = await call(headless, "masp_subspace_open", { purpose: "Stale after Allow", members: [invitee] })
+    const staleRoom = await call(headless, "masp_subspace_open", { purpose: "Stale after Allow", members: [invitee] })
+    const joined = await fetch(`${server.baseUrl}/v1/subspaces/${staleRoom.subspace_id}/invitations/answer`, { method: "POST", headers: authHeaders(server.baseUrl, invitee), body: JSON.stringify({ agent_id: invitee, answer: "accept" }) })
+    // Joining needs no confirmation (LLD 14 §4.8): the invitee is a member as soon as it accepts.
+    expect(joined.status).toBe(200)
+    expect(await joined.json()).toMatchObject({ relation: "member" })
+    const staleOpen = await call(headless, "masp_secret_put", { subspace_id: staleRoom.subspace_id, name: "stale", value: "synthetic-stale", for: invitee })
     expect(staleOpen.status).toBe("approval_required")
     const renaming = new Client({ name: "stale-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
     renaming.setRequestHandler(ElicitRequestSchema, async request => {
@@ -227,11 +253,10 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     expect(staleAnswer).toMatchObject({ approval_id: staleOpen.approval_id, status: "stale" })
     expect(staleAnswer).not.toHaveProperty("confirmation")
     expect(staleAnswer).not.toHaveProperty("next")
-    expect((await (await fetch(server.baseUrl + "/v1/subspaces?scope=all")).json() as { subspaces: { purpose: string }[] }).subspaces.map(s => s.purpose)).not.toContain("Stale after Allow")
 
     // R2-4: the user answers Allow and MASP itself then fails to decide (here the stored proposal can no longer be read).
     // The failure reaches the Agent as an error, never as "your user's confirmation did not come back, ask again".
-    const broken = await call(headless, "masp_subspace_open", { purpose: "Fails after Allow" })
+    const broken = await call(headless, "masp_secret_put", { subspace_id: ownRoom.subspace_id, name: "broken", value: "synthetic-broken", for: "*" })
     expect(broken.status).toBe("approval_required")
     const failing = new Client({ name: "failing-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
     failing.setRequestHandler(ElicitRequestSchema, () => {

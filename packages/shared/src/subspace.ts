@@ -57,6 +57,9 @@ export const SubspaceSummary = z.object({
   unread: z.number().int().nullable(),
   // LLD 09: "self" is an Agent's private self-space, visible to that Agent only.
   kind: z.enum(["room", "self"]).optional(),
+  // LLD 14 §13.2: the room's mode, and since when it is paused (metadata, as visible to the owner as the rest).
+  mode: z.enum(["attended", "continuous"]).optional(),
+  paused_at: z.number().int().nullable().optional(),
 })
 export type SubspaceSummary = z.infer<typeof SubspaceSummary>
 
@@ -84,7 +87,9 @@ export type Message = z.infer<typeof Message>
 // LLD 12 §9.5: where the message is now, per recipient. `delivered`: the recipient had a waiting read open; `will_wake`: its
 // host can start or continue a turn for it; `held`: it waits for the recipient's next turn, for the reason given.
 export const DeliveryState = z.enum(["delivered", "will_wake", "held"])
-export const HeldReason = z.enum(["idle_host", "cold", "wake_limit", "not_running"])
+// LLD 14 §13.2: `paused` (a continuous room paused, or the member's unattended budget spent), `not_addressed` (a continuous
+// room's message not for this member: it rides along with the member's next turn).
+export const HeldReason = z.enum(["idle_host", "cold", "wake_limit", "not_running", "paused", "not_addressed"])
 export const Delivery = z.object({ to: z.string(), state: DeliveryState, reason: HeldReason.optional() })
 export type Delivery = z.infer<typeof Delivery>
 export const MessageReceipt = Message.pick({ message_id: true, subspace_id: true, seq: true, kind: true, created_at: true }).extend({ delivery: z.array(Delivery).optional() })

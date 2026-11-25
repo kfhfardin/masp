@@ -34,6 +34,19 @@ export function approvalsRoutes(approvals: ApprovalService, auth: AuthService): 
     const input = await c.req.json() as { agent_id: string }
     return c.json({ agent_token: auth.issueAgent(c.req.raw, input.agent_id) })
   })
+  // LLD 14 §4.6 (Q16): the typed confirmation. Issue a code for a pending approval the form could not take to the human, take
+  // the code the human typed (relayed by the host's prompt hook), and list new codes for the platform's local notice.
+  r.get("/approvals/codes", c => c.json({ codes: approvals.codesToShow(String(c.req.query("platform"))) }))
+  r.post("/approvals/typed", async c => {
+    const { actor, platform } = auth.adapterAgent(c.req.raw)
+    const input = await c.req.json() as { code?: unknown; decision?: unknown }
+    if (typeof input.code !== "string" || (input.decision !== "allow" && input.decision !== "deny")) return c.json({ error: "VALIDATION" }, 400)
+    return c.json(approvals.redeemTyped(actor, input.code, input.decision, `typed.${platform}`))
+  })
+  r.post("/approvals/:id/code", c => {
+    const { actor } = auth.adapterAgent(c.req.raw)
+    return c.json(approvals.typedCode(actor, c.req.param("id")) ?? { status: "not_available" })
+  })
   r.get("/approvals/:id/preview", c => c.json(approvals.preview(auth.adapterDecision(c.req.raw), c.req.param("id"))))
   r.get("/approvals/:id", c => c.json(approvals.status(auth.agent(c.req.raw), c.req.param("id") === "pending" ? undefined : c.req.param("id")) ?? { status: "no_pending_approval" }))
   r.post("/approvals/:id/decision", async c => {

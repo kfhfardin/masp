@@ -1,4 +1,4 @@
-import { CHECKPOINT_MARK, type LineAt, type UsageRecord } from "@masp/adapter-core"
+import { CHECKPOINT_MARK, ROOM_MARK, type LineAt, type UsageRecord } from "@masp/adapter-core"
 import type { TranscriptSummary } from "./types.js"
 
 // Pure parsing of Claude Code transcript records (one JSON object per line). Record shapes verified on
@@ -122,13 +122,16 @@ const isCheckpointFeedback = (text: string): boolean => {
 }
 export function usageFromTranscript(lines: readonly LineAt[]): UsageRecord[] {
   const byID = new Map<string, UsageRecord>()
-  let checkpoint = false
+  let checkpoint = false, room = false
   for (const { offset, text } of lines) {
     if (text.startsWith("{") && text.includes('"type":"user"')) {
       // Only the Stop feedback record itself starts a checkpoint. A tool result that merely contains the mark (a file that
       // quotes it was read) is ordinary work and leaves the state as it was.
       if (text.includes(CHECKPOINT_MARK) && isCheckpointFeedback(text)) checkpoint = true
       else if (!text.includes('"tool_result"')) checkpoint = false
+      // LLD 14 §13.4: a turn MASP started or continued with a continuous room's message (a Stop block or the rewake hook) is
+      // the room's: its requests are `room` until the next record that is not a tool result.
+      if (!text.includes('"tool_result"')) room = !checkpoint && text.includes(ROOM_MARK)
       continue
     }
     if (!text.startsWith("{") || !text.includes('"usage"')) continue
@@ -139,7 +142,7 @@ export function usageFromTranscript(lines: readonly LineAt[]): UsageRecord[] {
     const sample = {
       at: ms(r.timestamp) ?? 0, provider: "anthropic", model: m.model.slice(0, 128),
       input: tokens(u.input_tokens), cache_write: tokens(u.cache_creation_input_tokens), cache_read: tokens(u.cache_read_input_tokens),
-      output: tokens(u.output_tokens), reasoning: tokens(u.output_tokens_details?.thinking_tokens), kind: checkpoint ? "checkpoint" as const : "turn" as const,
+      output: tokens(u.output_tokens), reasoning: tokens(u.output_tokens_details?.thinking_tokens), kind: checkpoint ? "checkpoint" as const : room ? "room" as const : "turn" as const,
       ...(lifetimeOf(u.cache_creation) ? { cache_ttl_s: lifetimeOf(u.cache_creation) } : {}),
     }
     byID.set(m.id, { key: m.id, start: byID.get(m.id)?.start ?? offset, sample })

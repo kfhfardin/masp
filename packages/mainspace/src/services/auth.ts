@@ -101,6 +101,13 @@ export class AuthService {
     if (!equal(bearer, this.adapterKeys.opencode)) throw new AuthError("FORBIDDEN", 403)
     return this.agent(req)
   }
+  // LLD 14 §4.6: an Agent acting through its own host's adapter credential (the host's hooks), never a model-held call token.
+  adapterAgent(req: Request): { actor: Extract<Identity, { kind: "agent" }>; platform: Platform } {
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "") ?? ""
+    const platform = PLATFORMS.find(p => equal(bearer, this.adapterKeys[p]))
+    if (!platform || !req.headers.get("x-masp-agent")) throw new AuthError("FORBIDDEN", 403)
+    return { actor: this.agent(req), platform }
+  }
   mcp(input: { agent_id?: string | undefined; agent_token?: string | undefined }): Extract<Identity, { kind: "agent" }> {
     // MCP session IDs route elicitation responses; they do not authenticate an Agent. Bind every
     // call with the short-lived credential injected by the trusted PreToolUse hook.

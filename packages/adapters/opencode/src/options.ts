@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ROSTER_LINES } from "@masp/adapter-core"
 
 export const DEFAULT_SERVER = "http://127.0.0.1:8787"
 
@@ -12,7 +13,8 @@ const Schema = z
       .object({
         enabled: z.boolean().default(true),
         refreshMs: z.number().int().min(1_000).max(600_000).default(30_000),
-        maxLines: z.number().int().min(1).max(200).default(25),
+        // Existing configurations up to 200 still parse; renderContext shows at most ROSTER_LINES_MAX on every host.
+        maxLines: z.number().int().min(1).max(200).default(ROSTER_LINES),
         // Retired (LLD 09 §16): accepted so existing configuration still parses; prompts are never shared.
         shareWork: z.boolean().default(false),
       })

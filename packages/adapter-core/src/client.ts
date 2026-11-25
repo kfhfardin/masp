@@ -14,7 +14,7 @@ export interface RegisterClient {
 
 export interface ActivityClient {
   // Fire-and-forget: a missed activity report costs at most one active-window of staleness.
-  activity(agentID: string, at: number, title?: string, compacted?: boolean, prompt?: boolean): Promise<boolean>
+  activity(agentID: string, at: number, title?: string, compacted?: boolean, prompt?: boolean, ended?: boolean): Promise<boolean>
 }
 
 export interface DescribeClient {
@@ -77,12 +77,42 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
     return await response.json() as Record<string, unknown>
   }
 
-  async activity(agentID: string, at: number, title?: string, compacted?: boolean, prompt?: boolean): Promise<boolean> {
+  // LLD 14 §4.6 (Q16): the typed confirmation, under the host's adapter credential for this Agent.
+  async typedAnswer(agentID: string, code: string, decision: "allow" | "deny"): Promise<unknown> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/approvals/typed`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: JSON.stringify({ code, decision }), signal: AbortSignal.timeout(this.timeoutMs) })
+      return await res.json()
+    } catch { return undefined }
+  }
+  // LLD 14 §13.4: the user typed `approved` in this Agent's thread; the rooms it owns that were held at twice the budget continue.
+  async continueRooms(agentID: string): Promise<{ continued: { subspace_id: string; purpose: string }[] } | undefined> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/subspaces/continue`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: "{}", signal: AbortSignal.timeout(this.timeoutMs) })
+      return res.ok ? await res.json() as { continued: { subspace_id: string; purpose: string }[] } : undefined
+    } catch { return undefined }
+  }
+  async typedCode(agentID: string, approvalID: string): Promise<{ code: string; prompt: string; expires_at: number } | undefined> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/approvals/${encodeURIComponent(approvalID)}/code`, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: "{}", signal: AbortSignal.timeout(this.timeoutMs) })
+      const body = await res.json() as { code?: unknown; prompt?: unknown; expires_at?: unknown }
+      return res.ok && typeof body.code === "string" && typeof body.prompt === "string" ? { code: body.code, prompt: body.prompt, expires_at: Number(body.expires_at) } : undefined
+    } catch { return undefined }
+  }
+  // New codes of this platform's Agents, for the local notice (adapter credential, no Agent). Each is returned once.
+  async typedCodes(platform: string): Promise<{ agent_id: string; agent_handle: string; code: string; prompt: string; expires_at: number }[]> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/v1/approvals/codes?platform=${encodeURIComponent(platform)}`, { headers: this.authHeaders(), signal: AbortSignal.timeout(this.timeoutMs) })
+      return res.ok ? ((await res.json()) as { codes: { agent_id: string; agent_handle: string; code: string; prompt: string; expires_at: number }[] }).codes : []
+    } catch { return [] }
+  }
+
+  async activity(agentID: string, at: number, title?: string, compacted?: boolean, prompt?: boolean, ended?: boolean): Promise<boolean> {
     try {
       const body: Record<string, unknown> = { at }
       if (title !== undefined) body.title = title
       if (compacted) body.compacted = true
       if (prompt) body.prompt = true
+      if (ended) body.ended = true
       const res = await this.fetchImpl(`${this.base}/v1/agents/${encodeURIComponent(agentID)}/activity`, {
         method: "POST",
         headers: { "content-type": "application/json", ...this.authHeaders(agentID) },

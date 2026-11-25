@@ -14,7 +14,8 @@ const count = z.number().int().nonnegative().max(1e10)
 // What a request was. LLD 13 §8: `keepalive` and `closeout` mark the requests of turns MASP itself caused (a keep-alive, a
 // close-out's checkpoint, a `Stop` checkpoint), so the report counts them apart and the added-token budget can be kept.
 // `checkpoint`: the requests of a Stop checkpoint on Claude Code or Codex (LLD 13 §7.2).
-export const SampleKind = z.enum(["turn", "compaction", "keepalive", "closeout", "checkpoint"])
+// `room` (LLD 14 §13.4): a request of a turn MASP started or continued for a continuous room's message.
+export const SampleKind = z.enum(["turn", "compaction", "keepalive", "closeout", "checkpoint", "room"])
 export type SampleKind = z.infer<typeof SampleKind>
 
 // One model request. `input` is the uncached input only: input neither read from nor written to the cache.
@@ -78,6 +79,9 @@ export const UsageRule = z.enum([
   "large_context", "small_steps", "fan_out", "model_switch", "cold_resume", "cache_expiring", "partial_cache", "output_heavy",
   // LLD 13 §7.2 Codex step 5: the user stopped for longer than the warm window and nothing compacted the large conversation.
   "long_stop",
+  // LLD 14 §13.4: an Agent's continuous-room turns reached its 24-hour budget (warned, goes on), or twice it (its room messages
+  // no longer start turns until the window moves on or its user starts one).
+  "room_budget", "room_budget_held",
 ])
 export type UsageRule = z.infer<typeof UsageRule>
 // The rules whose warning is only a record for the report and the usage page: no desktop notice.
@@ -87,7 +91,7 @@ export const RECORD_ONLY_RULES: readonly UsageRule[] = ["model_switch", "cold_re
 // LLD 13 §8: `keepalive`, `closeout` and `checkpoint` count MASP's own requests; `pause_return` and `pause_late` count the first request
 // after a pause long enough for a keep-alive, by whether it came inside the warm window. Their share is how often returns
 // inside the window happen (§5.1), measured from recorded requests only.
-export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "checkpoint", "pause_return", "pause_late"])
+export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "checkpoint", "pause_return", "pause_late", "room"])
 export type UsageCondition = z.infer<typeof UsageCondition>
 // The conditions that count MASP's own requests: the added tokens of the budget (LLD 13 §5.2).
 export const ADDED_CONDITIONS: readonly UsageCondition[] = ["keepalive", "closeout", "checkpoint"]
@@ -116,6 +120,9 @@ export const AgentCache = z.object({
   warm_until: z.number().int().nullable(),
   ttl_s: z.number().int(),
   cold_cost: z.number().int().nullable(),
+  // LLD 14 §13.8 rule 3: the lifetime is the host's own record (Claude Code per request; Codex and OpenCode LLD 12's measured
+  // value), not the default for a host that records it and has not yet.
+  ttl_stated: z.boolean().optional(),
 })
 export type AgentCache = z.infer<typeof AgentCache>
 
@@ -163,7 +170,13 @@ export type IdleAction = z.infer<typeof IdleAction>
 
 // GET /v1/usage/held?platform= (LLD 12 §9.6): recipients on one host with a room message held longer than the notice delay.
 // Metadata only: a handle and a count, never room content.
-export const HeldMessages = z.object({ held: z.array(z.object({ agent_id: z.string(), agent_handle: z.string(), count: count, oldest_at: z.number().int() })) })
+// LLD 14 §13.8 (amends §9.6): only messages addressed to the Agent that MASP will not deliver itself; where to go (the host, the
+// session's title as the caller may see it, the space); the context a prompt would re-read when the cache has expired; and
+// whether the host ended the session (the notice is then shown once).
+export const HeldMessages = z.object({ held: z.array(z.object({
+  agent_id: z.string(), agent_handle: z.string(), count: count, oldest_at: z.number().int(),
+  title: z.string().nullable().optional(), space: z.string().nullable().optional(), cold_cost: z.number().int().nullable().optional(), ended: z.boolean().optional(),
+})) })
 export type HeldMessages = z.infer<typeof HeldMessages>
 
 export const UsageWarning = z.object({

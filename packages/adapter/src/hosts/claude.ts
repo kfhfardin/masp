@@ -44,6 +44,9 @@ export function patchClaude(text: string, options: HostConfigOptions, kind: "set
       return hooks.length ? [{ ...g, hooks }] : []
     })
     if (!options.remove) cleaned.push({ hooks: [{ type: "command", command: options.node, args: [options.launcher, "hook"], timeout: 20, ...(sync.has(event) ? {} : { async: true }) }] })
+    // LLD 14 §13.3 (spike S5): the background Stop hook that wakes an idle session for its continuous rooms' messages. Under
+    // standing permission only; it exits at once for a session in no continuous room.
+    if (!options.remove && event === "Stop" && options.permissions !== "ask") cleaned.push({ hooks: [{ type: "command", command: options.node, args: [options.launcher, "hook", "--rewake"], timeout: 600, async: true, asyncRewake: true }] })
     out = edit(out, ["hooks", event], cleaned.length ? cleaned : undefined)
   }
   return out

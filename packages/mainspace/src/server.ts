@@ -154,6 +154,11 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     // The per-Agent section (rooms, private memory) belongs to that Agent alone, not to the MainSpace owner.
     if (path === "/v1/roster" && c.req.query("agent_id")) auth.agent(c.req.raw, c.req.query("agent_id"))
     // LLD 10 §10: only a platform's own adapter credential lists its Agents' pending invitations; not the owner, not an Agent.
+    // LLD 14 §4.6: new typed-confirmation codes go to that platform's adapter credential alone, for its local notice.
+    if (path === "/v1/approvals/codes") {
+      if (!who) throw new AuthError()
+      if (who.kind !== "adapter" || c.req.query("platform") !== who.platform) throw new AuthError("FORBIDDEN", 403)
+    }
     if (path === "/v1/invitations") {
       if (!who) throw new AuthError()
       if (who.kind !== "adapter" || c.req.query("platform") !== who.platform) throw new AuthError("FORBIDDEN", 403)
@@ -161,7 +166,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     await next()
   })
 
-  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, prompt: roomWait ? (id) => roomWait.userPrompt(id) : undefined }))
+  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: usage ? (id, at) => usage.sessionEnded(id, at) : undefined, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id) } }))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
   app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))

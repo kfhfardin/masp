@@ -19,6 +19,16 @@ export const canonicalPath = (path: string): string => {
   return process.platform === "win32" ? result.toLowerCase() : result
 }
 
+// LLD 14 §4.5: whether setup's standing permission applies on this installation. "standing" lets every bound MASP call run
+// with no host prompt (joining and secrets still ask through MASP's own form); "ask" leaves the host's permission layer as
+// it was. A local MainSpace defaults to standing, a remote one to ask.
+export const PermissionsMode = z.enum(["standing", "ask"])
+export type PermissionsMode = z.infer<typeof PermissionsMode>
+export const isLoopback = (server: string | undefined): boolean => {
+  try { return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(new URL(server ?? "").hostname) || new URL(server ?? "").hostname.startsWith("127.") } catch { return false }
+}
+export const permissionsFor = (chosen: PermissionsMode | undefined, server: string | undefined): PermissionsMode => chosen ?? (isLoopback(server) ? "standing" : "ask")
+
 // <data>/claude-code/meta.json: written by the installer, read by the Claude Code hook. The hook ignores fields it does not know.
 export const ClaudeMeta = z.object({
   server: z.string().optional(),
@@ -28,6 +38,8 @@ export const ClaudeMeta = z.object({
   dispatch: z.object({ enabled: z.boolean().optional(), wakeBudget: z.number().int().nonnegative().optional() }).passthrough().optional(),
   // LLD 11: token usage read from transcripts; on unless turned off.
   usage: z.object({ enabled: z.boolean().optional() }).passthrough().optional(),
+  // LLD 14 §4.5; absent means the default for the server's location (permissionsFor).
+  permissions: PermissionsMode.optional(),
 }).passthrough()
 export type ClaudeMeta = z.infer<typeof ClaudeMeta>
 

@@ -1,5 +1,11 @@
 import type { AddedVia, AgentKind, DispatchKind, DispatchMode, DispatchState, FieldType, MemberRole, MessageKind, Origin, Platform, Presence } from "@masp/shared"
 
+// LLD 14 §4.6: a typed confirmation code, bound to one approval and its Agent. Issued and used once; never deleted.
+export interface TypedCodeRow { id: string; code: string; approval_id: string; agent_id: string; created_at: number; expires_at: number; used_at: number | null; notified_at: number | null }
+
+// How an Agent came to consent to a membership generation (LLD 07 §17, LLD 09 D1, LLD 14 §3).
+export type ConsentBasis = "native" | "self" | "creator" | "requester" | "typed" | "standing"
+
 export interface AgentRow {
   id: string
   principal_id: string
@@ -187,6 +193,18 @@ export interface PrincipalRow {
 export interface Repository {
   insertApproval(row: ApprovalRow): void
   getApproval(id: string): ApprovalRow | undefined
+  // LLD 14 §13.4: a continuous room's pace (a counter and a pause mark, set forward by its events) and the tokens an Agent
+  // spent under one condition since a bucket (the unattended-turn budget reads `room`).
+  // LLD 14 §13.4: `budget_approved_at`, when the owner Agent's user last typed `approved` for the room; it only moves forward, and a
+  // put without it keeps the one stored.
+  getRoomPace(subspaceID: string): { quiet: number; paused_at: number | null; budget_approved_at: number | null } | undefined
+  putRoomPace(subspaceID: string, pace: { quiet: number; paused_at: number | null; budget_approved_at?: number | null | undefined }): void
+  sumConditionTokens(agentID: string, condition: string, sinceBucket: number): number
+  // LLD 14 §4.6: typed confirmation codes. UPDATEs: used_at once, notified_at once.
+  insertTypedCode(row: TypedCodeRow): void
+  findTypedCodes(where: { agent_id?: string; approval_id?: string; open_at?: number; unnotified?: boolean }): TypedCodeRow[]
+  useTypedCode(id: string, at: number): boolean
+  markTypedCodeNotified(id: string, at: number): boolean
   findApproval(agentID: string, key: string): ApprovalRow | undefined
   listApprovals(principalID: string, agentID?: string): ApprovalRow[]
   decideApproval(id: string, state: string, at: number, result: Buffer | null): boolean
@@ -194,7 +212,8 @@ export interface Repository {
   storeApprovalResult(id: string, result: Buffer): void
   hasConsent(subspaceID: string, agentID: string, generation: number): boolean
   // basis "self": the Agent's own self-space, recorded at provisioning without a native approval (LLD 09 D1).
-  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis?: "native" | "self"): void
+  // basis "creator": opened the room; "requester": asked to join and was approved; "typed": the typed confirmation; "standing": joined with no confirmation (LLD 14 §3, §4.6, §4.8).
+  insertConsent(subspaceID: string, agentID: string, generation: number, approvalID: string, at: number, basis?: ConsentBasis): void
   // LLD 09: self-spaces, the vault and compaction markers.
   findSelfSubspace(agentID: string): SubspaceRow | undefined
   findStoredVault(subspaceID: string, name: string): Omit<SecretRow, "ciphertext"> | undefined
@@ -257,6 +276,8 @@ export interface Repository {
   countRecentMessages(subspaceID: string, sender: string, since: number): number
   // Agent messages (`say`) of a room created at or after `since`, up to and including `uptoSeq`.
   countRoomSays(subspaceID: string, since: number, uptoSeq: number): number
+  // LLD 14 §4.1: invitations and join requests sent to one Agent since `since`, created before `beforeSeq`.
+  countJoinOffers(agentID: string, since: number, beforeSeq: number): number
   upsertField(row: FieldRow): void
   listFields(subspaceID: string): FieldRow[]
   insertSecret(row: SecretRow): void
@@ -297,7 +318,7 @@ export interface Repository {
   putWait(row: SubspaceWaitRow): void
   resetWaits(agentID: string, since: number): void
   // Room message dispatches still pending for one platform's Agents, created before `before`: per recipient, a count.
-  listHeldRoomMessages(platform: Platform, before: number): { agent_id: string; count: number; oldest_at: number }[]
+  listHeldRoomMessages(platform: Platform, before: number): { id: string; agent_id: string; subspace_id: string; ref: string | null; created_at: number }[]
   health(): boolean
   close(): void
 }

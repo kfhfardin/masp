@@ -34,7 +34,7 @@ it("I44: self-spaces — v5→v6 migration, live and lazy provisioning, the self
     {
       const check = db()
       try {
-        expect(check.prepare("SELECT version FROM schema_version").get()).toEqual({ version: 9 })
+        expect(check.prepare("SELECT version FROM schema_version").get()).toEqual({ version: 10 })
         expect(check.prepare("SELECT working_on FROM agent WHERE id = ?").get(legacy)).toEqual({ working_on: null })
         expect(check.prepare("SELECT count(*) n FROM subspace WHERE kind = 'self'").get()).toEqual({ n: 0 })   // no bulk provisioning
       } finally { check.close() }
@@ -80,8 +80,8 @@ it("I44: self-spaces — v5→v6 migration, live and lazy provisioning, the self
     expect(((await raw(base, `/v1/subspaces/self?agent_id=${a}`, asA)).body.secrets as { state: string }[]).map(s => s.state)).toEqual(["retired", "stored"])
 
     // Keep: a room secret taken with keep is filed into the taker's vault without re-entering it.
-    const open = await raw(base, "/v1/subspaces", asA, { agent_id: a, purpose: "I44 handoff", members: [b] })
-    const room = (await decide(base, a, open.body.approval_id)).body.result.subspace_id as string
+    // LLD 14 §3: opening a room needs no form; the invited Agent still confirms joining.
+    const room = (await raw(base, "/v1/subspaces", asA, { agent_id: a, purpose: "I44 handoff", members: [b] })).body.subspace_id as string
     await decide(base, b, (await raw(base, `/v1/subspaces/${room}/invitations/answer`, asB, { agent_id: b, answer: "accept" })).body.approval_id)
     await decide(base, a, (await raw(base, `/v1/subspaces/${room}/secrets`, asA, { agent_id: a, name: "handoff", for: b, value: "KEPT_VALUE" })).body.approval_id)
     const take = await raw(base, `/v1/subspaces/${room}/secrets/handoff/take`, asB, { agent_id: b, keep: true })

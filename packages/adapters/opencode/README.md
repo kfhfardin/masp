@@ -30,7 +30,7 @@ OpenCode reloads the plugin when its entry changes; no restart is needed.
 | `server` | `http://127.0.0.1:8787` | Target MainSpace origin; must match the installed credential |
 | `dataDir` | `$MASP_DATA_DIR` or `~/.masp` | Installation whose credential the plugin uses; written by setup |
 | `requestTimeoutMs` | `5000` | Per-attempt HTTP timeout |
-| `roster.enabled`, `maxLines` | `true`, `25` | The table is rendered once per session and after a compaction, added to a user turn at the end of the context and repeated unchanged on that turn, so the cache holds. `refreshMs` and `shareWork` are retired and ignored: prompts are never shared (LLD 09 §16) |
+| `roster.enabled`, `maxLines` | `true`, `10` (at most 25 shown, as on every host) | The table is rendered once per session and after a compaction, added to a user turn at the end of the context and repeated unchanged on that turn, so the cache holds. `refreshMs` and `shareWork` are retired and ignored: prompts are never shared (LLD 09 §16) |
 | `tools.enabled` | `true` | In-process MASP tools |
 | `dispatch.enabled`, `pollWaitS` | `true`, `25` | Dispatch delivery and long-poll duration |
 

@@ -9,7 +9,7 @@
 - `binding.ts`: bundled export loaded by the universal relay; discards model auth selectors and injects a session credential upstream.
 
 ## Core functions
-`normalizeThread`, `callerThread` (unit tests in `../test/`) and `CodexAdapter.handle` (integration-covered).
+`normalizeThread`, `callerThread`, `staleLock` (unit tests in `../test/`) and `CodexAdapter.handle` (integration-covered).
 
 ## Boundaries
 No secrets in logs or context, no model-selected caller, no inherited consent. Per-thread local locking guards concurrent hook and relay updates; unrelated threads never share a mutable `FileStore`.

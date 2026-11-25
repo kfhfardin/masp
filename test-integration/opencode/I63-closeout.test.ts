@@ -46,9 +46,10 @@ it.skipIf(skip)("I63: the checkpoint saves task, state and next, then the sessio
   expect(after).toContain("[MASP recovery")
   for (const v of ["task = I63_TASK", "state = I63_STATE", "next = I63_NEXT"]) expect(after).toContain(v)
   await rig.prompt(saver.id, "I63 one more step")
-  // Once: only the first request after the compaction carries it.
-  expect(rig.requestsOf(saver.agentID, "I63 one more step").at(-1)).not.toContain("[MASP recovery")
-  expect(rig.requestsOf(saver.agentID, "[MASP recovery")).toHaveLength(1)
+  // Given once, then kept: later requests of the same context repeat the block byte for byte, digest included, as Claude Code
+  // and Codex keep it in their history (owner, 2026-11-24, cost review item 2: the model keeps the digest and the cache holds).
+  const block = (body: string) => (JSON.parse(body) as { messages: { content?: unknown }[] }).messages.map(m => JSON.stringify(m.content)).find(c => c.includes("[MASP recovery"))
+  expect(block(rig.requestsOf(saver.agentID, "I63 one more step").at(-1)!)).toBe(block(after))
 
   // The Agent that did not reply `saved`, and the one that replied it without saving: the checkpoint ran, nothing was compacted.
   for (const s of [other, claims]) {
