@@ -89,7 +89,6 @@ export type ModelReply =string | { tools: { name: string; args: Record<string, u
 export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.ProcessEnv = {}): Promise<RunningOpenCode> {
   const bin = findOpenCode()
   if (!bin) throw new Error("OpenCode CLI not found; set OPENCODE_BIN")
-  const port = await freePort()
   // Keep model traffic local and deterministic. A real/free default model can consume invitations and
   // issue tool calls before the test does; isolation of HOME alone does not disable hosted free models.
   const requests: string[] = []
@@ -127,6 +126,9 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
   await new Promise<void>(resolve => model.listen(0, "127.0.0.1", resolve))
   const address = model.address()
   if (!address || typeof address === "string") throw new Error("mock model did not bind")
+  // OpenCode's port is chosen only once the loopback model holds its own: chosen before, a released probe port could be
+  // handed to the model, OpenCode could not bind it, and the model's stream answered the harness (main CI, 2026-11-25, I51).
+  const port = await freePort()
   const configPath = join(homeDir.configDir, "opencode.jsonc")
   const config = existsSync(configPath) ? parse(readFileSync(configPath, "utf8")) as Record<string, unknown> : {}
   writeFileSync(configPath, JSON.stringify({ ...config, model: "masp-test/test", providers: { "masp-test": { name: "Local test model", package: "@opencode/ai/providers/openai-compatible", settings: { apiKey: "local-test-only", baseURL: `http://127.0.0.1:${address.port}/v1` }, models: { test: { name: "Local test", limit: { context: 128000, output: 1000 } } } } } }))
@@ -152,7 +154,7 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     authorization: "Basic " + Buffer.from(`opencode:${PASSWORD}`).toString("base64"),
     "content-type": "application/json",
   }
-  await waitFor(() => fetch(`${baseUrl}/api/info`, { headers }).then((r) => r.ok).catch(() => false), 30_000, "opencode to start")
+  await waitFor(() => fetch(`${baseUrl}/api/info`, { headers }).then((r) => r.ok && (r.headers.get("content-type") ?? "").includes("json")).catch(() => false), 30_000, "opencode to start")
   const loc = (directory: string) => `location[directory]=${encodeURIComponent(directory)}`
   const plugins = async (directory: string) => {
     const res = await fetch(`${baseUrl}/api/plugin?${loc(directory)}`, { headers })
