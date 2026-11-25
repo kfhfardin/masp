@@ -28,7 +28,7 @@ Invitations (I46, platform uniformity): delivered at the next hook with the shar
 - `usageFromTranscript` (`transcript.ts`, pure) → `test/usageFromTranscript.test.ts`: one sample per request by `message.id`, with `cache_ttl_s` from the request's 5-minute and 1-hour cache writes (LLD 12 §11.1) (Claude Code writes one record per content block with the same usage), `<synthetic>` skipped; with adapter-core's reader over a real file
 - `stopDecision` → `test/stopDecision.test.ts`
 - `preToolUseDecision` → `test/preToolUseDecision.test.ts`
-- `rewakeWait` (`src/rewake.ts`) → `test/rewakeWait.test.ts`: LLD 14 §13.3, the background `Stop` hook (`hook --rewake`, installed with `async` and `asyncRewake`, timeout 600 s, under standing permission). Spike S5: exit code 2 wakes a fully idle session with the hook's stderr, also after a 590-second wait. One waiter per session (a lock file; a newer Stop takes over). The only hook path that exits with a code other than 0
+- `rewakeWait` (`src/rewake.ts`) → `test/stopDecision.test.ts`: LLD 14 §13.3, the background `Stop` hook (`hook --rewake`, installed with `async` and `asyncRewake`, timeout 600 s, under standing permission). Spike S5: exit code 2 wakes a fully idle session with the hook's stderr, also after a 590-second wait. One waiter per session (a lock file; a newer Stop takes over). The only hook path that exits with a code other than 0
 
 ## Claude Code facts this adapter relies on (official hooks reference and Claude Code 2.1.3xx observations; LLD §8.4–8.5)
 

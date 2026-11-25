@@ -14,7 +14,7 @@ The watcher also shows a local desktop notice when a subspace invitation reaches
 - `windowsPowerShell` (the system's own `powershell.exe` by absolute path, `src/install/process.ts`) → `test/windowsPowerShell.test.ts`
 - `planUsageHealth` (doctor's token-usage report, `src/install/usage-health.ts`) → `test/planUsageHealth.test.ts`
 - `planUsageNotices` (usage-warning notices, `src/notify/usage.ts`) → `test/planUsageNotices.test.ts`
-- `newestCodexEngine` (the Codex engine setup records, `src/hosts/codex.ts`) → `test/newestCodexEngine.test.ts`: by version, never file date; the Windows Store app's engine is found through the registry's package roots
+- `newestCodexEngine` (the Codex engine setup records, `src/hosts/codex.ts`) → `test/planHost.test.ts`: by version, never file date; the Windows Store app's engine is found through the registry's package roots
 
 ## Boundaries
 - Never import MainSpace or host-adapter source. Server operations go through the `masp` CLI and HTTP API; host bundles are loaded by dynamic import of catalog-verified built artifacts only.

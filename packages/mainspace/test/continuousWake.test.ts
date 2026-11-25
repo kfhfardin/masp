@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
-import { ROOM_HOLD_FACTOR, ROOM_HOUR_SHARE, ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS } from "@masp/shared"
-import { addressedTo, budgetSince, continuousWake, paceAfter, paceSince, roomBudgetWarning, FRESH_PACE } from "../src/services/rooms.js"
+import { ROOM_COLLECT_CHARS, ROOM_COLLECT_GUARD_MS, ROOM_HOLD_FACTOR, ROOM_HOUR_SHARE, ROOM_UNATTENDED_TOKENS, USAGE_BUCKET_MS } from "@masp/shared"
+import { addressedTo, budgetSince, cheapestMember, collectDue, continuousWake, FRESH_PACE, paceAfter, paceSince, roomBudgetWarning } from "../src/services/rooms.js"
 import { fixture } from "./subspace-fixture.js"
 
 // LLD 14 Part B (§13.2, §13.4): the rules of a continuous room, then the same rules through the services.
@@ -128,5 +128,70 @@ it("paces a member per hour: held as wake_limit at the hourly share, free again 
     expect(reason("just under")).not.toBe("wake_limit")
     f.repo.addUsageCondition({ agent_id: f.b, bucket, condition: "room", requests: 1, tokens: 1 })
     expect(reason("at the pace")).toBe("wake_limit")
+  } finally { f.repo.close() }
+})
+
+// LLD 14 §13.8 rule 4: a message with no `to` in a room of three or more wakes exactly one member, the cheapest to wake.
+it("prefers a waiting member, then warm ones by context, then unknown, then cold small; ties to the latest speaker", () => {
+  const c = (id: string, o: Partial<{ waiting: boolean; warm: boolean; context: number | null; lastSeq: number }> = {}) => ({ id, waiting: false, warm: true, context: 100_000, lastSeq: 0, ...o })
+  expect(cheapestMember([])).toBeUndefined()
+  expect(cheapestMember([c("a", { context: 20_000 }), c("b", { waiting: true, context: 900_000 })])).toBe("b")
+  expect(cheapestMember([c("a", { context: 400_000 }), c("b", { context: 40_000 })])).toBe("b")
+  expect(cheapestMember([c("a", { warm: false, context: 10_000 }), c("b", { context: null }), c("d", { context: 700_000 })])).toBe("d")
+  expect(cheapestMember([c("a", { warm: false, context: 10_000 }), c("b", { context: null })])).toBe("b")
+  expect(cheapestMember([c("a", { lastSeq: 3 }), c("b", { lastSeq: 9 })])).toBe("b")
+  expect(cheapestMember([c("b"), c("a")])).toBe("a")
+})
+
+// LLD 14 §13.8 rule 3: a warm member's messages are collected and wake it once, at whichever comes first.
+it("wakes at the last warm moment, on a message to the member alone, or at 20,000 characters, never later than one lifetime", () => {
+  const now = 1_800_000_000_000, ttlS = 3600
+  const base = { now, warmUntil: now + 10 * 60_000, oldestAt: now - 60_000, ttlS, chars: 500, urgent: false }
+  expect(collectDue(base)).toBe(false)                                                             // collected
+  expect(collectDue({ ...base, warmUntil: now + ROOM_COLLECT_GUARD_MS })).toBe(true)               // warm_until less 30 s
+  expect(collectDue({ ...base, warmUntil: now + ROOM_COLLECT_GUARD_MS + 1 })).toBe(false)
+  expect(collectDue({ ...base, urgent: true })).toBe(true)
+  expect(collectDue({ ...base, chars: ROOM_COLLECT_CHARS })).toBe(true)
+  // A keep-alive moved warm_until on: the oldest message still waits at most one lifetime.
+  expect(collectDue({ ...base, warmUntil: now + ttlS * 1000, oldestAt: now - ttlS * 1000 + 2 * ROOM_COLLECT_GUARD_MS })).toBe(true)
+})
+
+// LLD 14 §13.4 (owner, 2026-11-23): `approved`, typed by the user in the thread of the Agent that owns a continuous room, lets that
+// room continue when a member is held at twice the budget: another full allowance, the held messages may wake, one ledger event.
+it("continues only the owner's held continuous rooms, with a new allowance, and records it", () => {
+  const f = fixture()
+  try {
+    const room = f.open()
+    f.rooms.fieldSet(room, "mode", { agent_id: f.a, type: "text", value: "continuous" })
+    const attended = f.open()
+    // Nothing held: nothing continues and nothing is written.
+    expect(f.rooms.continueHeld(f.a)).toEqual({ continued: [] })
+    const bucket = Math.floor(1_800_000_000_000 / USAGE_BUCKET_MS) * USAGE_BUCKET_MS
+    f.repo.addUsageCondition({ agent_id: f.b, bucket, condition: "room", requests: 1, tokens: ROOM_UNATTENDED_TOKENS * ROOM_HOLD_FACTOR })
+    const held = f.rooms.say(room, { agent_id: f.a, text: "held" })
+    const pending = () => f.dispatch.pending({ agent_id: f.b }).find(d => d.ref === held.message_id)!
+    expect(pending().wake).toBe(false)
+    // A member's `approved`, not the owner's, continues nothing.
+    expect(f.rooms.continueHeld(f.b)).toEqual({ continued: [] })
+    expect(f.rooms.continueHeld(f.c)).toEqual({ continued: [] })
+    const events = () => f.events().filter(e => e.type === "subspace.budget_approved")
+    expect(events()).toEqual([])
+    // The owner's: the continuous room continues (the attended one is not a continuous room), and the held message may wake.
+    expect(f.rooms.continueHeld(f.a)).toEqual({ continued: [{ subspace_id: room, purpose: "Review" }] })
+    expect(events()).toEqual([expect.objectContaining({ actor: f.a, subject_id: room, payload: { held: [f.b] } })])
+    expect(JSON.stringify(events())).not.toContain(attended)
+    expect(pending().wake).toBeUndefined()
+    expect(f.repo.getRoomPace(room)!.budget_approved_at).toBe(1_800_000_000_000)
+    // Approving again while nothing is held changes nothing; a later pace write keeps the approval.
+    expect(f.rooms.continueHeld(f.a)).toEqual({ continued: [] })
+    f.repo.putRoomPace(room, { quiet: 1, paused_at: null })
+    expect(f.repo.getRoomPace(room)!.budget_approved_at).toBe(1_800_000_000_000)
+    // The new allowance is twice the budget again, counted from the next bucket.
+    f.tick(USAGE_BUCKET_MS)
+    f.repo.addUsageCondition({ agent_id: f.b, bucket: bucket + USAGE_BUCKET_MS, condition: "room", requests: 1, tokens: ROOM_UNATTENDED_TOKENS * ROOM_HOLD_FACTOR - 1 })
+    expect(f.dispatch.budgetHeld(room, f.b)).toBe(false)
+    f.repo.addUsageCondition({ agent_id: f.b, bucket: bucket + USAGE_BUCKET_MS, condition: "room", requests: 1, tokens: 1 })
+    expect(f.dispatch.budgetHeld(room, f.b)).toBe(true)
+    expect(f.dispatch.roomBudgetOf(f.b)).toEqual([{ subspace_id: room, purpose: "Review", owner_handle: "@owner-agent", approvedAt: 1_800_000_000_000 }])
   } finally { f.repo.close() }
 })
