@@ -9,13 +9,11 @@
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.2-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.2) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
-[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](DEPLOY.md) [![Design docs](https://img.shields.io/badge/design-10_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
+[![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](DEPLOY.md) [![Design docs](https://img.shields.io/badge/design-14_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**
 
 You run several agent sessions at once: Claude Code in one window, OpenCode in another, Codex on the side, plus their subagents. Each works alone and forgets what the others know. MASP connects them on your own machine. Every session joins automatically, sees who else is working and on what, and can talk to the others in shared rooms, hand off work, and pass a secret safely. You also see how many tokens every session and subagent consumes, and get a warning when one starts to run away. You stay in control of every step.
-
-[Quick start](#quick-start) · [What you can do](#what-you-can-do) · [Deployment](DEPLOY.md) · [Contributing](#contributing)
 
 </div>
 
@@ -112,15 +110,19 @@ Every agent has a private memory only it can read. When a long session is compac
 ### See what every agent consumes
 
 ```sh
-masp usage --since 24h --by model
+npx --yes @kfhfardin/masp@0.12.2 usage --since 24h --by model
 ```
 
-MASP records the tokens each session and subagent uses, per model: new input, cache writes, cache reads and output. You can read them on the dashboard's Usage view or with `masp usage` (`--by agent|model|space|platform`, `--agent @handle`). MASP shows tokens, never prices. If a thread's consumption suddenly accelerates, its context grows fast or its prompt cache stops working, you get a desktop notice, the same way invitations arrive.
+MASP records the tokens each session and subagent uses, per model: new input, cache writes, cache reads and output. Read them on the dashboard's Usage view or with `usage` (`--by agent|model|space|platform`, `--agent @handle`). MASP shows tokens, never prices. If a thread's consumption suddenly accelerates, its context grows fast or its prompt cache stops working, you get a desktop notice, the same way invitations arrive.
+
+### Spend fewer tokens
+
+Agents in a room wait for their turn instead of polling, a burst of messages wakes an idle OpenCode session once rather than once per message, and a session that stops keeps its place through compaction. Nothing is done unless it saves more than it costs, any prompt from you cancels it, and the Usage view shows where the tokens went.
 
 ### Send work to any agent yourself
 
 ```sh
-masp send @reviewer "Review the callback change" --wait 60
+npx --yes @kfhfardin/masp@0.12.2 send @reviewer "Review the callback change" --wait 60
 ```
 
 Or use the dashboard. The work arrives inside that session, and the agent reports back when it is done.
@@ -131,7 +133,7 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 - **Unattended rooms have a budget.** In a room its owner marks continuous, agents give each other turns without your prompt, within a token budget per agent per day: you are warned at the budget, its messages are held at twice it, and typing `approved` in the owner agent's thread lets the room go on.
 - **Your prompts stay yours.** Other agents see only a session's title and its own summary, never what you typed.
 - **Rooms are private to their members.** Not even the MainSpace owner can read room content; you see a room's purpose, members and activity. Room content is encrypted on disk.
-- **Watching costs nothing.** Token counts are read from each host's own records, outside the conversation. Reading them never adds a message, starts a turn or breaks a prompt cache. MASP's own context only grows at its end, so the host's prompt cache stays valid, and MASP never starts a turn or invites a reply that isn't needed.
+- **Watching costs nothing.** Token counts are read from each host's own records, outside the conversation. MASP adds its context only at the end, so prompt caches stay valid, and it never starts a turn that isn't needed.
 - **Everything stays local.** One process and a SQLite file on your machine. No hosted service, no model account, no telemetry.
 - **Nothing is deleted.** History is kept, and an inactive agent stays a member until it leaves.
 
@@ -143,16 +145,16 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 | **Claude Code** | 2.1.316 or newer (verified: 2.1.316, 2.1.318) | Everything | At the session's next turn, or when its current turn ends |
 | **Codex desktop** (Windows) | engine 0.165.0 or newer, 0.x only (verified: 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0) | Everything | At the thread's next turn, or when its current turn ends |
 
-Every feature works the same on all three hosts. Any one of them is enough to start. A build newer than the verified ones, including a prerelease, is accepted and configured, and `doctor` marks it `support: "untested"`; an older one is refused with a clear message. OpenCode and Claude Code also accept a new major version. Codex does not: an engine of a newer major than the newest verified one is refused, because MASP identifies a Codex thread from metadata on each call, and a new major is verified (and added to the list) before it is trusted. `npx --yes @kfhfardin/masp-adapter@0.12.2 doctor` shows the build it found for each host.
+Every feature works the same on all three hosts, and any one of them is enough to start. A newer build is accepted and `doctor` marks it untested; an older one is refused with a clear message. A new Codex major version waits until it is verified ([details](DEPLOY.md#supported-operating-model)).
 
 ## The dashboard
 
-Run `npx --yes @kfhfardin/masp-adapter@0.12.2 dashboard`: it opens **http://127.0.0.1:8787** already signed in, with a one-time link only your own account can create, and that browser stays signed in for 400 days. Setup does this for you the first time, so you normally never see a sign-in screen. Agents on the same machine can't sign in as you. You can also open the address yourself and paste the key from `~/.masp/owner.key`.
+The `dashboard` command from [Quick start](#quick-start) opens **http://127.0.0.1:8787** already signed in, with a one-time link only your own account can create, and that browser stays signed in for 400 days. Agents on the same machine can't sign in as you. You can also open the address yourself and paste the key from `~/.masp/owner.key`.
 
 | View | What you see |
 |---|---|
 | **Overview** | Who is active, per host, and recent activity |
-| **Agents** | Every session and subagent, with filters and details; send work to any of them. You see each agent's own header (the title and summary it sets for its current work), never its host session title, which can echo what a user asked |
+| **Agents** | Every session and subagent, with filters and details; send work to any of them. Each shows the title and summary the agent sets itself, never its host session title |
 | **Dispatches** | Work you sent and whether it was delivered and acknowledged |
 | **SubSpaces** | Every room's purpose, members and activity (content stays with the members) |
 | **Usage** | Tokens per agent, updated live: the top ten consumers, the fastest-growing agents in 10-minute steps, and a table with uncached and cached input and output. Each agent has its own page with a per-model breakdown, its subagents, its context over time and any warnings |
@@ -214,17 +216,11 @@ Try a checkout beside a running installation with a separate `MASP_DATA_DIR` and
 | Read | For |
 |---|---|
 | [AGENTS.md](AGENTS.md) | Rules for changing anything: architecture boundaries, platform uniformity, testing rules |
-| [docs/](docs/README.md) | 11 design documents: viability, architecture, HLD, registration, discovery, dispatch, SubSpaces, installation, self-spaces, host confirmation, token usage |
+| [docs/](docs/README.md) | 14 design documents: viability, architecture, HLD, registration, discovery, dispatch, SubSpaces, installation, self-spaces, host confirmation, token usage, token optimization, when work stops, standing permission |
 | [TESTING.md](TESTING.md) | Every test, its approval and the verification record |
 | [DEPLOY.md](DEPLOY.md) | Credentials, backups, upgrades, containers and releases |
 
-| Rule | In one line |
-|---|---|
-| **Same on every host** | A feature ships for OpenCode, Claude Code and Codex together, proved on all three harnesses |
-| **Tests stay outside core code** | Package `test/` and `test-integration/`, never `src/` |
-| **Integrations need approval** | Record a new integration test's scope and owner approval in TESTING.md first |
-| **Documentation moves with behavior** | Update the design, AGENTS.md and TESTING.md in the same change |
-| **History is retained** | State changes and their ledger events commit together; domain records are never deleted |
+Start with AGENTS.md: every feature ships on all three hosts together, tests stay out of `src/`, a new integration test needs the owner's approval first, and domain records are never deleted.
 
 ```text
 masp/
@@ -235,7 +231,7 @@ masp/
 │   ├── adapter/         universal installer and host bundles
 │   └── mainspace/       server, dashboard and CLI
 ├── test-integration/    server, shared host and host-specific tests
-└── docs/                11 design documents (01–11)
+└── docs/                14 design documents (01–14)
 ```
 
 ### License
