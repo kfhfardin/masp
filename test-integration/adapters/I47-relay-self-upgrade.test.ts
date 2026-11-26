@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { cleanupHome, fixtureHome, relayState } from "../helpers/universal.js"
 import { installCredentials, startServer, waitFor } from "../helpers/server.js"
+import { agents, ok } from "../helpers/subspaces.js"
 import { RelayClaude } from "../claude-code/relay-fixture.js"
 
 // Installed releases of the adapter under the managed runtime, as upgrades leave them: `old` is a package of an earlier
@@ -50,20 +51,26 @@ it("I47 [claude-code]: a relay follows an upgrade over the host's open connectio
     await waitFor(async () => !(await host!.call(session, "masp_whoami")).error, 30_000, "relay follows the installation on the same connection")
     expect(moves(host.log)).toBe(1)
 
-    const room = await host.call(session, "masp_subspace_open", { purpose: "I47 held" })   // LLD 14 §3: no prompt to open
-    const index = host.prompts.length                                              // a call in flight, waiting for the human
-    const held = host.call(session, "masp_secret_put", { subspace_id: room.subspace_id, name: "i47_secret", value: "I47-synthetic", for: "*" })
+    // LLD 14 §4.9: no tool waits for the human any more, so the call in flight is a read waiting in turn (LLD 12 §9.4) until
+    // another member speaks.
+    const [peer] = await agents(server.baseUrl, ["i47-peer"])
+    const room = await host.call(session, "masp_subspace_open", { purpose: "I47 held", members: [peer] })   // LLD 14 §3: no prompt to open
+    await ok(server.baseUrl, `/v1/subspaces/${room.subspace_id}/invitations/answer`, { agent_id: peer, answer: "accept" })
+    await host.call(session, "masp_subspace_read", { subspace_id: room.subspace_id })   // nothing left unread
+    let settled = false
+    const held = host.call(session, "masp_subspace_read", { subspace_id: room.subspace_id, wait_s: 30 }).finally(() => { settled = true })
     void held.catch(() => {})
-    await waitFor(async () => host!.prompts.length > index, 15_000, "held native prompt")
-    releasesOf.install("newer")                                                    // another upgrade lands meanwhile
+    await sleep(3_000)                                                             // the held call's own hook has bound it and it is sent
+    await waitFor(async () => JSON.stringify(await host!.client.callTool({ name: "masp_agents", arguments: {} })).includes("RELAY_BUSY"), 15_000, "held call in flight")
+    releasesOf.install("newer")                                                  // another upgrade lands meanwhile
     await sleep(7_000)                                                             // longer than the relay's check interval
     expect(moves(host.log)).toBe(1)                                                // not switched under a call in flight
-    expect(host.prompts[index]!.cancelled).toBe(false)
-    host.prompts[index]!.answer({ action: "decline" })
-    expect((await held).secret_id).toBeFalsy()                                     // answered once, never replayed
+    expect(settled).toBe(false)
+    await ok(server.baseUrl, `/v1/subspaces/${room.subspace_id}/messages`, { agent_id: peer, text: "I47 arrival" })
+    expect(((await held).messages as { text: string }[]).map(m => m.text)).toEqual(["I47 arrival"])   // answered once
     await waitFor(async () => moves(host!.log) === 2, 20_000, "relay moves once it is idle")
     await waitFor(async () => !(await host!.call(session, "masp_whoami")).error, 20_000, "calls work on the newest release")
-    expect(JSON.stringify(await host.call(session, "masp_subspace_read", { subspace_id: room.subspace_id }))).not.toContain("i47_secret")
+    expect(JSON.stringify(await host.call(session, "masp_subspace_read", { subspace_id: room.subspace_id }))).not.toContain("I47 arrival")   // never replayed
   } finally { await host?.close().catch(() => {}); await server.stop(); await cleanupHome(home, env) }
 }, 180_000)
 

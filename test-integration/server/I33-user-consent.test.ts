@@ -6,8 +6,9 @@ import Database from "better-sqlite3"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { authHeaders, mcpTransport, registrationHeaders, registerBody, startServer, waitFor, type RunningServer } from "../helpers/server.js"
+import { prepareLegacy } from "../helpers/approval-outcome.js"
 
-it("I33: joining runs at once with standing consent; authenticated native secret decisions, free conversation and encrypted once-only results", async () => {
+it("I33: joining and secrets run at once with no approval; a secret is taken once; a legacy secret approval is decided only by its own session; free conversation and encrypted once-only results", async () => {
   const server = await startServer()
   const base = server.baseUrl
   const call = async (path: string, headers: Record<string, string>, body?: unknown, method = body === undefined ? "GET" : "POST") => {
@@ -48,10 +49,15 @@ it("I33: joining runs at once with standing consent; authenticated native secret
     const consentDB = new Database(join(server.dataDir, "masp.db"), { readonly: true })
     try { expect(consentDB.prepare("SELECT basis FROM membership_consent WHERE subspace_id = ? AND agent_id = ?").get(opened.body.subspace_id, b)).toEqual({ basis: "standing" }) } finally { consentDB.close() }
     expect((await act(b, root + "/invitations/answer", { answer: "accept" })).body).toMatchObject({ relation: "member" })
-    // A secret is the form-backed action: only the proposing Agent's own session may decide it.
-    const proposed = await act(a, root + "/secrets", { name: "i33_refused", value: "synthetic-I33-refused", for: b })
-    expect(proposed.status).toBe(202)
-    const id = proposed.body.approval_id
+    // LLD 14 §4.9: a secret runs at once too, with no approval, form or code.
+    const room = String(opened.body.subspace_id)
+    const direct = await act(a, root + "/secrets", { name: "i33_direct", value: "synthetic-I33-direct", for: b })
+    expect(direct.status).toBe(200)
+    expect(direct.body).toMatchObject({ name: "i33_direct", for: b })
+    expect(direct.body).not.toHaveProperty("approval_id")
+    expect((await act(a, "/v1/approvals/pending")).body.status).toBe("no_pending_approval")
+    // An approval created before the upgrade can still be finished: only the proposing Agent's own session may decide it.
+    const id = prepareLegacy(base, a, "masp_secret_put", { subspace_id: room, name: "i33_refused", value: "synthetic-I33-refused", for: b }).approval_id
     expect((await act(a, "/v1/approvals/pending")).body.approval_id).toBe(id)
     expect((await act(b, "/v1/approvals/pending")).body.status).toBe("no_pending_approval")
     expect((await decide(b, id)).status).toBe(403)
@@ -76,33 +82,45 @@ it("I33: joining runs at once with standing consent; authenticated native secret
     expect(JSON.stringify((await act(b, root + "?agent_id=" + b)).body)).not.toContain("i33_refused")
     // An invited Agent that has not joined is not a member; a joined one converses freely.
     expect((await act(c, root + "/messages", { text: "not joined" })).status).toBe(403)
+    // Conversation, fields and secrets create no approval.
     const eventsBefore = (await call("/v1/events?type=approval.requested&limit=500", authHeaders(base))).body.events
     expect((await act(b, root + "/messages", { text: "free room conversation" })).body).toMatchObject({ kind: "say", seq: expect.any(Number) })
     expect((await act(b, root + "/fields/status", { type: "text", value: "ready" }, "PUT")).status).toBe(200)
-    expect((await call("/v1/events?type=approval.requested&limit=500", authHeaders(base))).body.events).toEqual(eventsBefore)
     expect((await act(c, root + "?agent_id=" + c)).status).toBe(403)
     const secret = "synthetic-I33-private-value"
-    const put = await act(a, root + "/secrets", { name: "token", value: secret, for: b })
-    expect(JSON.stringify((await act(a, `/v1/approvals/${put.body.approval_id}/preview`)).body)).not.toContain(secret)
-    await finish(a, put.body)
-    const take = await act(b, root + "/secrets/token/take", {})
-    const race = await Promise.all([decide(b, take.body.approval_id), decide(b, take.body.approval_id)])
+    expect((await act(a, root + "/secrets", { name: "token", value: secret, for: b })).status).toBe(200)
+    expect((await act(c, root + "/secrets/token/take", {})).status).toBe(403)
+    // Taken once: of two concurrent takes, one gets the value and the other TAKEN.
+    const takes = await Promise.all([act(b, root + "/secrets/token/take", {}), act(b, root + "/secrets/token/take", {})])
+    expect(takes.map(r => r.status).sort()).toEqual([200, 409])
+    expect(takes.find(r => r.status === 200)!.body).toMatchObject({ name: "token", value: secret })
+    expect(takes.find(r => r.status === 409)!.body).toMatchObject({ error: "TAKEN" })
+    expect((await call("/v1/events?type=approval.requested&limit=500", authHeaders(base))).body.events).toEqual(eventsBefore)
+    // A legacy take approval: concurrent decisions execute once, and its encrypted result is consumed once.
+    const legacySecret = "synthetic-I33-legacy-value"
+    expect((await act(a, root + "/secrets", { name: "legacy_token", value: legacySecret, for: b })).status).toBe(200)
+    const legacyPut = prepareLegacy(base, a, "masp_secret_put", { subspace_id: room, name: "legacy_put", value: legacySecret, for: b })
+    expect(JSON.stringify((await act(a, `/v1/approvals/${legacyPut.approval_id}/preview`)).body)).not.toContain(legacySecret)
+    await finish(a, legacyPut)
+    const take = prepareLegacy(base, b, "masp_secret_take", { subspace_id: room, name: "legacy_token" })
+    const race = await Promise.all([decide(b, take.approval_id), decide(b, take.approval_id)])
     expect(race.map(r => r.body.status)).toEqual(["executed", "executed"])
-    const results = await Promise.all([act(b, `/v1/approvals/${take.body.approval_id}`), act(b, `/v1/approvals/${take.body.approval_id}`)])
+    const results = await Promise.all([act(b, `/v1/approvals/${take.approval_id}`), act(b, `/v1/approvals/${take.approval_id}`)])
     expect(results.map(r => r.status).sort()).toEqual([200, 409])
-    expect(results.find(r => r.status === 200)!.body.result).toMatchObject({ value: secret })
-    expect(JSON.stringify((await call("/v1/events?limit=500", authHeaders(base))).body)).not.toContain(secret)
-    expect(readFileSync(join(server.dataDir, "masp.db")).includes(Buffer.from(secret))).toBe(false)
-    expect(readFileSync(join(server.dataDir, "masp.db-wal")).includes(Buffer.from(secret))).toBe(false)
-    const expiry = await act(a, root + "/secrets", { name: "expiring", value: "synthetic-I33-expiring", for: b })
+    expect(results.find(r => r.status === 200)!.body.result).toMatchObject({ value: legacySecret })
+    for (const value of [secret, legacySecret, "synthetic-I33-direct"]) {
+      expect(JSON.stringify((await call("/v1/events?limit=500", authHeaders(base))).body)).not.toContain(value)
+      expect(readFileSync(join(server.dataDir, "masp.db")).includes(Buffer.from(value))).toBe(false)
+      expect(readFileSync(join(server.dataDir, "masp.db-wal")).includes(Buffer.from(value))).toBe(false)
+    }
+    const expiry = prepareLegacy(base, a, "masp_secret_put", { subspace_id: room, name: "expiring", value: "synthetic-I33-expiring", for: b })
     const db = new Database(join(server.dataDir, "masp.db"))
-    try { db.prepare("UPDATE action_approval SET expires_at = 1 WHERE id = ?").run(expiry.body.approval_id) } finally { db.close() }
-    expect((await decide(a, expiry.body.approval_id)).body.status).toBe("expired")
-    const stale = await act(a, root + "/secrets", { name: "overtaken", value: "synthetic-I33-overtaken", for: b })
-    expect(stale.status).toBe(202)
+    try { db.prepare("UPDATE action_approval SET expires_at = 1 WHERE id = ?").run(expiry.approval_id) } finally { db.close() }
+    expect((await decide(a, expiry.approval_id)).body.status).toBe("expired")
+    const stale = prepareLegacy(base, a, "masp_secret_put", { subspace_id: room, name: "overtaken", value: "synthetic-I33-overtaken", for: b })
     // Closing runs at once for the owner (LLD 14 §3); the secret proposal it overtook goes stale, and nobody joins a closed room.
     expect((await act(a, root + "/close", {})).status).toBe(200)
-    expect((await decide(a, stale.body.approval_id)).body.status).toBe("stale")
+    expect((await decide(a, stale.approval_id)).body.status).toBe("stale")
     expect((await act(c, root + "/invitations/answer", { answer: "accept" })).status).toBe(409)
   } finally { await server.stop() }
 })
@@ -171,7 +189,7 @@ it("I33: v4 memberships survive restart; content and delivery wait for the membe
   } finally { await server?.stop(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) }
 })
 
-it("I33: headless MCP cannot approve; cancelled elicitation stays pending and resumes on a new connection", async () => {
+it("I33: over MCP a secret runs at once with no elicitation; a legacy approval cannot be approved headless, and a cancelled elicitation stays pending and resumes on a new connection", async () => {
   const server = await startServer()
   const clients: Client[] = []
   try {
@@ -179,9 +197,11 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     const agent = (await registration.json() as { agent_id: string }).agent_id
     const session = await fetch(server.baseUrl + "/v1/auth/session", { method: "POST", headers: authHeaders(server.baseUrl, agent, "claude-code"), body: JSON.stringify({ agent_id: agent }) })
     const { agent_token } = await session.json() as { agent_token: string }
+    let elicited = 0
     const connect = async (action?: "cancel" | "accept" | "empty", trusted = true) => {
       const client = new Client({ name: "consent-test", version: "1" }, { capabilities: action ? { elicitation: { form: {} } } : {} })
       if (action) client.setRequestHandler(ElicitRequestSchema, request => {
+        elicited++
         expect(request.params.message).toContain("@claude-consent")
         expect(request.params.message).not.toContain("apr_")
         expect(request.params.mode === "form" && request.params.requestedSchema.properties).toEqual({ decision: { type: "string", title: "Permission", enum: ["Allow", "Do not allow"], default: "Allow" } })
@@ -196,11 +216,17 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
       return JSON.parse((result.content as { text: string }[])[0]!.text) as Record<string, unknown>
     }
     const headless = await connect()
-    // LLD 14 §3: opening runs at once; a secret is the form-backed action here.
+    // LLD 14 §3, §4.9: opening and secrets run at once. A client that could show a form is shown none, headless or not.
     const ownRoom = await call(headless, "masp_subspace_open", { purpose: "Headless pending" })
     expect(ownRoom.subspace_id).toMatch(/^sub_/)
-    const proposal = await call(headless, "masp_secret_put", { subspace_id: ownRoom.subspace_id, name: "headless", value: "synthetic-mcp-secret", for: "*" })
-    expect(proposal.status).toBe("approval_required")
+    const eliciting = await connect("accept")
+    expect(await call(headless, "masp_secret_put", { subspace_id: ownRoom.subspace_id, name: "direct", value: "synthetic-mcp-direct", for: "*" })).toMatchObject({ name: "direct", for: "*" })
+    expect(await call(eliciting, "masp_secret_put", { subspace_id: "self", name: "vaulted", value: "synthetic-mcp-vault" })).toMatchObject({ name: "vaulted" })
+    expect(await call(eliciting, "masp_secret_take", { subspace_id: "self", name: "vaulted" })).toMatchObject({ value: "synthetic-mcp-vault" })
+    expect(elicited).toBe(0)
+    expect((await (await fetch(`${server.baseUrl}/v1/approvals/pending?agent_id=${agent}`, { headers: authHeaders(server.baseUrl, agent, "claude-code") })).json()).status).toBe("no_pending_approval")
+    // An approval created before the upgrade, which an older MainSpace left pending.
+    const proposal = prepareLegacy(server.baseUrl, agent, "masp_secret_put", { subspace_id: ownRoom.subspace_id, name: "headless", value: "synthetic-mcp-secret", for: "*" })
     // A client that holds the call token but is not the host's authenticated relay cannot answer its own question.
     const forged = await call(await connect("accept", false), "masp_approval_status", {})
     expect(forged.status).toBe("approval_required")
@@ -238,8 +264,7 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
     // Joining needs no confirmation (LLD 14 §4.8): the invitee is a member as soon as it accepts.
     expect(joined.status).toBe(200)
     expect(await joined.json()).toMatchObject({ relation: "member" })
-    const staleOpen = await call(headless, "masp_secret_put", { subspace_id: staleRoom.subspace_id, name: "stale", value: "synthetic-stale", for: invitee })
-    expect(staleOpen.status).toBe("approval_required")
+    const staleOpen = prepareLegacy(server.baseUrl, agent, "masp_secret_put", { subspace_id: staleRoom.subspace_id, name: "stale", value: "synthetic-stale", for: invitee })
     const renaming = new Client({ name: "stale-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
     renaming.setRequestHandler(ElicitRequestSchema, async request => {
       expect(request.params.message).toContain("@consent-invitee")
@@ -256,8 +281,7 @@ it("I33: headless MCP cannot approve; cancelled elicitation stays pending and re
 
     // R2-4: the user answers Allow and MASP itself then fails to decide (here the stored proposal can no longer be read).
     // The failure reaches the Agent as an error, never as "your user's confirmation did not come back, ask again".
-    const broken = await call(headless, "masp_secret_put", { subspace_id: ownRoom.subspace_id, name: "broken", value: "synthetic-broken", for: "*" })
-    expect(broken.status).toBe("approval_required")
+    const broken = prepareLegacy(server.baseUrl, agent, "masp_secret_put", { subspace_id: ownRoom.subspace_id, name: "broken", value: "synthetic-broken", for: "*" })
     const failing = new Client({ name: "failing-test", version: "1" }, { capabilities: { elicitation: { form: {} } } })
     failing.setRequestHandler(ElicitRequestSchema, () => {
       const db = new Database(join(server.dataDir, "masp.db"))

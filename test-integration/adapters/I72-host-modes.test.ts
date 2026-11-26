@@ -2,14 +2,15 @@ import { expect, it } from "vitest"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import Database from "better-sqlite3"
-import { TYPED_CONFIRMATION_NOTE } from "@masp/shared"
 import { harnesses } from "../harness/index.js"
 import { authHeaders, startServer, waitFor } from "../helpers/server.js"
+import { prepareLegacy } from "../helpers/approval-outcome.js"
 
-// LLD 14 §4.6 (owner Q14 to Q16): when MASP's secret form cannot reach the human, nothing is shared or revealed, a one-time
-// code is issued, the code reaches the human only, and the human's typed `masp allow|deny <code>` in the thread decides, on
-// every host. LLD 14 §4.8: joining needs no confirmation, so no host mode turns a join into a prompt or a code.
-for (const h of harnesses) it.skipIf(!h.available())(`I72 [${h.platform}]: every host mode joins at once with no code; no mode shares a secret on its own; the typed confirmation decides once`, async () => {
+// LLD 14 §4.8 and §4.9 (owner, 2026-11-25): joining and secrets need no confirmation, so no host mode turns a join or a secret
+// into a prompt, an approval or a code. LLD 14 §4.6 (owner Q14 to Q16): the typed confirmation remains only to finish a secret
+// approval created before the upgrade; its code reaches the human only, and the human's typed `masp allow|deny <code>` in the
+// thread decides, on every host.
+for (const h of harnesses) it.skipIf(!h.available())(`I72 [${h.platform}]: every host mode joins and shares a secret at once with no approval or code; a legacy approval's typed confirmation decides once`, async () => {
   const rig = await h.open()
   const server = await startServer({ dataDir: join(rig.home, ".masp") }), base = server.baseUrl
   try {
@@ -74,10 +75,53 @@ for (const h of harnesses) it.skipIf(!h.available())(`I72 [${h.platform}]: every
     expect(await member(cID)).toBe(true)
     expect(await codes()).toEqual([])
 
-    // A secret whose form did not reach the human stays pending.
-    const put = await call(`/v1/subspaces/${room}/secrets`, aID, { name: "i72", value: "I72-synthetic-secret", for: bID })
-    expect(put.status).toBe(202)
-    const approval = String(put.body.approval_id)
+    // LLD 14 §4.9: a secret is handed over and taken at once, in every host mode; no approval and no code.
+    const approvals = () => db(d => (d.prepare("SELECT count(*) n FROM action_approval").get() as { n: number }).n)
+    const put = await call(`/v1/subspaces/${room}/secrets`, aID, { name: "i72_direct", value: "I72-direct-secret", for: bID })
+    expect(put.status).toBe(200)
+    expect(put.body).toMatchObject({ name: "i72_direct" })
+    expect(put.body).not.toHaveProperty("approval_id")
+    expect((await call(`/v1/subspaces/${room}/secrets/i72_direct/take`, bID, {})).body).toMatchObject({ value: "I72-direct-secret" })
+    if (h.platform === "claude-code") {
+      // dontAsk refuses only a tool that requires the user; no MASP tool does any more, so the hook allows the bound call and
+      // shows nothing, and the call itself returns the secret's result.
+      const out = dontAsk("masp_secret_put", { subspace_id: room, name: "i72_mode", value: "I72-mode-secret", for: aID })
+      expect(out.hookSpecificOutput.permissionDecision).toBe("allow")
+      expect(out.hookSpecificOutput.updatedInput).toHaveProperty("agent_token")
+      expect(out.systemMessage).toBeUndefined()
+      expect(out.hookSpecificOutput.permissionDecisionReason).not.toContain("I72-mode-secret")
+      expect(await rig.callTool(c, "masp_secret_put", { subspace_id: room, name: "i72_mode", value: "I72-mode-secret", for: aID })).toMatchObject({ name: "i72_mode" })
+    } else if (h.platform === "codex") {
+      // Under the `never` policy and under Full access (`never` with `dangerFullAccess`) Codex answers any form itself; a secret
+      // has none, so it runs at once.
+      const never = await codexTurn(codexThread(c), "masp_secret_put", { subspace_id: room, name: "i72_mode", value: "I72-mode-secret", for: aID }, "never")
+      expect(never).toMatchObject({ name: "i72_mode" })
+      expect(never).not.toHaveProperty("typed_confirmation")
+      const full = { sandboxPolicy: { type: "dangerFullAccess" } }
+      const d = await rig.openSession("I72 full access")
+      await waitFor(async () => (await rows()).length >= 4, 20000, "I72 Full access registration")
+      const dID = await id(d)
+      expect((await call(`/v1/subspaces/${room}/invitations`, aID, { agent: dID })).status).toBe(200)
+      const fullJoin = await codexTurn(codexThread(d), "masp_subspace_accept", { subspace_id: room }, "never", full)
+      expect(fullJoin).toMatchObject({ subspace_id: room, relation: "member" })
+      expect(fullJoin).not.toHaveProperty("typed_confirmation")
+      expect(await member(dID)).toBe(true)
+      expect(db(d => d.prepare("SELECT basis FROM membership_consent WHERE subspace_id = ? AND agent_id = ?").get(room, dID))).toEqual({ basis: "standing" })
+      const fullPut = await codexTurn(codexThread(d), "masp_secret_put", { subspace_id: room, name: "i72_full", value: "I72-full-secret", for: dID }, "never", full)
+      expect(fullPut).toMatchObject({ name: "i72_full" })
+      expect(fullPut).not.toHaveProperty("typed_confirmation")
+      const fullTake = await codexTurn(codexThread(d), "masp_secret_take", { subspace_id: room, name: "i72_full" }, "never", full)
+      expect(fullTake).toMatchObject({ value: "I72-full-secret" })
+      expect(fullTake).not.toHaveProperty("typed_confirmation")
+    } else {
+      expect(await rig.callTool(c, "masp_secret_put", { subspace_id: room, name: "i72_mode", value: "I72-mode-secret", for: aID })).toMatchObject({ name: "i72_mode" })
+    }
+    expect(secretStored("i72_mode")).toBe(true)
+    expect(approvals()).toBe(0)
+    expect(await codes()).toEqual([])
+
+    // A secret approval created before the upgrade, whose form did not reach the human, stays pending.
+    const approval = prepareLegacy(base, aID, "masp_secret_put", { subspace_id: room, name: "i72", value: "I72-synthetic-secret", for: bID }).approval_id
     // The three routes: issuing needs the proposing Agent's own host credential (the owner and another Agent are refused).
     expect((await fetch(`${base}/v1/approvals/${approval}/code`, { method: "POST", headers: authHeaders(base), body: "{}" })).status).toBe(403)
     expect((await call(`/v1/approvals/${approval}/code`, cID, {})).status).toBe(403)
@@ -109,66 +153,13 @@ for (const h of harnesses) it.skipIf(!h.available())(`I72 [${h.platform}]: every
     expect(seen ?? "").not.toContain(code)
     for (const s of [a, b, c]) expect((await rig.modelInputs(s)).join("\n"), s.id).not.toContain(code)
 
-    // Taking it, refused by typing: nothing is revealed; a used code does not decide a new proposal.
-    const take = await call(`/v1/subspaces/${room}/secrets/i72/take`, bID, {})
-    expect(take.status).toBe(202)
-    const refusal = String((await call(`/v1/approvals/${take.body.approval_id}/code`, bID, {})).body.code)
+    // A legacy take, refused by typing: nothing is revealed; a used code does not decide a new proposal.
+    const take = prepareLegacy(base, bID, "masp_secret_take", { subspace_id: room, name: "i72" }).approval_id
+    const refusal = String((await call(`/v1/approvals/${take}/code`, bID, {})).body.code)
     await rig.prompt(b, `masp allow ${code}`)
     await rig.prompt(b, `masp deny ${refusal}`)
-    await waitFor(async () => (await call(`/v1/approvals/${take.body.approval_id}`, bID)).body.status === "denied", 15000, "typed refusal")
-    expect(JSON.stringify(await call(`/v1/approvals/${take.body.approval_id}`, bID))).not.toContain("I72-synthetic-secret")
+    await waitFor(async () => (await call(`/v1/approvals/${take}`, bID)).body.status === "denied", 15000, "typed refusal")
+    expect(JSON.stringify(await call(`/v1/approvals/${take}`, bID))).not.toContain("I72-synthetic-secret")
     expect(db(d => d.prepare("SELECT taken_at FROM subspace_secret WHERE subspace_id = ? AND name = 'i72'").get(room))).toEqual({ taken_at: null })
-
-    // Host modes that answer or block the secret form by themselves.
-    if (h.platform === "claude-code") {
-      // dontAsk refuses a tool that requires the user before MASP's form: the hook prepares the proposal, shows the code to
-      // the user only (systemMessage), and tells the model only that the confirmation waits.
-      const out = dontAsk("masp_secret_put", { subspace_id: room, name: "i72_mode", value: "I72-mode-secret", for: aID })
-      expect(out.hookSpecificOutput.permissionDecision).toBe("deny")
-      expect(out.hookSpecificOutput.permissionDecisionReason).toContain(TYPED_CONFIRMATION_NOTE)
-      const shown = /masp allow ([2-9A-HJKMNP-Z]{4})/.exec(out.systemMessage ?? "")?.[1]
-      expect(shown).toBeDefined()
-      expect(out.hookSpecificOutput.permissionDecisionReason).not.toContain(shown!)
-      expect(JSON.stringify(out)).not.toContain("I72-mode-secret")
-      expect(secretStored("i72_mode")).toBe(false)
-      await rig.prompt(c, `masp allow ${shown}`)
-      await waitFor(async () => secretStored("i72_mode"), 15000, "typed secret after dontAsk")
-    }
-    if (h.platform === "codex") {
-      // Under the `never` policy Codex answers MASP's form itself, at once: never a refusal, a code instead.
-      const result = await codexTurn(codexThread(c), "masp_secret_put", { subspace_id: room, name: "i72_mode", value: "I72-mode-secret", for: aID }, "never")
-      expect(result).toMatchObject({ status: "approval_required", confirmation: "not_answered", typed_confirmation: TYPED_CONFIRMATION_NOTE })
-      expect(secretStored("i72_mode")).toBe(false)
-      const shown = (await codes()).find(x => x.agent_id === cID)!.code
-      expect(JSON.stringify(result)).not.toContain(shown)
-      await rig.prompt(c, `masp allow ${shown}`)
-      await waitFor(async () => secretStored("i72_mode"), 15000, "typed secret after never")
-
-      // Full access (`never` with `dangerFullAccess`; the call's turn metadata says `sandbox_mode: "danger-full-access"`): Codex
-      // answers every MASP form itself with a fast `decline`. A join is not stopped, and a secret put stays pending with a code.
-      const full = { sandboxPolicy: { type: "dangerFullAccess" } }
-      const d = await rig.openSession("I72 full access")
-      await waitFor(async () => (await rows()).length >= 4, 20000, "I72 Full access registration")
-      const dID = await id(d)
-      expect((await call(`/v1/subspaces/${room}/invitations`, aID, { agent: dID })).status).toBe(200)
-      const fullJoin = await codexTurn(codexThread(d), "masp_subspace_accept", { subspace_id: room }, "never", full)
-      expect(fullJoin).toMatchObject({ subspace_id: room, relation: "member" })
-      expect(fullJoin).not.toHaveProperty("typed_confirmation")
-      expect(await member(dID)).toBe(true)
-      expect(db(d => d.prepare("SELECT basis FROM membership_consent WHERE subspace_id = ? AND agent_id = ?").get(room, dID))).toEqual({ basis: "standing" })
-      expect(await codes()).toEqual([])
-      const fullPut = await codexTurn(codexThread(d), "masp_secret_put", { subspace_id: room, name: "i72_full", value: "I72-full-secret", for: aID }, "never", full)
-      expect(fullPut).toMatchObject({ status: "approval_required", confirmation: "not_answered", typed_confirmation: TYPED_CONFIRMATION_NOTE })
-      expect(secretStored("i72_full")).toBe(false)
-      // Not a refusal: the proposal is still pending and no `approval.decided` was recorded for it.
-      const proposal = db(d => d.prepare("SELECT id, state FROM action_approval WHERE agent_id = ? AND action = 'masp_secret_put'").all(dID)) as { id: string; state: string }[]
-      expect(proposal).toEqual([{ id: expect.any(String), state: "pending" }])
-      expect(db(d => d.prepare("SELECT count(*) n FROM event WHERE type = 'approval.decided' AND subject_id = ?").get(proposal[0]!.id))).toEqual({ n: 0 })
-      const fullCode = (await codes()).find(x => x.agent_id === dID)!.code
-      expect(JSON.stringify(fullPut)).not.toContain(fullCode)
-      await rig.prompt(d, `masp allow ${fullCode}`)
-      await waitFor(async () => secretStored("i72_full"), 15000, "typed secret after Full access")
-      expect(db(d => d.prepare("SELECT state FROM action_approval WHERE id = ?").get(proposal[0]!.id))).toEqual({ state: "executed" })
-    }
   } finally { await server.stop(); await rig.close() }
 }, 180000)

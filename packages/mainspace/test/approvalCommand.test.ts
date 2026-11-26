@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 import type { ApprovalRequired } from "@masp/shared"
 import { approvalsFixture } from "./approval-fixture.js"
 
-it("opens, invites, joins and answers at once with no form; only secrets confirm", () => {
+it("opens, invites, joins and answers at once with no form; secrets too (LLD 14 §4.9)", () => {
   const f = approvalsFixture()
   try {
     // Owner decisions 2026-11-17 and 2026-11-23 (LLD 14 §4.8): neither the agent that asks nor the agent that joins needs a form.
@@ -26,8 +26,10 @@ it("opens, invites, joins and answers at once with no form; only secrets confirm
     expect(f.approvals.command(f.actor(f.b), "masp_subspace_say", { subspace_id: room, text: "hello" })).toEqual({ message_id: expect.any(String), subspace_id: room, seq: expect.any(Number), kind: "say", created_at: expect.any(Number), delivery: [expect.objectContaining({ to: expect.any(String), state: expect.any(String) })] })   // a receipt: the text is not sent back; where it went for the one other member
     expect(f.approvals.command(f.actor(f.b), "masp_field_set", { subspace_id: room, name: "status", type: "text", value: "ready" })).toMatchObject({ value: "ready" })
     expect(f.repo.listApprovals("prn_local")).toHaveLength(count)
-    expect(f.approvals.command(f.actor(f.b), "masp_secret_put", { subspace_id: room, name: "token", value: "synthetic", for: f.a })).toMatchObject({ status: "approval_required" })
-    expect(f.repo.listSecrets(room)).toEqual([])
+    expect(f.approvals.command(f.actor(f.b), "masp_secret_put", { subspace_id: room, name: "token", value: "synthetic", for: f.a })).toMatchObject({ name: "token", state: "waiting" })
+    expect(f.approvals.command(f.actor(f.a), "masp_secret_take", { subspace_id: room, name: "token" })).toMatchObject({ name: "token", value: "synthetic" })
+    expect(() => f.approvals.command(f.actor(f.a), "masp_secret_take", { subspace_id: room, name: "token" })).toThrow()      // once only
+    expect(f.repo.listApprovals("prn_local")).toHaveLength(count)
     f.approvals.command(f.actor(f.b), "masp_subspace_leave", { subspace_id: room })
     expect(() => f.approvals.command(f.actor(f.b), "masp_subspace_say", { subspace_id: room, text: "not joined" })).toThrow("NOT_MEMBER")
     expect(() => f.approvals.command(f.actor(f.b), "masp_subspace_invite", { subspace_id: room, agent: f.b })).toThrow()
@@ -40,7 +42,7 @@ it("opens, invites, joins and answers at once with no form; only secrets confirm
     expect(f.approvals.command(f.actor(f.b), "masp_subspace_decline", { subspace_id: c.subspace_id, note: "busy" })).toMatchObject({ state: "declined" })
     expect(f.repo.findPendingInvitation(c.subspace_id, f.b)).toBeUndefined()
     expect(f.approvals.command(f.actor(f.a), "masp_subspace_close", { subspace_id: c.subspace_id })).toMatchObject({ state: "closed" })
-    expect(f.repo.listApprovals("prn_local").filter(r => r.action !== "masp_secret_put")).toEqual([])
+    expect(f.repo.listApprovals("prn_local")).toEqual([])
   } finally { f.repo.close() }
 })
 
@@ -75,7 +77,7 @@ it("retains legacy membership, withholding delivery until the member's first cal
   } finally { f.repo.close() }
 })
 
-it("resolves \"self\" to the caller's self-space: notes and vault puts without prompts, every reveal confirmed", () => {
+it("resolves \"self\" to the caller's self-space: notes, vault puts and reveals without prompts", () => {
   const f = approvalsFixture({ selfSpaces: true })
   try {
     const before = f.repo.listApprovals("prn_local").length
@@ -85,15 +87,7 @@ it("resolves \"self\" to the caller's self-space: notes and vault puts without p
     const own = f.repo.findSelfSubspace(f.a)!.id
     expect(() => f.approvals.command(f.actor(f.b), "masp_subspace_read", { subspace_id: own })).toThrow("NOT_FOUND")
     expect(() => f.approvals.command(f.actor(f.a), "masp_subspace_invite", { subspace_id: "self", agent: f.b })).toThrow("SELF_SPACE_PRIVATE")
-    for (const round of [1, 2]) {
-      const reveal = f.approvals.command(f.actor(f.a), "masp_secret_take", { subspace_id: "self", name: "token" }) as ApprovalRequired
-      expect(reveal.status).toBe("approval_required")
-      const prompt = f.approvals.preview(f.actor(f.a), reveal.approval_id).prompt
-      expect(prompt).toContain("private vault")
-      expect(prompt).not.toContain("synthetic")
-      f.approve(f.a, reveal.approval_id)
-      expect(f.approvals.status(f.actor(f.a), reveal.approval_id).result).toEqual({ name: "token", value: "synthetic" })
-      expect(round).toBeGreaterThan(0)
-    }
+    for (const round of [1, 2]) expect(f.approvals.command(f.actor(f.a), "masp_secret_take", { subspace_id: "self", name: "token" }), String(round)).toMatchObject({ name: "token", value: "synthetic" })
+    expect(f.repo.listApprovals("prn_local")).toHaveLength(before)
   } finally { f.repo.close() }
 })

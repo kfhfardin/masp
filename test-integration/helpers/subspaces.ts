@@ -7,7 +7,8 @@ export async function request<T = Record<string, unknown>>(base: string, path: s
   return { status: r.status, body: await r.json() as T }
 }
 
-// Domain fixtures explicitly consent to their prepared action; I33/I34 exercise the pending boundary.
+// Domain fixtures explicitly consent to a prepared action. Since LLD 14 §4.9 no route prepares one, so this passes the result
+// through; I33 exercises the pending boundary of approvals left from before that.
 export async function consentedRequest<T = Record<string, unknown>>(base: string, path: string, body?: unknown, method?: string): Promise<{ status: number; body: T }> {
   const response = await request<Record<string, unknown>>(base, path, body, method)
   if (!response.body.approval_id) return response as { status: number; body: T }

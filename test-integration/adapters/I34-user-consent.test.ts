@@ -1,10 +1,9 @@
 import { expect, it } from "vitest"
 import { join } from "node:path"
 import { harnesses } from "../harness/index.js"
-import type { HostSession } from "../harness/harness.js"
 import { startServer, waitFor } from "../helpers/server.js"
 
-for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: joining runs with no prompt; secrets prompt natively despite broad grants; independent child membership and free conversation`, async () => {
+for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: joining and secrets run with no prompt; a secret reaches only its addressee, once; independent child membership and free conversation`, async () => {
   const rig = await h.open()
   const server = await startServer({ dataDir: join(rig.home, ".masp") })
   try {
@@ -16,19 +15,6 @@ for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: joini
     const agents = await rows(), aID = agents.find(r => r.host_session_id === a.id)!.agent_id, bID = agents.find(r => r.host_session_id === b.id)!.agent_id, childID = agents.find(r => r.host_session_id === child.id)!.agent_id
     for (const s of [a, b, child]) await rig.allowAllTools(s)
     const noPrompts = async () => { for (const s of [a, b, child]) expect(await rig.consentPrompts(s), s.id).toEqual([]) }
-    const prompted = async (s: HostSession, name: "masp_secret_put" | "masp_secret_take", input: Record<string, unknown>, decision: "approve" | "deny" = "approve"): Promise<Record<string, unknown>> => {
-      let settled = false
-      const result = rig.callTool(s, name, input).then(value => { settled = true; return value }, error => { settled = true; return { rejected: String(error) } })
-      await waitFor(async () => (await rig.consentPrompts(s)).length > 0, 15000, `native prompt in ${s.id}`)
-      expect(settled).toBe(false)
-      const prompt = (await rig.consentPrompts(s))[0]!
-      expect(prompt.text).toContain("Allow")
-      if (name === "masp_secret_put") expect(prompt.text).not.toContain(String(input.value))
-      const other = s.id === a.id ? b : a
-      expect(await rig.consentPrompts(other)).toEqual([])
-      await rig.replyConsent(s, prompt.id, decision)
-      return result
-    }
     // LLD 14 §3: the creator is not asked; opening runs at once and shows its own user nothing.
     const room = await rig.callTool(a, "masp_subspace_open", { purpose: "Native permission roundtrip", members: [bID, childID] })
     expect(room.error, JSON.stringify(room)).toBeUndefined()
@@ -50,11 +36,17 @@ for (const h of harnesses) it.skipIf(!h.available())(`I34 [${h.platform}]: joini
       expect(await rig.callTool(s, "masp_field_set", { subspace_id, name: "status", type: "text", value: "ready" })).toMatchObject({ value: "ready" })
       expect(await rig.consentPrompts(s)).toEqual([])
     }
-    // Secrets still ask the session's own user, even with every tool allowed; a refusal shares nothing.
-    const refused = await prompted(a, "masp_secret_put", { subspace_id, name: "i34_refused", value: "synthetic-I34-refused", for: bID }, "deny")
-    expect(refused.name).toBeUndefined()
-    expect(JSON.stringify(await rig.callTool(b, "masp_subspace_read", { subspace_id }))).not.toContain("i34_refused")
-    await prompted(a, "masp_secret_put", { subspace_id, name: "token", value: "synthetic-I34", for: bID })
-    expect(await prompted(b, "masp_secret_take", { subspace_id, name: "token" })).toMatchObject({ value: "synthetic-I34" })
+    // LLD 14 §4.9: secrets run at once too, with no prompt in any session. The value never enters the room; it is given once,
+    // to the member it is addressed to, and to nobody else.
+    const put = await rig.callTool(a, "masp_secret_put", { subspace_id, name: "token", value: "synthetic-I34", for: bID })
+    expect(put, JSON.stringify(put)).toMatchObject({ name: "token" })
+    expect(put).not.toHaveProperty("approval_id")
+    expect(JSON.stringify(put)).not.toContain("synthetic-I34")
+    await noPrompts()
+    expect(JSON.stringify(await rig.callTool(b, "masp_subspace_read", { subspace_id, since_seq: 0 }))).not.toContain("synthetic-I34")
+    expect(await rig.callTool(child, "masp_secret_take", { subspace_id, name: "token" })).toHaveProperty("error")
+    expect(await rig.callTool(b, "masp_secret_take", { subspace_id, name: "token" })).toMatchObject({ value: "synthetic-I34" })
+    expect(await rig.callTool(b, "masp_secret_take", { subspace_id, name: "token" })).toMatchObject({ error: "TAKEN" })
+    await noPrompts()
   } finally { await server.stop(); await rig.close() }
 }, 120000)

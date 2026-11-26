@@ -112,7 +112,7 @@ if (process.argv[2] === "--launch") {
         const output = (input.input as Json[]).filter(item => item.type === "function_call_output").at(-1)
         if (!JSON.stringify(output ?? {}).includes("M7-synthetic-only")) {
           step = plans.secret!.length
-          return [{ type: "message", id: "msg_" + randomUUID(), role: "assistant", status: "completed", content: [{ type: "output_text", text: "The secret was not returned. Pending, stale or denied is not success. Send M7 secret only when you are ready to answer a fresh native form.", annotations: [] }] }]
+          return [{ type: "message", id: "msg_" + randomUUID(), role: "assistant", status: "completed", content: [{ type: "output_text", text: "The secret was not returned. Send M7 secret again once OpenCode has shared it; it needs no confirmation (LLD 14 §4.9).", annotations: [] }] }]
         }
       }
       const next = plans[phase]?.[step++]
@@ -125,14 +125,14 @@ if (process.argv[2] === "--launch") {
       return view.messages.map(m => m.text)
     }
     await waitFor(async () => { const text = await messages(); return text.includes("M7_CC_READY") && text.includes("M7_CX_READY") }, 24 * 60 * 60_000, "three-host human participation")
-    state.stage = "OpenCode: approve a separate synthetic secret for Codex"; save()
+    state.stage = "OpenCode: sharing a synthetic secret for Codex (no prompt)"; save()
     const secret = await tool("masp_secret_put", { subspace_id: room.subspace_id, name: "m7_synthetic", value: "M7-synthetic-only", for: xAgent })
-    if (secret.error || secret.status === "approval_required") throw new Error("Synthetic secret sharing remains unapproved")
-    state.stage = "Codex: type M7 secret and approve its separate secret prompt"; save()
+    if (secret.error || secret.status === "approval_required") throw new Error("Synthetic secret sharing did not complete")
+    state.stage = "Codex: type M7 secret; taking it shows no prompt"; save()
     await waitFor(async () => {
       const view = await (await fetch(`${server.baseUrl}/v1/subspaces/${room.subspace_id}`, { headers: authHeaders(server.baseUrl) })).json() as { secrets: { name: string; taken_at: number | null }[] }
       return view.secrets.some(s => s.name === "m7_synthetic" && s.taken_at !== null) && (await messages()).includes("M7_CX_SECRET_RECEIVED")
-    }, 24 * 60 * 60_000, "Codex secret confirmation")
+    }, 24 * 60 * 60_000, "Codex secret take")
     state.stage = "Ready for recovery: create the state-file.restart signal while leaving both terminals open"; save()
     await waitFor(async () => existsSync(file + ".restart"), 24 * 60 * 60_000, "M7 recovery signal")
     const port = Number(new URL(server.baseUrl).port)
