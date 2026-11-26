@@ -8,8 +8,8 @@ import type { DispatchService } from "./dispatch.js"
 import { AuthError, type AuthService, type Identity } from "./auth.js"
 
 type Agent = Extract<Identity, { kind: "agent" }>
-// LLD 14 §3: room actions that run at once, in one transaction with their ledger events. Only joining (accept) and the
-// secret tools reach prepare() and the user's native form; the Agent that asks is never asked.
+// LLD 14 §3, §4.8, §4.9: room actions that run at once, in one transaction with their ledger events. Since 2026-11-25 no tool
+// reaches prepare() and the user's native form; prepare/decide remain only to finish an approval created before that.
 const DIRECT = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_leave", "masp_subspace_remove", "masp_subspace_close"])
 const OWNER_ONLY = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_remove", "masp_subspace_close"])
 type Payload = Record<string, unknown>
@@ -84,8 +84,9 @@ export class ApprovalService {
     if (self) {
       if (self.self_agent_id !== actor.agentID) throw new SubspaceError("NOT_FOUND", 404)
       if (!["masp_subspace_read", "masp_subspace_say", "masp_field_set", "masp_secret_put", "masp_secret_take"].includes(name)) throw new SubspaceError("SELF_SPACE_PRIVATE", 403)
-      // Storing in one's own vault discloses nothing to anyone (D3); revealing it again is guarded below.
+      // Storing in and revealing from one's own vault discloses nothing to anyone else (D3, LLD 14 §4.9).
       if (name === "masp_secret_put") return this.rooms.secretPut(room!, { ...payload, agent_id: actor.agentID } as SecretPutRequest)
+      if (name === "masp_secret_take") return this.repo.transaction(() => this.execute(actor, name, { ...payload, keep: false }, "direct"))
     }
     if (name === "masp_subspaces") return this.rooms.listPage(actor.agentID, payload.scope as "mine" | "all", payload.state as "open" | "closed" | "all", payload.limit as number, payload.cursor as string | undefined)
     if (name === "masp_subspace_read") {
@@ -103,9 +104,11 @@ export class ApprovalService {
       const member = this.repo.getMember(room, actor.agentID)
       if (!member || member.ended_at !== null) throw new SubspaceError("NOT_MEMBER", 403)
       if (!this.hasConsent(room, actor.agentID)) this.join(actor, room)
+      // LLD 14 §4.9 (owner, 2026-11-25): a room is members-only and sealed, so handing over or taking a secret runs at once;
+      // the Agent that asks is enough and no user is asked.
+      if (name === "masp_secret_put" || name === "masp_secret_take") return this.repo.transaction(() => this.execute(actor, name, payload, "direct"))
     }
-    // Participation consent authorizes ordinary conversation in this room. Credentials and membership
-    // governance still need their own native permission; no per-message approval records are created.
+    // Participation consent authorizes ordinary conversation in this room; no per-message approval records are created.
     if (name === "masp_subspace_say") {
       const m = this.rooms.say(room!, payload as unknown as SayRequest)
       const receipt = { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }

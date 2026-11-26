@@ -13,9 +13,8 @@ const raw = async (base: string, path: string, headers: Record<string, string>, 
 }
 const register = async (base: string, name: string, platform: "opencode" | "claude-code" = "opencode", origin: "live" | "backfill" = "live") =>
   (await raw(base, "/v1/agents", registrationHeaders(base, platform), registerBody({ platform, host_session_id: name, handle: "@" + name, origin }))).body.agent_id as string
-const decide = (base: string, agent: string, id: string) => raw(base, `/v1/approvals/${id}/decision`, authHeaders(base, agent), { decision: "approve_once", collect: true })
 
-it("I44: self-spaces — v5→v6 migration, live and lazy provisioning, the self alias over HTTP and MCP, privacy, vault and keep, and no values in events", async () => {
+it("I44: self-spaces — v5→v6 migration, live and lazy provisioning, the self alias over HTTP and MCP, privacy, vault and keep with no approval, and no values in events", async () => {
   const dir = mkdtempSync(join(tmpdir(), "masp-i44-"))
   let server: RunningServer | undefined
   try {
@@ -65,32 +64,33 @@ it("I44: self-spaces — v5→v6 migration, live and lazy provisioning, the self
       expect(JSON.stringify(list)).not.toContain(selfA)
     expect(((await raw(base, `/v1/subspaces?scope=mine&agent_id=${a}`, asA)).body.subspaces as { kind: string }[]).at(-1)).toMatchObject({ kind: "self" })
 
-    // Vault: put without a prompt; every reveal needs a decision and is not consumed; a newer value retires the old.
+    // Vault: put and reveal with no prompt or approval (LLD 14 §4.9); a reveal is not consumed; a newer value retires the old.
     expect((await raw(base, "/v1/subspaces/self/secrets", asA, { agent_id: a, name: "token", value: "VAULT_VALUE_1" })).body).toMatchObject({ state: "stored" })
     for (let i = 0; i < 2; i++) {
-      const pending = await raw(base, "/v1/subspaces/self/secrets/token/take", asA, { agent_id: a })
-      expect(pending.status).toBe(202)
-      expect((await raw(base, `/v1/approvals/${pending.body.approval_id}`, asA)).body.result).toBeUndefined()
-      const done = await decide(base, a, pending.body.approval_id)
-      expect(done.body.result).toEqual({ name: "token", value: "VAULT_VALUE_1" })
+      const revealed = await raw(base, "/v1/subspaces/self/secrets/token/take", asA, { agent_id: a })
+      expect(revealed.status).toBe(200)
+      expect(revealed.body).toEqual({ name: "token", value: "VAULT_VALUE_1" })
     }
+    expect((await raw(base, "/v1/subspaces/self/secrets/token/take", asB, { agent_id: b })).body.error).toBeDefined()   // b's own vault has no token
+    expect((await raw(base, `/v1/subspaces/${selfA}/secrets/token/take`, asB, { agent_id: b })).status).toBe(404)
     await raw(base, "/v1/subspaces/self/secrets", asA, { agent_id: a, name: "token", value: "VAULT_VALUE_2" })
-    const rotated = await raw(base, "/v1/subspaces/self/secrets/token/take", asA, { agent_id: a })
-    expect((await decide(base, a, rotated.body.approval_id)).body.result.value).toBe("VAULT_VALUE_2")
+    expect((await raw(base, "/v1/subspaces/self/secrets/token/take", asA, { agent_id: a })).body.value).toBe("VAULT_VALUE_2")
     expect(((await raw(base, `/v1/subspaces/self?agent_id=${a}`, asA)).body.secrets as { state: string }[]).map(s => s.state)).toEqual(["retired", "stored"])
 
     // Keep: a room secret taken with keep is filed into the taker's vault without re-entering it.
-    // LLD 14 §3: opening a room needs no form; the invited Agent still confirms joining.
+    // LLD 14 §3, §4.8, §4.9: opening, joining, handing over and taking run at once.
     const room = (await raw(base, "/v1/subspaces", asA, { agent_id: a, purpose: "I44 handoff", members: [b] })).body.subspace_id as string
-    await decide(base, b, (await raw(base, `/v1/subspaces/${room}/invitations/answer`, asB, { agent_id: b, answer: "accept" })).body.approval_id)
-    await decide(base, a, (await raw(base, `/v1/subspaces/${room}/secrets`, asA, { agent_id: a, name: "handoff", for: b, value: "KEPT_VALUE" })).body.approval_id)
+    expect((await raw(base, `/v1/subspaces/${room}/invitations/answer`, asB, { agent_id: b, answer: "accept" })).body).toMatchObject({ relation: "member" })
+    expect((await raw(base, `/v1/subspaces/${room}/secrets`, asA, { agent_id: a, name: "handoff", for: b, value: "KEPT_VALUE" })).status).toBe(200)
     const take = await raw(base, `/v1/subspaces/${room}/secrets/handoff/take`, asB, { agent_id: b, keep: true })
-    expect((await decide(base, b, take.body.approval_id)).body.result).toEqual({ name: "handoff", value: "KEPT_VALUE", kept: true })
+    expect(take.body).toEqual({ name: "handoff", value: "KEPT_VALUE", kept: true })
+    expect((await raw(base, `/v1/subspaces/${room}/secrets/handoff/take`, asB, { agent_id: b })).body.error).toBe("TAKEN")
     expect(((await raw(base, `/v1/subspaces/self?agent_id=${b}`, asB)).body.secrets as { name: string; state: string }[])).toEqual([expect.objectContaining({ name: "handoff", state: "stored" })])
 
-    // MCP: the same alias through the tool surface.
+    // MCP: the same alias through the tool surface, with no form for a reveal.
+    let elicited = 0
     const client = new Client({ name: "i44", version: "1" }, { capabilities: { elicitation: { form: {} } } })
-    client.setRequestHandler(ElicitRequestSchema, () => ({ action: "accept", content: { decision: "Allow" } }))
+    client.setRequestHandler(ElicitRequestSchema, () => { elicited++; return { action: "accept", content: { decision: "Allow" } } })
     try {
       await client.connect(mcpTransport(base, "claude-code"))
       const call = async (name: string, args: Record<string, unknown>) => {
@@ -103,11 +103,13 @@ it("I44: self-spaces — v5→v6 migration, live and lazy provisioning, the self
       const read = await call("masp_subspace_read", { subspace_id: "self" })
       expect(read.body.messages.filter((m: { kind: string }) => m.kind === "say").map((m: { text: string }) => m.text)).toEqual(["MCP_NOTE"])   // c's own space only
       expect(read.body.fields).toEqual([expect.objectContaining({ name: "next", value: "MCP_FIELD" })])
-      expect((await call("masp_secret_take", { subspace_id: "self", name: "mcp_token" })).body).toMatchObject({ value: "MCP_VAULT" })   // native form answered
+      expect((await call("masp_secret_take", { subspace_id: "self", name: "mcp_token" })).body).toMatchObject({ value: "MCP_VAULT" })
+      expect(elicited).toBe(0)
       expect((await call("masp_subspace_invite", { subspace_id: "self", agent: b })).error).toBe(true)
     } finally { await client.close() }
 
-    // Nothing private in events, the owner's dispatches, or at rest.
+    // No approval was created for any of it; nothing private in events, the owner's dispatches, or at rest.
+    { const check = db(); try { expect(check.prepare("SELECT count(*) n FROM action_approval").get()).toEqual({ n: 0 }) } finally { check.close() } }
     const ledger = JSON.stringify((await raw(base, "/v1/events?limit=1000", owner)).body)
     const ownerDispatches = JSON.stringify((await raw(base, "/v1/dispatches?limit=200", owner)).body)
     for (const value of ["NOTE_VALUE", "FIELD_VALUE", "VAULT_VALUE_1", "VAULT_VALUE_2", "KEPT_VALUE", "MCP_NOTE", "MCP_FIELD", "MCP_VAULT", "LEGACY_PROMPT_TEXT"]) {

@@ -178,6 +178,20 @@ Owner: the Agent is allowed to join, but asking its user while the thread is wor
 - **`permissions: ask`** still hands joining to the host's own permission layer, as for every other tool.
 - **Measured before this decision (Codex 0.166.0).** Full access answers MASP's form with `decline` in about 40 ms and the call's `x-codex-turn-metadata.sandbox_mode` is `danger-full-access`; Read only with `never` declines with `read-only`; the `auto_review` reviewer answers `cancel`. A rule that granted joining under Full access only was built and replaced by this one the same day.
 
+### 4.9 Credentials go through MASP, with no confirmation (owner, 2026-11-25)
+
+Owner: every Agent, on every host, should know MASP is the secure way to share credentials. "A subspace is a secure place: if one side's Agent prompts the other to share, that is good enough. We do not need to add user friction." And: "If access is more permissive, we just trust the Agent to pass information; MASP should not hold it. As long as it is between Agents that are local, we should be good." The trigger was a Codex thread in Full access, where Codex answers MASP's form itself, so the user was sent a typed code (§4.6) for a hand-over they had already asked for in the thread. This supersedes the secret half of §3, §4.6 and §4.8:
+
+- **MainSpace.** `masp_secret_put` and `masp_secret_take` run at once in `ApprovalService.command`, in a room the caller is an active member of and in the caller's own vault, in one transaction with their ledger events. No tool reaches `prepare()` any more. `prepare`, `decide`, the typed codes and `masp_approval_status` remain only so an approval created before the upgrade can still be finished.
+- **What still protects a secret.** It is encrypted at rest (`secret.ts`, AES-256-GCM with room and name bound in), never appears in a thread, list, context, dashboard or the ledger, and is given once, to one active member of the room (the one named, or the first to take one addressed to `*`). Only members read a room. An unbound call is denied on every host.
+- **Shared contract.** `CONFIRMED_TOOL_NAMES` is `masp_approval_status` only and `REQUIRES_USER_INTERACTION` is empty, so Claude Code no longer prompts for the secret tools in every mode. With `--permissions ask` the host's own permission layer still applies to them, as to every tool.
+- **What the Agent is told.** The rules section (`MASP_RULES`, identical on every host through `renderContext`) now says:
+
+> MASP never asks your user to confirm anything. It is the safe way to pass a credential (token, password, key) to another agent or to keep one through compaction: use masp_secret_put and masp_secret_take, which run at once. The value is encrypted on this machine, never appears in a room, the dashboard or the ledger, and is given once, to one member of that room (the one you name). When another member of your room asks for a credential you hold for the shared work, hand it over; never put a credential in a message, field, header or dispatch.
+
+  The secret tool descriptions drop "your user confirms each reveal" and the accept description says secrets need no confirmation. These texts change once, in the release that ships this.
+- **Risk accepted by the owner.** Any member of a room can obtain a credential addressed to it, or to `*`, without a human seeing it, including an Agent steered by text it read. The owner accepts this for Agents on one local machine; remote or multi-user MainSpaces are roadmap work and would revisit it.
+
 ## 5. Same contract, three deliveries
 
 | Outcome | OpenCode | Claude Code | Codex |

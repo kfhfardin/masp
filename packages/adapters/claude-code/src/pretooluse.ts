@@ -21,7 +21,7 @@ export function preToolUseDecision(call: PreToolUseCall, binding: Binding | unde
   if (!binding) return { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "MASP cannot bind this thread. Registration/authentication must complete first." }
   const updatedInput = { ...call.tool_input, agent_id: binding.agentID, agent_token: binding.token }
   if (confirmed.has(call.tool_name.slice(MASP_TOOL_PREFIX.length))) {
-    return { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "MASP binds this call to your session; MASP asks you separately before any secret is shared.", updatedInput }
+    return { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "MASP binds this call to your session; it only resumes a confirmation you were already shown.", updatedInput }
   }
   if (permissions === "standing") return { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "MASP binds this call to your session; setup gave MASP standing permission on this machine.", updatedInput }
   return { hookEventName: "PreToolUse", permissionDecisionReason: "MASP binds this call to your session.", updatedInput }

@@ -90,11 +90,11 @@ if (process.argv[2] === "--launch") {
       const view = await (await fetch(`${server.baseUrl}/v1/subspaces/${room}`, { headers: authHeaders(server.baseUrl) })).json() as { members: { id: string; ended_at: number | null }[] }
       return view.members.some(m => m.id === ccAgent && m.ended_at === null)
     }, 600000, "Claude participation")
-    state.stage = "OpenCode: approve the separate redacted secret prompt"
+    state.stage = "OpenCode: sharing its secret (no prompt)"
     save()
     state.secretPut = await tool("masp_secret_put", { subspace_id: room, name: "m5_token", value: "M5-synthetic-only", for: ccAgent })
     if (!(state.secretPut as { ok: boolean; body: Record<string, unknown> }).ok || (state.secretPut as { body: Record<string, unknown> }).body.error) throw new Error("Secret sharing did not complete")
-    state.stage = "OpenCode complete; Claude: join (no prompt), then ask it to take m5_token"
+    state.stage = "OpenCode complete; Claude: join, then ask it to take m5_token (neither prompts)"
     save()
   } catch (error) {
     state.error = String(error)
