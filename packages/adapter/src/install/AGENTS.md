@@ -5,6 +5,7 @@ Durable runtime staging, exclusive operations, journals, backup, server CLI coor
 
 ## Core functions
 - `planHost` → `test/planHost.test.ts` (pure input/output install policy).
+- `pruneReleases` (`runtime.ts`) → `test/pruneReleases.test.ts`: after an upgrade commits, keeps the committed and the previous release and removes the other release folders (best effort); nothing outside `runtime/releases` is touched.
 - `verifyAdapterRelease` (`runtime.ts`) → `test/verifyAdapterRelease.test.ts`: a release's package and every shipped file against its own catalog, with optional exact-catalog, minimum-version and required-file expectations. The installer (`verifyRuntime`, `stageRuntime`) and the relay shell both use it before any code of a release runs.
 
 - `planUsageHealth` (`usage-health.ts`) → `test/planUsageHealth.test.ts`: LLD 11, the `usage` section of `doctor` per host (`reporting`, `idle`, `silent`, `unavailable`) from `GET /v1/usage/status` and the records the host replaced (`replacedRecords` reads the Claude Code and Codex adapters' usage cursor files; data only). Report only: it never changes `ok`.

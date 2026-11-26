@@ -76,6 +76,7 @@ it.skipIf(process.platform !== "win32" && process.env.MASP_NATIVE_SERVICES !== "
     expect(interrupted.backup).toBeTruthy()
     expect(resolve(interrupted.backup!).startsWith(resolve(data) + sep)).toBe(false)
     expect(existsSync(join(interrupted.backup!, "data/masp.db"))).toBe(true)
+    expect(existsSync(join(interrupted.backup!, "data/runtime"))).toBe(false)   // installed releases are reinstallable; a backup holds data, keys and state
     expect(readdirSync(join(interrupted.backup!, "artifacts")).some(name => name.endsWith(".tgz"))).toBe(true)
     const resume = await call(newInstaller, ["upgrade", "--server", origin, "--no-watch", "--resume"])
     expect(resume, resume.err).toMatchObject({ code: 0 })

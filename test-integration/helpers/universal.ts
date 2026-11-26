@@ -1,7 +1,7 @@
 import { spawn, execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, delimiter, join } from "node:path"
 import { tmpdir } from "node:os"
 import { promisify } from "node:util"
@@ -50,9 +50,25 @@ export function runNode(file: string, args: string[], env: NodeJS.ProcessEnv, cw
   })
 }
 
+// A run that is killed or times out never reaches cleanupHome, and each fixture home holds a full install (tens of MB). The
+// first fixture of a process removes `masp-universal-*` homes untouched for a day; a home in use is younger, and one that
+// cannot be removed (a handle still open) is left for the next run.
+let swept = false
+function sweepStaleHomes(temp: string): void {
+  if (swept) return
+  swept = true
+  const cutoff = Date.now() - 24 * 3_600_000
+  for (const name of readdirSync(temp)) {
+    if (!name.startsWith("masp-universal-")) continue
+    const path = join(temp, name)
+    try { if (statSync(path).mtimeMs < cutoff) rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }) } catch { /* In use or already gone. */ }
+  }
+}
+
 export function fixtureHome(): { home: string; env: NodeJS.ProcessEnv } {
   const temp = process.platform === "win32" && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : tmpdir()
   mkdirSync(temp, { recursive: true })
+  sweepStaleHomes(temp)
   const home = realpathSync.native(mkdtempSync(join(temp, process.env.MASP_NATIVE_SERVICES === "1" && process.platform !== "win32" ? "masp universal & % $ ü ' -" : "masp-universal-")))
   const bin = join(home, "bin")
   for (const dir of [bin, join(home, ".config"), join(home, "AppData/Roaming"), join(home, "AppData/Local")]) mkdirSync(dir, { recursive: true })
