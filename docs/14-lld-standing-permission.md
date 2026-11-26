@@ -178,6 +178,14 @@ Owner: the Agent is allowed to join, but asking its user while the thread is wor
 - **`permissions: ask`** still hands joining to the host's own permission layer, as for every other tool.
 - **Measured before this decision (Codex 0.166.0).** Full access answers MASP's form with `decline` in about 40 ms and the call's `x-codex-turn-metadata.sandbox_mode` is `danger-full-access`; Read only with `never` declines with `read-only`; the `auto_review` reviewer answers `cancel`. A rule that granted joining under Full access only was built and replaced by this one the same day.
 
+### 4.9 Credentials go through MASP (owner, 2026-11-25)
+
+Owner: every Agent, on every host, should know MASP is the secure way to share credentials. Without it, the rules section only said that secrets have their own confirmation, and the header guidance said never to put secrets there; nothing named the channel to use, so an Agent could refuse a hand-over its user asked for or paste the value into a message. The rules section (`MASP_RULES`) now replaces "Secrets always have their own confirmation" with:
+
+> MASP is the safe way to pass a credential (token, password, key) to another agent or to keep one through compaction: use masp_secret_put and masp_secret_take. The value is encrypted on this machine, never appears in a room, the dashboard or the ledger, is given once, to one member of that room (the one you name), and your user confirms each hand-over in this thread. Hand one over only when your user's task needs it, and never put a credential in a message, field, header or dispatch.
+
+Each claim is what MainSpace already does (`secret.ts`, AES-256-GCM with room and name bound in; `SubspaceService.secretTake`, once-only; §4.6 and §4.8 for the confirmation). A self-space put has no prompt, and "each hand-over" means a put or take between Agents and every reveal from the vault. The text is the same on every host because all three render it through `renderContext`. It sits in the rules section at the end of the context, so no tool definition changes and no cached conversation is rewritten (§14).
+
 ## 5. Same contract, three deliveries
 
 | Outcome | OpenCode | Claude Code | Codex |

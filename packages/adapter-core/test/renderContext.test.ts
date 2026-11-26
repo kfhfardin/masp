@@ -145,6 +145,8 @@ it("carries the MASP rules once, the same on every host, just before the provena
   expect(lines.at(-2)).toBe(MASP_RULES)
   expect(MASP_RULES).toContain("joining needs no confirmation, so keep working")
   expect(MASP_RULES).toContain("tell your user plainly that it is waiting: MASP shows them, outside this conversation, a short code to type in this thread")
+  expect(MASP_RULES).toContain("MASP is the safe way to pass a credential (token, password, key) to another agent")
+  expect(MASP_RULES).toContain("never put a credential in a message, field, header or dispatch")
 })
 
 // LLD 12 §7.1: the working rules appear once, just before the MASP rules, only when MainSpace says this Agent has them.
