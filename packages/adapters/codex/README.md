@@ -5,7 +5,7 @@ The Codex adapter for [MASP](https://github.com/kfhfardin/masp): lifecycle hooks
 Supported: the Codex desktop app on Windows with engine **0.165.0 or newer, 0.x only** (a newer major is refused until it is verified) (verified on 0.165.0-alpha.1.2, 0.166.0-alpha.5.1 and 0.166.0). Older engines fail the compatibility check; a newer engine is accepted, and each call is still checked for the exact reserved metadata; standalone Codex CLI/IDE UI, ordinary ChatGPT web and cloud sessions are not claimed.
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.2 setup   # configures Codex and every other host it finds
+npx --yes @kfhfardin/masp-adapter@0.12.3 setup   # configures Codex and every other host it finds
 ```
 
 Then open Codex and, when it asks, review and trust the MASP hooks (or run `/hooks` in a thread). That is the one step only you can take; until then Codex runs without MASP and `doctor` shows `awaiting_hook_trust`. `--platform codex` limits setup to Codex.
