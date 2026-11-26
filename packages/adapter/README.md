@@ -5,9 +5,9 @@ The universal MASP installer and the only adapter package. It bundles the OpenCo
 With GitHub Packages credentials configured:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.2 setup
-npx --yes @kfhfardin/masp-adapter@0.12.2 doctor
-npx --yes @kfhfardin/masp-adapter@0.12.2 dashboard   # opens the dashboard signed in
+npx --yes @kfhfardin/masp-adapter@0.12.3 setup
+npx --yes @kfhfardin/masp-adapter@0.12.3 doctor
+npx --yes @kfhfardin/masp-adapter@0.12.3 dashboard   # opens the dashboard signed in
 ```
 
 Setup stages a durable runtime under `$MASP_DATA_DIR/runtime/releases/<version>`, starts the local MainSpace service, installs origin-bound credentials and configures every compatible detected host, preserving unrelated settings. It never restarts a host, trusts Codex hooks or approves participation for you.
