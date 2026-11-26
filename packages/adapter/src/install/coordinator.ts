@@ -7,7 +7,7 @@ import { codexConfig, codexHooks, detectCodex, prepareCodex } from "../hosts/cod
 import { patchHostConfig, type HostConfigOptions } from "../hosts/config.js"
 import { atomicWrite, fileHash, lock, readState, readText, saveState, type HostRecord, type InstallState } from "./state.js"
 import { isDowngrade, planHost } from "./policy.js"
-import { adapterRoot, installLauncher, serverCli, stageRuntime, verifyRuntime } from "./runtime.js"
+import { adapterRoot, installLauncher, pruneReleases, serverCli, stageRuntime, verifyRuntime } from "./runtime.js"
 import { backupConfig, backupState, health, identifyServer, installWatcher, startServer, stopServer, waitHealthy } from "./service.js"
 import { launch, run } from "./process.js"
 import { pathToFileURL } from "node:url"
@@ -191,6 +191,7 @@ export async function install(options: Options): Promise<{ code: number; state?:
     checkpoint("verified")
     if (options.watch && next.managedAll && options.command !== "reconcile") installWatcher(data, launcher)
     checkpoint("committed")
+    pruneReleases(data, [next.runtime, ...(old?.runtime ? [old.runtime] : [])])
     if (next.hosts["claude-code"]?.status === "configured_pending_activation" && (options.command !== "reconcile" || !old?.hosts["claude-code"])) {
       launch(process.execPath, [launcher, "hook", "--backfill"], { ...process.env, MASP_DATA_DIR: data, MASP_SERVER: options.server })
     }

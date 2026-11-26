@@ -78,7 +78,10 @@ export function backupState(data: string, hostFiles: string[], cli: string, prev
   const backup = join(dirname(data), `${basename(data)}-backups`, `before-upgrade-${Date.now()}`)
   if (resolve(backup).startsWith(resolve(data) + "/") || resolve(backup).startsWith(resolve(data) + "\\")) throw new Error("Backup must be outside live data")
   mkdirSync(backup, { recursive: true, mode: 0o700 })
-  if (existsSync(data)) cpSync(data, join(backup, "data"), { recursive: true, preserveTimestamps: true })
+  // The runtime folder holds installed releases, which the registry can reinstall; the previous server is kept below as a
+  // package. Copying it made every backup grow by a release (1.5 GB after a dozen upgrades) for no recovery value.
+  const runtime = resolve(data, "runtime").toLowerCase()
+  if (existsSync(data)) cpSync(data, join(backup, "data"), { recursive: true, preserveTimestamps: true, filter: source => resolve(source).toLowerCase() !== runtime })
   mkdirSync(join(backup, "host-config"))
   const files: Record<string, string> = {}
   for (const [index, file] of hostFiles.entries()) if (existsSync(file)) {

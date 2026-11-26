@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { Catalog, type Catalog as CatalogType } from "../catalog.js"
 import { atomicWrite, hash } from "./state.js"
@@ -8,6 +8,20 @@ import { findExecutable, run } from "./process.js"
 export const adapterRoot = (runtime: string) => join(runtime, "node_modules", "@kfhfardin", "masp-adapter")
 export const serverCli = (runtime: string) => join(runtime, "node_modules", "@kfhfardin", "masp", "dist", "cli.js")
 export const releasesDir = (data: string) => join(data, "runtime", "releases")
+
+// Keeps only the releases named in `keep` (the committed one and the one before it, for a rollback) and removes the other
+// directories directly under `<data>/runtime/releases`, each about 150 MB. Best effort: a release a running process still
+// holds open cannot be removed on Windows and is left for the next upgrade. Returns the names removed.
+export function pruneReleases(data: string, keep: string[]): string[] {
+  const dir = releasesDir(data), kept = new Set(keep.map(path => resolve(path).toLowerCase())), removed: string[] = []
+  if (!existsSync(dir)) return removed
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (!entry.isDirectory() || kept.has(resolve(path).toLowerCase())) continue
+    try { rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); removed.push(entry.name) } catch { /* Still in use. */ }
+  }
+  return removed
+}
 
 // A managed release lives directly under `<data>/runtime/releases`; `state.json` naming anything else (a sibling tree, a
 // nested directory, a path that climbs out) is not a release the installer committed, so nothing loads code from it.
