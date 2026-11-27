@@ -91,7 +91,10 @@ it("I39: stable stdio survives outages, binds callers, joins and shares secrets 
     await waitFor(async () => JSON.stringify(await host.client.callTool({ name: "masp_agents", arguments: {} })).includes("RELAY_BUSY"), 10_000, "call in flight before cancellation")
     cancellation.abort()
     expect(await cancelled).toEqual({ cancelled: true })
-    await waitFor(async () => relayState(home) === "ready" && !(await host.call(b, "masp_whoami")).error, 15_000, "relay ready after cancellation")
+    // A cancelled call is not a lost connection: the relay stays ready and the very next call succeeds with no wait.
+    expect(relayState(home)).toBe("ready")
+    expect((await host.call(b, "masp_whoami")).error).toBeFalsy()
+    expect((await host.call(b, "masp_whoami")).error).toBeFalsy()
 
     await server.stop(); server = undefined
     expect((await host.client.listTools()).tools).toHaveLength(22)

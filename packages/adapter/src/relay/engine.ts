@@ -36,7 +36,12 @@ export interface RelayEngine {
   stop(): Promise<void>
 }
 
-const failure = (error: string): ToolResult => ({ isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error }) }] })
+// A retry hint tells the Agent what to do next; without it a transient outage reads as lost data.
+const HINTS: Record<string, string> = {
+  OUTCOME_UNKNOWN: "The connection dropped during this call, so it may have run. Reads and field or note saves are safe to repeat; for a message or a secret, check first.",
+  MAINSPACE_UNAVAILABLE: "MainSpace is reconnecting. Retry in about 30 seconds.",
+}
+const failure = (error: string): ToolResult => ({ isError: true, content: [{ type: "text" as const, text: JSON.stringify(HINTS[error] ? { error, hint: HINTS[error] } : { error }) }] })
 
 // The adapter credential installed for this origin. It authenticates the relay's transport so MainSpace can tell this
 // host's relay from any other MCP client; it never appears in a tool input or result.
@@ -175,6 +180,8 @@ export async function createEngine(opts: { origin: string }): Promise<RelayEngin
           onprogress: progress => ctx.progress(progress as unknown as Record<string, unknown>),
         }) as ToolResult
       } catch {
+        // The host ending its own call says nothing about the connection: keep it for the next call.
+        if (ctx.signal.aborted) return failure("REQUEST_CANCELLED")
         if (generation === epoch) disconnect("retry_wait")
         return failure("OUTCOME_UNKNOWN")
       } finally { active = undefined }
