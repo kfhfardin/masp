@@ -14,6 +14,7 @@ Keeps the downstream stdio server alive across MainSpace outages and across rele
 
 ## Boundaries
 - The relay presents its platform's installed adapter credential on every `/mcp` request (read per request from `auth.json`, bound to the configured origin, never in tool inputs or results). MainSpace honors native elicitation answers only from such a transport.
+- A call the host cancels returns `REQUEST_CANCELLED` and keeps the connection; only a transport failure drops it. `OUTCOME_UNKNOWN` and `MAINSPACE_UNAVAILABLE` carry a retry hint.
 - No identity cache, approval synthesis, secret persistence or business-call replay.
 - The Codex binding validates reserved per-call metadata and injects authentication upstream; downstream schemas omit caller credentials. Cold-start Codex calls wait for the initial connection without replaying a submitted operation. Native forms stay pending for automatic or unknown Codex review modes.
 
