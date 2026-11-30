@@ -1,78 +1,80 @@
 # MASP Low-Level Design — Common Tools: Shared MCP Connectors
 
-**Document 15** · proposed 2026-11-29 · **Proposed, not approved, not built.** Owner (2026-11-29): design a system for common tools so that an MCP connector one Agent has can be used by every Agent, in every space and on every host; connectors are pushed to every Agent that should have access; the design must extend to secrets, where only an authorized Agent can pull an API credential; access follows a tree (all Agents, then the host, then the space). Design only: nothing here is built, and each integration test of §12 needs the owner's approval before it is written (T6).
+**Document 15** · proposed 2026-11-29, revised the same day · **Proposed, not approved, not built.** Owner (2026-11-29): design a system for common tools so that an MCP connector one Agent has can be used by every Agent, in every space and on every host; the design must extend to secrets, where only an authorized Agent can pull an API credential; access follows a tree (all Agents, then the host, then the space). Owner, on the first draft's host limits (a Codex restart, files in project folders, one sign-in per host): connecting must be smooth and must work at runtime, with no restart. Design only: nothing here is built, and each integration test of §12 needs the owner's approval before it is written (T6).
 
-This document specifies **Part A**, the connector catalog and its delivery to OpenCode, Claude Code and Codex, to build level. **Part B (§9)** outlines the credential extension so Part A's data model and delivery leave room for it; Part B needs its own review before a build. It takes the roadmap item "Common tools for all agents" (HLD §3 and Appendix A) out of the roadmap for the connector part only.
+**Revision.** The first draft delivered a connector by writing an entry into each host's own configuration. That cannot meet the runtime requirement: Codex reads its configuration at start, and space scope needs files inside project folders. This revision makes **MainSpace run the connector and every Agent call it through MASP**. A connector is usable in every open session on every host the moment the owner adds it. Writing a native host entry remains as an optional second mode (§7).
+
+Part A (§1 to §8, §10 to §15) is the connector catalog, runtime delivery and connector credentials. Part B (§9) outlines an Agent pulling an API credential for its own use and needs its own review before a build. This takes the roadmap item "Common tools for all agents" (HLD §3 and Appendix A) out of the roadmap.
 
 ## 1. Problem
 
-An MCP connector (an MCP server: GitHub, a database, a browser, an internal API) is configured per host and per machine user today. Each host has its own file, its own format and its own scope rules. The result on the owner's machine (measured 2026-11-29): Claude Code has 11 connectors at user level and more in 6 projects, Codex has 3. A Codex thread asked to do the same work as a Claude Code session cannot, because the tool is not there.
+An MCP connector (an MCP server: GitHub, a database, a browser, an internal API) is configured per host today. Each host has its own file, format and scope rules. On the owner's machine (measured 2026-11-29) Claude Code has 11 connectors at user level and more in 6 projects; Codex has 3. A Codex thread asked to do the same work as a Claude Code session cannot, because the tool is not there.
 
-MASP already knows every Agent on the machine, its host and its space, and already writes each host's configuration through one installer. What is missing:
+What is needed:
 
 1. One place where the owner registers a connector once.
-2. A rule that says which Agents get it: all of them, the Agents of one host, or the Agents of one space.
-3. Delivery of that decision into each host, in that host's own format, without touching anything the user configured by hand.
-4. A path for credentials: a connector that needs an API key should get it without the key sitting in three config files, and later only Agents on an allowlist should be able to obtain it.
+2. A rule for which Agents get it: all of them, the Agents of one host, or the Agents of one space.
+3. Availability **at once**, in sessions that are already open, with no restart, no per-host setup and no file in a project folder.
+4. One sign-in or one stored key per connector, not one per host, and the key never visible to a model.
+5. Later: an API credential that only authorized Agents can obtain.
 
 ## 2. What similar systems do
 
-Research of 2026-11-29 (sources in §16; a claim marked unverified was not confirmed in an official page).
+Research of 2026-11-29 (sources in §16; unverified items are marked there).
 
 | Pattern | Projects | How it works | Cost |
 |---|---|---|---|
-| Aggregating proxy | MetaMCP, MCPHub, MCPJungle, IBM ContextForge, agentgateway, 1MCP | Clients connect to one gateway endpoint that fans out to the upstream servers; tools are renamed `server__tool` | Single point of failure, one large tool list in every context, awkward upstream OAuth |
-| Config distribution with a per-server proxy | ToolHive (`thv client setup`), Docker MCP Toolkit (`docker mcp client connect`) | The tool writes an entry into each client's own config file; each server stays a separate native entry | Must track every client's config format |
-| Container runtime | Docker MCP Gateway, ToolHive | Each stdio server runs in its own container; secrets are injected into the container only | Needs a container engine |
-| Meta-tools | ToolHive optimizer (`find_tool`, `call_tool`), 1MCP lazy mode, Docker Dynamic MCP, Composio | The model sees two or three fixed tools and searches for the rest | An extra round trip per use; quality depends on search |
+| Aggregating proxy | MetaMCP, MCPHub, MCPJungle, IBM ContextForge, agentgateway, 1MCP | Clients connect to one gateway that fans out to the upstream servers; tools are renamed `server__tool` | The client's tool list grows and changes with the catalog; one large list in every context |
+| Config distribution | ToolHive (`thv client setup`), Docker MCP Toolkit (`docker mcp client connect`) | Writes an entry into each client's own config file | Tracks every client's format; takes effect when the client reloads |
+| Container runtime | Docker MCP Gateway, ToolHive | Each stdio server in its own container, secrets injected there | Needs a container engine |
+| Meta-tools | ToolHive optimizer (`find_tool`, `call_tool`), 1MCP lazy mode (`tool_list`, `tool_schema`, `tool_invoke`), Docker Dynamic MCP, Composio | The model sees two or three fixed tools and finds the rest through them | One extra step to find a tool |
 
-Scoping in every project is a named subset (namespace, group, profile, virtual server) or a subset bound to the caller's token. **None documents a tree** such as all, then host, then project; the nearest are ToolHive `--group` and 1MCP's per-project `.1mcprc`.
+Scoping in every project is a named subset (namespace, group, profile) or a subset bound to the caller's token. **None documents a tree** such as all, then host, then project.
 
-For credentials, two models exist. **Injection**: a broker adds the credential on the way out and the agent never holds it (Claude Managed Agents vaults, Docker and ToolHive into the server's container, agentgateway `backendAuth`). **Pull**: an authorized identity fetches the value, ideally once and short-lived (HashiCorp Vault response wrapping, `op run`, `doppler run`). Precedence rules differ: Vault uses deny by default with the most specific path winning; GitHub Actions uses organization, repository, environment with the lowest level winning.
+For credentials, **injection** (a broker adds the credential on the way out; the agent never holds it: Claude Managed Agents vaults, Docker, ToolHive, agentgateway) and **pull** (an authorized identity fetches the value, ideally once and short-lived: HashiCorp Vault response wrapping, `op run`, `doppler run`). Precedence: Vault is deny by default with the most specific path winning; GitHub Actions is organization, repository, environment with the lowest level winning.
 
-What this design takes from them:
+What this design takes:
 
-- **Config distribution, not aggregation** (ToolHive, Docker). §10 gives the reasons for MASP.
-- **Lowest level wins** in the scope tree, with **deny by default** (GitHub Actions, Vault).
-- **Reference, not value**: a config file and the model carry a name; only a broker resolves it (Managed Agents, 1Password `op://`).
-- **A credential is bound to one destination** (Managed Agents binds to one MCP server URL).
-- **Write-only values, retained records** (Managed Agents): this fits MASP's no-delete rule.
-- **Single-use, short-lived release where a pull cannot be avoided** (Vault response wrapping).
+- **Meta-tools on a gateway MASP already has.** Every session already holds a connection to MainSpace with its identity bound. Two fixed tools give every Agent every connector with no change to any host. Claude Code and Codex already defer MCP tools behind a tool search, so "find, then call" is the step their models take for any MCP tool today.
+- **Lowest level wins, deny by default** in the scope tree.
+- **Injection, reference not value, one destination per credential, write-only values with retained records.**
+- **Single-use, short-lived release** where a pull cannot be avoided (Part B).
 
-What it avoids, from their documented weaknesses: a proxy token that turns into code execution (MCP Inspector CVE-2025-49596, `mcp-remote` CVE-2025-6514), default-open modes (MCPJungle development mode), a default encryption salt (ContextForge), and a shared token with no identity (mcp-proxy).
+What it avoids, from documented weaknesses: a gateway whose tool list changes under open sessions, proxy tokens that become code execution (CVE-2025-49596, CVE-2025-6514), default-open modes, a default encryption salt, shared tokens with no identity.
 
 ## 3. Principles
 
-1. **One catalog, the owner's.** Only the owner creates, changes or scopes a connector. An Agent cannot register one: a stdio connector is a command that runs in every session that receives it.
-2. **Native on every host.** A delivered connector is an ordinary entry in that host's own configuration. The host launches it, names its tools, defers them, asks permission for them and signs in to it exactly as if the user had added it. MASP is not in the data path of a tool call.
-3. **The tree decides, and MASP resolves it.** MASP computes each Agent's set from the tree and writes the result. It never relies on a host's own precedence between config levels.
+1. **One catalog, the owner's.** Only the owner creates, changes or scopes a connector. An Agent cannot register one: a stdio connector is a command MainSpace will run.
+2. **Usable at once, everywhere.** Adding a connector needs no restart, no reconnect and no host configuration on any host. The first call after the owner's change sees it.
+3. **The tree decides, at call time.** Each call is checked against the tree for the calling Agent's host and space, so a change of scope takes effect on the next call.
 4. **Deny by default.** A connector reaches nobody until a set holds it.
-5. **MASP touches only what it wrote.** An entry the user made by hand is never changed, replaced or removed.
-6. **No secret in the catalog or in a config file.** Part A carries environment variable names only. Part B keeps values in MainSpace's vault and injects them.
-7. **Platform uniformity.** The catalog, the tree and the owner's commands are identical on all three hosts. Where a host cannot express something, the limit is listed in §7 and shown to the owner per connector.
-8. **The prompt cache is protected.** MASP's own 22 tools and their text do not change. A catalog change must not rewrite open conversations (§6.8).
+5. **The tool list never changes after the release that ships this.** Two tools are added once. Connectors come and go behind them, so no open conversation's prompt cache is touched by a catalog change.
+6. **A credential is never seen by a model.** MainSpace holds it encrypted and attaches it when it starts or calls the connector.
+7. **Platform uniformity.** One implementation in MainSpace, reached the same way from OpenCode, Claude Code and Codex.
+8. **Self-hosted first.** No container engine, no outside service, no embedding model.
 9. **Domain records are retained.** A connector is retired, never deleted. Every change writes its ledger event in the same transaction.
 
 ## 4. The contract
 
 **For the owner**
 
-- Register a connector once: a name, how to start it (a command, or a URL) and which environment variables it needs, by name.
-- Put it in a set: `all`, a host, or a space. From then on every Agent covered by that set has it, on whichever host it runs.
-- See, per connector and per host, whether it is delivered, waiting for a restart, blocked or in conflict.
-- Share a connector that one host already has with the others in one step (§6.9).
-- Turn it off for one host or one space without removing it elsewhere.
+- Register a connector once: a name, how to start it (a command, or a URL), and its credentials.
+- Put it in a set: `all`, a host, or a space. Every Agent covered can use it immediately, including sessions already open.
+- Share a connector one host already has with everyone in one step (§6.8).
+- Sign in to an OAuth connector once, for all hosts (§6.6).
+- See which Agents use which connector, and how often.
 
 **For an Agent**
 
-- The connector's tools appear among its tools the way any MCP server's tools do on that host. Nothing in the MASP context block, the MASP rules or the MASP tool list changes in Part A.
-- An Agent is never asked to configure, approve or install a connector.
+- Two new tools: `masp_tool_find` and `masp_tool_call`.
+- Its context names the common tools it has (names only). A later addition reaches it as a one-line notice at its next prompt.
+- It never configures, installs or signs in to anything, and it never holds a credential.
 
-**What does not change**: room confidentiality, native consent rules, the 22 MASP tools, the adapter credential model.
+**What does not change**: room confidentiality, the adapter credential model, the other 22 tools and their text.
 
 ## 5. The scope tree
 
-Three levels. Every Agent sits on exactly one path through them:
+Three levels. Every Agent sits on exactly one path:
 
 ```
 all                          every Agent in this MainSpace
@@ -80,9 +82,9 @@ all                          every Agent in this MainSpace
     └── space/<key>          every Agent whose space is this project (Box 2 space key)
 ```
 
-Each level holds a **set**: a map from a connector name to either a definition or `off`.
+Each level holds a **set**: a map from a connector name to a definition or `off`.
 
-**Resolution** for an Agent on host `H` in space `S`: for each name, look in `space/S`, then `host/H`, then `all`. The first level that holds the name decides. A definition means the Agent gets that connector; `off` means it does not; a name held by no level is not delivered.
+**Resolution** for an Agent on host `H` in space `S`: for each name, look in `space/S`, then `host/H`, then `all`. The first level that holds the name decides. A definition means the Agent has that connector; `off` means it does not; a name no level holds is not available.
 
 | Name | `all` | `host/codex` | `space/masp` | Codex Agent in masp | Claude Code Agent in masp | Codex Agent elsewhere |
 |---|---|---|---|---|---|---|
@@ -92,318 +94,296 @@ Each level holds a **set**: a map from a connector name to either a definition o
 | `linear` | definition D | — | definition E | E | E | D |
 | `sentry` | — | definition F | `off` | none | none | F |
 
-Rules:
+- **Lowest level wins, whole entry.** Fields are never merged across levels.
+- **`off` is an entry**: it hides a broader definition and can be overridden by a narrower one.
+- **Names** match `^[a-z][a-z0-9_]{0,31}$`; `masp` is reserved.
+- **Space matching** is the exact Box 2 space key (Q4).
+- A space is narrower than a host. "Only Codex Agents in masp" needs a fourth level (Q3).
+- Credential grants for an Agent's own use add one level below the space: a single Agent (§9).
 
-- **Lowest level wins, whole entry.** A narrower definition replaces the broader one entirely; fields are never merged.
-- **`off` is an entry**, so it overrides a broader definition and can itself be overridden by a narrower one.
-- **Names** match `^[a-z][a-z0-9_]{0,31}$` and `masp` is reserved. One charset is used because hosts turn a server name into tool names differently (`mcp__name__tool` on Claude Code and Codex, `name_tool` on OpenCode).
-- **Space matching** is the exact Box 2 space key (the Agent's directory, normalized). A subdirectory is a different space (Q5).
-- The order is fixed: a space is narrower than a host. "Only Codex Agents in masp" is not expressible in three levels; §14 Q4 asks whether a fourth level `host+space` is wanted.
-- Part B adds one more level below the space for credential grants only: a single Agent (§9.1).
+Because resolution happens in MainSpace at call time, the tree is exact on every host. None of the first draft's per-host gaps remain.
 
 ## 6. Design
 
-### 6.1 MainSpace
+### 6.1 The two tools
+
+Added to the shared tool contract, identical on every host (in process on OpenCode, through the bound relay on Claude Code and Codex). The caller's identity is bound as for every MASP tool.
+
+**`masp_tool_find`** — "Find common tools your user has connected for every agent (for example GitHub, a database, a browser). Give words that describe what you need, or a connector name to list its tools. Returns each tool's name, what it does and its input schema. Call a found tool with masp_tool_call."
+
+| Input | |
+|---|---|
+| `query` | Optional words to match against tool names and descriptions |
+| `connector` | Optional connector name; with no `query`, lists that connector's tools |
+| `limit` | Optional, default 5, at most 20 |
+
+Returns `{ connectors: [{ name, summary }], tools: [{ connector, tool, description, input_schema }] }`. With neither input it returns the Agent's connectors and no schemas. Matching is plain keyword scoring over tool names and descriptions; no embedding model. Descriptions are cut to a fixed length so one result cannot flood the context.
+
+**`masp_tool_call`** — "Call a common tool found with masp_tool_find."
+
+| Input | |
+|---|---|
+| `connector` | The connector name |
+| `tool` | The tool name as the connector defines it |
+| `arguments` | An object matching the tool's input schema |
+
+Returns the connector's own result content unchanged (text and other MCP content blocks), or `{ error }` with one of `CONNECTOR_NOT_AVAILABLE` (the tree gives this Agent no such connector), `TOOL_NOT_ALLOWED`, `TOOL_NOT_FOUND`, `CONNECTOR_UNAVAILABLE` (it failed to start or answer; the hint says whether a retry helps), `SIGN_IN_REQUIRED` (the owner has not signed in yet), `ARGUMENTS_INVALID` (with the schema error, checked in MainSpace before the call).
+
+The tool list goes from 22 to 24 once. These descriptions then never change.
+
+### 6.2 MainSpace: catalog
 
 New service `ConnectorService` (core functions `resolve`, `put`, `retire`), owner-only routes, schema v11 (additive).
 
-**Tables**
-
 | Table | Columns | Notes |
 |---|---|---|
-| `connector` | `id` (`con_` UUIDv7), `scope_kind` (`all`, `host`, `space`), `scope_value` (empty, a platform, a space key), `name`, `revision` (integer), `state` (`on`, `off`), `definition` (JSON, null when `off`), `definition_hash`, `created_at`, `superseded_at`, `retired_at` | One row per revision. A change inserts a new revision and stamps `superseded_at` on the previous one. At most one current row per (`scope_kind`, `scope_value`, `name`). |
-| `connector_delivery` | `platform`, `level`, `name`, `revision`, `status`, `detail`, `reported_at` | What the installer last reported for each host. Upserted. |
+| `connector` | `id` (`con_` UUIDv7), `scope_kind` (`all`, `host`, `space`), `scope_value`, `name`, `revision`, `state` (`on`, `off`), `definition` (JSON, null when `off`), `definition_hash`, `created_at`, `superseded_at`, `retired_at` | One row per revision; a change inserts a new revision and stamps the old one. At most one current row per (`scope_kind`, `scope_value`, `name`). |
+| `connector_credential` | `id` (`crd_`), `connector_id`, `slot` (an env or header name), `ciphertext`, `created_at`, `retired_at` | The value of one slot of one connector. AES-256-GCM with the existing server key; the connector id and slot are the additional authenticated data, so a ciphertext moved to another row does not decrypt. Retiring destroys the ciphertext and keeps the row. |
+| `connector_token` | `connector_id`, `ciphertext`, `expires_at`, `updated_at` | OAuth tokens of a remote connector (§6.6), sealed the same way. Upserted on refresh. |
+| `connector_tools` | `connector_id`, `revision`, `tools_hash`, `tools` (JSON), `listed_at` | The connector's last tool list, for search and for change detection (§8). |
+| `connector_use` | `agent_id`, `connector_id`, `day`, `calls`, `errors` | Additive counters. Never arguments or results. |
 
-**Definition** (Zod schema `ConnectorDefinition` in `@masp/shared`):
+**Definition** (`ConnectorDefinition` in `@masp/shared`):
 
 ```json
 { "kind": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github@2025.4.8"],
-  "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": { "from_env": "GITHUB_TOKEN" } },
-  "tools": { "allow": ["create_issue", "list_issues"] } }
+  "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": { "from_vault": true } },
+  "instance": "shared", "tools": { "allow": ["create_issue", "list_issues"] } }
 ```
 
 ```json
-{ "kind": "http", "url": "https://mcp.linear.app/mcp",
-  "headers": { "Authorization": { "from_env": "LINEAR_API_KEY", "prefix": "Bearer " } } }
+{ "kind": "http", "url": "https://mcp.linear.app/mcp", "auth": "oauth" }
 ```
 
-- A value is a literal string or `{ "from_env": "NAME" }`. A literal that looks like a credential is refused at the API (the same patterns the ledger redaction uses), with a message that names `from_env`.
-- `tools.allow` is optional and limits which tools the host loads, where the host supports it (§6.6).
-- Part B adds `{ "from_vault": "name" }` as a third value form. Nothing else in the definition changes.
+- An `env` or header value is a literal, `{ "from_vault": true }` (the value is in `connector_credential` for that slot) or `{ "from_env": "NAME" }` (read from MainSpace's own environment). A literal that looks like a credential is refused, with a message that names the vault.
+- `instance` says how many copies run (§6.3). `tools.allow` and `tools.deny` limit which tools Agents can find and call.
+- `auth` for `http` is `none`, `header` (slots as above) or `oauth`.
 
 **Routes** (owner session or owner key; never an agent key)
 
 | Route | Purpose |
 |---|---|
-| `GET /v1/connectors` | Every current entry of every set, with delivery status. No values, only names. |
-| `PUT /v1/connectors/{scope}/{name}` | Create or revise an entry (a definition, or `off`). Idempotent on an equal definition. |
-| `POST /v1/connectors/{scope}/{name}/retire` | One-time retirement of an entry. |
-| `GET /v1/connectors/effective?platform=` | For the installer (adapter credential): the resolved entries for that host at `all` and `host` level, plus every `space` set, with a catalog revision number for cheap polling. |
-| `POST /v1/connectors/deliveries` | For the installer (adapter credential): report per-entry status. |
+| `GET /v1/connectors` | Every current entry of every set, its run state, sign-in state and use counts. Never a value. |
+| `PUT /v1/connectors/{scope}/{name}` | Create or revise an entry (a definition, or `off`). |
+| `PUT /v1/connectors/{scope}/{name}/credentials/{slot}` | Store a value. Write-only: no route returns it. |
+| `POST /v1/connectors/{scope}/{name}/retire` | One-time retirement. |
+| `POST /v1/connectors/{scope}/{name}/login` | Start the OAuth sign-in (§6.6). |
+| `POST /v1/connectors/{scope}/{name}/test` | Start it once and return its tool names, for the owner to check before scoping. |
 
-**Ledger events**, each in the transaction of its change: `connector.put` (scope, name, revision, definition hash, kind; never argument values), `connector.retired`, `connector.delivered` (platform, status). The definition itself is not sealed: it holds no secret by rule, and the owner must be able to read it.
+Agents reach connectors only through the two tools.
 
-**Allowed mutations** added to the database rules: the one-time `superseded_at` and `retired_at` stamps, and the `connector_delivery` upsert.
+**Ledger events**, each in the transaction of its change: `connector.put` (scope, name, revision, definition hash, kind; never argument or credential values), `connector.retired`, `connector.credential_set` (slot name only), `connector.signed_in`, `connector.tools_changed` (old and new hash). Tool calls are not ledger events: they are counted in `connector_use`.
 
-### 6.2 Delivery: the reconcile worker
+**Allowed mutations** added to the database rules: the `superseded_at` and `retired_at` stamps, the one-time credential retirement, the token upsert, the tool-list upsert and the additive use counters.
 
-The installer's watcher (`masp-adapter watch`, already running every five seconds for notices) gains one step:
+### 6.3 MainSpace: running connectors
 
-1. Ask `GET /v1/connectors/effective` with the last seen catalog revision. Unchanged: stop.
-2. For each managed host, compute the entries that host should have at user level (resolution of `all` and `host/<platform>`) and per space.
-3. Translate each entry to the host's format (§6.6) and write it through the existing `patchHostConfig` path, with the same parse-before-write and atomic-write rules.
-4. Record what was written in `install/connectors.json`: host, level, name, revision and the hash of the written entry.
-5. Report status with `POST /v1/connectors/deliveries`.
+New `ConnectorRuntime` in MainSpace: an MCP client per running connector instance (the MCP SDK is already a MainSpace dependency).
 
-A host that is not installed, is disabled (`masp-adapter disable`) or is incompatible is skipped and reported as such. `masp-adapter disable <platform>` and uninstall remove the entries MASP wrote on that host.
+- **Lazy start.** An instance starts on the first `masp_tool_find` or `masp_tool_call` that needs it, not when it is registered. Nothing runs for a connector nobody uses.
+- **Idle stop.** An instance with no call for 10 minutes is stopped. The next call starts it again.
+- **Instances.** `instance` decides how many copies exist:
 
-Delivery needs a **local** MainSpace (`state.local`). A remote MainSpace pushing a command to a machine is remote code execution; that case stays off until the multi-user roadmap work defines who may do it.
+  | `instance` | Copies | Working directory | Use for |
+  |---|---|---|---|
+  | `shared` | One for the machine | MainSpace's data directory | Remote servers and stateless API servers. Default for `http`. |
+  | `space` | One per space that uses it | That space's directory | Servers that act on the project folder (files, git, a local database). Default for `stdio`. |
+  | `agent` | One per calling Agent | The Agent's directory | Servers that hold state between calls (a browser). Stopped when the Agent goes offline. |
 
-### 6.3 Claude Code
+- **One copy serves many Agents.** With 11 connectors and 7 open sessions, native configuration runs up to 77 server processes; `shared` runs at most 11. On a machine that has been short of memory this matters.
+- **Environment.** A stdio instance gets a minimal environment (path, home, temp, locale) plus the definition's `env`. It does not inherit MainSpace's own environment, so MainSpace's keys never reach a connector.
+- **Failure.** A crashed or unresponsive instance is restarted with backoff on the next call; the Agent gets `CONNECTOR_UNAVAILABLE` with a hint. Start and failure are logged without argument values.
+- **Limits.** Call timeout 120 seconds by default (per connector, up to the relay's 600). Result size is capped (default 100,000 characters of text; the excess is cut with a clear marker) so a single result cannot flood a conversation. Calls to one instance run concurrently, as MCP allows.
+- **What is not carried.** Tools only. A connector's resources, prompts, sampling and elicitation requests are not relayed; MainSpace declines them. A connector that needs them uses native mode (§7).
+- **Tool list changes** from the connector (`list_changed`) are handled inside MainSpace: the cached list is refreshed. No client is told anything, so no conversation is disturbed.
 
-- **`all` and `host/claude-code`**: user scope, the top-level `mcpServers` of `~/.claude.json` (the file the installer already edits for the `masp` entry).
-- **`space/<key>`**: local scope, `projects["<directory>"].mcpServers` in the same file. No file is written into the repository and, as documented, the per-server approval prompt applies to a project's `.mcp.json`, not to local scope (spike S1 confirms).
-- Claude Code's own precedence (local over user, whole entry) agrees with the tree, so a space override needs no extra handling.
-- A machine policy can drop an entry: `managed-mcp.json` takes exclusive control, and `allowedMcpServers` / `deniedMcpServers` match by name, command or URL. The installer reads those files where present and reports `blocked_by_policy` instead of writing an entry that would silently not load.
-- Connectors that are claude.ai account connectors (for example the Slack or Gmail connectors of a claude.ai account) live in that account, not in a local file. They cannot be exported to other hosts. This is a host limit, shown in the import view (§6.9).
+### 6.4 The call path
 
-### 6.4 Codex
+1. The Agent calls `masp_tool_call {connector, tool, arguments}`. The host adapter binds its identity as for any MASP tool.
+2. MainSpace resolves the tree for the Agent's host and space. No definition: `CONNECTOR_NOT_AVAILABLE`.
+3. The tool is checked against `tools.allow` / `tools.deny`, and the arguments against the cached input schema.
+4. The runtime picks or starts the instance for this Agent (`shared`, its space, or itself), and sends the call.
+5. The result returns unchanged, within the size cap. `connector_use` is incremented in its own short transaction.
 
-- **`all` and `host/codex`**: `~/.codex/config.toml`, inside a second managed block, `# BEGIN MASP CONNECTORS` … `# END MASP CONNECTORS`, built the same way as the existing `# BEGIN MASP MANAGED MCP` block.
-- **`space/<key>`**: Codex reads a project's `.codex/config.toml` only when the project is trusted, and merges it with the user file key by key. Two consequences:
-  - The file is inside the project folder. The installer writes the managed block there and adds `.codex/config.toml` to `.git/info/exclude` when the folder is a git repository, so the repository is not dirtied. Q3 asks whether writing into project folders is acceptable.
-  - Because Codex merges tables, a space entry that overrides a broader one is written complete (every key of the definition, plus `enabled`), and a space `off` is written as `enabled = false`. Spike S2 confirms the merge result.
-- Codex applies a config change after a restart of the app (the desktop app and the IDE extension say so; the CLI is unverified). Status is `pending_restart` until a new Codex session is seen after the write.
-- `requirements.toml` can hold an allowlist that matches name and identity (command or URL). The installer reports `blocked_by_policy` when it finds one that excludes the entry.
+Arguments and results pass through MainSpace's memory and are never stored, logged or shown in the dashboard.
 
-### 6.5 OpenCode
+**Relay changes** (Claude Code and Codex). The relay holds one call at a time today, because a native form had to belong to exactly one caller. `masp_tool_find` and `masp_tool_call` never raise a form, and models call tools in parallel, so the relay lets these two run concurrently with each other and with one ordinary MASP call. This also requires the two relay faults found this week to be closed first: the dropped connection after a cancelled call (fixed in #20) and the stale session after MainSpace restarts (§13).
 
-- **`all` and `host/opencode`**: `~/.config/opencode/opencode.jsonc`.
-- **`space/<key>`**: `.opencode/opencode.jsonc` in the project folder, with the same `.git/info/exclude` handling as Codex (Q3). Spike S3 tests whether the MASP plugin's config hook can add the entries per directory at startup instead, which would avoid the file.
-- **Two schemas.** OpenCode 2 (installed here: 2.3.0) uses `mcp.servers.<name>` with `disabled`; version 1 uses `mcp.<name>` with `enabled`. The installer detects the installed version and writes the matching shape. It never rewrites a V1 file into V2.
-- OpenCode merges config levels deeply, so the complete-entry rule of §6.4 applies here too.
-- OpenCode 1 puts every MCP tool definition into each request. On that version each delivered connector adds its tool schemas to every OpenCode request. `tools.allow` and the per-connector cost line in the dashboard (§6.10) exist for this.
+**OpenCode.** The plugin calls the same MainSpace operation over HTTP in process. Under OpenCode 2 Code Mode the two tools are reached through `execute` like the other MASP tools.
 
-### 6.6 Entry translation
+### 6.5 What the Agent is told
 
-| Definition | Claude Code | Codex | OpenCode 2 | OpenCode 1 |
-|---|---|---|---|---|
-| stdio command | `"type":"stdio","command":c,"args":[…]` | `command = c`, `args = […]` | `"type":"local","command":[c,…]` | same as 2 |
-| stdio env literal | `"env":{K:v}` | `env = {K = v}` | `"environment":{K:v}` | same |
-| stdio env `from_env` | `"env":{K:"${NAME}"}` | `env_vars = ["NAME"]` when `K` equals `NAME`, otherwise unsupported (see below) | `"environment":{K:"{env:NAME}"}` | same |
-| http url | `"type":"http","url":u` | `url = u` | `"type":"remote","url":u` | same |
-| http header `from_env` with `Bearer ` prefix on `Authorization` | `"headers":{"Authorization":"Bearer ${NAME}"}` | `bearer_token_env_var = "NAME"` | `"headers":{"Authorization":"Bearer {env:NAME}"}` | same |
-| http header `from_env`, other | `"headers":{H:"${NAME}"}` | `env_http_headers = {H = "NAME"}` | `"headers":{H:"{env:NAME}"}` | same |
-| `tools.allow` | permission rules are the user's; not written (reported `partial`) | `enabled_tools = […]` | policy rules are the user's; not written (reported `partial`) | same |
-| off at a narrower level than a definition | no safe per-space disable; delivered by rewriting scopes (see the note below) | `enabled = false` in the project block | `"disabled": true` | `"enabled": false` |
+- **Context block** (at session start, all hosts, through `renderContext`): one line, names only, for example `Common tools (use masp_tool_find, then masp_tool_call): github, linear, postgres`. Omitted when the Agent has none.
+- **A later change** to the Agent's set (added, removed) is delivered as a one-line notice at its next prompt, through the existing notice channel, so the context only grows at its tail. An idle session learns at its next turn; `masp_tool_find` always answers from the live catalog either way.
+- **MASP rules**: one sentence added, the same on every host: "Common tools are tools your user connected for every agent; find them with masp_tool_find and call them with masp_tool_call instead of asking your user to install them." This rule text changes once, in the release that ships this.
 
-Notes:
+### 6.6 Credentials for connectors
 
-- **Codex cannot rename an environment variable** for a stdio server: `env_vars` forwards a variable under its own name. A definition that maps `K` from a differently named variable is reported `unsupported` on Codex with the reason, and the owner is told to name the variable `K`. Part B removes this limit (the launcher sets any name).
-- **Claude Code has no per-space disable for a user-level entry** that MASP could write safely (`disabledMcpServers` is the user's own list). When a space is `off` for a connector that `all` or the host level defines, the installer stops writing the user-level entry and writes the connector at local scope for every other known space that should have it. This is the one place where the host shapes the delivery; the Agent-visible result equals the tree. Spike S1 checks the cost when many spaces exist; if it is poor, Claude Code reports `off` at space level as `unsupported` and the dashboard says so.
-- **Unset variables** behave differently: Claude Code leaves the literal `${NAME}` text and warns, OpenCode substitutes an empty string, Codex forwards nothing. `masp-adapter doctor` checks that each referenced variable is set in the user's environment and warns that an app started from the desktop sees user-level variables, not shell-profile ones (spike S4).
-- **OAuth connectors** (a remote server with no header): each host signs in for itself and stores its own token. MASP cannot provision that. Status shows `needs_sign_in` as a reminder on first delivery; MASP cannot observe whether the sign-in happened.
+- **A key or token**: the owner stores it once (`masp connector secret github GITHUB_PERSONAL_ACCESS_TOKEN`, read from a prompt, never from the command line; or the dashboard field). MainSpace sets it in the instance's environment (stdio) or adds the header (http). No host file and no model ever holds it.
+- **OAuth** (a remote connector with `auth: "oauth"`): `masp connector login linear` opens the system browser; MainSpace is the OAuth client (dynamic client registration and PKCE as the MCP authorization specification defines, a loopback redirect to MainSpace); the tokens are sealed in `connector_token` and refreshed by MainSpace. **One sign-in serves every host.** Until it is done, calls return `SIGN_IN_REQUIRED` and the dashboard shows a "Sign in" button.
+- **Who can use a connector's credential**: exactly the Agents the tree gives that connector to, and only by calling it. There is no way to read it.
+- **Token handling rules** from the MCP specification are kept: MainSpace never forwards an Agent's MASP credential upstream, and an upstream token is used only for the connector it was issued for.
 
-### 6.7 Ownership, conflicts and removal
-
-- An entry is **MASP's** only if `install/connectors.json` lists it and the entry's current hash equals the recorded one.
-- **Conflict**: the host already has an entry of that name that MASP did not write. MASP does not write, reports `conflict`, and the dashboard offers two actions for the owner: adopt the existing entry into the catalog (§6.9) or rename the catalog entry.
-- **Modified**: an entry MASP wrote was edited by hand afterwards. MASP leaves it, reports `modified`, and stops managing it until the owner chooses "restore" or "keep mine".
-- **Removal**: when resolution no longer yields an entry (it was retired, turned `off`, or its scope changed), the installer removes it only if it is still exactly what MASP wrote.
-- Hosts sometimes add keys under a server entry (Codex writes `[mcp_servers.x.tools.*]` approval tables). The hash covers only the keys MASP writes, and removal leaves host-written sub-tables that the host owns, as the existing `masp` entry logic does.
-
-### 6.8 When a change takes effect, and the prompt cache
-
-| Host | New sessions | Open sessions |
-|---|---|---|
-| Claude Code | Have the connector | Keep their tool set; `/mcp` reconnect picks it up (whether a file edit is read mid-session is unverified, spike S1) |
-| Codex | Have it after an app restart | Unchanged until restart |
-| OpenCode | Have it | Documented to reload watched config; whether that re-sends tool definitions to open sessions is spike S3 |
-
-The cost to guard against: a host that reloads its config in an open session and re-sends a changed tool list rewrites that whole conversation at the uncached price (the finding of LLD 14 §14). Claude Code and Codex defer MCP tools behind tool search, so a new connector does not change the head of the request. OpenCode is the risk. Rule: **if spike S3 shows that a config write changes the prefix of open OpenCode sessions, the installer holds OpenCode writes while any OpenCode session is inside its warm window (LLD 13) and applies them when none is, or at once when the owner chooses "apply now"**. The dashboard shows the held state.
-
-Catalog edits are also coalesced: the watcher applies the catalog revision it sees, so ten quick edits produce one write per host.
-
-### 6.9 Sharing a connector one host already has
-
-This is the owner's starting point: Claude Code has it, the others do not.
-
-- `masp-adapter doctor` and the dashboard gain a read-only **inventory**: for each host, the names and kinds of the MCP entries found at user level (never values, never `env` contents, never headers).
-- "Share with all Agents" on an inventory row creates a catalog entry from that host's entry: command, arguments and URL are copied; every `env` value and header value is replaced by `{ "from_env": "<KEY>" }` and the owner is told which variables to set. No value is read into MainSpace in Part A.
-- The original entry becomes MASP-managed on that host only if the owner confirms; otherwise it stays the user's and the same-named catalog entry reports `conflict` there, which is harmless: that host already has the tool.
-
-### 6.10 Owner surface
+### 6.7 Owner surface
 
 **CLI** (`masp`, server package):
 
 ```
-masp connector add <name> --scope all|host/<platform>|space/<path> (--command <cmd> [--arg …] | --url <url>) [--env KEY=from:NAME] [--header H=from:NAME]
+masp connector add <name> --scope all|host/<platform>|space/<path> (--command <cmd> [--arg …] | --url <url> [--oauth])
+                          [--env KEY=<literal>|vault] [--header H=vault] [--instance shared|space|agent]
+masp connector secret <name> <slot> [--scope …]        # prompts for the value
+masp connector login <name> [--scope …]                # OAuth sign-in in the browser
+masp connector test <name> [--scope …]                 # start once, print tool names
 masp connector off <name> --scope …
-masp connector list [--effective --platform codex --space <path>]
+masp connector list [--for @handle]                    # what one Agent has, and from which level
 masp connector retire <name> --scope …
 masp connector import --from claude-code|codex|opencode <name> [--scope all]
 ```
 
-**Dashboard**: a Connectors panel with the tree on the left (all, each host, each space that has a set), the entries of the selected set, and a matrix of connector by host with the status values `delivered`, `pending_restart`, `needs_sign_in`, `conflict`, `modified`, `partial`, `unsupported`, `blocked_by_policy`, `held`. Each connector row shows the number of Agents it reaches now. No value is ever shown, because none is stored.
+**Dashboard**: a Connectors panel with the tree on the left (all, each host, each space that has a set), the entries of the selected set with their state (`ready`, `idle`, `starting`, `failed`, `needs sign-in`, `off`), the tool count, the Agents reached now and the calls per Agent. Fields for credentials are write-only.
 
-## 7. Same contract, three deliveries
+### 6.8 Sharing a connector one host already has
+
+The owner's starting point: Claude Code has it, the others do not.
+
+- `masp-adapter doctor` and the dashboard gain a read-only **inventory**: for each host, the names and kinds of the MCP entries found at user level. Values are never shown.
+- **"Share with all Agents"** on an inventory row runs on the owner's machine through the installer: the command, arguments or URL are copied into a catalog entry at `all`; each `env` and header value is sent once to the write-only credential route and stored sealed; the host's own entry is left as it is.
+- From that moment every Agent on every host can call it through MASP. The host that already had it keeps its native copy too (Q6 asks whether to offer removing the duplicate).
+- **Not importable**: a claude.ai account connector (for example Slack or Gmail connected in a claude.ai account) is not in any local file. The owner registers that service's MCP URL in MASP once and signs in once (§6.6); then every host has it, Claude Code included.
+- An entry that signs in with OAuth inside one host cannot have its token copied out. Import registers the URL and asks for one sign-in in MASP.
+
+## 7. Native mode (optional, per connector)
+
+A connector may additionally be written into the hosts' own configuration, for the cases the runtime path does not carry: resources, prompts, elicitation, or a host feature tied to a native entry. `--native` on `masp connector add`.
+
+The mechanics are those of the first draft, kept short here: the installer's watcher resolves `all` and `host` sets to user-level entries and `space` sets to per-project entries, translates each definition to the host's format, writes only entries it owns (recorded by hash in `install/connectors.json`), reports `conflict` for a same-named entry it did not write and `modified` for one edited by hand, and removes only what it wrote.
 
 | | Claude Code | Codex | OpenCode |
 |---|---|---|---|
-| `all`, `host` level | `~/.claude.json` user scope | `~/.codex/config.toml`, managed block | `~/.config/opencode/opencode.jsonc` |
-| `space` level | `~/.claude.json` local scope, no project file | `.codex/config.toml` in the project, trusted projects only | `.opencode/opencode.jsonc` in the project (or plugin hook, S3) |
-| Takes effect | New session, or `/mcp` | App restart | New session; live reload under test |
-| Variable reference | `${NAME}` | by name only (`env_vars`, `bearer_token_env_var`, `env_http_headers`) | `{env:NAME}` |
-| Tool allow list | Not written | `enabled_tools` | Not written |
-| Space `off` over a broader definition | By rewriting scopes (§6.6) | `enabled = false` | `disabled` / `enabled:false` |
-| Machine policy | Allow and deny lists, managed file | Allowlist by name and identity | Policies by name |
-| Tool name the model sees | `mcp__name__tool` | `mcp__` namespace | `name_tool` |
+| User level | `~/.claude.json` `mcpServers` | `~/.codex/config.toml`, a managed block | `~/.config/opencode/opencode.jsonc` (`mcp.servers` on version 2, `mcp` on version 1) |
+| Space level | `~/.claude.json` local scope | `.codex/config.toml` in the project | `.opencode/opencode.jsonc` in the project |
+| Takes effect | New session or `/mcp` | App restart | New session |
+| Credentials | `${NAME}` reference | by variable name only | `{env:NAME}` reference |
 
-**Host limits recorded here**: Codex cannot rename a forwarded environment variable; Claude Code and OpenCode get no MASP-written tool allow list; Codex needs a restart; account connectors of claude.ai cannot be shared; OAuth sign-in happens once per host.
+Native mode carries **the limits the owner rejected for the default path**: a Codex restart, a file in the project folder for space scope on Codex and OpenCode, one sign-in per host, variable names instead of vault values, and no rename of a forwarded variable on Codex. It is off unless asked for, and the dashboard marks a native connector with those limits.
 
 ## 8. Security
 
-- **Who can add a connector.** Only the owner, through the owner key or a dashboard session. No agent key reaches the connector routes. An Agent that could register a connector could run a command in every other session.
-- **Command review.** `masp connector add` and the dashboard show the exact command, arguments and scope, and the number of Agents and hosts it will reach, before the write. A stdio command that does not pin a version (`npx pkg`, `@latest`, `uvx pkg` without `==`) gets a warning and needs `--allow-unpinned` (the rug-pull case: the package changes after approval).
-- **Definition hash.** Each revision stores a hash; the delivery record names the revision. The ledger shows who changed what and when.
-- **Tool poisoning.** In Part A the hosts connect directly, so MASP does not see tool descriptions and cannot pin them. This is stated, not solved. Part B's launcher sees `tools/list` and can pin a hash of the descriptions and alert on a change (§9.2).
-- **No secret at rest in Part A.** The catalog, the ledger, the delivery records and the host files hold variable names. The API refuses literals that look like credentials.
-- **Blast radius of `all`.** A connector at `all` reaches every session, including subagents, on every host. The confirmation text says so in numbers.
-- **Config integrity.** Every write parses the file first, refuses on a parse error, writes atomically and records the hash, as the installer does today. A failed write leaves the file as it was and reports the error. (The `state.json` rename failure seen on 2026-11-27 must be fixed before this ships; see §13.)
-- **Project files.** A managed block written into a project folder (§6.4, §6.5) is excluded from git through `.git/info/exclude`, never through the repository's `.gitignore`.
-- **Remote MainSpace.** Delivery is disabled unless the installation is local (§6.2).
+- **Who can add a connector.** Only the owner. No agent key reaches the connector routes.
+- **MainSpace runs the command.** A stdio connector is a process started by MainSpace as the owner's user. `masp connector add` shows the exact command, arguments, scope and the number of Agents reached before the write. A command that does not pin a version (`npx pkg`, `@latest`, `uvx pkg` without `==`) needs `--allow-unpinned`.
+- **No container.** Connectors are not sandboxed beyond a minimal environment and a chosen working directory. A malicious server can do what the owner's user can do, exactly as when a host launches it today. Docker can be used by registering `docker run …` as the command.
+- **Tool poisoning and silent change.** MainSpace sees every connector's tool list, which the first draft could not. It stores a hash of tool names and descriptions per revision. When the list changes without a new revision, it writes `connector.tools_changed`, tells the owner, and (Q7) can hold the changed tools until the owner accepts them.
+- **Text from a connector is data.** Tool descriptions and results come from a third party. `masp_tool_find` returns them inside a result, marked as data, never in the tool list or the context block, so a description cannot pose as an instruction of MASP. One connector's descriptions are never mixed into another's results.
+- **No host permission prompt per tool.** A host sees one tool, `masp_tool_call`, where native configuration would show each tool and could ask for each. With standing permission, a destructive tool of a connector runs without a prompt. Controls: `tools.allow` / `tools.deny` per entry, and the scope tree. **Accepted risk for the owner to confirm (Q5)**; the alternative is a per-connector switch that makes its calls go through the host's permission prompt on hosts that support one.
+- **Shared instances.** A `shared` instance serves every Agent with the same credential and the same server state. A server that keeps per-user state (a browser, a shell) must be `agent` or `space`; the definition's default follows the kind, and the dashboard warns for known stateful servers.
+- **Confidentiality.** Arguments and results are not stored. They do pass through MainSpace's memory, which room content already does.
+- **Availability.** Every common-tool call depends on MainSpace and, on Claude Code and Codex, the relay. An outage stops common tools on every host at once, where native entries would keep working. §13 lists the faults to close first.
+- **Remote MainSpace.** Out of scope: connectors run on the MainSpace machine, so a remote MainSpace would run them remotely and `space` instances would have no project folder. This design is for the local, single-owner installation.
 
-## 9. Part B — Credentials (outline, not approved)
+## 9. Part B — An Agent pulls a credential for its own use (outline, not approved)
 
-The owner's direction: the design extends to secrets, and for an API credential **only an authorized Agent can pull it**; MainSpace knows each Agent by the SHA-256 hash of its key.
+Part A covers a credential used **by a connector**. Part B is for an API key an Agent needs in its own commands (a script, a CLI). The owner's direction: only an authorized Agent can pull it; MainSpace knows each Agent by the hash of its key.
 
-### 9.1 Grant tree
-
-Credentials use the same tree, with deny by default and one more level:
+**Grant tree**: the same tree with one more level, deny by default, narrowest wins:
 
 ```
 all → host/<platform> → space/<key> → agent/<agent_id>
 ```
 
-A credential is a named entry in a set, like a connector: a value (stored encrypted) or `off`. Lookup is narrowest first. A credential also carries its **destination**: the one connector it belongs to, or `any` for an API key an Agent uses in its own commands. A connector-bound credential is never released for another purpose.
+**Release, single use, value out of the conversation**:
 
-### 9.2 Injection for connectors (the model never sees the value)
+1. The Agent calls `masp_secret_take {subspace_id: "common", name}`: the existing tool with a new reserved space name, so the tool list does not change again. MainSpace checks the caller's bound identity against the grant tree and returns a **ticket**: opaque, single use, valid 60 seconds, bound to that Agent and name. Not the value.
+2. The Agent runs its command through the launcher: `masp-adapter run --ticket <t> --as STRIPE_KEY -- node script.js`. The launcher redeems the ticket once, sets the variable for the child process only and masks the value in its output.
 
-A definition value may be `{ "from_vault": "name" }`. A connector with such a value is delivered in **brokered** form: the host entry's command is MASP's own launcher,
-
-```
-node <data>/runtime/adapter-launcher.cjs connector <name>
-```
-
-and the launcher, at start: authenticates to MainSpace with the host's adapter credential, states its platform and working directory, receives the definition and the credential values it is entitled to under the tree, starts the real server with the environment set (stdio) or bridges stdio to the remote URL with the header added (http), and relays the protocol unchanged. The value lives in the launcher's memory and the server's environment only. The host config holds no secret and no variable name. This is the per-server proxy of ToolHive and Docker, without containers.
-
-- Grants are checked **on every launch**, so a revoked grant takes effect at the next session.
-- The launcher can identify its host and its space (working directory). Whether it can identify its exact Agent on each host is spike S6; until then, connector injection is granted at `all`, `host` and `space` level only.
-- The launcher sees `tools/list`: it stores a hash of the tool names and descriptions per connector revision and reports a change (description pinning).
-- Cost: one extra Node process per brokered connector per session. Connectors with no vault value stay in direct form (§6) for that reason. Spike S7 measures the memory.
-- Brokered form also lifts two Part A limits: Codex variable renaming, and OpenCode's lack of a header command.
-
-### 9.3 Pull for an Agent's own API use (single use, value out of the conversation)
-
-For a credential with destination `any`, an Agent with a grant uses two steps:
-
-1. `masp_secret_take {subspace_id: "common", name}` (the existing tool, a new reserved space name, so the tool list does not change). MainSpace checks the caller's bound identity against the grant tree and returns a **ticket**: opaque, single use, valid 60 seconds, bound to that Agent and name. Not the value.
-2. The Agent runs its command through the launcher: `masp-adapter run --ticket <t> --as STRIPE_KEY -- node script.js`. The launcher redeems the ticket once, sets the variable for the child process only, and masks the value in the child's output.
-
-The value never enters the model's context or the transcript. A ticket used twice fails and is reported, which exposes interception (Vault's response-wrapping property). Q8 asks whether a plain reveal into the conversation should exist at all for common credentials.
-
-### 9.4 Storage and audit
-
-- Values are encrypted with the existing server key (AES-256-GCM, the credential id and name as additional authenticated data), write-only through the owner API, never returned, never in a list, the dashboard or the ledger.
-- Retiring a credential destroys the ciphertext and keeps the record (the one-time vault retirement mutation of LLD 09 already exists).
-- Every release writes `credential.released` in the same transaction: Agent or launcher identity, platform, space, credential name, destination, decision, time. A release that cannot be logged does not happen.
+A ticket used twice fails and is reported, which exposes interception (the response-wrapping property). Every release writes `credential.released` (Agent, platform, space, name, decision, time) in the same transaction, and a release that cannot be logged does not happen. Q8 asks whether a plain reveal into the conversation should exist for common credentials at all.
 
 ## 10. Alternatives considered
 
-**A. MASP as an aggregating proxy** (the relay exposes every connector's tools through the `masp` MCP entry). Rejected for Part A:
-- The `masp` tool list would change whenever the catalog changes. Tools lead every request; the relay's rule is never to announce a changed list, because that voids the cache of every open conversation.
-- The relay carries one call at a time and MainSpace would sit in the path of every tool call; an outage or a relay fault (two were found this week) would take every connector down.
-- OpenCode has no relay; it would need a second implementation in process.
-- Hosts' native handling is lost: per-tool permission prompts, tool search, output limits, OAuth sign-in.
-- It is the stronger model for secrets and per-Agent control, which is why Part B uses a proxy per connector instead of one for all.
+**A. Native entries in each host's configuration as the main path** (the first draft; ToolHive and Docker's model). Each host launches, names, defers and prompts for the tools itself, and MASP is not in the data path. Rejected as the default on the owner's requirement: Codex needs a restart, space scope needs project files on two hosts, each host signs in separately, and the credential sits in each host's reach. Kept as §7.
 
-**B. Meta-tools** (`masp_tool_find`, `masp_tool_call`, fixed forever). Cache-safe, uniform, per-Agent identity already bound. Rejected as the main path because every call looks the same to the host's permission layer, the model must discover schemas by an extra call, and MainSpace is again in the data path. Kept as a possible later addition for one case: a connector the owner wants available on demand but not loaded anywhere.
+**B. Aggregating proxy with real tool names** (the `masp` MCP entry lists every connector's tools). No find step, but the `masp` tool list changes with the catalog, which rewrites every open conversation at the uncached price, and the relay's rule is never to announce a changed list. Rejected.
 
-**C. Always the brokered launcher, from the first release.** One stable host entry per connector and uniform secrets, but an extra process per connector per session on a machine that already runs short of memory, and MainSpace must be up for every session start. Kept for Part B, only where a vault value requires it.
+**C. A launcher process per connector per session** that fetches the definition and secrets from MainSpace. Runtime-capable only for hosts that reconnect, still a host entry per connector, and one extra process per connector per session. Rejected; `instance: agent` gives the same isolation where it is needed.
 
-**D. A container per connector** (Docker, ToolHive). The best isolation for third-party servers; rejected because MASP is self-hosted first and may not require a container engine (F-22). Noted as an option the owner can add by registering `docker run …` as the command.
+**D. A container per connector.** Best isolation; rejected as a requirement because MASP may not depend on a container engine (F-22).
 
 ## 11. Wire, data and documentation
 
-- `@masp/shared`: `ConnectorDefinition`, `ConnectorEntry`, `ConnectorScope`, `DeliveryStatus`; id helper `con_`.
-- MainSpace: `ConnectorService`, the routes of §6.1, schema v11 (two tables, additive, no data rewritten), dashboard panel, CLI `masp connector`.
-- `@kfhfardin/masp-adapter`: watcher step, `install/connectors.json`, per-host translators next to `hosts/claude.ts`, `hosts/codex.ts`, `hosts/opencode.ts`, the inventory reader, `doctor` lines.
-- Host adapters: no change in Part A (delivery is the installer's work; the hosts load the entries themselves).
-- No change to the 22 tools, their descriptions, the context block or the MASP rules in Part A.
-- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `translateConnector` (one definition to each host's entry), `planConnectorWrites` (ownership, conflict, modified, removal).
-- Documents: `AGENTS.md` (scope, allowed mutations, id prefix), `packages/*/AGENTS.md`, `DEPLOY.md` (a Connectors section), `README.md` (roadmap row becomes a feature), HLD Appendix A.
+- `@masp/shared`: `ConnectorDefinition`, `ConnectorScope`, the two tool schemas and descriptions, error codes, id helpers `con_`, `crd_`.
+- MainSpace: `ConnectorService`, `ConnectorRuntime`, the routes of §6.2, schema v11 (five tables, additive, no data rewritten), dashboard panel, CLI `masp connector`.
+- `@masp/adapter-core`: the context line and the MASP rules sentence in `renderContext`; the change notice.
+- Adapters: the two tools in OpenCode's tool set and the relay catalog; relay concurrency for the two tools; the Claude Code hook's tool lists.
+- `@kfhfardin/masp-adapter`: the inventory reader and `import` (and §7's watcher step, only if native mode is built).
+- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `planInstance` (which instance a call uses), `sealCredential`.
+- Documents: `AGENTS.md` (scope, tool count 24, allowed mutations, id prefixes), package `AGENTS.md` files, `DEPLOY.md`, `README.md`, HLD Appendix A, LLD 08 §9 for the relay concurrency.
+- **Cost**: two tool definitions are added to every request of every Agent, once. Their text is fixed. The context line is names only. Measured before and after with the LLD 11 counters (spike S2).
 
 ## 12. Tests (proposals; each needs the owner's approval before it is written)
 
-Unit, no approval needed: `resolveConnectors.test.ts` (the table of §5, tombstones, retired entries), `translateConnector.test.ts` (every row of §6.6 for each host and both OpenCode schemas, credential-looking literals refused), `planConnectorWrites.test.ts` (conflict, modified, removal only of unchanged entries).
+Unit, no approval needed: `resolveConnectors.test.ts` (the table of §5, `off`, retired entries), `searchTools.test.ts`, `planInstance.test.ts`, `sealCredential.test.ts` (a ciphertext bound to its connector and slot).
 
 Integration, status **pending**:
 
 | Id | Exercises | Proves |
 |---|---|---|
-| I74 | `PUT`/`GET /v1/connectors`, retire, owner-only access, ledger events | The catalog and tree in MainSpace; an agent key is refused |
-| I75 (`adapters/`, all three harnesses) | A fake stdio MCP server registered at `all`; watcher delivery; a new session lists and calls its tool | The same connector works on every host from one registration |
-| I76 (`adapters/`, all three) | `host` and `space` sets, `off` at a narrower level, a space override | Each Agent gets exactly the set the tree gives |
-| I77 | A hand-made entry of the same name; a hand edit of a delivered entry; retire | Conflict and modified are reported; MASP removes only what it wrote |
-| M12 (manual) | Share an existing Claude Code connector with all hosts on the owner's machine | Import, restart notice on Codex, sign-in reminder |
+| I74 | Connector routes, credentials write-only, retire, owner-only access, ledger events | The catalog; an agent key is refused; no route returns a value |
+| I75 (`adapters/`, all three harnesses) | A fake stdio MCP server registered at `all` **while sessions are open**; `masp_tool_find` then `masp_tool_call` from each | One registration works on every host with no restart |
+| I76 (`adapters/`, all three) | `host` and `space` sets, `off` at a narrower level, a space override, a scope change between two calls | Each Agent gets exactly the tree's set, at call time |
+| I77 | A stored credential reaches the fake server's environment; it appears in no result, list, log or ledger row | Injection; the model never sees the value |
+| I78 | Instance modes, idle stop and restart, a crashing server, a result over the cap, parallel calls through the relay | The runtime's limits and recovery |
+| M12 (manual) | Share an existing Claude Code connector; call it from an open Codex thread and an OpenCode session; sign in once to an OAuth connector | The owner's scenario end to end |
 
-## 13. Spikes before the build
+## 13. Spikes and prerequisites
 
 | # | Question | Decides |
 |---|---|---|
-| S1 | Claude Code: does a local-scope entry in `~/.claude.json` load with no approval prompt; does an open session react to the file changing; cost of the scope rewrite for a space `off` | §6.3, §6.6 |
-| S2 | Codex: project `.codex/config.toml` on the Windows desktop app (trust, merge with the user file, `enabled = false`), restart need, the working directory of a spawned stdio server | §6.4, Part B identity |
-| S3 | OpenCode 2.3: does a config write reload open sessions and re-send tool definitions (measure with LLD 11 counters); can the plugin add MCP entries per directory at startup | §6.5, §6.8 |
-| S4 | Which environment each host passes to a stdio server on Windows when started from the desktop | §6.6 |
-| S5 | Context cost of one delivered connector with about 30 tools on each host (deferred or loaded) | Dashboard cost line, `tools.allow` |
-| S6 | What a host-launched stdio process can learn about its session on each host | §9.2 grant level |
-| S7 | Memory of one brokered launcher process | §9.2 |
+| S1 | Do models on each host reach a tool through `masp_tool_find` and `masp_tool_call` reliably from the context line alone, including under OpenCode 2 Code Mode | §6.1, §6.5 wording |
+| S2 | Token cost of the two definitions and the context line per request, per host | §11 |
+| S3 | Result content other than text (images) through the relay and through an OpenCode plugin tool | §6.1 return contract |
+| S4 | The MCP SDK's OAuth client against two real remote servers from a background service on Windows (browser launch, loopback redirect, refresh) | §6.6 |
+| S5 | A stdio server started by the MainSpace background service on Windows: `npx` and `uvx` resolution, the minimal environment, clean stop of the process tree | §6.3 |
+| S6 | Concurrent calls through the relay and the Codex binding | §6.4 |
+| S7 | Memory of MainSpace with five connectors running `shared` | §6.3 |
 
-Prerequisite outside this design: the installer's `install/state.json` write failed with `EPERM` on rename on 2026-11-27 and a resume then hung. The watcher step of §6.2 adds more writes through the same path, so that fault must be found and fixed first.
+Prerequisites outside this design, because every common-tool call depends on them:
+
+1. The relay keeps a stale session after MainSpace restarts and fails its first call (seen 2026-11-29 with no cancellation involved).
+2. The installer's `install/state.json` write failed with `EPERM` on rename on 2026-11-27 and a resume then hung with MainSpace stopped.
+3. The cancelled-call fix (#20) released and deployed.
 
 ## 14. Decisions for the owner
 
 | # | Decision | Recommendation |
 |---|---|---|
-| Q1 | Delivery model: native entries in each host's config (this design), or a MASP proxy | Native entries; reasons in §10 |
+| Q1 | Delivery: MainSpace runs connectors and Agents call them through two fixed MASP tools (this revision), with native host entries only as an option | Yes |
 | Q2 | Tree semantics: each level is a set, the narrowest level that holds a name wins, `off` hides an inherited connector | Yes, as §5 |
-| Q3 | May the installer write a managed block into a project folder (`.codex/config.toml`, `.opencode/opencode.jsonc`) for space scope on Codex and OpenCode, excluded from git | Yes; the alternative is no space scope on those two hosts until Part B |
-| Q4 | A fourth level `host+space` ("only Codex Agents in masp") | Not now; add if a real case appears |
-| Q5 | Space matching: exact directory, or a directory and everything under it | Exact, as Box 2 defines a space today |
-| Q6 | Part A carries variable names only, so the owner sets each variable once in the user environment | Yes; values wait for Part B |
-| Q7 | Unpinned commands: warn and require a flag, or refuse | Warn and require `--allow-unpinned` |
-| Q8 | Part B: may a common credential ever be revealed into an Agent's conversation, or only through a ticket and the launcher | Ticket only |
-| Q9 | Should Agents see a line naming the common tools they have, or a tool to list them | No in Part A: the tools are already in their tool list, and new text costs every request |
-| Q10 | Order: build Part A alone first, or Part A and B together | Part A first, after the spikes |
+| Q3 | A fourth level `host+space` ("only Codex Agents in masp") | Not now |
+| Q4 | Space matching: exact directory, or a directory and everything under it | Exact, as Box 2 defines a space |
+| Q5 | Connector tools run with no host permission prompt per tool; control is the allow and deny lists and the tree | Accept, as with standing permission; revisit for destructive connectors |
+| Q6 | After "Share with all", offer to remove the host's own duplicate entry | Offer, never automatic |
+| Q7 | When a connector's tool descriptions change without the owner changing it: tell the owner only, or hold the changed tools until accepted | Hold |
+| Q8 | Part B: may a common credential ever be revealed into a conversation, or only through a ticket and the launcher | Ticket only |
+| Q9 | Build native mode (§7) at all in the first release | No; add when a connector needs it |
+| Q10 | OAuth connectors in the first release, or keys and headers first | Keys and headers first, OAuth next |
 
-## 15. Order of work (Part A)
+## 15. Order of work
 
-1. Spikes S1 to S5; fix the installer state-write fault.
-2. `@masp/shared` types; `ConnectorService.resolve` with its unit test.
-3. Schema v11, routes, ledger events, `masp connector` CLI (I74).
-4. Translators and `planConnectorWrites` with unit tests.
-5. Watcher step, `install/connectors.json`, delivery reports, `doctor` (I75, I76, I77 on all three harnesses).
+1. Prerequisites of §13; spikes S1 to S3 and S5.
+2. `@masp/shared` types and tool schemas; `ConnectorService.resolve` and `searchTools` with unit tests.
+3. Schema v11, catalog routes, sealed credentials, ledger events, `masp connector` CLI (I74).
+4. `ConnectorRuntime`: stdio and http, instances, idle stop, limits (I77, I78).
+5. The two tools on all three hosts, relay concurrency, context line, rules sentence, change notice (I75, I76).
 6. Inventory and import; dashboard panel (M12).
-7. Documents, TESTING.md, release.
+7. OAuth sign-in (S4), then Part B after its review.
 
 ## 16. Sources
 
-Gateways and distribution: MetaMCP (github.com/metatool-ai/metamcp, docs.metamcp.com), IBM ContextForge (github.com/IBM/mcp-context-forge, ibm.github.io/mcp-context-forge), Docker MCP Gateway and Toolkit (github.com/docker/mcp-gateway, docs.docker.com/ai/mcp-catalog-and-toolkit), ToolHive (github.com/stacklok/toolhive, docs.stacklok.com/toolhive), MCPHub (github.com/samanhappy/mcphub), MCPJungle (docs.mcpjungle.com), agentgateway (agentgateway.dev/docs), 1MCP (github.com/1mcp-app/agent, docs.1mcp.app), microsoft/mcp-gateway, sparfenyuk/mcp-proxy, Unla, mcp-router, Composio (docs.composio.dev).
+Gateways and distribution: MetaMCP (github.com/metatool-ai/metamcp, docs.metamcp.com), IBM ContextForge (github.com/IBM/mcp-context-forge), Docker MCP Gateway and Toolkit (github.com/docker/mcp-gateway, docs.docker.com/ai/mcp-catalog-and-toolkit, including Dynamic MCP), ToolHive (github.com/stacklok/toolhive, docs.stacklok.com/toolhive, including the vMCP optimizer), MCPHub (github.com/samanhappy/mcphub), MCPJungle (docs.mcpjungle.com), agentgateway (agentgateway.dev/docs), 1MCP (github.com/1mcp-app/agent, docs.1mcp.app), microsoft/mcp-gateway, sparfenyuk/mcp-proxy, Unla, mcp-router, Composio (docs.composio.dev).
 
-Credentials: Claude Managed Agents vaults (platform.claude.com/docs/en/managed-agents/vaults), Infisical Agent Vault, OneCLI, CyberArk Secretless Broker, HashiCorp Vault (policies, response wrapping, audit, AppRole at developer.hashicorp.com/vault/docs), 1Password CLI secret references and service accounts, Doppler service tokens and config inheritance, GitHub Actions secrets, SOPS.
+Credentials: Claude Managed Agents vaults (platform.claude.com/docs/en/managed-agents/vaults), Infisical Agent Vault, OneCLI, CyberArk Secretless Broker, HashiCorp Vault (policies, response wrapping, audit, AppRole at developer.hashicorp.com/vault/docs), 1Password CLI secret references and service accounts, Doppler, GitHub Actions secrets, SOPS.
 
-Host configuration: Claude Code (code.claude.com/docs/en/mcp, /managed-mcp, /permissions, /sub-agents), Codex (the MCP, config reference and managed configuration pages reached from developers.openai.com/codex, and github.com/openai/codex source), OpenCode (opencode.ai/docs/mcp-servers, /config, /migrate-v1, /policies, and the repository source).
+Host configuration (for §7 and import): Claude Code (code.claude.com/docs/en/mcp, /managed-mcp), Codex (the MCP and config reference pages reached from developers.openai.com/codex, and github.com/openai/codex source), OpenCode (opencode.ai/docs/mcp-servers, /config, /migrate-v1, and the repository source).
 
 Protocol security: modelcontextprotocol.io/specification/2025-06-18/basic/security_best_practices and /authorization; advisories GHSA-7f8r-222p-6f5g and GHSA-6xpm-ggf7-wc3p; Invariant Labs on tool poisoning.
 
-Unverified items carried into spikes: whether Claude Code reads a config edit mid-session; Codex CLI hot reload and subagent inheritance; where OpenCode 2 stores OAuth tokens and whether its config reload covers MCP entries; Docker's secret storage location.
+Unverified, carried into spikes: non-text results through an OpenCode plugin tool; Codex behaviour with parallel MCP calls to one server; whether Claude Code reads a config edit mid-session (native mode only).
