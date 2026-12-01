@@ -4,6 +4,8 @@
 
 **Revision.** The first draft delivered a connector by writing an entry into each host's own configuration. That cannot meet the runtime requirement: Codex reads its configuration at start, and space scope needs files inside project folders. This revision makes **MainSpace run the connector and every Agent call it through MASP**. A connector is usable in every open session on every host the moment the owner adds it. Writing a native host entry remains as an optional second mode (§7).
 
+**Phases (owner, 2026-12-01).** Phase 1 is the common MCP connectors, validated to work before anything else. Phase 2 is the credential work: managing and rotating a connector's credential, one OAuth sign-in, and an Agent pulling a credential for its own use. §15 has what is in each phase and the gate between them.
+
 **Revision 3 (owner, 2026-12-01).** The same connector must never be in the catalog twice: when Claude Code has shared it and Codex proposes its own copy, MASP recognises it by an identity that ignores the name, the host and the version (§6.10), and every host's entry is turned into one connector contract. Agents are not given the tool list; they discover a tool and then use it, and discovery is a tree (connector, group, tool) built ahead of time so that it is fast (§6.9).
 
 **Revision 2 (owner, 2026-12-01).** A connector that enters the catalog is assumed to already have a standard registration in one host: some Agent already uses it. So MASP defines no registration form of its own. A connector enters the catalog by **promotion**: an Agent that has it asks to move it up the tree, its user approves, and every Agent covered can use it (§6.8). The definition is read from the host's own entry, never written by a model.
@@ -237,6 +239,8 @@ Arguments and results pass through MainSpace's memory and are never stored, logg
 
 ### 6.6 Credentials for connectors
 
+Phase 1 builds only the sealed copy made at promotion and its use when a connector starts or is called. Replacing a value and OAuth sign-in are phase 2 (§15).
+
 - **A key or token**: on promotion the adapter copies each `env` and header value of the host's entry to the write-only credential route (§6.8), so nobody types it again. The owner can replace it later (`masp connector secret github GITHUB_PERSONAL_ACCESS_TOKEN`, read from a prompt, never from the command line; or the dashboard field). MainSpace sets it in the instance's environment (stdio) or adds the header (http). No host file and no model ever holds it.
 - **OAuth** (a remote connector with `auth: "oauth"`): `masp connector login linear` opens the system browser; MainSpace is the OAuth client (dynamic client registration and PKCE as the MCP authorization specification defines, a loopback redirect to MainSpace); the tokens are sealed in `connector_token` and refreshed by MainSpace. **One sign-in serves every host.** Until it is done, calls return `SIGN_IN_REQUIRED` and the dashboard shows a "Sign in" button.
 - **Who can use a connector's credential**: exactly the Agents the tree gives that connector to, and only by calling it. There is no way to read it.
@@ -350,7 +354,7 @@ The normalizer (`normalizeEntry`, one function per host format, in `@masp/adapte
 | Another command | `cmd:` and the program's file name, with the script it runs when the program is an interpreter (`node`, `python`) | The directory, the interpreter's version |
 | A URL | `url:` and the host and path, lower case | The scheme's default port, a trailing slash, the query |
 
-A second hash, the `config_key`, covers what makes two copies of one connector behave differently: the remaining arguments in order, the slot names, and a keyed fingerprint of each credential value (an HMAC with the server key, so equal values compare equal without the value being stored or shown).
+A second hash, the `config_key`, covers what makes two copies of one connector behave differently: the remaining arguments in order and the slot names. Phase 2 adds a keyed fingerprint of each credential value (an HMAC with the server key, so equal values compare equal without the value being stored or shown). Until then, two copies that differ only in the key's value count as the same setup and the second is answered `ALREADY_SHARED`.
 
 **The rule, checked in MainSpace on every proposal and every direct share:**
 
@@ -396,7 +400,7 @@ Native mode carries **the limits the owner rejected for the default path**: a Co
 - **Availability.** Every common-tool call depends on MainSpace and, on Claude Code and Codex, the relay. An outage stops common tools on every host at once, where native entries would keep working. §13 lists the faults to close first.
 - **Remote MainSpace.** Out of scope: connectors run on the MainSpace machine, so a remote MainSpace would run them remotely and `space` instances would have no project folder. This design is for the local, single-owner installation.
 
-## 9. Part B — An Agent pulls a credential for its own use (outline, not approved)
+## 9. Part B — An Agent pulls a credential for its own use (phase 2; outline, not approved)
 
 Part A covers a credential used **by a connector**. Part B is for an API key an Agent needs in its own commands (a script, a CLI). The owner's direction: only an authorized Agent can pull it; MainSpace knows each Agent by the hash of its key.
 
@@ -486,7 +490,7 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q7 | When a connector's tool descriptions change without the owner changing it: tell the owner only, or hold the changed tools until accepted | Hold |
 | Q8 | Part B: may a common credential ever be revealed into a conversation, or only through a ticket and the launcher | Ticket only |
 | Q9 | Build native mode (§7) at all in the first release | No; add when a connector needs it |
-| Q10 | OAuth connectors in the first release, or keys and headers first | Keys and headers first, OAuth next |
+| Q10 | OAuth connectors in the first release, or keys and headers first | Decided by the phases: keys and headers copied at promotion in phase 1, OAuth in phase 2 |
 | Q11 | Approval of an Agent's proposal: the user's `approved <name>` in the thread, plus the dashboard and CLI (this revision), or the dashboard only | Thread, dashboard and CLI |
 | Q12 | No manual registration in MASP: a connector always comes from a host's entry | Yes, as the owner stated; a service no host has is first registered in one host the usual way |
 | Q13 | An entry from a file inside a repository: space only by proposal, wider only from the dashboard | Yes |
@@ -495,15 +499,61 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q16 | A connector the Agent's host already has natively: hide it from that Agent's context line and rank it last | Yes |
 | Q17 | Groups in the discovery tree: derived from tool names (this revision), or typed by the owner | Derived, with rename and merge in the dashboard |
 
-## 15. Order of work
+## 15. Phases and order of work
 
-1. Prerequisites of §13; spikes S1 to S3 and S5.
-2. `@masp/shared` types and tool schemas; `ConnectorService.resolve` and `searchTools` with unit tests.
-3. Schema v11, catalog and proposal routes, sealed credentials, ledger events, `masp connector` CLI (I74).
-4. `ConnectorRuntime`: stdio and http, instances, idle stop, limits (I77, I78).
+Owner (2026-12-01): build this in phases. First the common MCP connectors, validated to work. Only then the credential work.
+
+### Phase 1 — Common MCP connectors
+
+**Goal**: a connector one host already has is shared once and works from every Agent on every host, at runtime.
+
+**In**
+
+- The tree and its resolution (§5).
+- The three tools, the context line, the rules sentence and the change notice (§6.1, §6.5).
+- The catalog, proposals and ledger events, schema v11 (§6.2).
+- Running connectors: stdio and http, instances, idle stop, limits (§6.3, §6.4).
+- Promotion with the user's approval, the inventory and the owner's direct share (§6.8).
+- The discovery tree (§6.9).
+- One contract and one identity (§6.10), with `config_key` over arguments and slot names.
+- The dashboard panel and the `masp connector` commands except `secret` and `login`.
+
+**Credentials in phase 1: the minimum a connector needs to start.** Most connectors do not run without their key, so phase 1 does one thing with credentials: at promotion the adapter copies each `env` and header value of the host's entry once, MainSpace seals it with the existing server key and attaches it when it starts or calls the connector. No route returns it. Nothing else about credentials is in phase 1: no sign-in, no replacing a value (share the connector again from the host to change it), no fingerprint, no pull by an Agent.
+
+**Not in phase 1**: a connector that signs in with OAuth (it is listed in the inventory as "needs phase 2"), native mode (§7), Part B (§9).
+
+**Order**
+
+1. Prerequisites of §13; spikes S1 to S3, S5, S8 and S9.
+2. `@masp/shared` types and tool schemas; `ConnectorService.resolve`, `connectorIdentity`, `normalizeEntry`, `buildToolTree` and `searchTools` with unit tests.
+3. Schema v11, catalog and proposal routes, the sealed copy, ledger events, `masp connector` CLI (I74).
+4. `ConnectorRuntime` (I77, I78).
 5. The three tools on all three hosts, relay concurrency, context line, rules sentence, change notice (I75, I76, I79, I80).
-6. Inventory and the owner's direct share; dashboard panel (M12).
-7. OAuth sign-in (S4), then Part B after its review.
+6. Inventory, the owner's direct share and the dashboard panel (M12).
+
+**Validation gate. Phase 2 does not start until the owner accepts all of these:**
+
+| Check | Passes when |
+|---|---|
+| Tests | I74 to I80 pass on all three harnesses, in `ci` and native parity |
+| Real use (M12) | On the owner's machine, at least three real connectors shared from Claude Code are found and called from an open Codex thread and an OpenCode session with no restart, for one week of normal work |
+| No duplicates | Sharing the same connector again from another host, under another name and version, creates nothing (S9 on the owner's real entries) |
+| Discovery | A model reaches the right tool in at most two finds on each host (S1, S8), and a find answers within the §6.9 target |
+| Cost | The added tokens per request are measured with the LLD 11 counters and accepted by the owner (S2) |
+| Failures | A crashing connector, a MainSpace restart and a relay reconnect each leave the next call working or give a clear retry hint |
+
+The results are recorded in `TESTING.md`. Phase 1 can be released on its own.
+
+### Phase 2 — Credentials
+
+Starts only after the gate, with its own review of this section and of §9. Each step can be released separately.
+
+1. **Managing a connector's credential**: replace and rotate a value (`masp connector secret`, the dashboard field) without sharing again; a keyed fingerprint of each value in `config_key`, so the same connector with another account's key is recognised as a different setup (§6.10, Q15) rather than as a duplicate.
+2. **One sign-in for OAuth connectors** (§6.6, spike S4): MainSpace as the OAuth client, tokens sealed and refreshed, `SIGN_IN_REQUIRED` until done.
+3. **An Agent pulls a credential for its own use** (Part B, §9): the grant tree down to one Agent, the single-use ticket, the launcher, `credential.released`.
+4. Optimisation found in phase 1's use: for example fewer copies of one key across connectors, expiry and rotation reminders. Decided from phase 1's measurements, not designed here.
+
+New tests for phase 2 are proposed when it is reviewed (T6).
 
 ## 16. Sources
 
