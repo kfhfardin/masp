@@ -4,6 +4,8 @@
 
 **Revision.** The first draft delivered a connector by writing an entry into each host's own configuration. That cannot meet the runtime requirement: Codex reads its configuration at start, and space scope needs files inside project folders. This revision makes **MainSpace run the connector and every Agent call it through MASP**. A connector is usable in every open session on every host the moment the owner adds it. Writing a native host entry remains as an optional second mode (§7).
 
+**Revision 3 (owner, 2026-12-01).** The same connector must never be in the catalog twice: when Claude Code has shared it and Codex proposes its own copy, MASP recognises it by an identity that ignores the name, the host and the version (§6.10), and every host's entry is turned into one connector contract. Agents are not given the tool list; they discover a tool and then use it, and discovery is a tree (connector, group, tool) built ahead of time so that it is fast (§6.9).
+
 **Revision 2 (owner, 2026-12-01).** A connector that enters the catalog is assumed to already have a standard registration in one host: some Agent already uses it. So MASP defines no registration form of its own. A connector enters the catalog by **promotion**: an Agent that has it asks to move it up the tree, its user approves, and every Agent covered can use it (§6.8). The definition is read from the host's own entry, never written by a model.
 
 Part A (§1 to §8, §10 to §15) is the connector catalog, runtime delivery and connector credentials. Part B (§9) outlines an Agent pulling an API credential for its own use and needs its own review before a build. This takes the roadmap item "Common tools for all agents" (HLD §3 and Appendix A) out of the roadmap.
@@ -112,15 +114,15 @@ Because resolution happens in MainSpace at call time, the tree is exact on every
 
 Added to the shared tool contract, identical on every host (in process on OpenCode, through the bound relay on Claude Code and Codex). The caller's identity is bound as for every MASP tool.
 
-**`masp_tool_find`** — "Find common tools your user has connected for every agent (for example GitHub, a database, a browser). Give words that describe what you need, or a connector name to list its tools. Returns each tool's name, what it does and its input schema. Call a found tool with masp_tool_call."
+**`masp_tool_find`** — "Discover common tools your user has connected for every agent (for example GitHub, a database, a browser). They form a tree: connectors, then groups, then tools. Give a path to list what is under it (leave it out for the top), or words to search under it. A tool's entry includes its input schema. Call a found tool with masp_tool_call."
 
 | Input | |
 |---|---|
-| `query` | Optional words to match against tool names and descriptions |
-| `connector` | Optional connector name; with no `query`, lists that connector's tools |
+| `path` | Optional place in the tree: nothing (the top), `github`, `github/issues` or `github/issues/create_issue` |
+| `query` | Optional words; searches the tools under `path` |
 | `limit` | Optional, default 5, at most 20 |
 
-Returns `{ connectors: [{ name, summary }], tools: [{ connector, tool, description, input_schema }] }`. With neither input it returns the Agent's connectors and no schemas. Matching is plain keyword scoring over tool names and descriptions; no embedding model. Descriptions are cut to a fixed length so one result cannot flood the context.
+Returns `{ path, children: [{ path, kind, summary, tools }], tools: [{ path, connector, tool, description, input_schema }] }`. `children` are the nodes directly under `path` with a one-line summary and a tool count, and no schema. `tools` carries full schemas and is filled for a tool's own path and for the best matches of a `query`. The tree, how it is built and why it is fast are §6.9. Descriptions are cut to a fixed length so one result cannot flood the context.
 
 **`masp_tool_call`** — "Call a common tool found with masp_tool_find."
 
@@ -139,7 +141,7 @@ Returns the connector's own result content unchanged (text and other MCP content
 | `name` | The connector's name in this host's own configuration, or the name of a common tool this Agent already has (to move it further up) |
 | `scope` | Optional: `all` (default), `host` (this Agent's host) or `space` (this Agent's space) |
 
-Returns `{ proposal_id, approve_with, shown_to_user }`, or `{ error }` with one of `NOT_REGISTERED` (this host has no entry of that name), `ALREADY_SHARED` (the tree already gives that set the same definition), `NAME_TAKEN` (a different definition holds the name at that level; the owner decides in the dashboard), `PROPOSAL_PENDING`. The flow is §6.8.
+Returns `{ proposal_id, approve_with, shown_to_user }`, or `{ error }` with one of `NOT_REGISTERED` (this host has no entry of that name), `ALREADY_SHARED` (the catalog already has this connector for that set, under the name returned), `SAME_CONNECTOR_DIFFERENT_SETUP` and `NAME_TAKEN` (a different connector holds the name); the owner decides both in the dashboard (§6.10), `PROPOSAL_PENDING`. The flow is §6.8.
 
 The tool list goes from 22 to 25 once. These descriptions then never change.
 
@@ -149,10 +151,10 @@ New service `ConnectorService` (core functions `resolve`, `put`, `retire`, `deci
 
 | Table | Columns | Notes |
 |---|---|---|
-| `connector` | `id` (`con_` UUIDv7), `scope_kind` (`all`, `host`, `space`), `scope_value`, `name`, `revision`, `state` (`on`, `off`), `definition` (JSON, null when `off`), `definition_hash`, `created_at`, `superseded_at`, `retired_at` | One row per revision; a change inserts a new revision and stamps the old one. At most one current row per (`scope_kind`, `scope_value`, `name`). |
+| `connector` | `id` (`con_` UUIDv7), `scope_kind` (`all`, `host`, `space`), `scope_value`, `name`, `revision`, `state` (`on`, `off`), `definition` (JSON, null when `off`), `definition_hash`, `created_at`, `identity`, `config_key` (§6.10), `superseded_at`, `retired_at` | One row per revision; a change inserts a new revision and stamps the old one. At most one current row per (`scope_kind`, `scope_value`, `name`). |
 | `connector_credential` | `id` (`crd_`), `connector_id`, `slot` (an env or header name), `ciphertext`, `created_at`, `retired_at` | The value of one slot of one connector. AES-256-GCM with the existing server key; the connector id and slot are the additional authenticated data, so a ciphertext moved to another row does not decrypt. Retiring destroys the ciphertext and keeps the row. |
 | `connector_token` | `connector_id`, `ciphertext`, `expires_at`, `updated_at` | OAuth tokens of a remote connector (§6.6), sealed the same way. Upserted on refresh. |
-| `connector_tools` | `connector_id`, `revision`, `tools_hash`, `tools` (JSON), `listed_at` | The connector's last tool list, for search and for change detection (§8). |
+| `connector_tools` | `connector_id`, `revision`, `tools_hash`, `tools` (JSON), `listed_at` | The connector's last tool list with its derived groups and word index, for the discovery tree (§6.9) and for change detection (§8). |
 | `connector_use` | `agent_id`, `connector_id`, `day`, `calls`, `errors` | Additive counters. Never arguments or results. |
 | `connector_proposal` | `id` (`cpr_` UUIDv7), `agent_id`, `platform`, `source` (`host_user`, `host_project`, `catalog`), `name`, `scope_kind`, `scope_value`, `definition`, `definition_hash`, `state` (`pending`, `approved`, `declined`, `expired`), `decided_by` (`thread`, `dashboard`, `cli`), `created_at`, `decided_at` | One proposal to move a connector up (§6.8). At most one pending per (`name`, scope). The decision is a one-time conditional update. Its credential values are sealed in `connector_credential` against the proposal id and are destroyed when it is declined or expires. |
 
@@ -229,7 +231,7 @@ Arguments and results pass through MainSpace's memory and are never stored, logg
 
 ### 6.5 What the Agent is told
 
-- **Context block** (at session start, all hosts, through `renderContext`): one line, names only, for example `Common tools (use masp_tool_find, then masp_tool_call): github, linear, postgres`. Omitted when the Agent has none.
+- **Context block** (at session start, all hosts, through `renderContext`): one line, connector names only and at most ten of them, for example `Common tools (discover with masp_tool_find, then masp_tool_call): github, linear, postgres, and 4 more`. No tool names and no schemas: the Agent discovers those (§6.9). Omitted when the Agent has none.
 - **A later change** to the Agent's set (added, removed) is delivered as a one-line notice at its next prompt, through the existing notice channel, so the context only grows at its tail. An idle session learns at its next turn; `masp_tool_find` always answers from the live catalog either way.
 - **MASP rules**: one sentence added, the same on every host: "Common tools are tools your user connected for every agent; find them with masp_tool_find and call them with masp_tool_call instead of asking your user to install them. When another agent needs a connector only your host has, propose sharing it with masp_tool_share; your user decides." This rule text changes once, in the release that ships this.
 
@@ -298,6 +300,72 @@ A proposal may name any level at once (default `all`). A connector already in th
 
 **After promotion.** The catalog holds its own copy. A later edit of the host's entry does not change the catalog; the inventory marks the row `differs`, and sharing it again proposes a new revision.
 
+### 6.9 The discovery tree
+
+**An Agent is not given the tool list.** It learns that common tools exist (§6.5), discovers what it needs and then calls it. Discovery must be quick in calls and small in tokens, so the catalog an Agent can reach is one tree:
+
+```
+(top)
+├── github                     connector    34 tools   "GitHub: repositories, issues, pull requests"
+│   ├── issues                 group         9 tools
+│   │   ├── create_issue       tool          schema
+│   │   └── list_issues        tool          schema
+│   └── pull_requests          group        11 tools
+└── postgres                   connector     3 tools   (no groups: few tools)
+    └── query                  tool          schema
+```
+
+- **Levels**: connector, group, tool. A connector with 12 tools or fewer has no group level.
+- **Groups are derived, not typed in.** When a connector's tool list is stored, its tools are grouped by the noun in the tool name (`create_issue`, `list_issues` → `issues`; `issues_create` → `issues`); a tool that fits no group of two or more goes under `other`. The same list always gives the same groups. The owner can rename or merge groups in the dashboard.
+- **Walking**: `masp_tool_find {}` returns the Agent's connectors; `{path: "github"}` its groups; `{path: "github/issues"}` its tools by name and one line; a tool's path returns its schema. Each answer holds only one level, so it stays small whatever the catalog's size.
+- **Searching**: `{query: "open an issue"}` searches every tool the Agent can reach; with a `path` it searches under that node only. The best `limit` tools come back with schemas, so the usual case is **one find, one call**. Matching is keyword scoring over tool names, group names and descriptions; no embedding model.
+- **`masp_tool_call`** takes the connector and the tool name. The group is a way to find a tool, not part of its address, so regrouping never breaks a call.
+
+**Why it is fast**
+
+- The tree and its word index are built once, when a connector's tool list is stored or changes (`connector_tools`), not per request. A find never starts a connector.
+- Which connectors an Agent has depends only on its host and space. The resolved tree is kept in memory per (host, space) and dropped when the catalog revision changes, so a find is a memory lookup.
+- A tool list is fetched when the connector is approved (the `test` start) and again each time an instance starts; a change is handled as §8 says.
+- Target: a find answers in under 50 ms on the owner's machine with 20 connectors and 500 tools, measured in spike S8.
+
+### 6.10 One connector contract and one identity
+
+**One contract.** Each host writes an MCP entry its own way. The adapter turns every entry into the one `ConnectorDefinition` of §6.2 before it leaves the machine, and MainSpace stores only that form.
+
+| | Claude Code | Codex | OpenCode | `ConnectorDefinition` |
+|---|---|---|---|---|
+| Local server | `command`, `args`, `env` | `command`, `args`, `env` (TOML) | `type: "local"`, `command` (one array), `environment` | `kind: "stdio"`, `command`, `args`, `env` |
+| Remote server | `type: "http"`, `url`, `headers` | `url`, `bearer_token_env_var`, `http_headers` | `type: "remote"`, `url`, `headers` | `kind: "http"`, `url`, `headers`, `auth` |
+| Value reference | `${NAME}` | a variable name | `{env:NAME}` | resolved on the user's machine at promotion, then `from_vault` |
+
+The normalizer (`normalizeEntry`, one function per host format, in `@masp/adapter-core`) is the only place that knows a host's format. The same function is used in reverse for native mode (§7).
+
+**One identity.** The same connector must not enter the catalog twice because a second host has it too, names it differently or pins another version. Every definition gets an `identity`: a hash of what the connector **is**, leaving out everything that varies between copies of it.
+
+| Definition | Identity is taken from | Left out |
+|---|---|---|
+| `npx`, `bunx`, `pnpm dlx` and a package | `npm:` and the package name | The version or tag, runner flags (`-y`), the runner itself |
+| `uvx`, `pipx run` and a package | `pypi:` and the package name | The version, runner flags |
+| `docker run` and an image | `oci:` and the image repository | The tag or digest, run flags |
+| Another command | `cmd:` and the program's file name, with the script it runs when the program is an interpreter (`node`, `python`) | The directory, the interpreter's version |
+| A URL | `url:` and the host and path, lower case | The scheme's default port, a trailing slash, the query |
+
+A second hash, the `config_key`, covers what makes two copies of one connector behave differently: the remaining arguments in order, the slot names, and a keyed fingerprint of each credential value (an HMAC with the server key, so equal values compare equal without the value being stored or shown).
+
+**The rule, checked in MainSpace on every proposal and every direct share:**
+
+| The catalog already has | The new entry | Result |
+|---|---|---|
+| Nothing with this identity | | A new connector. Its catalog name is the proposed name |
+| The same identity and the same `config_key`, and the proposed set is already covered | Any name, any version | `ALREADY_SHARED`: nothing is created. The answer names the existing connector, which the Agent can already find |
+| The same identity and the same `config_key`, at a narrower set | Any name, any version | The proposal becomes "move the existing connector up" (§6.8). No second entry |
+| The same identity and the same `config_key` | A newer pinned version | Offered to the user as a new revision of the existing connector ("update github from 2025.4.8 to 2025.6.1"). Never a second entry |
+| The same identity and a different `config_key` | For example another account's key, or another database | `SAME_CONNECTOR_DIFFERENT_SETUP`: not created by a proposal. The owner decides in the dashboard: replace the existing one, keep it for a narrower set under the same name (the tree's override, §5), or keep both as a named variant (Q15) |
+
+So **one identity has one name in the whole catalog**, and one name has one identity. The first registration fixes the name: when Claude Code calls it `github` and Codex calls it `gh`, the Codex Agent's proposal resolves to `github`. `connector` carries `identity` and `config_key`, and the store refuses a second current name for an identity.
+
+**The host's own copy.** With each inventory report the adapter sends the identities of the entries its host has. For an Agent whose host already has a connector natively, that connector is left out of its context line and listed last in a find, marked `also native on this host`, so the model is not shown the same tools twice (Q16). It stays callable.
+
 ## 7. Native mode (optional, per connector)
 
 A connector may additionally be written into the hosts' own configuration, for the cases the runtime path does not carry: resources, prompts, elicitation, or a host feature tied to a native entry. `--native` on `masp connector share`.
@@ -364,13 +432,13 @@ A ticket used twice fails and is reported, which exposes interception (the respo
 - `@masp/adapter-core`: the context line and the MASP rules sentence in `renderContext`; the change notice.
 - Adapters: the three tools in OpenCode's tool set and the relay catalog; relay concurrency for find and call; the `approved <name>` line in each prompt hook; the Claude Code hook's tool lists.
 - `@kfhfardin/masp-adapter`: the inventory reader, the host-entry reader behind `masp_tool_share` and `share` (and §7's watcher step, only if native mode is built).
-- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `planInstance` (which instance a call uses), `sealCredential`.
+- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `sealCredential`.
 - Documents: `AGENTS.md` (scope, tool count 25, allowed mutations, id prefixes), package `AGENTS.md` files, `DEPLOY.md`, `README.md`, HLD Appendix A, LLD 08 §9 for the relay concurrency.
 - **Cost**: two tool definitions are added to every request of every Agent, once. Their text is fixed. The context line is names only. Measured before and after with the LLD 11 counters (spike S2).
 
 ## 12. Tests (proposals; each needs the owner's approval before it is written)
 
-Unit, no approval needed: `resolveConnectors.test.ts` (the table of §5, `off`, retired entries), `searchTools.test.ts`, `planInstance.test.ts`, `sealCredential.test.ts` (a ciphertext bound to its connector and slot).
+Unit, no approval needed: `resolveConnectors.test.ts` (the table of §5, `off`, retired entries), `searchTools.test.ts`, `buildToolTree.test.ts`, `connectorIdentity.test.ts` (the tables of §6.10: versions, runners, names and hosts give one identity), `normalizeEntry.test.ts`, `planInstance.test.ts`, `sealCredential.test.ts` (a ciphertext bound to its connector and slot).
 
 Integration, status **pending**:
 
@@ -382,6 +450,7 @@ Integration, status **pending**:
 | I77 | A stored credential reaches the fake server's environment; it appears in no result, list, log or ledger row | Injection; the model never sees the value |
 | I78 | Instance modes, idle stop and restart, a crashing server, a result over the cap, parallel calls through the relay | The runtime's limits and recovery |
 | I79 (`adapters/`, all three harnesses) | `masp_tool_share` on a host entry: the adapter reads the definition, the values go sealed, the user's `approved <name>` through the prompt hook creates the entry; a tool call, a wrong name, another thread's `approved` and an expired proposal do not; a repository-file entry is held to its space; moving a catalog entry up | Promotion: an Agent proposes, only the user approves, the model never supplies a command or sees a value |
+| I80 (`adapters/`, all three harnesses) | The same fake connector registered in two hosts under two names and two versions: the second proposal creates nothing and names the first; a different credential is refused to a proposal; walking the tree and one query each reach a tool; a find starts no connector | One identity, one entry; discovery by tree and by search |
 | M12 (manual) | Propose from a Claude Code session and approve in the thread; call it from an open Codex thread and an OpenCode session; sign in once to an OAuth connector | The owner's scenario end to end |
 
 ## 13. Spikes and prerequisites
@@ -395,6 +464,8 @@ Integration, status **pending**:
 | S5 | A stdio server started by the MainSpace background service on Windows: `npx` and `uvx` resolution, the minimal environment, clean stop of the process tree | §6.3 |
 | S6 | Concurrent calls through the relay and the Codex binding | §6.4 |
 | S7 | Memory of MainSpace with five connectors running `shared` | §6.3 |
+| S8 | Find latency and answer size with 20 connectors and 500 tools; how many finds a model needs to reach a tool by walking and by query, per host | §6.9 |
+| S9 | Identity over the entries on the owner's machine (11 in Claude Code, 3 in Codex): no two different connectors collide, no one connector splits | §6.10 |
 
 Prerequisites outside this design, because every common-tool call depends on them:
 
@@ -420,6 +491,9 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q12 | No manual registration in MASP: a connector always comes from a host's entry | Yes, as the owner stated; a service no host has is first registered in one host the usual way |
 | Q13 | An entry from a file inside a repository: space only by proposal, wider only from the dashboard | Yes |
 | Q14 | May an Agent propose `all` directly, or only one level up at a time | `all` directly; the approval text states the reach |
+| Q15 | The same connector with a different setup (another account, another database): never twice, or allowed as a named variant created by the owner only | Variant by the owner only; a proposal never creates one |
+| Q16 | A connector the Agent's host already has natively: hide it from that Agent's context line and rank it last | Yes |
+| Q17 | Groups in the discovery tree: derived from tool names (this revision), or typed by the owner | Derived, with rename and merge in the dashboard |
 
 ## 15. Order of work
 
@@ -427,7 +501,7 @@ Prerequisites outside this design, because every common-tool call depends on the
 2. `@masp/shared` types and tool schemas; `ConnectorService.resolve` and `searchTools` with unit tests.
 3. Schema v11, catalog and proposal routes, sealed credentials, ledger events, `masp connector` CLI (I74).
 4. `ConnectorRuntime`: stdio and http, instances, idle stop, limits (I77, I78).
-5. The three tools on all three hosts, relay concurrency, context line, rules sentence, change notice (I75, I76, I79).
+5. The three tools on all three hosts, relay concurrency, context line, rules sentence, change notice (I75, I76, I79, I80).
 6. Inventory and the owner's direct share; dashboard panel (M12).
 7. OAuth sign-in (S4), then Part B after its review.
 
