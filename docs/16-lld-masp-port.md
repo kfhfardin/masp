@@ -62,9 +62,10 @@ Concord MCP (studied 2026-12-02, version 0.26.0) delivers every peer message int
 | E | No model: the asker reads the records | Header, presence, room history | None | No | Already exists (`masp_agents`, room reads); the rules tell Agents to look there first |
 | F | MainSpace calls a model itself | The brief | Small | No | Rejected: needs a model credential or service of MASP's own (F-22) |
 | G | One shared helper per space | Nothing of any one thread | Small | No | Rejected: it cannot speak for a thread |
+| I | **A standing subagent the main thread starts itself** (owner, 2026-12-02: an Agent can already start parallel subagents on most hosts), kept informed and waiting for MASP questions | What MainSpace holds about the thread (§7.3); on Claude Code a forked subagent starts with the whole conversation, read from the parent's cache | Starting it: one small step of the main thread, once. Each question: one read of the subagent's own small context. Waiting: nothing | Only at the tail: the start call, and whatever the host reports when the subagent ends | **A second way to run the same Port (§7.8), where spike S8 shows it is safe** |
 | H | A generation with no tools (`ctx.session.generate`) | The brief only; cannot study anything | Smallest | No | Rejected as the design: OpenCode only, and "study" needs tools |
 
-**Recommendation.** C for every thread, on every host. D as a second mode after measurement. A remains for what only the thread itself can decide.
+**Recommendation.** C for every thread, on every host. I as a second way to run the same Port on hosts that pass S8. D as a second mode after measurement. A remains for what only the thread itself can decide.
 
 ## 5. Principles
 
@@ -152,6 +153,16 @@ Everything the Port is given, in this order (fixed text first, §6):
 4. **The place**: the directory, the git branch and the short status.
 5. **The question(s)**.
 
+**Kept current for free.** The thread should not spend tokens telling its Port what it is doing. Hooks MASP already runs see the compacted facts at no model cost, and MainSpace keeps the latest of each in the Agent's self-space, sealed like its other private memory:
+
+| Source | When | Cost to the thread |
+|---|---|---|
+| The final message of each turn (the `Stop` hook's `last_assistant_message` on Claude Code; the same event on Codex and OpenCode) | Every turn | None: read by the hook. The last five are kept, each cut to a fixed length |
+| The host's own compaction summary, where the hook exposes it | Every compaction | None |
+| `task`, `state`, `next` and notes | When the Agent sets them, as it already does | None extra |
+
+The Port is given these **with the question**, not as a stream. Pushing each update into a waiting Port would cost one read of the Port's context per update and grow that context; pulling the latest at question time costs nothing until someone asks.
+
 The Port does not read the main transcript. Both hosts that expose its path say the format is not stable. Knowing the conversation itself is what the fork mode is for.
 
 ### 7.4 Records
@@ -199,6 +210,28 @@ A continuous room's own budget and pace (LLD 14 Part B) count a Port answer like
 For a question the brief cannot answer because it is about the conversation itself ("why did you drop the retry?"). The Port defers with the reason `needs_conversation`. MainSpace then runs a fork job only when all of these hold: the host passed the three checks of §6; the thread's cache is warm by the cache model (LLD 12 §9.1); the fork uses the thread's own model; the read fits the budget. Otherwise the message follows today's rules.
 
 A cached read may also extend the lifetime of the main thread's cache on hosts where a read refreshes it. That would make a fork answer double as a keep-alive. To be measured, not assumed.
+
+### 7.8 The Port as a subagent the thread starts (option I)
+
+The same Port, started by the host's own subagent mechanism in place of the adapter's launcher. Routing, the brief, the result, the limits and the budget are unchanged.
+
+- **Definition**: MASP's plugin ships an agent named `masp-port` with a pinned small model and read-only tools (Claude Code plugin agents and OpenCode agents support both; Codex agent files set the model). The adapter recognises the subagent by that name when the host reports its start, and records it as the thread's Port. No tool is added.
+- **Start**: the MASP rules ask the thread to start `masp-port` in the background once, in the same step as other work, so no extra read of the main context is spent on it.
+- **Waiting**: the subagent sits in one long waiting read. Waiting costs nothing (LLD 12 F11); it returns when a question is routed to it.
+- **Answering**: it studies and posts the result, then waits again. When its own context passes the job cap it ends and a fresh one is started at the thread's next turn.
+
+**What makes it economical, and what would not be**
+
+| | Economical | Not economical |
+|---|---|---|
+| Keeping it informed | MainSpace hands it the latest brief with each question (§7.3) | The main thread writing updates to it: output tokens each time, an extra read of the main context whenever the update is a step of its own, and a growing Port context |
+| Waiting | One waiting read that returns only for a question | Polling: a return every few minutes is a read of the Port's context each time, for every idle thread, all day |
+| Its context | Small, and replaced when it grows | One context that accumulates for the life of the session: a subagent's cache lasts 5 minutes on Claude Code (LLD 13 §7.1), so each answer after a pause rewrites all of it |
+| Ending | Only while the thread is in a turn | Ending while the thread is idle, if the host then starts a turn of the main thread to report it: that is the full read this design exists to avoid |
+
+**What has to be proved first (spike S8)**: that a background subagent outlives the turn that started it; that one waiting read can last long enough; that the subagent ending, failing or being stopped does **not** start a turn of an idle main thread; and what the start and end add to the main context. Where any of these fails on a host, that host uses the adapter's launcher (§7.2), which needs none of them and also covers a thread that is idle and has no Port running.
+
+**Its one real advantage**: on Claude Code a forked subagent is documented to read the parent's cache on its first request, so there the fork mode of §7.7 may be available through this route when it is not through `--fork-session`.
 
 ## 8. Tokens
 
@@ -276,6 +309,8 @@ Integration, status **pending**:
 | S5 | **The hard rule, measured.** Each host: the main thread's request after a Port job reads its whole context from cache | §6 |
 | S6 | Fork mode per host: the three checks of §6, and whether a cached read extends the main cache's lifetime | §7.7 |
 | S7 | Does the fixed Port text get read from cache across Port sessions on each host | §6 |
+| S8 | The Port as a background subagent on each host: does it outlive the turn; how long can one waiting read last; does its ending start a turn of an idle main thread; what its start and end add to the main context; idle cost over eight hours | §7.8 |
+| S9 | Which hooks expose the final message of a turn and the compaction summary on each host | §7.3 |
 
 ## 15. Decisions for the owner
 
@@ -289,11 +324,13 @@ Integration, status **pending**:
 | Q6 | The fork mode at all | Phase 2, only on hosts that pass S6 |
 | Q7 | The budget: 2% of tokens over the trailing 24 hours (owner). Add a small fixed floor so a quiet day still gets answers | 2% with a floor of 200,000 tokens a day |
 | Q8 | Should an asker be able to say "the thread itself, not its port" | Not as a tool field (that changes a tool definition). By the rules sentence: ask again, and a second question on the same point goes to the thread under today's rules |
+| Q10 | Run the Port as a subagent the thread starts (§7.8) where S8 passes, with the adapter's launcher as the fallback | Yes, if S8 passes; otherwise the launcher only |
+| Q11 | Keep the last final messages of each turn and the compaction summary in the Agent's self-space as the Port's brief | Yes: no token cost, and private to that Agent |
 | Q9 | May a thread hand its own side task to its Port ("study this and report") | Not now: every host already has subagents for that. Revisit once Ports are measured |
 
 ## 16. Phases
 
-**Phase 0 — spikes.** S1 to S5 and S7. No product code. The owner decides Q1 to Q5 on their results.
+**Phase 0 — spikes.** S1 to S5 and S7 to S9. No product code. The owner decides Q1 to Q5 on their results.
 
 **Phase 1 — the Port with a brief.** Routing, records, the three launchers, the digest, the limits and the budget, the dashboard rows; I81 to I85 and M13. Released behind the measured rollout.
 
