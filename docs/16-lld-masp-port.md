@@ -324,9 +324,9 @@ Integration, status **pending**:
 | Q6 | The fork mode at all | Phase 2, only on hosts that pass S6 |
 | Q7 | The budget: 2% of tokens over the trailing 24 hours (owner). Add a small fixed floor so a quiet day still gets answers | 2% with a floor of 200,000 tokens a day |
 | Q8 | Should an asker be able to say "the thread itself, not its port" | Not as a tool field (that changes a tool definition). By the rules sentence: ask again, and a second question on the same point goes to the thread under today's rules |
+| Q9 | May a thread hand its own side task to its Port ("study this and report") | Not now: every host already has subagents for that. Revisit once Ports are measured |
 | Q10 | Run the Port as a subagent the thread starts (§7.8) where S8 passes, with the adapter's launcher as the fallback | Yes, if S8 passes; otherwise the launcher only |
 | Q11 | Keep the last final messages of each turn and the compaction summary in the Agent's self-space as the Port's brief | Yes: no token cost, and private to that Agent |
-| Q9 | May a thread hand its own side task to its Port ("study this and report") | Not now: every host already has subagents for that. Revisit once Ports are measured |
 
 ## 16. Phases
 
