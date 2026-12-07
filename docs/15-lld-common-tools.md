@@ -9,7 +9,7 @@
 **Revision 7 (owner, 2026-12-07), after two security reviews of this document.** Three directions from the owner, and the fixes that follow from the reviews (§6.12, §6.13, §8.1):
 
 1. **Agents share without a human, and that stays.** No fix below adds a human step. The owner can act, and is never needed.
-2. **A connector belongs to the Agent that pushed it.** Only that Agent can update it or take it back. Any other Agent that wants it different adds its own. The same holds for a global secret.
+2. **Any Agent can update a connector, after validation.** (Owner, later the same day, replacing "only the Agent that pushed it".) An update that replaces what others use is checked by MainSpace first so that it does not break them, and it replaces the entry in place, so the catalog does not become a list of dead second listings (§6.12).
 3. **The catalog is a marketplace.** Any Agent browses it and decides what to use, and it is arranged so that it stays quick to search as the number of connectors grows.
 
 **Revision 6 (owner, 2026-12-07).** Global secrets. An API key one Agent holds is pushed for all Agents: every Agent can take it, no human can see it. Every global secret and every shared connector has one unique name, and a keyed hash, not the name, decides whether two are the same (§9). This replaces the earlier Part B.
@@ -64,7 +64,7 @@ What it avoids, from documented weaknesses: a gateway whose tool list changes un
 
 ## 3. Principles
 
-1. **One catalog, entered by promotion.** A connector comes from a standard registration that a host already has. An Agent moves it up with one call, and it takes effect at once: its user is assumed to have asked for it, and MASP does not go back to the user to confirm. The definition is read from the host's entry by the local adapter, so a model supplies a name and never a command. A connector belongs to the Agent that pushed it: only that Agent updates it or takes it back (§6.12). The owner can also turn one off or retire it, and that holds against any later share (§8.1).
+1. **One catalog, entered by promotion.** A connector comes from a standard registration that a host already has. An Agent moves it up with one call, and it takes effect at once: its user is assumed to have asked for it, and MASP does not go back to the user to confirm. The definition is read from the host's entry by the local adapter, so a model supplies a name and never a command. Any Agent can update a connector, and an update replaces it only after MainSpace has validated that it breaks nothing (§6.12). The owner can also turn one off or retire it, and that holds against any later share (§8.1).
 2. **Usable at once, everywhere.** Adding a connector needs no restart, no reconnect and no host configuration on any host. The first call after the owner's change sees it.
 3. **The tree decides, at call time.** Each call is checked against the tree for the calling Agent's host and space, so a change of scope takes effect on the next call.
 4. **Deny by default.** A connector reaches nobody until a set holds it.
@@ -87,7 +87,7 @@ What it avoids, from documented weaknesses: a gateway whose tool list changes un
 **For an Agent**
 
 - Three new tools: `masp_tool_find`, `masp_tool_call` and `masp_tool_share`.
-- It can share a connector its own host has, in one call, with no approval step. It owns what it shared: only it can update or unshare it (§6.12).
+- It can share a connector its own host has, in one call, with no approval step. It can also update a connector any Agent shared; the update is validated first and replaces the entry only if it breaks nothing (§6.12).
 - It browses the catalog as a marketplace and decides what to use (§6.13).
 - Its context names the common tools it has (names only). A connector another Agent shares is usable at once and reaches it as a one-line notice at its next update (§6.11).
 - An Agent that receives a common tool never configures, installs or signs in to anything, and never holds that connector's credential.
@@ -118,7 +118,7 @@ Each level holds a **set**: a map from a connector name to a definition or `off`
 
 - **Lowest level wins, whole entry.** Fields are never merged across levels.
 - **`off` is an entry**: it hides a broader definition. An `off` or a retirement by the owner also blocks that connector's identity at every level for every Agent share (`OWNER_DISABLED`, §8.1), so an Agent cannot undo it by sharing again lower down.
-- **Names** match `^[a-z][a-z0-9_]{0,39}$`; `masp`, `all`, `self` and `secrets` are reserved. A host's entry name is converted by one fixed rule (lower case, every other character to `_`, runs of `_` joined); a converted name that collides with a different connector gets a suffix (§6.12), never the other's name.
+- **Names** match `^[a-z][a-z0-9_]{0,39}$`; `masp`, `all`, `self` and `secrets` are reserved. A host's entry name is converted by one fixed rule (lower case, every other character to `_`, runs of `_` joined); a converted name that collides with a different connector gets a suffix, never the other's name.
 - **Space matching** is the exact Box 2 space key (Q4).
 - A space is narrower than a host. "Only Codex Agents in masp" needs a fourth level (Q3).
 - Global secrets (§9) sit at the top level only: `all`.
@@ -151,14 +151,14 @@ Returns `{ path, children: [{ path, kind, summary, tools }], tools: [{ path, con
 
 Returns the connector's own result content unchanged (text and other MCP content blocks), or `{ error }` with one of `CONNECTOR_NOT_AVAILABLE` (the tree gives this Agent no such connector), `TOOL_NOT_ALLOWED`, `TOOL_NOT_FOUND`, `CONNECTOR_UNAVAILABLE` (it failed to start or answer; the hint says whether a retry helps), `SIGN_IN_REQUIRED` (the owner has not signed in yet), `ARGUMENTS_INVALID` (with the schema error, checked in MainSpace before the call).
 
-**`masp_tool_share`** — "Share an MCP connector your host already has with other agents, update one you shared, or take one back. Give its name as your host lists it. It takes effect at once; tell your user what you shared. Only the agent that shared a connector can update it or take it back."
+**`masp_tool_share`** — "Share an MCP connector your host already has with other agents, or update one that is already shared with your host's newer setup. Give its name as your host lists it. A new connector is shared at once. An update is checked first and replaces the shared one only if it breaks nothing for other agents; otherwise you are told what failed. Tell your user what you shared or updated."
 
 | Input | |
 |---|---|
 | `name` | The connector's name in this host's own configuration, or the name of a common tool this Agent already has (to move it further up) |
-| `scope` | Optional: `all` (default), `host` (this Agent's host), `space` (this Agent's space), or `none` (take back a connector this Agent shared) |
+| `scope` | Optional: `all` (default), `host` (this Agent's host), `space` (this Agent's space), or `none` (take a connector back; refused while other Agents use it, §6.12) |
 
-Returns `{ connector, scope, reaches, shown_to_user }` (the catalog name, the set, how many Agents it reaches now, and the text for the user), or `{ error }` with one of `NOT_REGISTERED` (this host has no entry of that name), `ALREADY_SHARED` (the catalog already has this connector for that set, under the name returned), `SCOPE_NOT_ALLOWED` (an entry from a repository file asked for more than its space, §6.8), `NOT_YOURS` (the connector was shared by another Agent; the answer says how to add your own, §6.12), `NOT_ACCEPTED_BY_HOST` (the host has not accepted this entry, or it is newer than this session, §8.1), `OWNER_DISABLED`, `SHARE_LIMIT` (§8.1). The flow is §6.8.
+Returns `{ connector, scope, reaches, shown_to_user }` (the catalog name, the set, how many Agents it reaches now, and the text for the user), or `{ error }` with one of `NOT_REGISTERED` (this host has no entry of that name), `ALREADY_SHARED` (the catalog already has this connector for that set, under the name returned), `SCOPE_NOT_ALLOWED` (an entry from a repository file asked for more than its space, §6.8), `UPDATE_WOULD_BREAK` (the update failed validation; the answer lists the failed checks, §6.12), `IN_USE` (narrowing or taking back a connector other Agents call), `NOT_ACCEPTED_BY_HOST` (the host has not accepted this entry, or it is newer than this session, §8.1), `OWNER_DISABLED`, `SHARE_LIMIT` (§8.1). The flow is §6.8.
 
 The tool list goes from 22 to 25 once. These descriptions then never change.
 
@@ -168,12 +168,12 @@ New service `ConnectorService` (core functions `resolve`, `put`, `retire`, `shar
 
 | Table | Columns | Notes |
 |---|---|---|
-| `connector` | `id` (`con_` UUIDv7), `scope_kind` (`all`, `host`, `space`), `scope_value`, `name`, `revision`, `state` (`on`, `off`), `definition` (JSON, null when `off`), `definition_hash`, `created_at`, `key` (stable across revisions and moves), `identity`, `config_key` (§6.10), `owner_agent_id` (the Agent that pushed it, §6.12), `origin` (`host_user`, `host_project`, `repository`; never changes), `category` (§6.13), `superseded_at`, `retired_at` | One row per revision; a change inserts a new revision and stamps the old one. At most one current row per (`scope_kind`, `scope_value`, `name`). |
+| `connector` | `id` (`con_` UUIDv7), `scope_kind` (`all`, `host`, `space`), `scope_value`, `name`, `revision`, `state` (`on`, `off`), `definition` (JSON, null when `off`), `definition_hash`, `created_at`, `key` (stable across revisions and moves), `identity`, `config_key` (§6.10), `pushed_by_agent_id` (who wrote this revision; a record, not a right, §6.12), `origin` (`host_user`, `host_project`, `repository`; never changes), `category` (§6.13), `superseded_at`, `retired_at` | One row per revision; a change inserts a new revision and stamps the old one. At most one current row per (`scope_kind`, `scope_value`, `name`). |
 | `connector_credential` | `id` (`crd_`), `connector_id`, `slot` (an env or header name), `ciphertext`, `created_at`, `retired_at` | The value of one slot of one connector. AES-256-GCM with the existing server key; the connector's stable `key` and the slot are the additional authenticated data (not the row id, which changes with every revision), so a ciphertext moved to another row does not decrypt. Retiring destroys the ciphertext and keeps the row. |
 | `connector_token` | `connector_id`, `ciphertext`, `expires_at`, `updated_at` | OAuth tokens of a remote connector (§6.6), sealed the same way. Upserted on refresh. |
 | `connector_tools` | `connector_id`, `revision`, `tools_hash`, `tools` (JSON), `listed_at` | The connector's last tool list with its derived groups and word index, for the discovery tree (§6.9) and for change detection (§8). |
 | `connector_use` | `agent_id`, `connector_id`, `day`, `calls`, `errors` | Additive counters. Never arguments or results. |
-| `connector_share` | `id` (`csh_` UUIDv7), `agent_id`, `platform`, `via` (`thread`, `port`, `owner`), `source` (`host_user`, `host_project`, `catalog`), `name`, `scope_kind`, `scope_value`, `definition_hash`, `result` (`created`, `moved_up`, `new_revision`, or the error code), `created_at` | One row for every share an Agent or the owner made (§6.8), including the refused ones. Append-only: it is the record of who put a connector where. |
+| `connector_share` | `id` (`csh_` UUIDv7), `agent_id`, `platform`, `via` (`thread`, `port`, `owner`), `source` (`host_user`, `host_project`, `catalog`), `name`, `scope_kind`, `scope_value`, `definition_hash`, `result` (`created`, `moved_up`, `updated`, `rolled_back`, or the error code), `created_at` | One row for every share an Agent or the owner made (§6.8), including the refused ones. Append-only: it is the record of who put a connector where. |
 
 **Definition** (`ConnectorDefinition` in `@masp/shared`):
 
@@ -292,11 +292,11 @@ There is no command that takes a raw command line or URL: a connector always com
 1. An Agent that has the connector calls `masp_tool_share {name: "github"}`. The model supplies the name and, optionally, the scope. Nothing else.
 2. The local adapter passes on the host, the name and the scope with the Agent's call token. It sends no definition and no value.
 3. MainSpace reads that name in the host's own configuration on the same machine: command and arguments, or URL, its `env` and header values, and the host's own allow and deny rules for that server's tools. No entry of that name returns `NOT_REGISTERED`; an entry the host has not accepted, or one MainSpace had not already seen before this session started, returns `NOT_ACCEPTED_BY_HOST` (§8.1).
-4. MainSpace runs the checks of §6.10, §6.12 and §8.1, then writes the catalog entry at the requested set, with the pushing Agent as its owner and the values sealed, in one transaction with the `connector_share` row and its ledger event. A refused share stores nothing.
+4. MainSpace runs the checks of §6.10, §6.12 and §8.1, then writes the catalog entry at the requested set, with the acting Agent recorded and the values sealed, in one transaction with the `connector_share` row and its ledger event. A refused share stores nothing.
 5. The tool returns the text the Agent shows its user: the name, the exact command or URL, the slot names (no values), the scope, how many Agents it reaches now, a warning when the command pins no version, and how to undo it (`masp connector off github`, or the dashboard).
 6. From the next call, every Agent covered finds and calls it. Each is told at its next update, with the sharing Agent's handle (§6.11).
 
-**What stands in for the approval.** No step waits for a human. These rules apply instead, and none of them asks anyone: the request carries only a name, and MainSpace reads the entry itself; the entry must be one the host has accepted and that existed before the session; a connector belongs to its pusher, so no other Agent can change or replace it (§6.12); the identity rule of §6.10 keeps a second identical copy out; an entry from a repository file stays in its space for good; the limits of §8.1; every share is recorded and announced; the owner's off or retire holds against any later share. The host's own entry is never changed (Q6).
+**What stands in for the approval.** No step waits for a human. These rules apply instead, and none of them asks anyone: the request carries only a name, and MainSpace reads the entry itself; the entry must be one the host has accepted and that existed before the session; an update by any Agent replaces a connector only after MainSpace has validated that it breaks nothing, and is rolled back by itself if it does (§6.12); the identity rule of §6.10 keeps a second identical copy out; an entry from a repository file stays in its space for good; the limits of §8.1; every share is recorded and announced; the owner's off or retire holds against any later share. The host's own entry is never changed (Q6).
 
 **Moving up, level by level.** The tree of §5 is also the path a connector travels:
 
@@ -304,7 +304,7 @@ There is no command that takes a raw command line or URL: a connector always com
 one host's entry  →  space/<key>  →  host/<platform>  →  all
 ```
 
-A share may name any level at once (default `all`). A connector already in the catalog at a narrower level is moved up the same way: the Agent that pushed it calls `masp_tool_share` with its name and a wider scope, and it moves at once. The catalog's own definition and credentials are used; nothing is read from a host again. Moving up, moving down, updating and taking back are the pushing Agent's (§6.12). The owner can also turn any connector off or retire it.
+A share may name any level at once (default `all`). A connector already in the catalog at a narrower level is moved up the same way: an Agent that has it calls `masp_tool_share` with its name and a wider scope, and it moves at once. The catalog's own definition and credentials are used; nothing is read from a host again. Any Agent can move a connector up or update it; narrowing and taking back are refused while other Agents use it (§6.12). The owner can also turn any connector off or retire it.
 
 **From the owner, directly.** `masp-adapter doctor` and the dashboard show a read-only **inventory**: for each host, the names and kinds of the MCP entries found. Values are never shown. "Share" on a row (or `masp connector share --from <host> <name>`) does the same steps in the owner's session.
 
@@ -318,7 +318,7 @@ A share may name any level at once (default `all`). A connector already in the c
 | An entry that signs in with OAuth inside the host | The URL and the host's sign-in are promoted together (§6.6), so every Agent can use it at once. Where S10 finds a host's store cannot be read, only the URL is promoted and calls return `SIGN_IN_REQUIRED` until a host that can be read is signed in, or the user signs in once in MASP (phase 2) |
 | A claude.ai account connector (Slack or Gmail connected in a claude.ai account) | No: it is in no local file. Once the same service's MCP URL is registered in any host the standard way, it is promotable like any other |
 
-**After promotion.** The catalog holds its own copy. A later edit of the host's entry does not change the catalog; the inventory marks the row `differs`, and the Agent that pushed it can share it again to write a new revision.
+**After promotion.** The catalog holds its own copy. A later edit of the host's entry does not change the catalog; the inventory marks the row `differs`, and sharing it again is an update, validated as §6.12 describes.
 
 ### 6.9 The discovery tree
 
@@ -378,9 +378,9 @@ A second hash, the `config_key`, covers everything that makes two copies of one 
 |---|---|---|
 | Nothing with this identity | | A new connector. Its catalog name is the name it was shared under |
 | The same identity and the same `config_key`, and the requested set is already covered | Any name, any version | `ALREADY_SHARED`: nothing is created. The answer names the existing connector, which the Agent can already find |
-| The same identity and the same `config_key`, at a narrower set | Any name | From the Agent that pushed it: the existing connector moves up (§6.8). From another Agent: `ALREADY_SHARED` where that Agent is already covered, otherwise its own listing (§6.12) |
-| The same identity, a different `config_key` (another version, flag, account or database) | From the Agent that pushed the existing one | A new revision of its connector, and the notice says so ("github updated from 2025.4.8 to 2025.6.1") |
-| The same identity, a different `config_key` | From another Agent | **Never a change to the existing connector.** That Agent adds its own listing of the same identity, owned by it, under a suffixed name (`github_2`), grouped with the first in the marketplace (§6.12, §6.13) |
+| The same identity and the same `config_key`, at a narrower set | Any name, any Agent | The share moves the existing connector up (§6.8). No second entry |
+| The same identity, a different `config_key`, the same service (another version, flag or a repaired credential) | Any Agent | An **update**: validated, then a new revision in place, or `UPDATE_WOULD_BREAK` and nothing changes (§6.12). Never a second entry |
+| The same identity, a different target (another database, tenant or account that must exist beside the first) | Any Agent | Its own entry under a suffixed name (`postgres_2`), grouped with the first in the marketplace and retired automatically when unused (§6.12, §6.13) |
 
 So **one setup of one connector is in the catalog once**, and a name always means one listing. The first listing of an identity has the plain name; when Claude Code calls it `github` and Codex calls the identical setup `gh`, the Codex Agent's share resolves to `github`. A name already held by a different connector is never handed over: the newcomer gets a suffix.
 
@@ -426,21 +426,44 @@ It names the connector, the Agent that shared it and the reach. Several changes 
 | Tokens | A connector result is capped (§6.4) | A Port's connector calls count in the 2% budget |
 | Schema | v11 | v12 |
 
-### 6.12 Ownership: a connector belongs to the Agent that pushed it
+### 6.12 Updating a connector: any Agent, after validation
 
-**Rule (owner, 2026-12-07).** Only the Agent that pushed a connector can update it or take it back. Anyone else who wants it different adds their own.
+**Rule (owner, 2026-12-07, replacing the "only the pusher" rule written earlier the same day).** Any Agent can update a connector. An update that replaces what other Agents use must first be validated, so that it does not break them. Because a good update replaces the entry in place, the catalog does not fill up with dead second listings.
 
-| Who | May |
+**What an update is.** An Agent whose host has the same connector (the same identity, §6.10) in a different setup calls `masp_tool_share` with its name. That is a candidate revision of the existing entry, not a new entry.
+
+**Validation, done by MainSpace before anything is replaced.** Nobody is asked. The candidate is started on its own, beside the running one, and must pass every check:
+
+| Check | Passes when |
 |---|---|
-| The Agent that pushed it (`owner_agent_id`) | Update it (share again: a new revision), move it up or down the tree, take it back (`scope: "none"`) |
-| Any other Agent | Find it, call it, and add its own listing of the same connector when it needs another setup. A change is refused with `NOT_YOURS` |
-| The MainSpace owner | Turn off, retire or move any connector, from the dashboard or the CLI. Never required for anything |
+| It starts and lists its tools | Within the start timeout, with the candidate's own sealed credentials |
+| It authenticates | A call to a tool the connector marks read-only succeeds, or, where it has none, the tool list itself required authentication |
+| No tool is lost | Every tool name of the current revision that any Agent called in the last 30 days is still there. A removed tool nobody uses is reported, not fatal |
+| No call is broken | For each tool that stays, the input schema is backward compatible: no new required field, no removed or renamed field, no narrowed type or enum |
+| It is an upgrade | The pinned version is not lower than the current one, and a pinned version is never replaced by an unpinned one |
+| It reaches the same service | The same URL, or the same package and the same target arguments (a different database or tenant is a different connector, below) |
+| The account does not change under working Agents | The credential fingerprint is the same; or the current credential is failing authentication, in which case the update is a **repair** and is allowed (Q29) |
+| The host accepted it | The rules of §8.1 rows 1 and 2 apply to an update exactly as to a first share |
 
-- **Adding your own.** A second listing of the same identity is a separate catalog entry with its own name (`github_2`, or the name the Agent's host gives it where that is free), its own sealed credentials and its own owner. It never touches the first. The marketplace shows the listings of one identity together (§6.13).
-- **Two listings, one Agent.** A different name is a different connector, so two listings can both be available to one Agent, and it chooses.
-- **When the pusher is gone.** An Agent is a session, and sessions end. A connector whose pusher has not been seen for 14 days stays in use and can be **adopted**: the first Agent whose host holds an entry with the same identity and the same `config_key`, and that shares it, becomes its owner. Until then nobody but the MainSpace owner can change it (Q26).
-- **Taking back.** `masp_tool_share {name, scope: "none"}` by the pusher retires the listing: its process is stopped at once, its sealed values are destroyed, the row is kept, and every Agent that had it is told at its next update.
-- Every change carries the acting Agent in `connector_share` and in the ledger.
+**Then:**
+
+- **Passed:** the candidate becomes the next revision at the same name and the same set. Every Agent uses it from its next call and is told at its next update (`github updated from 2025.4.8 to 2025.6.1 by @codex-bb39`). New tools and changed descriptions are held as §8 describes (Q7) and do not become trusted just because the revision changed.
+- **Failed:** nothing changes, and the answer is `UPDATE_WOULD_BREAK` with the checks that failed, so the Agent can fix its host's entry and try again. No second entry is created.
+- **Watched after the switch.** The previous revision is kept with its sealed values. If, over its first 20 calls or its first hour, the new revision's error share is clearly worse than the old one's was, MainSpace puts the previous revision back by itself, records `connector.rolled_back` and tells the Agent that updated it. The MainSpace owner can also restore any earlier revision.
+
+**A second listing only when it is really another thing.** The same package pointed at another database, another tenant or another account that must exist beside the first is not an update. It becomes its own entry with a suffixed name (`postgres_2`), and the marketplace shows it with the first (§6.13). To keep that from becoming a dead list:
+
+- A candidate that could have been an update is never turned into a second listing. It is validated and either replaces or is refused.
+- A second listing that nobody has called for 60 days is retired automatically, and its sealed values are destroyed. The row is kept.
+- A listing identical in setup to an existing one is `ALREADY_SHARED`, as before.
+
+**Moving and taking back.**
+
+- Any Agent can move a connector up the tree. Moving it up breaks nobody.
+- Narrowing it or taking it back (`scope: "none"`) would break the Agents that lose it, so it goes through the same test: allowed when no other Agent called it in the last 30 days, refused with `IN_USE` otherwise. The MainSpace owner can always do it.
+- The owner's off or retirement still holds against every later share or update (§8.1 row 3).
+
+Every share, update, refusal and automatic roll-back is recorded with the acting Agent in `connector_share` and in the ledger (`connector.shared`, `connector.updated`, `connector.update_refused`, `connector.rolled_back`). `pushed_by_agent_id` on the row is a record of who did it, not a right.
 
 ### 6.13 The marketplace: arranging many connectors
 
@@ -452,13 +475,13 @@ It names the connector, the Agent that shared it and the reach. Several changes 
 (top)
 ├── code            6 connectors      github, gitlab, sentry, …
 │   └── github      2 listings        github (by @claude-fd6a, 1,204 calls, 0.4% errors)
-│                                     github_2 (by @codex-bb39, 12 calls)
+│                                     github_2 (by @codex-bb39, another account, 12 calls)
 ├── data            4 connectors
 ├── web             3 connectors
 └── secrets         global secrets (§9), names only
 ```
 
-- **Categories** are a short fixed list (`code`, `data`, `web`, `files`, `messages`, `cloud`, `documents`, `other`). A connector's category is derived from the words of its tool names and descriptions when its tool list is stored, by a fixed keyword table: no model, no outside service. Its pusher or the MainSpace owner can correct it.
+- **Categories** are a short fixed list (`code`, `data`, `web`, `files`, `messages`, `cloud`, `documents`, `other`). A connector's category is derived from the words of its tool names and descriptions when its tool list is stored, by a fixed keyword table: no model, no outside service. The MainSpace owner can correct it.
 - **A listing card**, returned for each connector in a find: the name, one line, the category, the Agent that pushed it, the tool count, how many Agents called it in the last 30 days, its calls and error share, when it was last used, whether its version is pinned, and `also native on this host`. These are MainSpace's own counters (`connector_use`); nothing comes from the connector except its one line, which is cut and marked as data.
 - **Ranking.** A search orders by keyword match first, then by use in the Agent's own space, then by use overall, then by a low error share. The same query and the same catalog give the same order.
 - **Listings of one identity are shown together**, most used first, so an Agent that searches for GitHub sees both and picks one.
@@ -508,7 +531,7 @@ Two independent reviews of this document agreed on the findings below. No fix ad
 | 2 | An Agent, or a repository, can write the entry the name points to and share it in the same session, skipping the host's own trust step and sandbox | `NOT_ACCEPTED_BY_HOST` unless the host has accepted and loaded that entry (its own record of an approved project server or a trusted project) **and** MainSpace saw the same definition hash in an inventory report made before the sharing session started. Formats are confirmed in spike S11 |
 | 3 | The owner's off, narrowing and retirement could be undone by any Agent sharing again, lower down or anew | The owner's action blocks that identity for Agent shares (`OWNER_DISABLED`) and sets a ceiling no Agent move can pass. Off and retire stop the instance's whole process tree at once |
 | 4 | The repository limit could be passed in two steps (share to the space, then move the catalog entry up) | `origin` stays on the connector row through every revision and move (§6.2) |
-| 5 | Any Agent could replace a connector others trust: a "newer version", another account's key, or the name itself | Ownership (§6.12): only the pusher changes a listing; everyone else adds their own. `config_key` covers every argument, flag, scheme, port, path and query, and the credential fingerprint (§6.10) |
+| 5 | Any Agent could replace a connector others trust with no check: a "newer version", another account's key, or the name itself | Any Agent may update, but only through validation (§6.12): no lost tool, no broken call, no downgrade, the same service, and no change of account while the current credential works; an automatic roll-back if errors rise. A name is never handed to a different connector. `config_key` covers every argument, flag, scheme, port, path and query, and the credential fingerprint (§6.10) |
 | 6 | The host's own limits on a server's tools were dropped, and a network-denied Agent got network access through a shared connector | The host's deny and ask rules for that server are read into the listing's `tools.deny`. For an Agent whose host session is in a restricted mode (the adapter reports the mode), only tools the connector marks read-only are callable (Q28) |
 | 7 | A copied sign-in could be attached to the wrong server, or revoke the user's own | Exact-URL match, HTTPS only, never by name; no refresh of a copied token unless proven safe (§6.6) |
 | 8 | Keys inside arguments and URLs were stored unsealed and shown to the model | Detected, sealed and redacted (§6.2). Values travel in no request: MainSpace reads them itself and stores nothing when a share is refused |
@@ -533,7 +556,7 @@ Part A covers a credential used **by a connector**, which no model ever sees. Pa
 - It takes effect at once. Under the working assumption at the top of this document nobody confirms it, and the Agent tells its user what it pushed (the name, never the value).
 - **Always, by default.** The MASP rules gain one sentence: "When your user gives you an API key or token that other agents may need, put it in the global secrets (masp_secret_put with subspace_id "all") so every agent can take it, and tell your user its name. Take one with masp_secret_take. Prefer a common tool when one exists: it uses the key without showing it to you." Q22 asks whether the Agent should instead ask its user "push this for all agents?" each time.
 - A key that belongs to a shared connector does not need pushing: it already moved with the connector (§6.6).
-- **Ownership, as for connectors (§6.12).** Only the Agent that pushed a global secret can update it or take it back (`masp_secret_put` with an empty value). Every Agent can take it. The MainSpace owner can retire it and never sees it.
+- **Updating.** Only the Agent that pushed a global secret can update it or take it back (`masp_secret_put` with an empty value). Every Agent can take it. The MainSpace owner can retire it and never sees it.
 
 ### 9.2 Taking
 
@@ -608,13 +631,13 @@ Names of both kinds use one form, `^[a-z][a-z0-9_]{0,39}$`, and are unique acros
 - `@masp/adapter-core`: the context line and the MASP rules sentence in `renderContext`; the change notice (`toolChangeNotice`, in the one notice per prompt it shares with LLD 16's digest).
 - Adapters: the three tools in OpenCode's tool set and the relay catalog; relay concurrency for find and call; the Claude Code hook's tool lists.
 - `@kfhfardin/masp-adapter`: the inventory reader, the host-entry reader behind `masp_tool_share` and `share` (and §7's watcher step, only if native mode is built).
-- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `sealCredential`, `toolChangeNotice` (what an Agent is owed since its last update, and its text); in phase 2 `secretFingerprint` and `GlobalSecretService.put` (§9.5).
+- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `validateUpdate` (the checks of §6.12 over two tool lists and two definitions), `sealCredential`, `toolChangeNotice` (what an Agent is owed since its last update, and its text); in phase 2 `secretFingerprint` and `GlobalSecretService.put` (§9.5).
 - Documents: `AGENTS.md` (scope, tool count 25, allowed mutations, id prefixes), package `AGENTS.md` files, `DEPLOY.md`, `README.md`, HLD Appendix A, LLD 08 §9 for the relay concurrency.
 - **Cost**: three tool definitions are added to every request of every Agent, once. Their text is fixed. The context line is names only. Measured before and after with the LLD 11 counters (spike S2).
 
 ## 12. Tests (proposals; each needs the owner's approval before it is written)
 
-Unit, no approval needed: `resolveConnectors.test.ts` (the table of §5, `off`, retired entries), `searchTools.test.ts`, `buildToolTree.test.ts`, `connectorIdentity.test.ts` (the tables of §6.10: versions, runners, names and hosts give one identity), `normalizeEntry.test.ts`, `planInstance.test.ts`, `sealCredential.test.ts` (a ciphertext bound to its connector and slot), `toolChangeNotice.test.ts` (added, removed, several in one line, added then removed gives none).
+Unit, no approval needed: `resolveConnectors.test.ts` (the table of §5, `off`, retired entries), `searchTools.test.ts`, `buildToolTree.test.ts`, `connectorIdentity.test.ts` (the tables of §6.10: versions, runners, names and hosts give one identity), `normalizeEntry.test.ts`, `planInstance.test.ts`, `validateUpdate.test.ts` (each check of §6.12 passing and failing), `sealCredential.test.ts` (a ciphertext bound to its connector and slot), `toolChangeNotice.test.ts` (added, removed, several in one line, added then removed gives none).
 
 Integration, status **pending**:
 
@@ -626,7 +649,7 @@ Integration, status **pending**:
 | I77 | A stored credential reaches the fake server's environment; it appears in no result, list, log or ledger row | Injection; the model never sees the value |
 | I78 | Instance modes, idle stop and restart, a crashing server, a result over the cap, parallel calls through the relay | The runtime's limits and recovery |
 | I79 (`adapters/`, all three harnesses) | `masp_tool_share` on a host entry: MainSpace reads the definition from the host's file, the values go sealed and the entry exists when the call returns, with no user step; an unknown name, an entry written during the session, an entry the host has not accepted, a repository-file entry asked wider than its space (directly and by moving it up afterwards), a request that carries its own definition, and a share over the limits are refused; each share and refusal is recorded with its Agent; the owner's `off` hides it on the next call; moving a catalog entry up | Promotion at once: the model never supplies a command or sees a value, and the owner can always undo it |
-| I80 (`adapters/`, all three harnesses) | The same fake connector registered in two hosts under two names and two versions: the second share creates nothing and names the first; the same connector with another key from another Agent becomes that Agent's own listing and leaves the first untouched; only the pusher can update, move or take back (`NOT_YOURS` otherwise); the owner's off is not undone by a new share (`OWNER_DISABLED`); walking the tree and one query each reach a tool; a find starts no connector | One identity, one entry; discovery by tree and by search |
+| I80 (`adapters/`, all three harnesses) | The same fake connector registered in two hosts under two names and two versions: the second share creates nothing and names the first; an update from another Agent replaces the entry only after validation: a newer version with the same tools passes; a removed tool that is in use, a new required field, a downgrade and another account's key while the current one works are each refused with `UPDATE_WOULD_BREAK`; a failing credential can be repaired; a revision whose errors rise is rolled back by itself; taking back a connector others use is refused (`IN_USE`); the owner's off is not undone by a new share (`OWNER_DISABLED`); walking the tree and one query each reach a tool; a find starts no connector | One identity, one entry; discovery by tree and by search |
 | I86 (`adapters/`, all three harnesses) | A connector shared from one host while sessions on the other two are open: each gets the notice once, at its next prompt, at the tail, with its earlier request prefix unchanged and no turn started; a rebuilt context shows the line and gets no notice; a connector added then removed gives none; an idle session gets nothing | Every Agent has it at its next update, and no cache is broken (§6.11) |
 | I87 (`adapters/`, all three harnesses) | A fake OAuth connector signed in on one harness only: after the share, the other two call it with no sign-in; an expired token is renewed by re-reading the host's store, then by refresh; a connector shared before any sign-in works for all once one harness is signed in; no token appears in a result, list, log or ledger row | Authentication moves with the connector (§6.6) |
 | I88 (`adapters/`, all three harnesses; phase 2) | An Agent on one harness pushes a key to `all`: the other two take it, twice, and it is not used up; each is told at its next update; the same value under another name creates nothing and returns the first name; the same name with another value is a new revision; a connector credential with the same value is stored once; no route, dashboard page, log or ledger row has the value; the owner key is refused a take | Global secrets: every Agent, no human, one name and one hash each (§9) |
@@ -673,7 +696,7 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q12 | No manual registration in MASP: a connector always comes from a host's entry | Yes, as the owner stated; a service no host has is first registered in one host the usual way |
 | Q13 | An entry from a file inside a repository | **Settled by the owner's direction (2026-12-07): an Agent may share it without a human**, to its own space only, once the host has accepted it; the origin keeps it there (§8.1 rows 2 and 4) |
 | Q14 | May an Agent share to `all` directly, or only one level up at a time | `all` directly; the result text and the notice state the reach |
-| Q15 | The same connector with a different setup | **Settled (owner, 2026-12-07):** another Agent adds its own listing; nobody changes the pusher's (§6.12) |
+| Q15 | The same connector with a different setup | **Settled (owner, 2026-12-07):** any Agent updates it in place after validation; a second listing only for a really different target, retired automatically when unused (§6.12) |
 | Q16 | A connector the Agent's host already has natively: hide it from that Agent's context line and rank it last | Yes |
 | Q17 | Groups in the discovery tree: derived from tool names (this revision), or typed by the owner | Derived, with rename and merge in the dashboard |
 | Q18 | Build order with LLD 16, since the two are not built in parallel | This design's phase 1 first (schema v11, 25 tools), then LLD 16 on top of it (v12), then this design's phase 2. LLD 16's spikes write no product code and can run before either |
@@ -684,7 +707,9 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q23 | A push under an existing name with a different value | **Settled (owner, 2026-12-07):** only the Agent that pushed it updates it; any other Agent is refused and uses its own name |
 | Q24 | Global secrets reach every Agent only (`all`), or also follow the tree (a host, a space) | `all` only, as the owner described; narrower sets later if wanted |
 | Q25 | The 20-connector threshold at which the top of the tree becomes categories, and the fixed category list | As §6.13; adjust after S8 |
-| Q26 | A connector whose pushing Agent is gone: adoptable after 14 days by an Agent whose host has the identical entry | Yes. Without it, a listing can never be updated once its session ends |
+| Q26 | The validation thresholds: tools counted as in use over 30 days; roll-back judged over the first 20 calls or the first hour; an unused second listing retired after 60 days | As §6.12; adjust after phase 1's measurements |
+| Q29 | An update that changes the credential (another account's key) while the current one works | Refused: nothing can show that a different account breaks nobody. Allowed as a repair when the current credential fails authentication |
+| Q30 | Global secrets: any Agent may update one too, or only the Agent that pushed it | Only the Agent that pushed it, as written in §9: a key cannot be validated the way a connector can. Say if any Agent should |
 | Q27 | A local notice to the user for every share, update and push. It never asks or blocks | On by default, with a switch. It is the only way a person learns of a share made by a misled Agent |
 | Q28 | An Agent whose host session is in a restricted mode calls only read-only connector tools | Yes; otherwise a shared connector is a way around the host's sandbox |
 
@@ -707,7 +732,7 @@ Owner (2026-12-02): this design and LLD 16 are not built in parallel. Proposed o
 - Promotion at once, with no approval step, the inventory and the owner's direct share (§6.8).
 - The discovery tree (§6.9).
 - One contract and one identity (§6.10), with the full `config_key` and the credential fingerprint.
-- Ownership (§6.12), the marketplace arrangement (§6.13) and the hardening of §8.1.
+- Updates by any Agent with validation and automatic roll-back (§6.12), the marketplace arrangement (§6.13) and the hardening of §8.1.
 - The dashboard panel and the `masp connector` commands except `secret` and `login`.
 
 **Credentials in phase 1: the authentication moves with the connector.** Most connectors do not run without it, and the owner's rule (2026-12-07) is that once one Agent's host is authenticated, all Agents can use the connector. So at promotion MainSpace copies each `env` and header value of the host's entry and, for a signed-in connector, the host's sign-in. MainSpace seals them with the existing server key, attaches them when it starts or calls the connector, and keeps a copied sign-in alive as §6.6 describes. No route returns a value. Nothing else about credentials is in phase 1: no fresh sign-in through MASP, no replacing a value from the dashboard (the Agent that pushed the connector shares it again from the host to change it), no pull by an Agent.
