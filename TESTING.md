@@ -248,7 +248,7 @@ The owner's installation on `http://127.0.0.1:8787` runs the 0.11.0 code built f
 
 | package | real code lines | unit test files | ratio (lines per test) |
 |---|---|---|---|
-| packages/shared | 713 | 0 (schemas only, no core functions) | n/a |
+| packages/shared | 1413 | 3 | 471 (mostly schemas; the core functions are hostSupport, connectorParts and normalizeEntry) |
 | packages/adapter-core | 720 | 6 | 120 (shared by every adapter: tested once) |
 | packages/adapter | 1056 | 3 | 352 (installer and relay I/O are exercised by I36, I38 and I39) |
 | packages/adapters/opencode | 802 | 6 | 134 |
@@ -320,6 +320,8 @@ Yardstick: about one unit test file per 200 lines of real code. Above 1 per 100 
 | packages/adapter/test/windowsPowerShell.test.ts | windowsPowerShell: the system's own powershell.exe under SystemRoot or nothing, never a bare name through PATH |
 | packages/adapter/test/planUsageHealth.test.ts | planUsageHealth (and replacedRecords): LLD 11 §14, doctor's usage report per host: `reporting`, `idle`, `silent` when active sessions reported nothing in a day, `unavailable`; records the host replaced, read from the adapters' cursor files |
 | packages/adapter/test/planUsageNotices.test.ts | planUsageNotices (and usageNotice): LLD 11 §8, one local notice per new usage warning in tokens only, stale ones marked without a notice, a hostile handle kept on one line |
+| packages/shared/test/connectorParts.test.ts | connectorParts (and compareVersions): LLD 15 §6.10, the fixed parts of a connector definition. One identity whatever the runner, the wrapper (`cmd /c`, `sh -c`, `env`), the version or the host form; different connectors stay apart behind the same wrapper; only an exact release is a version; another registry, index, directory, image registry, scheme or port is another source; the target and the account change apart from the version |
+| packages/shared/test/normalizeEntry.test.ts | normalizeEntry (and connectorName): LLD 15 §6.10, each host's MCP entry (Claude Code, Codex, OpenCode; local and remote) into the one contract; every env and header value and every credential inside an argument, URL userinfo or query taken out as a slot; variable references in each host's form; Codex's disabled tools; entries that are off or are not servers; the name rule and reserved names |
 | packages/shared/test/hostSupport.test.ts | hostSupport: which OpenCode, Claude Code and Codex versions are accepted (tested, or untested from the floor on) and refused (older, unreadable, or for Codex a newer major than its newest tested engine) |
 | packages/adapter/test/planUpgrade.test.ts | planUpgrade: when a running relay moves to a different installed release, and never to one outside the managed releases directory |
 | packages/adapter/test/pruneReleases.test.ts | pruneReleases: keeps the committed and the previous release, removes older release folders, never touches a file in the releases folder or anything outside it, and a missing folder is a no-op |

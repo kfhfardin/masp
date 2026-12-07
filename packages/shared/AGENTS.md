@@ -11,17 +11,23 @@ The wire contract between MainSpace and every adapter, plus id helpers. Zod sche
 - `ids.ts`: UUIDv7 id helpers and `prn_local`.
 - `hosts.ts`: `HOST_SUPPORT` and `hostSupport`, the one version policy for every host: a floor, the verified builds, and for Codex alone a ceiling (`maximumMajor`, the newest tested major; past it `beyond`, refused). `codexAccepted` is what the Codex binding and discovery check.
 
+- `connector.ts` (LLD 15, common tools; in progress, not yet used by MainSpace or any adapter): `ConnectorDefinition`, the one contract every host's MCP entry is turned into; `normalizeEntry`, which turns a Claude Code, Codex or OpenCode entry into it and takes every credential out as a slot to be sealed; `connectorParts`, the fixed parts that decide what a connector is (identity, source, target, version, account) after wrappers such as `cmd /c` are removed; `connectorName` and `compareVersions`. All pure: no file, no network, no model.
+
 ## Core functions (the only unit-test targets)
-None. This package is schemas and short helpers, exercised by every server and adapter test that parses a request or response.
+- `hostSupport` (`hosts.ts`): `test/hostSupport.test.ts`.
+- `connectorParts` (`connector.ts`, with `compareVersions`): `test/connectorParts.test.ts`.
+- `normalizeEntry` (`connector.ts`, with `connectorName`): `test/normalizeEntry.test.ts`.
+
+The rest is schemas and short helpers, exercised by every server and adapter test that parses a request or response.
 
 ## Boundaries
-- Runtime dependency: `zod` only. Nothing from Node beyond `node:crypto` in `ids.ts`.
+- Runtime dependency: `zod` only. Nothing from Node beyond `node:crypto` in `ids.ts` and `connector.ts` (SHA-256 of the parts).
 - No I/O, no logging, no environment reads.
-- Never import MainSpace internals, adapter-core or any host adapter. Host-specific interpretation (for example Codex store normalization) stays in the adapter.
+- Never import MainSpace internals, adapter-core or any host adapter. Host-specific interpretation (for example Codex store normalization) stays in the adapter, with one exception decided in LLD 15 §6.10: the format of each host's MCP entry is read by `normalizeEntry` here, because MainSpace reads those entries itself and may share only this package with the adapters.
 - A change here is a contract change: update the LLD and `TESTING.md` in the same commit, on every platform (platform-uniformity rule).
 
 ## Testing
-No unit tests here (T3: no core functions). If a helper grows past a few lines, name it core in this file first.
+`npm test` runs the three files above. If another helper grows past a few lines, name it core in this file first.
 
 ## Do not
 - Add server- or adapter-specific logic. If only one side needs it, it does not belong here.
