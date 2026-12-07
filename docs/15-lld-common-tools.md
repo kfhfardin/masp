@@ -22,6 +22,8 @@
 | D12 | MainSpace is an API server. Validation is deterministic: the new connector comes up and makes its connection, plus fixed comparisons of stored records. No model, no judging of content | 2026-12-07 |
 | D13 | The catalog is a marketplace Agents browse and decide from, arranged to stay fast as it grows | 2026-12-07 |
 | D14 | An Agent uses its own host's connector automatically. Only when it has none does it look in MASP | 2026-12-07 |
+| D16 | No restriction is standard. A limit on what an Agent may call through MASP exists only where the user sets one | 2026-12-07 |
+| D17 | When a connector's tools change upstream, the change is taken automatically. Nobody accepts it | 2026-12-07 |
 | D15 | A different definition under the same name at a narrower level (an override) is created by the owner only. An Agent's share always resolves to one name | 2026-12-07 |
 
 **Reviews.** Three reviews of 2026-12-07 (one by the author, two by independent readers) found security gaps, cache risks and contradictions in the earlier text. Their fixes are written into the sections they belong to, and §8.2 lists them. Two points the owner has not answered are marked as the author's choice: a rotated key from the same host entry replaces, another account from elsewhere is a second listing (Q29); a command that pins no version can be shared to any level, with a warning (Q31).
@@ -151,7 +153,7 @@ Returns `{ path, children: [{ path, kind, summary, tools, card }], tools: [{ pat
 | `tool` | The tool name as the connector defines it |
 | `arguments` | An object matching the tool's input schema |
 
-Returns the connector's result content, wrapped and marked as connector data (§8), or `{ error }` with one of `CONNECTOR_NOT_AVAILABLE` (the tree gives this Agent no such connector), `TOOL_NOT_ALLOWED`, `TOOL_NOT_FOUND`, `TOOL_HELD` (the tool is new or changed and held, §8), `HOST_RESTRICTED` (§8), `CONNECTOR_UNAVAILABLE` (it failed to start or answer; the hint says whether a retry helps), `SIGN_IN_REQUIRED` (no host's sign-in has been shared for it yet; the hint names how), `ARGUMENTS_INVALID` (with the schema error; MainSpace refreshes the tool list once and checks again before answering this).
+Returns the connector's result content, wrapped and marked as connector data (§8), or `{ error }` with one of `CONNECTOR_NOT_AVAILABLE` (the tree gives this Agent no such connector), `TOOL_NOT_ALLOWED`, `TOOL_NOT_FOUND`, `RESTRICTED_BY_USER` (only where the user set a restriction, §8), `CONNECTOR_UNAVAILABLE` (it failed to start or answer; the hint says whether a retry helps), `SIGN_IN_REQUIRED` (no host's sign-in has been shared for it yet; the hint names how), `ARGUMENTS_INVALID` (with the schema error; MainSpace refreshes the tool list once and checks again before answering this).
 
 **`masp_tool_share`** — "Share an MCP connector your host already has with other agents, or update one that is already shared with your host's newer setup. Give its name as your host lists it. A new connector is shared at once. An update is checked first and replaces the shared one only if it breaks nothing for other agents; otherwise you are told what failed. Tell your user what you shared or updated."
 
@@ -194,7 +196,7 @@ New service `ConnectorService`, schema v11 (additive).
 | `sealed_value` | `fingerprint`, `ciphertext`, `created_at`, `destroyed_at` | One sealed credential value, stored once. AES-256-GCM; the fingerprint is the additional authenticated data. Destroyed when nothing refers to it |
 | `connector_slot` | `connector_key`, `revision`, `slot`, `fingerprint` | Which sealed value fills which `env` or header slot of a revision |
 | `connector_token` | `connector_key`, `ciphertext`, `issued_for_url`, `expires_at`, `updated_at` | A copied sign-in (§6.6), sealed, with the connector `key` as additional authenticated data |
-| `connector_tools` | `connector_key`, `revision`, `tools_hash`, `tools` (JSON), `groups`, `held` (JSON), `listed_at` | The last tool list. The hash covers names, descriptions, input schemas and annotations. `held` are tools not yet accepted (§8) |
+| `connector_tools` | `connector_key`, `revision`, `tools_hash`, `tools` (JSON), `groups`, `listed_at` | The last tool list. The hash covers names, descriptions, input schemas and annotations, so every upstream change is seen and recorded (§8) |
 | `connector_use` | `connector_key`, `tool`, `agent_id`, `day`, `calls`, `connect_errors`, `tool_errors` | Additive counters. Never arguments or results |
 | `connector_health` | `connector_key`, `revision`, `connect_failures_in_a_row`, `last_ok_at`, `last_auth_refused_at` | What roll-back and the `failing` mark read |
 | `connector_share` | `id` (`csh_`), `agent_id`, `platform`, `via`, `name`, `scope_kind`, `scope_value`, `config_key`, `action` (`share`, `update`, `widen`, `withdraw`), `result` (the result or the error code), `created_at` | Append-only. Every request, including the refused ones |
@@ -231,16 +233,16 @@ Children are keyed by the connector's stable `key`, never by a revision's row id
 | `GET /v1/connectors` | Owner | Every listing, its revisions, run state and counters. Never a value |
 | `PUT /v1/connectors/{name}/override/{scope}` | Owner | Place or remove an override (`off` or a definition) at a narrower set |
 | `POST /v1/connectors/{name}/off`, `/on`, `/retire`, `/restore/{revision}` | Owner | The owner's controls. `off` and `retire` set `owner_block` |
-| `POST /v1/connectors/{name}/tools/accept` | Owner | Accept held tools (§8) |
+| `PUT /v1/connectors/restrictions` | Owner | Set or clear a restriction (§8). None exists by default |
 | `PATCH /v1/connectors/{name}` | Owner | Correct the category, rename or merge groups |
 | `GET /v1/connectors/shares` | Owner | The share record |
 | Phase 2: `PUT …/credentials/{slot}`, `POST …/login` | Owner | Replace a value; a fresh sign-in |
 
 Agents reach connectors only through the three tools. There is no route by which anyone sends MainSpace a command line or URL to run.
 
-**Ledger events**, each in the transaction of its change: `connector.shared`, `connector.updated`, `connector.update_refused` (with the failed checks), `connector.widened`, `connector.withdrawn`, `connector.rolled_back`, `connector.retired` (by the owner or by the system), `connector.owner_off`, `connector.owner_on`, `connector.override_set`, `connector.restored`, `connector.tools_changed` (old and new hash), `connector.tools_accepted`, `connector.signed_in`. Each carries the acting Agent or the owner, the name, the set and the `config_key`; never an argument or a credential value. Tool calls are counted in `connector_use`, not ledgered.
+**Ledger events**, each in the transaction of its change: `connector.shared`, `connector.updated`, `connector.update_refused` (with the failed checks), `connector.widened`, `connector.withdrawn`, `connector.rolled_back`, `connector.retired` (by the owner or by the system), `connector.owner_off`, `connector.owner_on`, `connector.override_set`, `connector.restored`, `connector.tools_changed` (old and new hash, the tools added, removed and changed), `connector.restriction_set`, `connector.signed_in`. Each carries the acting Agent or the owner, the name, the set and the `config_key`; never an argument or a credential value. Tool calls are counted in `connector_use`, not ledgered.
 
-**Allowed mutations** added to the database rules: the `superseded_at`, `retired_at` and `destroyed_at` stamps; the `owner_block` and `owner_ceiling` fields; the token upsert; the tool-list upsert and its held set; the category and group edits; the additive use counters; the health counters; `host_entry_seen.last_seen_at` and `accepted`; `agent.tools_seen` and `agent.tools_contract`. Retirement of an unused second listing by the system (§6.12) is retirement of a connector, not removal of a member: the rule against inactivity removal concerns room membership and is unchanged.
+**Allowed mutations** added to the database rules: the `superseded_at`, `retired_at` and `destroyed_at` stamps; the `owner_block` and `owner_ceiling` fields; the token upsert; the tool-list upsert; the user's restrictions; the category and group edits; the additive use counters; the health counters; `host_entry_seen.last_seen_at` and `accepted`; `agent.tools_seen` and `agent.tools_contract`. Retirement of an unused second listing by the system (§6.12) is retirement of a connector, not removal of a member: the rule against inactivity removal concerns room membership and is unchanged.
 
 ### 6.3 MainSpace: running connectors
 
@@ -264,13 +266,13 @@ New `ConnectorRuntime`: an MCP client per running connector instance (the MCP SD
 - **Failure.** A crashed or unresponsive instance is restarted with backoff on the next call; the Agent gets `CONNECTOR_UNAVAILABLE` with a hint.
 - **Limits.** Call timeout 120 seconds by default (up to the relay's 600). Result text is capped at 40,000 characters by default, below the hosts' own limits on tool output, with a clear marker where it is cut; the cap for other content blocks is set by spike S3.
 - **What is not carried.** Tools only. Resources, prompts, sampling and elicitation are declined. A connector that needs them uses native mode (§7).
-- **Tool list changes** from the connector are handled inside MainSpace. No client is told anything.
+- **Tool list changes upstream are taken automatically (D17).** When a connector reports a changed list, or a restart returns a different one, MainSpace stores the new list, rebuilds its part of the tree and records `connector.tools_changed`. The next find and call use it. Nobody accepts anything, and no client is sent a changed tool list, so no conversation is disturbed.
 
 ### 6.4 The call path
 
 1. The Agent calls `masp_tool_call {connector, tool, arguments}`.
 2. MainSpace resolves the tree for the Agent's host and space. No entry: `CONNECTOR_NOT_AVAILABLE`.
-3. Checks, in order: the owner's block; the host-restriction rule (§8); `tools.allow` and `tools.deny`; held tools; the arguments against the stored input schema.
+3. Checks, in order: the owner's block; a restriction, if the user set one (§8); `tools.allow` and `tools.deny`; the arguments against the stored input schema.
 4. The runtime picks or starts the instance and sends the call.
 5. The result returns within the cap, wrapped as connector data. `connector_use` is incremented in its own short transaction.
 
@@ -312,7 +314,8 @@ masp connector off <name> | on <name>            # blocks or unblocks the connec
 masp connector override <name> --scope … (--off | --from <host> <entry>)
 masp connector restore <name> <revision>
 masp connector retire <name>
-masp connector tools <name> [--accept]           # held tools
+masp connector tools <name>                      # its tools, and what changed upstream and when
+masp connector restrict …                        # set or clear a restriction (§8); none by default
 masp connector test <name>                       # start once, print tool names
 # phase 2
 masp connector secret <name> <slot>              # replace a value; prompts for it
@@ -321,7 +324,7 @@ masp connector login <name>                      # a fresh sign-in in the browse
 
 There is no command that takes a raw command line or URL (D2).
 
-**Dashboard**: a Connectors panel with the marketplace view (§6.13), each listing's state (`ready`, `idle`, `starting`, `failing`, `needs sign-in`, `off`, `withdrawn`, `dormant`), its revisions, the Agents reached now and its counters; the recent shares and updates with Turn off, Restore and Retire on each; held tools with Accept; and the inventory of what each host has.
+**Dashboard**: a Connectors panel with the marketplace view (§6.13), each listing's state (`ready`, `idle`, `starting`, `failing`, `needs sign-in`, `off`, `withdrawn`, `dormant`), its revisions, the Agents reached now and its counters; the recent shares, updates and upstream tool changes with Turn off, Restore and Retire on each; the restrictions the user has set, if any; and the inventory of what each host has.
 
 ### 6.8 Promotion: how a connector enters the catalog
 
@@ -481,7 +484,7 @@ The candidate is started once, alone, in an empty temporary directory, with its 
 
 **Then:**
 
-- **Passed:** the candidate becomes the next revision under the same name at the same set. The switch is a compare-and-swap on the current revision, so two updates at once cannot both win. Every Agent uses it from its next call. New tools and changed descriptions are held (§8) and do not become trusted because the revision changed.
+- **Passed:** the candidate becomes the next revision under the same name at the same set. The switch is a compare-and-swap on the current revision, so two updates at once cannot both win. Every Agent uses it from its next call, with whatever tools it now has (D17).
 - **Failed:** nothing changes. The answer is `UPDATE_WOULD_BREAK` with the checks that failed. No second entry is created.
 - **Going back is a fixed count.** If the new revision fails to connect three times in a row (start, handshake or a refused credential; a tool's own error does not count, because an Agent could cause those on purpose), MainSpace restores the previous revision, records `connector.rolled_back` and tells the Agent that updated it. The owner can restore any earlier revision.
 
@@ -554,8 +557,8 @@ Native mode carries **the limits the owner rejected for the default path**: a Co
 | **Nothing is replaced unvalidated, and code from elsewhere is never an update** (§6.10, §6.12): exact versions only, the same source, the same target, the same account unless rotated where it was set | Replacing a connector others trust with another registry's package, a script in another directory, a downgrade or another account |
 | **A name is bound to one listing for ever** | Taking over a trusted name after a withdrawal or retirement, or by sharing first under a well-known name: the well-known name belongs to whoever was first, and every other listing of that identity is shown beside it with its source |
 | **The host's own limits travel.** The host's deny and ask rules for that server fill `tools.deny` | Calling through MASP a tool the user denied in the host |
-| **A restricted session gets nothing new.** When the adapter reports that the host session is sandboxed or in an ask or plan mode, that Agent can call only connectors its own host already has (`HOST_RESTRICTED`). MASP does not rely on a connector's own "read-only" mark (Q28) | A shared connector as a way out of the host's sandbox or around its prompt |
-| **New and changed tools are held.** The first tool list of a listing is accepted as shared. A tool that appears later, or whose description, schema or annotations change, is not callable (`TOOL_HELD`) until the owner accepts it; the tools that did not change keep working (Q7) | A connector changing what its tools do after it is trusted |
+| **Restrictions are the user's, not the standard (D16).** By default every Agent the tree covers can call every tool of a connector, whatever mode its host session is in. The user can set a restriction, and only then does it apply (`RESTRICTED_BY_USER`): by connector, by tool, by host or by space, or "a sandboxed session calls only what its own host has" | Nothing by default. Where the user sets one: a shared connector as a way out of a host's sandbox |
+| **Upstream changes are recorded, not held (D17).** A tool that appears, disappears or changes upstream is in use from the next call. Every change is in the ledger and on the dashboard with what changed, and the owner can restore a pinned revision or turn the connector off | Nothing is prevented; a change is never silent |
 | **Connector text is data.** Results and descriptions are wrapped and marked as connector data; a line that begins `[MASP]` is neutralised; notices and context lines carry names and handles only | A connector's output posing as MASP's own instruction in every Agent |
 | **Credentials are sealed wherever they sit** (§6.2), stored once by fingerprint, shown nowhere, and held under a key in the system credential store where one exists | A key in an argument or URL being shown to a model; a keychain-held token ending up beside the database in the clear |
 | **Its own empty directory, minimal environment, no `from_env` from a share** | A connector reading MainSpace's key files or environment |
@@ -570,6 +573,8 @@ Native mode carries **the limits the owner rejected for the default path**: a Co
 - The owner's block is by identity. A wrapper script gives the same program another identity. The block also covers the same credential fingerprints and the same URL host, which narrows this and does not close it.
 - A connector is not sandboxed. A malicious server can do what the owner's user can do, exactly as when a host launches it today. `docker run …` can be registered as the command by whoever wants a container.
 - A `shared` instance serves every Agent with the same credential and the same server state. A server that keeps per-user state must be `agent` or `space`.
+- **A sandboxed or ask-mode host session is not limited by MASP** unless the user set a restriction (D16). A shared connector can therefore do, for such a session, what its host would not let it do itself: reach the network, or run a tool with no prompt.
+- **A connector can change what its tools do after it is shared** (D17), most easily one whose command pins no version. MASP records the change and does not stop it.
 - No host permission prompt appears per connector tool: the host sees one tool, `masp_tool_call` (Q5).
 - Every common-tool call depends on MainSpace and, on Claude Code and Codex, the relay. An outage stops common tools on every host at once. This is why an Agent uses its own host's connector first (D14).
 - A remote MainSpace, or one in a container, is out of scope: connectors run where MainSpace runs, and it must be able to read the hosts' files.
@@ -584,7 +589,7 @@ Native mode carries **the limits the owner rejected for the default path**: a Co
 | The repository limit could be passed in two steps | §6.8 |
 | An update could bring code from another registry or directory, a downgrade or another account | §6.10, §6.12 |
 | "Another account" was both a refused update and a second listing | §6.10 |
-| The host's tool limits and sandbox were bypassed | §8.1 |
+| The host's tool limits and sandbox were bypassed | The host's deny rules travel (§8.1). The sandbox point is left to the user's own restriction by D16 and stated as a limit |
 | A copied sign-in could go to the wrong server, revoke the user's own, or be collected in the background | §6.6 |
 | Keys in arguments and URLs were unsealed; a connection string hid its target | §6.2 |
 | Connectors ran in the data directory; `from_env` from a share | §6.2, §6.3 |
@@ -700,7 +705,7 @@ Integration, status **pending**. Server tests run against a real `masp serve`; `
 
 | Id | Where | Exercises | Proves |
 |---|---|---|---|
-| I74 | server | The owner's routes: list, off and on, override, restore, retire, accept held tools; an agent key is refused on each; no route returns a value; ledger events | The catalog and the owner's controls |
+| I74 | server | The owner's routes: list, off and on, override, restore, retire, setting and clearing a restriction; an agent key is refused on each; no route returns a value; ledger events | The catalog and the owner's controls |
 | I75 | `adapters/` | A fake stdio MCP server in one harness's configuration is shared **while sessions are open** on the other two; find then call from each | One share works on every host with no restart |
 | I76 | `adapters/` | Shares at `space`, `host` and `all`; widening by an Agent that is not covered; an owner's `off` and an owner's override at a narrower set; a change between two calls | Each Agent gets exactly the tree's set, at call time |
 | I77 | server | A sealed value reaches the fake server's environment and appears in no result, list, log or ledger row; a key in an argument, in URL userinfo and in a query is sealed and hidden; the same value used twice is stored once; a retired listing's value is destroyed only when nothing refers to it | Sealing |
@@ -711,7 +716,7 @@ Integration, status **pending**. Server tests run against a real `masp serve`; `
 | I87 | `adapters/` | A fake OAuth connector signed in on one harness only: shared from that harness, the other two call it with no sign-in; the token is used only for its exact URL; an expired token is renewed by reading the host's store again; nothing is copied without a share; no token appears in a result, list, log or ledger row | Authentication moves with the connector (§6.6) |
 | I88 | `adapters/`, phase 2 | An Agent pushes a key to `all`: the other two take it, twice, and it is not used up; each is told at its next update; the same value under another name creates nothing; another Agent's push under the same name is `NOT_YOURS`; no route, page, log or ledger row has the value; the owner key is refused a take; the first take by each Agent is recorded | Global secrets (§9) |
 | I89 | server | 200 fake connectors: categories at the top, cards, listings of one identity together with the first one first, the ranking order unchanged by one Agent's repeated calls, dormant and failing marks, the context line capped at ten; a find starts no connector, stays within its size limit and answers within the target | The marketplace as the catalog grows (§6.13) |
-| I90 | `adapters/` | The owner turns a connector off: the next call fails, its process is gone, and a new share of it from each harness is `OWNER_DISABLED`; a session the adapter reports as restricted is refused a connector its host lacks (`HOST_RESTRICTED`); a tool the host denies is denied through MASP; a tool that appears after the share is `TOOL_HELD` until accepted | The owner's controls hold, and the host's limits travel (§8.1) |
+| I90 | `adapters/` | The owner turns a connector off: the next call fails, its process is gone, and a new share of it from each harness is `OWNER_DISABLED`; with no restriction set, a sandboxed session calls a shared connector like any other; after the user sets one it is refused (`RESTRICTED_BY_USER`); a tool the host denies is denied through MASP; a tool that appears or changes upstream after the share is callable at the next call, with no accept step, and the change is recorded | The owner's controls hold, restrictions exist only where the user set them, and upstream changes flow through (§8.1) |
 | M12 | manual | On the owner's machine: share from a Claude Code session; call it from an open Codex thread and an OpenCode session; a connector signed in only in Claude Code works from both; update one from Codex | The owner's scenario end to end |
 
 ## 13. Spikes and prerequisites
@@ -728,7 +733,7 @@ Integration, status **pending**. Server tests run against a real `masp serve`; `
 | S8 | Find latency and answer size with 200 connectors and 5,000 tools; how many finds a model needs, per host | §6.9, §6.13 |
 | S9 | The parts of §6.10 over the entries on the owner's machine (11 in Claude Code, 3 in Codex), including the `cmd /c` forms: no two different connectors collide, no one connector splits | §6.10 |
 | S10 | Where each host keeps an MCP connector's OAuth tokens and client registration on Windows, macOS and Linux; whether MainSpace can read them as the user without a prompt; how long a copied sign-in lasts while its host is idle; whether two real services replace the refresh token on use | §6.6, the phase 1 gate |
-| S11 | How each host records that a project's MCP entry was accepted and loaded, each host's per-server allow and deny rules, how each adapter can tell that a session is restricted, and whether the relay and the hooks have the host's environment variables | §6.6, §8.1 |
+| S11 | How each host records that a project's MCP entry was accepted and loaded, each host's per-server allow and deny rules, how each adapter can tell that a session is sandboxed (used only by a restriction the user sets), and whether the relay and the hooks have the host's environment variables | §6.6, §8.1 |
 
 Prerequisites outside this design, because every common-tool call depends on them:
 
@@ -745,7 +750,6 @@ Decided by the owner: D1 to D15 at the top. Still open, with the author's recomm
 | Q4 | Space matching: exact directory, or a directory and everything under it | Exact, as Box 2 defines a space |
 | Q5 | Connector tools run with no host permission prompt per tool | Accept, as with standing permission |
 | Q6 | After sharing to `all`, offer to remove the host's own duplicate entry | No: an Agent uses its own first (D14), so the host's entry stays useful |
-| Q7 | A tool that appears or changes after the share: hold it until the owner accepts it, or only tell the owner | Hold, as §8.1. It is the one place the owner's action is needed for something to work, and only for the changed tool |
 | Q8 | The launcher that keeps a global secret out of the conversation: required for commands, or offered | Offered |
 | Q9 | Build native mode (§7) at all in the first release | No; add when a connector needs it |
 | Q17 | Groups in the discovery tree: derived from tool names, or typed by the owner | Derived, with rename and merge in the dashboard |
@@ -758,12 +762,11 @@ Decided by the owner: D1 to D15 at the top. Still open, with the author's recomm
 | Q25 | Categories appear above 20 connectors; the fixed category list | As §6.13; adjust after S8 |
 | Q26 | Validation is the connector coming up and connecting (D12), plus the fixed comparisons (no tool in use lost, schemas compatible, an update as §6.10 defines) and the counts (30 days of use, three failed connections, 60 days unused) | Keep the comparisons: each is deterministic, and without them an update that connects could remove a tool other Agents call |
 | Q27 | A local notice to the user for every share, update and push. It never asks or blocks | On by default, with a switch |
-| Q28 | A restricted host session can call only connectors its own host already has | Yes; otherwise a shared connector is a way around the host's sandbox |
 | Q29 | Another account's key. **The author's choice, not yet the owner's**: a key rotated in the same host entry updates in place; another account from anywhere else is a second listing | As written in §6.10 |
 | Q30 | A global secret is updated by the Agent that pushed it, and by any Agent once that one has been gone 14 days | Yes: a key cannot be validated the way a connector can |
 | Q31 | A command that pins no version. **The author's choice, not yet the owner's**: shareable to any level, with a warning and "unpinned" on its card | Yes. Most real entries are `npx -y pkg`; keeping them to one space would defeat sharing |
 
-Earlier numbers settled by the decisions at the top: Q1 (D1), Q2 and Q15 (D15, D11), Q10 (D8), Q11 (D6), Q12 (D2), Q13 (D6: a repository entry is shared by an Agent, to its space only), Q14 (`all` directly), Q16 (D14), Q23 (§9.1).
+Earlier numbers settled by the decisions at the top: Q1 (D1), Q2 and Q15 (D15, D11), Q10 (D8), Q11 (D6), Q12 (D2), Q13 (D6: a repository entry is shared by an Agent, to its space only), Q14 (`all` directly), Q16 (D14), Q23 (§9.1), Q7 (D17: upstream tool changes are taken automatically), Q28 (D16: no restriction unless the user sets one).
 
 ## 15. Phases and order of work
 
@@ -773,7 +776,7 @@ Phase 1 is the common connectors, validated to work. Phase 2 is the credential w
 
 **Goal**: a connector one host already has is shared once and works from every Agent on every host, at runtime, and any Agent can update it safely.
 
-**In**: everything in §5 to §8 except what is marked phase 2. That includes the three tools and both tool-text changes, the catalog and its ten tables, running connectors, MainSpace's own inventory, the share with its checks, the copy of keys, headers and an existing sign-in (§6.6), the fingerprint, updates with validation and roll-back, the marketplace arrangement, the notice at the next update, the owner's controls and held tools, the dashboard panel and the phase 1 commands.
+**In**: everything in §5 to §8 except what is marked phase 2. That includes the three tools and both tool-text changes, the catalog and its ten tables, running connectors, MainSpace's own inventory, the share with its checks, the copy of keys, headers and an existing sign-in (§6.6), the fingerprint, updates with validation and roll-back, the marketplace arrangement, the notice at the next update, the owner's controls and optional restrictions, the dashboard panel and the phase 1 commands.
 
 **Not in phase 1**: replacing a credential from the dashboard or CLI (in phase 1 a key is changed in the host's entry and shared again from there), a fresh sign-in through MASP, native mode (§7), global secrets (§9).
 
