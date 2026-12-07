@@ -432,24 +432,25 @@ It names the connector, the Agent that shared it and the reach. Several changes 
 
 **What an update is.** An Agent whose host has the same connector (the same identity, §6.10) in a different setup calls `masp_tool_share` with its name. That is a candidate revision of the existing entry, not a new entry.
 
-**Validation, done by MainSpace before anything is replaced.** Nobody is asked. The candidate is started on its own, beside the running one, and must pass every check:
+**Validation is deterministic (owner, 2026-12-07).** MainSpace is an API server and does only what an API can do. It uses no model and judges no content: it does not read what a tool says it does, does not try a tool to see whether the answer is right, and does not decide whether a connector is good. **The validation is that the new connector comes up and makes its API connection.** Everything else in the table is a fixed comparison of two records MainSpace already holds. The same input always gives the same result.
+
+Nobody is asked. The candidate is started on its own, beside the running one:
 
 | Check | Passes when |
 |---|---|
-| It starts and lists its tools | Within the start timeout, with the candidate's own sealed credentials |
-| It authenticates | A call to a tool the connector marks read-only succeeds, or, where it has none, the tool list itself required authentication |
-| No tool is lost | Every tool name of the current revision that any Agent called in the last 30 days is still there. A removed tool nobody uses is reported, not fatal |
-| No call is broken | For each tool that stays, the input schema is backward compatible: no new required field, no removed or renamed field, no narrowed type or enum |
-| It is an upgrade | The pinned version is not lower than the current one, and a pinned version is never replaced by an unpinned one |
-| It reaches the same service | The same URL, or the same package and the same target arguments (a different database or tenant is a different connector, below) |
-| The account does not change under working Agents | The credential fingerprint is the same; or the current credential is failing authentication, in which case the update is a **repair** and is allowed (Q29) |
+| **It comes up and connects** (the validation itself) | The process starts or the URL answers, the MCP handshake completes and `tools/list` returns, within the start timeout, with the candidate's own sealed credentials. For a remote connector the server accepted the credential on that request |
+| No tool is lost (a comparison of two stored lists) | Every tool name of the current revision that `connector_use` shows was called in the last 30 days is in the new list. A removed tool nobody uses is reported, not fatal |
+| No call is broken (a comparison of two JSON schemas) | For each tool that stays: no new required field, no removed field, no changed type, no removed enum value. Field by field, no interpretation |
+| It is an upgrade (a comparison of two version strings) | The pinned version is not lower than the current one, and a pinned version is never replaced by an unpinned one |
+| It is the same service (a comparison of two hashes) | The same `identity` and the same target part of `config_key` (a different database or tenant is a different connector, below) |
+| The account does not change under working Agents (a comparison of two fingerprints) | The credential fingerprint is the same; or the current revision's last connection was refused for its credential, in which case the update is a **repair** and is allowed (Q29) |
 | The host accepted it | The rules of §8.1 rows 1 and 2 apply to an update exactly as to a first share |
 
 **Then:**
 
 - **Passed:** the candidate becomes the next revision at the same name and the same set. Every Agent uses it from its next call and is told at its next update (`github updated from 2025.4.8 to 2025.6.1 by @codex-bb39`). New tools and changed descriptions are held as §8 describes (Q7) and do not become trusted just because the revision changed.
 - **Failed:** nothing changes, and the answer is `UPDATE_WOULD_BREAK` with the checks that failed, so the Agent can fix its host's entry and try again. No second entry is created.
-- **Watched after the switch.** The previous revision is kept with its sealed values. If, over its first 20 calls or its first hour, the new revision's error share is clearly worse than the old one's was, MainSpace puts the previous revision back by itself, records `connector.rolled_back` and tells the Agent that updated it. The MainSpace owner can also restore any earlier revision.
+- **Watched after the switch.** The previous revision is kept with its sealed values. The rule for going back is a fixed count, not a judgment: if the new revision fails to connect three times in a row, or more than half of its first 20 calls return a connector error where the old revision's last 20 did not, MainSpace puts the previous revision back by itself, records `connector.rolled_back` and tells the Agent that updated it. The MainSpace owner can also restore any earlier revision.
 
 **A second listing only when it is really another thing.** The same package pointed at another database, another tenant or another account that must exist beside the first is not an update. It becomes its own entry with a suffixed name (`postgres_2`), and the marketplace shows it with the first (§6.13). To keep that from becoming a dead list:
 
@@ -481,6 +482,7 @@ Every share, update, refusal and automatic roll-back is recorded with the acting
 └── secrets         global secrets (§9), names only
 ```
 
+- **Nothing here is judged by a model.** MainSpace computes every card, category and rank from its own counters and fixed tables.
 - **Categories** are a short fixed list (`code`, `data`, `web`, `files`, `messages`, `cloud`, `documents`, `other`). A connector's category is derived from the words of its tool names and descriptions when its tool list is stored, by a fixed keyword table: no model, no outside service. The MainSpace owner can correct it.
 - **A listing card**, returned for each connector in a find: the name, one line, the category, the Agent that pushed it, the tool count, how many Agents called it in the last 30 days, its calls and error share, when it was last used, whether its version is pinned, and `also native on this host`. These are MainSpace's own counters (`connector_use`); nothing comes from the connector except its one line, which is cut and marked as data.
 - **Ranking.** A search orders by keyword match first, then by use in the Agent's own space, then by use overall, then by a low error share. The same query and the same catalog give the same order.
@@ -631,7 +633,7 @@ Names of both kinds use one form, `^[a-z][a-z0-9_]{0,39}$`, and are unique acros
 - `@masp/adapter-core`: the context line and the MASP rules sentence in `renderContext`; the change notice (`toolChangeNotice`, in the one notice per prompt it shares with LLD 16's digest).
 - Adapters: the three tools in OpenCode's tool set and the relay catalog; relay concurrency for find and call; the Claude Code hook's tool lists.
 - `@kfhfardin/masp-adapter`: the inventory reader, the host-entry reader behind `masp_tool_share` and `share` (and §7's watcher step, only if native mode is built).
-- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `validateUpdate` (the checks of §6.12 over two tool lists and two definitions), `sealCredential`, `toolChangeNotice` (what an Agent is owed since its last update, and its text); in phase 2 `secretFingerprint` and `GlobalSecretService.put` (§9.5).
+- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `validateUpdate` (the fixed comparisons of §6.12 over two tool lists and two definitions; a pure function, no model, no network), `sealCredential`, `toolChangeNotice` (what an Agent is owed since its last update, and its text); in phase 2 `secretFingerprint` and `GlobalSecretService.put` (§9.5).
 - Documents: `AGENTS.md` (scope, tool count 25, allowed mutations, id prefixes), package `AGENTS.md` files, `DEPLOY.md`, `README.md`, HLD Appendix A, LLD 08 §9 for the relay concurrency.
 - **Cost**: three tool definitions are added to every request of every Agent, once. Their text is fixed. The context line is names only. Measured before and after with the LLD 11 counters (spike S2).
 
@@ -707,7 +709,7 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q23 | A push under an existing name with a different value | **Settled (owner, 2026-12-07):** only the Agent that pushed it updates it; any other Agent is refused and uses its own name |
 | Q24 | Global secrets reach every Agent only (`all`), or also follow the tree (a host, a space) | `all` only, as the owner described; narrower sets later if wanted |
 | Q25 | The 20-connector threshold at which the top of the tree becomes categories, and the fixed category list | As §6.13; adjust after S8 |
-| Q26 | The validation thresholds: tools counted as in use over 30 days; roll-back judged over the first 20 calls or the first hour; an unused second listing retired after 60 days | As §6.12; adjust after phase 1's measurements |
+| Q26 | Validation is the connector coming up and connecting (owner, 2026-12-07). The fixed comparisons added to it (no in-use tool lost, schemas compatible, no downgrade, same service, same account), and the counts (30 days of use, the first 20 calls, 60 days unused) | Keep the comparisons: each is deterministic, and without them an update that connects could still remove a tool other Agents call. Say if validation should be the connection alone |
 | Q29 | An update that changes the credential (another account's key) while the current one works | Refused: nothing can show that a different account breaks nobody. Allowed as a repair when the current credential fails authentication |
 | Q30 | Global secrets: any Agent may update one too, or only the Agent that pushed it | Only the Agent that pushed it, as written in §9: a key cannot be validated the way a connector can. Say if any Agent should |
 | Q27 | A local notice to the user for every share, update and push. It never asks or blocks | On by default, with a switch. It is the only way a person learns of a share made by a misled Agent |
