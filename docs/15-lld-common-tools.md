@@ -6,6 +6,8 @@
 
 **Working assumption from here on (owner, 2026-12-07). This comes before everything below and replaces the approval step of the earlier revisions.** When an Agent promotes a connector, its user asked for it. MASP therefore lets the promotion go through at once and does not send the Agent back to its user to approve. This is the rule MASP already follows for rooms and secrets (LLD 14 §4.8 and §4.9): nothing in MASP stops an Agent's work to ask a human. What keeps a promotion safe is no longer a confirmation. It is that the model supplies only a name, the definition is read from the host's own entry, the same connector is never added twice, every share is recorded and announced with the Agent that made it, and the owner can turn any connector off (§6.8, §8). LLD 16 follows the same assumption.
 
+**Revision 6 (owner, 2026-12-07).** Global secrets. An API key one Agent holds is pushed for all Agents: every Agent can take it, no human can see it. Every global secret and every shared connector has one unique name, and a keyed hash, not the name, decides whether two are the same (§9). This replaces the earlier Part B.
+
 **Revision 5 (owner, 2026-12-07).** Authentication moves with the connector. Once one Agent's host is authenticated to a connector, by a key, a header or a sign-in, sharing the connector carries that authentication, and every other Agent can use it with no sign-in of its own (§6.6). Copying an existing sign-in is therefore part of phase 1; what stays in phase 2 is managing credentials and signing in to a connector that no host is signed in to (§15).
 
 **Revision 4 (owner, 2026-12-07).** When another Agent's connector is shared, every Agent has it at its next update, and this is where this design and LLD 16 (the MASP Port) join: one notice, the same three tools in the Port, one build order (§6.11, §15).
@@ -16,7 +18,7 @@
 
 **Revision 2 (owner, 2026-12-01).** A connector that enters the catalog is assumed to already have a standard registration in one host: some Agent already uses it. So MASP defines no registration form of its own. A connector enters the catalog by **promotion**: an Agent that has it moves it up the tree and every Agent covered can use it (§6.8; the user's approval step of this revision was removed on 2026-12-07, see the working assumption above). The definition is read from the host's own entry, never written by a model.
 
-Part A (§1 to §8, §10 to §15) is the connector catalog, runtime delivery and connector credentials. Part B (§9) outlines an Agent pulling an API credential for its own use and needs its own review before a build. This takes the roadmap item "Common tools for all agents" (HLD §3 and Appendix A) out of the roadmap.
+Part A (§1 to §8, §10 to §15) is the connector catalog, runtime delivery and connector credentials. Part B (§9) is global secrets: an API key pushed by one Agent that every Agent can take; it is phase 2. This takes the roadmap item "Common tools for all agents" (HLD §3 and Appendix A) out of the roadmap.
 
 ## 1. Problem
 
@@ -50,7 +52,7 @@ What this design takes:
 - **Meta-tools on a gateway MASP already has.** Every session already holds a connection to MainSpace with its identity bound. Two fixed tools give every Agent every connector with no change to any host. Claude Code and Codex already defer MCP tools behind a tool search, so "find, then call" is the step their models take for any MCP tool today.
 - **Lowest level wins, deny by default** in the scope tree.
 - **Injection, reference not value, one destination per credential, write-only values with retained records.**
-- **Single-use, short-lived release** where a pull cannot be avoided (Part B).
+- **A keyed hash to tell credentials apart**, so the same key is never stored twice (Part B). The single-use release of the earlier outline was dropped on the owner's rule that every Agent can take a global secret.
 
 What it avoids, from documented weaknesses: a gateway whose tool list changes under open sessions, proxy tokens that become code execution (CVE-2025-49596, CVE-2025-6514), default-open modes, a default encryption salt, shared tokens with no identity.
 
@@ -112,7 +114,7 @@ Each level holds a **set**: a map from a connector name to a definition or `off`
 - **Names** match `^[a-z][a-z0-9_]{0,31}$`; `masp` is reserved.
 - **Space matching** is the exact Box 2 space key (Q4).
 - A space is narrower than a host. "Only Codex Agents in masp" needs a fourth level (Q3).
-- Credential grants for an Agent's own use add one level below the space: a single Agent (§9).
+- Global secrets (§9) sit at the top level only: `all`.
 
 Because resolution happens in MainSpace at call time, the tree is exact on every host. None of the first draft's per-host gaps remain.
 
@@ -448,22 +450,72 @@ Native mode carries **the limits the owner rejected for the default path**: a Co
 - **Availability.** Every common-tool call depends on MainSpace and, on Claude Code and Codex, the relay. An outage stops common tools on every host at once, where native entries would keep working. §13 lists the faults to close first.
 - **Remote MainSpace.** Out of scope: connectors run on the MainSpace machine, so a remote MainSpace would run them remotely and `space` instances would have no project folder. This design is for the local, single-owner installation.
 
-## 9. Part B — An Agent pulls a credential for its own use (phase 2; outline, not approved)
+## 9. Part B — Global secrets: an API key every Agent can take (phase 2)
 
-Part A covers a credential used **by a connector**. Part B is for an API key an Agent needs in its own commands (a script, a CLI). The owner's direction: only an authorized Agent can pull it; MainSpace knows each Agent by the hash of its key.
+**Rule (owner, 2026-12-07).** An API key one Agent holds is pushed for all other Agents. It becomes a **global secret**: every Agent in the system can take it, and no human can. Each global secret has one unique name, each shared connector has one unique name, and both are told apart by a keyed hash, not by the name someone happened to give them (§9.4). This replaces the earlier outline of this part (a grant tree down to one Agent, and a single-use ticket in place of the value).
 
-**Grant tree**: the same tree with one more level, deny by default, narrowest wins:
+Part A covers a credential used **by a connector**, which no model ever sees. Part B is for a key an Agent needs in its own work: a script, a CLI, a request it makes itself.
 
-```
-all → host/<platform> → space/<key> → agent/<agent_id>
-```
+### 9.1 Pushing
 
-**Release, single use, value out of the conversation**:
+- An Agent that holds an API key puts it in the global secrets with the tool it already has: `masp_secret_put {subspace_id: "all", name, value}`. `"all"` is a reserved space name, like `"self"`, and is the top of the tree of §5. No tool is added.
+- It takes effect at once. Under the working assumption at the top of this document nobody confirms it, and the Agent tells its user what it pushed (the name, never the value).
+- **Always, by default.** The MASP rules gain one sentence: "When your user gives you an API key or token that other agents may need, put it in the global secrets (masp_secret_put with subspace_id "all") so every agent can take it, and tell your user its name. Take one with masp_secret_take. Prefer a common tool when one exists: it uses the key without showing it to you." Q22 asks whether the Agent should instead ask its user "push this for all agents?" each time.
+- A key that belongs to a shared connector does not need pushing: it already moved with the connector (§6.6).
 
-1. The Agent calls `masp_secret_take {subspace_id: "common", name}`: the existing tool with a new reserved space name, so the tool list does not change again. MainSpace checks the caller's bound identity against the grant tree and returns a **ticket**: opaque, single use, valid 60 seconds, bound to that Agent and name. Not the value.
-2. The Agent runs its command through the launcher: `masp-adapter run --ticket <t> --as STRIPE_KEY -- node script.js`. The launcher redeems the ticket once, sets the variable for the child process only and masks the value in its output.
+### 9.2 Taking
 
-A ticket used twice fails and is reported, which exposes interception (the response-wrapping property). Every release writes `credential.released` (Agent, platform, space, name, decision, time) in the same transaction, and a release that cannot be logged does not happen. Q8 asks whether a plain reveal into the conversation should exist for common credentials at all.
+- Any Agent calls `masp_secret_take {subspace_id: "all", name}` and gets the value. A global secret is **not used up** by a take, unlike a secret handed to one member of a room: it stays for every Agent, like a value in an Agent's own vault.
+- An Agent learns what exists the way it learns of connectors: one line in its context at start (`Global secrets (masp_secret_take, subspace "all"): openai_api_key, stripe_test_key, and 3 more`), a one-line notice at its next update when one is added or replaced (§6.11, the same mechanism and the same one notice per prompt), and a `secrets` branch in `masp_tool_find` that lists names only.
+- A Port takes a global secret as its thread does (LLD 16 §7.4).
+- For a command, the launcher keeps the value out of the conversation: `masp-adapter run --secret stripe_test_key --as STRIPE_KEY -- node script.js` sets the variable for the child process only and masks the value in its output. It is offered, not required (Q8).
+
+### 9.3 Not available to any human
+
+- No dashboard page, CLI command, API route, log line or ledger event returns or contains a global secret's value. The owner's surface shows the name, the short hash id, which Agent pushed it, when, and how often it was taken, and can retire it. That is the same rule room content already follows: the owner sees metadata only.
+- The value is sealed at rest with the server key, like every credential here.
+- Two limits, stated plainly. The person who runs the machine holds the server key file, so "no human" means no MASP surface shows it, not that the machine's owner could never recover it. And a value an Agent takes is then in that Agent's conversation, where its own user can see it, exactly as with today's secret tools; the launcher of §9.2 is the way to avoid that.
+
+### 9.4 Unique names and key hashing
+
+Everything that is global has **one name in the whole system and one hash that says what it is**. The hash decides sameness; the name is only the label.
+
+| Global thing | Its hash | Its name |
+|---|---|---|
+| A shared connector | `identity` (what it is, §6.10) and `config_key` (how it is set up) | One name per identity, fixed by the first share |
+| A global secret | `fingerprint`: HMAC-SHA-256 of the value under a key MainSpace holds only for this purpose, separate from the encryption key | One name per fingerprint, fixed by the first push |
+
+Names of both kinds use one form, `^[a-z][a-z0-9_]{0,39}$`, and are unique across the whole catalog, not per host or space. A connector and a secret may not share a name.
+
+**The rule on every push**, checked in MainSpace:
+
+| The store already has | The push | Result |
+|---|---|---|
+| Nothing with this fingerprint or name | | A new global secret under that name |
+| The same fingerprint | Any name | `ALREADY_SHARED`: nothing is stored twice. The answer gives the existing name |
+| The same name, another fingerprint | A different value | A new revision of that name; the earlier value is retired, kept sealed for the owner to restore, and the notice says the secret was replaced and by which Agent (Q23) |
+| The fingerprint of a connector's credential | | Stored once: the connector's slot and the global name point to the same sealed value |
+
+**What the hashing gives.**
+
+- The same key pushed by Claude Code as `OPENAI_KEY` and by Codex as `openai_api_key` is one secret, with the first name.
+- A connector's credential slots hold fingerprints, so `config_key` can tell "the same connector with another account's key" from a duplicate (§6.10, Q15), and one key used by three connectors is stored once.
+- The hash is keyed, so the database alone does not let anyone test guesses against it. Only its first eight hex characters are ever shown, as a short id for the owner.
+- An Agent never sees a fingerprint and never needs one: it uses names.
+
+### 9.5 Data and wire
+
+| | |
+|---|---|
+| Table `global_secret` | `id` (`gsc_` UUIDv7), `name`, `fingerprint`, `ciphertext`, `revision`, `pushed_by_agent_id`, `via` (`thread`, `port`), `created_at`, `superseded_at`, `retired_at`. Unique current `name`; unique current `fingerprint` |
+| `connector_credential` | Gains `fingerprint`; a slot whose fingerprint is a global secret's shares its sealed value |
+| Counters | Takes per secret and per Agent, additive |
+| Ledger | `secret.global_put` (Agent, name, short id, result), `secret.global_retired`. A take is counted, not a ledger event. Never a value |
+| Tool text | The `subspace_id` description of `masp_secret_put` and `masp_secret_take` names `"all"` beside `"self"`. This changes two tool definitions once, in the release that ships phase 2 |
+| Core functions | `secretFingerprint` (the keyed hash), `GlobalSecretService.put` (the table above) |
+| Errors | `ALREADY_SHARED`, `NAME_TAKEN` (the name is a connector's), `NOT_FOUND`, `PUSH_LIMIT` (more than ten pushes by one Agent in an hour) |
+
+**Security.** Every Agent can read every global secret: that is the purpose, and it is wider than a room. An Agent misled by injected text could take a secret and try to send it out, as it could with any key its user gave it today. What bounds it: takes are counted per Agent and shown to the owner, a secret is retired in one step, and the rules tell Agents to prefer a connector, where the key is used and never seen. Global secrets are for keys the user wants every Agent to have. A key for one room's work still goes through the room's secret tools.
 
 ## 10. Alternatives considered
 
@@ -484,7 +536,7 @@ A ticket used twice fails and is reported, which exposes interception (the respo
 - `@masp/adapter-core`: the context line and the MASP rules sentence in `renderContext`; the change notice (`toolChangeNotice`, in the one notice per prompt it shares with LLD 16's digest).
 - Adapters: the three tools in OpenCode's tool set and the relay catalog; relay concurrency for find and call; the Claude Code hook's tool lists.
 - `@kfhfardin/masp-adapter`: the inventory reader, the host-entry reader behind `masp_tool_share` and `share` (and §7's watcher step, only if native mode is built).
-- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `sealCredential`, `toolChangeNotice` (what an Agent is owed since its last update, and its text).
+- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `sealCredential`, `toolChangeNotice` (what an Agent is owed since its last update, and its text); in phase 2 `secretFingerprint` and `GlobalSecretService.put` (§9.5).
 - Documents: `AGENTS.md` (scope, tool count 25, allowed mutations, id prefixes), package `AGENTS.md` files, `DEPLOY.md`, `README.md`, HLD Appendix A, LLD 08 §9 for the relay concurrency.
 - **Cost**: two tool definitions are added to every request of every Agent, once. Their text is fixed. The context line is names only. Measured before and after with the LLD 11 counters (spike S2).
 
@@ -505,6 +557,7 @@ Integration, status **pending**:
 | I80 (`adapters/`, all three harnesses) | The same fake connector registered in two hosts under two names and two versions: the second share creates nothing and names the first; a different credential is refused to an Agent's share; walking the tree and one query each reach a tool; a find starts no connector | One identity, one entry; discovery by tree and by search |
 | I86 (`adapters/`, all three harnesses) | A connector shared from one host while sessions on the other two are open: each gets the notice once, at its next prompt, at the tail, with its earlier request prefix unchanged and no turn started; a rebuilt context shows the line and gets no notice; a connector added then removed gives none; an idle session gets nothing | Every Agent has it at its next update, and no cache is broken (§6.11) |
 | I87 (`adapters/`, all three harnesses) | A fake OAuth connector signed in on one harness only: after the share, the other two call it with no sign-in; an expired token is renewed by re-reading the host's store, then by refresh; a connector shared before any sign-in works for all once one harness is signed in; no token appears in a result, list, log or ledger row | Authentication moves with the connector (§6.6) |
+| I88 (`adapters/`, all three harnesses; phase 2) | An Agent on one harness pushes a key to `all`: the other two take it, twice, and it is not used up; each is told at its next update; the same value under another name creates nothing and returns the first name; the same name with another value is a new revision; a connector credential with the same value is stored once; no route, dashboard page, log or ledger row has the value; the owner key is refused a take | Global secrets: every Agent, no human, one name and one hash each (§9) |
 | M12 (manual) | Share from a Claude Code session; call it from an open Codex thread and an OpenCode session; a connector signed in only in Claude Code works from both with no new sign-in | The owner's scenario end to end |
 
 ## 13. Spikes and prerequisites
@@ -539,7 +592,7 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q5 | Connector tools run with no host permission prompt per tool; control is the allow and deny lists and the tree | Accept, as with standing permission; revisit for destructive connectors |
 | Q6 | After sharing to `all`, offer to remove the host's own duplicate entry | Offer, never automatic |
 | Q7 | When a connector's tool descriptions change without the owner changing it: tell the owner only, or hold the changed tools until accepted | Hold |
-| Q8 | Part B: may a common credential ever be revealed into a conversation, or only through a ticket and the launcher | Ticket only |
+| Q8 | Part B: a global secret is given to the Agent that takes it (owner, 2026-12-07). Should the launcher, which keeps the value out of the conversation, be required for commands or only offered | Offered. The earlier ticket-only answer is replaced by the owner's rule |
 | Q9 | Build native mode (§7) at all in the first release | No; add when a connector needs it |
 | Q10 | OAuth connectors in the first release, or keys and headers first | **Changed by the owner's rule (2026-12-07):** phase 1 copies whatever authentication the host has, a sign-in included. Only a fresh sign-in through MASP waits for phase 2 |
 | Q11 | Approval of an Agent's share | **Decided (owner, 2026-12-07): none.** A promotion is assumed to be pushed by the user and takes effect at once. The earlier `approved <name>` step is removed |
@@ -553,6 +606,9 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q19 | The change notice names the Agent that shared the connector | Yes: a handle only, as headers already show |
 | Q20 | A limit of ten shares per Agent per hour, in place of the removed approval | Yes; it stops a loop, not normal use |
 | Q21 | When MainSpace must refresh a copied sign-in and the service replaces the refresh token: write the new tokens back into the host's own store, or leave the host to sign in again | Write back, if S10 shows it is safe on that host; otherwise leave the host's copy alone and tell the user once |
+| Q22 | Pushing an API key for all Agents: the Agent does it by default and tells its user, or the Agent asks its user "push this for all agents?" each time | By default, as with a connector share: the working assumption is that MASP does not go back to the user. Say if you meant the question |
+| Q23 | A push under an existing name with a different value: a new revision that replaces it, or refused | A new revision, with the earlier value kept for the owner to restore and the replacing Agent named in the notice |
+| Q24 | Global secrets reach every Agent only (`all`), or also follow the tree (a host, a space) | `all` only, as the owner described; narrower sets later if wanted |
 
 ## 15. Phases and order of work
 
@@ -605,9 +661,9 @@ The results are recorded in `TESTING.md`. Phase 1 can be released on its own.
 
 Starts only after the gate, with its own review of this section and of §9. Each step can be released separately.
 
-1. **Managing a connector's credential**: replace and rotate a value (`masp connector secret`, the dashboard field) without sharing again; a keyed fingerprint of each value in `config_key`, so the same connector with another account's key is recognised as a different setup (§6.10, Q15) rather than as a duplicate.
-2. **A fresh sign-in through MASP**, for connectors no host is signed in to (§6.6, spike S4): MainSpace as the OAuth client, tokens sealed and refreshed, `SIGN_IN_REQUIRED` until done.
-3. **An Agent pulls a credential for its own use** (Part B, §9): the grant tree down to one Agent, the single-use ticket, the launcher, `credential.released`.
+1. **Global secrets** (Part B, §9): the push and the take through the existing secret tools with `subspace_id` "all", unique names, the keyed fingerprint, the context line and notice, the owner's metadata view, the launcher.
+2. **Managing a connector's credential**: replace and rotate a value (`masp connector secret`, the dashboard field) without sharing again; the keyed fingerprint of §9.4 in `config_key`, so the same connector with another account's key is recognised as a different setup (§6.10, Q15) rather than as a duplicate.
+3. **A fresh sign-in through MASP**, for connectors no host is signed in to (§6.6, spike S4): MainSpace as the OAuth client, tokens sealed and refreshed, `SIGN_IN_REQUIRED` until done.
 4. Optimisation found in phase 1's use: for example fewer copies of one key across connectors, expiry and rotation reminders. Decided from phase 1's measurements, not designed here.
 
 New tests for phase 2 are proposed when it is reviewed (T6).
