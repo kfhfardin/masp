@@ -4,6 +4,8 @@
 
 **Revision.** The first draft delivered a connector by writing an entry into each host's own configuration. That cannot meet the runtime requirement: Codex reads its configuration at start, and space scope needs files inside project folders. This revision makes **MainSpace run the connector and every Agent call it through MASP**. A connector is usable in every open session on every host the moment the owner adds it. Writing a native host entry remains as an optional second mode (§7).
 
+**Revision 4 (owner, 2026-12-07).** When another Agent's connector is shared, every Agent has it at its next update, and this is where this design and LLD 16 (the MASP Port) join: one notice, the same three tools in the Port, one build order (§6.11, §15).
+
 **Phases (owner, 2026-12-01).** Phase 1 is the common MCP connectors, validated to work before anything else. Phase 2 is the credential work: managing and rotating a connector's credential, one OAuth sign-in, and an Agent pulling a credential for its own use. §15 has what is in each phase and the gate between them.
 
 **Revision 3 (owner, 2026-12-01).** The same connector must never be in the catalog twice: when Claude Code has shared it and Codex proposes its own copy, MASP recognises it by an identity that ignores the name, the host and the version (§6.10), and every host's entry is turned into one connector contract. Agents are not given the tool list; they discover a tool and then use it, and discovery is a tree (connector, group, tool) built ahead of time so that it is fast (§6.9).
@@ -74,7 +76,7 @@ What it avoids, from documented weaknesses: a gateway whose tool list changes un
 
 - Three new tools: `masp_tool_find`, `masp_tool_call` and `masp_tool_share`.
 - It can propose sharing a connector its own host has. It cannot approve the proposal.
-- Its context names the common tools it has (names only). A later addition reaches it as a one-line notice at its next prompt.
+- Its context names the common tools it has (names only). A connector another Agent shares is usable at once and reaches it as a one-line notice at its next update (§6.11).
 - An Agent that receives a common tool never configures, installs or signs in to anything, and never holds a credential.
 
 **What does not change**: room confidentiality, the adapter credential model, the other 22 tools and their text.
@@ -234,7 +236,7 @@ Arguments and results pass through MainSpace's memory and are never stored, logg
 ### 6.5 What the Agent is told
 
 - **Context block** (at session start, all hosts, through `renderContext`): one line, connector names only and at most ten of them, for example `Common tools (discover with masp_tool_find, then masp_tool_call): github, linear, postgres, and 4 more`. No tool names and no schemas: the Agent discovers those (§6.9). Omitted when the Agent has none.
-- **A later change** to the Agent's set (added, removed) is delivered as a one-line notice at its next prompt, through the existing notice channel, so the context only grows at its tail. An idle session learns at its next turn; `masp_tool_find` always answers from the live catalog either way.
+- **A later change** to the Agent's set (added, removed) is delivered as a one-line notice at its next prompt, through the existing notice channel, so the context only grows at its tail. An idle session learns at its next turn; `masp_tool_find` always answers from the live catalog either way. §6.11 has the rule in full.
 - **MASP rules**: one sentence added, the same on every host: "Common tools are tools your user connected for every agent; find them with masp_tool_find and call them with masp_tool_call instead of asking your user to install them. When another agent needs a connector only your host has, propose sharing it with masp_tool_share; your user decides." This rule text changes once, in the release that ships this.
 
 ### 6.6 Credentials for connectors
@@ -370,6 +372,46 @@ So **one identity has one name in the whole catalog**, and one name has one iden
 
 **The host's own copy.** With each inventory report the adapter sends the identities of the entries its host has. For an Agent whose host already has a connector natively, that connector is left out of its context line and listed last in a find, marked `also native on this host`, so the model is not shown the same tools twice (Q16). It stays callable.
 
+### 6.11 Every Agent has it at its next update, and where LLD 16 joins
+
+**Rule (owner, 2026-12-07).** When one Agent's connector is shared, every Agent the share covers can use it and is told about it at its next update. Nobody restarts, reconfigures or asks. The same holds when a connector moves up the tree, is turned off or is retired.
+
+Using and knowing are two things, and only the second has to wait:
+
+- **Using it is immediate.** The tree is resolved at call time (§5, §6.4), so from the approval onward `masp_tool_find` and `masp_tool_call` work in every open session on every host. Nothing has to arrive first.
+- **Knowing it happens at the Agent's next update**, whichever of these comes first:
+
+| The Agent's next update | What it gets |
+|---|---|
+| Its next prompt, in a session that is already open | The one-line notice below, at the tail of its context |
+| Its context is rebuilt (session start, resume, compaction) | The current context line of §6.5; no notice is owed |
+| Its Port takes a job (LLD 16) | The current context line, in the Port's brief |
+| Any `masp_tool_find` | The live catalog |
+| It is idle and gets no prompt | Nothing, and it costs nothing. Its Port already has the connector |
+
+**The notice**, the same text on every host:
+
+```
+[MASP] Common tool added: github (shared by @claude-fd6a for all agents). Find its tools with masp_tool_find.
+```
+
+It names the connector, the Agent whose user shared it and the reach. Several changes since the Agent's last update are one line: up to five names, then a count. A removal reads `Common tool removed: github`. No tool names, no descriptions: text from a connector never enters a notice (§8).
+
+**Once, and only what is still true.** MainSpace keeps, for each Agent, the connector names its context last showed (`agent.tools_seen`, moved forward at each update). At an update it compares them with the Agent's set now and owes a notice only for the difference. A connector added and removed between two updates is never mentioned.
+
+**It obeys LLD 16's hard rule.** A change to the catalog never wakes a thread, never changes a tool list and never rewrites the context line of an open session. It is a `system` dispatch with `wake: false` that is read at the thread's own next prompt, so every cached request prefix stays valid.
+
+**Where the two designs join.** They are one line of work, built one after the other (§15), and they share these points:
+
+| Point | LLD 15 | LLD 16 |
+|---|---|---|
+| The notice | The tool-change line | The Port digest. Both use the one `wake: false` notice per prompt; the tool-change line is its last line |
+| The tools | Adds `masp_tool_find`, `masp_tool_call`, `masp_tool_share` | The Port holds every MASP tool its thread has, so it holds these three (LLD 16 §7.9) |
+| An idle thread | Learns of a new connector at its next prompt | Its Port has the connector at once, because its brief is built when the question arrives |
+| A request to share | "Share your connector" is a question to the Agent that has it | That Agent's Port proposes it without waking the thread; the user's `approved <name>` in the thread, the dashboard or the CLI is still the only approval |
+| Tokens | A connector result is capped (§6.4) | A Port's connector calls count in the 2% budget |
+| Schema | v11 | v12 |
+
 ## 7. Native mode (optional, per connector)
 
 A connector may additionally be written into the hosts' own configuration, for the cases the runtime path does not carry: resources, prompts, elicitation, or a host feature tied to a native entry. `--native` on `masp connector share`.
@@ -432,17 +474,17 @@ A ticket used twice fails and is reported, which exposes interception (the respo
 ## 11. Wire, data and documentation
 
 - `@masp/shared`: `ConnectorDefinition`, `ConnectorScope`, the three tool schemas and descriptions, error codes, id helpers `con_`, `crd_`, `cpr_`.
-- MainSpace: `ConnectorService`, `ConnectorRuntime`, the routes of §6.2, schema v11 (six tables, additive, no data rewritten), dashboard panel, CLI `masp connector`.
-- `@masp/adapter-core`: the context line and the MASP rules sentence in `renderContext`; the change notice.
+- MainSpace: `ConnectorService`, `ConnectorRuntime`, the routes of §6.2, schema v11 (six tables, additive, no data rewritten), the forward-moving `agent.tools_seen` mark of §6.11 (one more allowed mutation in the database rules), dashboard panel, CLI `masp connector`.
+- `@masp/adapter-core`: the context line and the MASP rules sentence in `renderContext`; the change notice (`toolChangeNotice`, in the one notice per prompt it shares with LLD 16's digest).
 - Adapters: the three tools in OpenCode's tool set and the relay catalog; relay concurrency for find and call; the `approved <name>` line in each prompt hook; the Claude Code hook's tool lists.
 - `@kfhfardin/masp-adapter`: the inventory reader, the host-entry reader behind `masp_tool_share` and `share` (and §7's watcher step, only if native mode is built).
-- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `sealCredential`.
+- Core functions (unit-test targets): `ConnectorService.resolve` (the tree), `searchTools` (matching and limits), `buildToolTree` (groups and index), `connectorIdentity` (identity and `config_key`), `normalizeEntry` (each host format to the one contract), `planInstance` (which instance a call uses), `sealCredential`, `toolChangeNotice` (what an Agent is owed since its last update, and its text).
 - Documents: `AGENTS.md` (scope, tool count 25, allowed mutations, id prefixes), package `AGENTS.md` files, `DEPLOY.md`, `README.md`, HLD Appendix A, LLD 08 §9 for the relay concurrency.
 - **Cost**: two tool definitions are added to every request of every Agent, once. Their text is fixed. The context line is names only. Measured before and after with the LLD 11 counters (spike S2).
 
 ## 12. Tests (proposals; each needs the owner's approval before it is written)
 
-Unit, no approval needed: `resolveConnectors.test.ts` (the table of §5, `off`, retired entries), `searchTools.test.ts`, `buildToolTree.test.ts`, `connectorIdentity.test.ts` (the tables of §6.10: versions, runners, names and hosts give one identity), `normalizeEntry.test.ts`, `planInstance.test.ts`, `sealCredential.test.ts` (a ciphertext bound to its connector and slot).
+Unit, no approval needed: `resolveConnectors.test.ts` (the table of §5, `off`, retired entries), `searchTools.test.ts`, `buildToolTree.test.ts`, `connectorIdentity.test.ts` (the tables of §6.10: versions, runners, names and hosts give one identity), `normalizeEntry.test.ts`, `planInstance.test.ts`, `sealCredential.test.ts` (a ciphertext bound to its connector and slot), `toolChangeNotice.test.ts` (added, removed, several in one line, added then removed gives none).
 
 Integration, status **pending**:
 
@@ -455,6 +497,7 @@ Integration, status **pending**:
 | I78 | Instance modes, idle stop and restart, a crashing server, a result over the cap, parallel calls through the relay | The runtime's limits and recovery |
 | I79 (`adapters/`, all three harnesses) | `masp_tool_share` on a host entry: the adapter reads the definition, the values go sealed, the user's `approved <name>` through the prompt hook creates the entry; a tool call, a wrong name, another thread's `approved` and an expired proposal do not; a repository-file entry is held to its space; moving a catalog entry up | Promotion: an Agent proposes, only the user approves, the model never supplies a command or sees a value |
 | I80 (`adapters/`, all three harnesses) | The same fake connector registered in two hosts under two names and two versions: the second proposal creates nothing and names the first; a different credential is refused to a proposal; walking the tree and one query each reach a tool; a find starts no connector | One identity, one entry; discovery by tree and by search |
+| I86 (`adapters/`, all three harnesses) | A connector shared from one host while sessions on the other two are open: each gets the notice once, at its next prompt, at the tail, with its earlier request prefix unchanged and no turn started; a rebuilt context shows the line and gets no notice; a connector added then removed gives none; an idle session gets nothing | Every Agent has it at its next update, and no cache is broken (§6.11) |
 | M12 (manual) | Propose from a Claude Code session and approve in the thread; call it from an open Codex thread and an OpenCode session; sign in once to an OAuth connector | The owner's scenario end to end |
 
 ## 13. Spikes and prerequisites
@@ -498,10 +541,14 @@ Prerequisites outside this design, because every common-tool call depends on the
 | Q15 | The same connector with a different setup (another account, another database): never twice, or allowed as a named variant created by the owner only | Variant by the owner only; a proposal never creates one |
 | Q16 | A connector the Agent's host already has natively: hide it from that Agent's context line and rank it last | Yes |
 | Q17 | Groups in the discovery tree: derived from tool names (this revision), or typed by the owner | Derived, with rename and merge in the dashboard |
+| Q18 | Build order with LLD 16, since the two are not built in parallel | This design's phase 1 first (schema v11, 25 tools), then LLD 16 on top of it (v12), then this design's phase 2. LLD 16's spikes write no product code and can run before either |
+| Q19 | The change notice names the Agent whose user shared the connector | Yes: a handle only, as headers already show |
 
 ## 15. Phases and order of work
 
 Owner (2026-12-01): build this in phases. First the common MCP connectors, validated to work. Only then the credential work.
+
+Owner (2026-12-02): this design and LLD 16 are not built in parallel. Proposed order (Q18): phase 1 here, then LLD 16, then phase 2 here. Phase 1 does not depend on LLD 16: the notice and the three tools work without a Port, and LLD 16 adds its side of §6.11 when it is built.
 
 ### Phase 1 — Common MCP connectors
 
@@ -510,7 +557,7 @@ Owner (2026-12-01): build this in phases. First the common MCP connectors, valid
 **In**
 
 - The tree and its resolution (§5).
-- The three tools, the context line, the rules sentence and the change notice (§6.1, §6.5).
+- The three tools, the context line, the rules sentence and the change notice at each Agent's next update (§6.1, §6.5, §6.11).
 - The catalog, proposals and ledger events, schema v11 (§6.2).
 - Running connectors: stdio and http, instances, idle stop, limits (§6.3, §6.4).
 - Promotion with the user's approval, the inventory and the owner's direct share (§6.8).
@@ -528,14 +575,14 @@ Owner (2026-12-01): build this in phases. First the common MCP connectors, valid
 2. `@masp/shared` types and tool schemas; `ConnectorService.resolve`, `connectorIdentity`, `normalizeEntry`, `buildToolTree` and `searchTools` with unit tests.
 3. Schema v11, catalog and proposal routes, the sealed copy, ledger events, `masp connector` CLI (I74).
 4. `ConnectorRuntime` (I77, I78).
-5. The three tools on all three hosts, relay concurrency, context line, rules sentence, change notice (I75, I76, I79, I80).
+5. The three tools on all three hosts, relay concurrency, context line, rules sentence, change notice (I75, I76, I79, I80, I86).
 6. Inventory, the owner's direct share and the dashboard panel (M12).
 
 **Validation gate. Phase 2 does not start until the owner accepts all of these:**
 
 | Check | Passes when |
 |---|---|
-| Tests | I74 to I80 pass on all three harnesses, in `ci` and native parity |
+| Tests | I74 to I80 and I86 pass on all three harnesses, in `ci` and native parity |
 | Real use (M12) | On the owner's machine, at least three real connectors shared from Claude Code are found and called from an open Codex thread and an OpenCode session with no restart, for one week of normal work |
 | No duplicates | Sharing the same connector again from another host, under another name and version, creates nothing (S9 on the owner's real entries) |
 | Discovery | A model reaches the right tool in at most two finds on each host (S1, S8), and a find answers within the §6.9 target |

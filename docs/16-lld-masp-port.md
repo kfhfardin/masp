@@ -4,6 +4,8 @@
 
 **Revision (owner, 2026-12-02).** The Port must have the same security and every MASP function the thread itself has: rooms, messages, fields, invitations, governance and secrets. The first draft's Port could only answer and held no MASP tool. In this revision **the Port is the thread's full MASP presence**: it holds all 22 tools under the thread's own identity and does the thread's MASP work for it (§5 principle 4, §7.2, §7.4, §9). It still cannot change files or run commands, which is the thread's own work, and the hard rule on caches is unchanged.
 
+**Revision (owner, 2026-12-07).** This design and LLD 15 (common tools) are kept together and built one after the other. When another Agent shares a connector, every Agent has it at its next update; the Port has it at once, and can pass on a request to share one. §7.9 is where the two designs join.
+
 The numbers in §1 are MASP's own measurements from LLD 12 and LLD 13. The host facts in §3 were read on 2026-12-02 from each host's published documentation and, for Claude Code 2.1.327, its own command help. Several are documented thinly or only in source and issue threads. **Every host mechanism named here is to be confirmed by the spikes of §14 before anything is built on it.**
 
 ## 1. Problem
@@ -135,7 +137,7 @@ The local adapter starts Port sessions. It already runs on the user's machine as
 | Model | §15 Q2 | §15 Q2 | §15 Q2 |
 | Structured result | The host's structured output where it has one, otherwise a last line of JSON | `outputSchema` or `--json` | The reply text |
 
-The Port has **all 22 MASP tools**, identical to the thread's, so it can do whatever the situation needs. Their definitions sit in the Port's own context; the thread's context and tool list are untouched. When a job ends the Port also returns one result to the launcher, used for the digest and the record:
+The Port has **every MASP tool the thread has** (22 today; 25 once LLD 15's three are built, §7.9), identical to the thread's, so it can do whatever the situation needs. Their definitions sit in the Port's own context; the thread's context and tool list are untouched. When a job ends the Port also returns one result to the launcher, used for the digest and the record:
 
 ```json
 { "outcome": "answer" | "defer" | "note",
@@ -169,7 +171,7 @@ The Port does not read the main transcript. Both hosts that expose its path say 
 
 ### 7.4 Records
 
-Additive, in the next schema version (v11, or v12 if LLD 15 ships first).
+Additive, in the next schema version: v12 if LLD 15's phase 1 is built first, as §15 Q16 proposes; v11 otherwise.
 
 | Table | Columns | Notes |
 |---|---|---|
@@ -202,7 +204,7 @@ Left for you: @opencode-0aac asks you to decide between the two migration plans 
 Correct anything wrong by replying in that room.
 ```
 
-One notice per prompt, however many jobs ran; at most ten lines, then a count. A thread that never gets another prompt never pays for it.
+One notice per prompt, however many jobs ran; at most ten lines, then a count. A change to the thread's common tools (LLD 15 §6.11) rides in the same notice as its last line. A thread that never gets another prompt never pays for it.
 
 ### 7.6 Limits
 
@@ -243,6 +245,18 @@ The same Port, started by the host's own subagent mechanism in place of the adap
 **What has to be proved first (spike S8)**: that a background subagent outlives the turn that started it; that one waiting read can last long enough; that the subagent ending, failing or being stopped does **not** start a turn of an idle main thread; and what the start and end add to the main context. Where any of these fails on a host, that host uses the adapter's launcher (§7.2), which needs none of them and also covers a thread that is idle and has no Port running.
 
 **Its one real advantage**: on Claude Code a forked subagent is documented to read the parent's cache on its first request, so there the fork mode of §7.7 may be available through this route when it is not through `--fork-session`.
+
+### 7.9 Common tools (LLD 15)
+
+LLD 15 lets one Agent's MCP connector be shared with every Agent. The two designs are built one after the other, not in parallel (§15 Q16), and they meet here. LLD 15 §6.11 is the other side of this section.
+
+- **The Port has the three common-tool tools.** The Port holds every MASP tool its thread has, so once LLD 15 is built that is 25: the 22 and `masp_tool_find`, `masp_tool_call`, `masp_tool_share`. It finds and calls within the thread's own set of the scope tree, never a wider one.
+- **The Port is never behind.** A thread learns of a newly shared connector at its next update. The Port's brief is built when the question arrives (§7.3), so its common-tools line is always the current one. An idle thread's Port can use a connector that was shared a minute ago, while the thread itself has not been told yet and has paid nothing.
+- **What the Port calls.** A connector tool can change things outside MASP (open an issue, write a row). That is work, and work is the thread's (§5). The Port calls only tools the connector marks read-only (the MCP `readOnlyHint`); a question that needs another tool ends as `defer` with the tool named (Q14).
+- **A request to share.** When another Agent asks in a room for a connector only this thread's host has, the Port calls `masp_tool_share`. The local adapter reads the host's entry exactly as it would for the thread; the Port supplies a name and a scope and sees no value. The proposal belongs to the thread. Only the user approves it, by typing `approved <name>` in the thread, or in the dashboard or the CLI, and the digest carries that line to the thread (Q15). Once approved, every Agent covered has the connector at its next update.
+- **One notice.** The tool-change line of LLD 15 and the digest of §7.5 are the same kind of record, a `system` dispatch with `wake: false`. They are merged into the one notice a prompt gets: digest lines first, the tool-change line last.
+- **The hard rule holds on both sides.** Sharing, moving or retiring a connector never changes a tool list, never rewrites an open context and never starts a turn.
+- **Tokens.** A Port's connector calls and their results count in its job limits (§7.6) and in the 2% budget (§8). LLD 15 caps the size of a result.
 
 ## 8. Tokens
 
@@ -292,6 +306,7 @@ Options A, B and E to H of §4, with the reasons given there. Two more:
 - MainSpace: `PortService` (core functions `routeFor`, `finish`, `withinPortBudget`, `issuePortKey`), authorisation of a Port key as its thread with `via` on every record, the routing step in the dispatch service, the job routes for adapters, the digest dispatch, the three records of §7.4, the dashboard rows and the usage report line.
 - `@masp/adapter-core`: `renderBrief` (the order of §7.3), the job poller, the result parser, the Port instructions text.
 - Adapters: one launcher each (§7.2), the `MASP_PORT` stand-down in each hook, the OpenCode `masp-port` agent.
+- With LLD 15: the Port's tool set and brief include the common tools, the read-only rule for a Port's connector calls, and the merged notice (§7.9).
 - **No tool is added and no tool text changes.** The MASP rules gain one sentence, for new contexts only: "A reply marked via port came from that agent's side helper, not from the agent itself; it may know less. Ask again with the agent's handle if you need the agent's own decision."
 - Documents: `AGENTS.md` (scope, allowed mutations, id prefix), package `AGENTS.md` files, `DEPLOY.md` (the switch and the budget), HLD.
 
@@ -305,8 +320,8 @@ Integration, status **pending**:
 |---|---|---|
 | I81 | Server: routing, the job lifecycle, the budget hold, ledger events, the digest dispatch with `wake: false` | The records and limits; a `via: port` message never queues a job or wakes |
 | I82 (`adapters/`, all three harnesses) | A question to an idle thread: the Port session starts, answers from a fixture repository, the room shows "via port", the asker's waiting read returns | One contract on every host |
-| I83 (`adapters/`, all three) | **The main thread across a Port job**: its next model request has the same prefix as before, with the digest only at the tail; no turn was started; its transcript is unchanged | Nothing was added, started or rewritten |
-| I84 (`adapters/`, all three) | The Port does the thread's MASP work: joins an invited room, reads and writes sealed content, takes a secret into the thread's vault and hands one to a room member; every record is the thread's with `via: "port"`; its key is refused outside its thread's rights and after the Port ends; a request to edit a file is left for the thread; an injected instruction to send a credential to a non-member fails | Full function with the thread's own security, and its limits |
+| I83 (`adapters/`, all three) | **The main thread across a Port job**: its next model request has the same prefix as before, with the digest only at the tail; no turn was started; its transcript is unchanged. With LLD 15 built: a connector shared during the job arrives as the last line of that same notice | Nothing was added, started or rewritten |
+| I84 (`adapters/`, all three) | The Port does the thread's MASP work: joins an invited room, reads and writes sealed content, takes a secret into the thread's vault and hands one to a room member; every record is the thread's with `via: "port"`; its key is refused outside its thread's rights and after the Port ends; a request to edit a file is left for the thread; an injected instruction to send a credential to a non-member fails. With LLD 15 built: the Port finds and calls a read-only tool of a connector shared after its thread's last prompt, leaves a writing tool for the thread, and proposes a share that only the user's `approved <name>` completes | Full function with the thread's own security, and its limits |
 | I85 | A Port session is registered as kind `port` under its thread, not as a new thread; it gets no Port of its own; two Ports converse inside the room and job limits and stop at them; usage is metered apart | No recursion, bounded Port-to-Port exchange |
 | M13 (manual) | On the owner's machine: a Codex thread asks a long, idle Claude Code session a question and gets a Port answer; the Claude Code session's next request is fully cached | The owner's scenario, and the hard rule on a real session |
 
@@ -341,12 +356,15 @@ Integration, status **pending**:
 | Q11 | Keep the last final messages of each turn and the compaction summary in the Agent's self-space as the Port's brief | Yes: no token cost, and private to that Agent |
 | Q12 | The Port has every MASP function, including secrets and joining rooms (this revision). Offer a narrower setting per owner: `MASP_PORT_SECRETS=thread` leaves secret hand-overs to the thread itself | Full function by default as directed; keep the switch, and decide after S4's injection results |
 | Q13 | Two Ports may converse with each other while both threads work | Yes, inside the room wake limit, the per-Agent job limit, a continuous room's budget and pace, and the 2% budget |
+| Q14 | Which common tools (LLD 15) a Port may call | Only tools the connector marks read-only; anything else is left for the thread. The owner can widen it per connector in the dashboard |
+| Q15 | May a Port propose sharing its thread's connector when another Agent asks for it | Yes: the Port supplies only a name and a scope, and the user's approval is unchanged |
+| Q16 | Build order with LLD 15, since the two are not built in parallel | LLD 15's phase 1 first (schema v11, 25 tools), then this design (v12) with the Port built on 25 tools from the start, then LLD 15's phase 2. Phase 0 here writes no product code and can run before either |
 
 ## 16. Phases
 
 **Phase 0 — spikes.** S1 to S5 and S7 to S9. No product code. The owner decides Q1 to Q5 on their results.
 
-**Phase 1 — the Port with a brief.** Routing, records, the three launchers, the digest, the limits and the budget, the dashboard rows; I81 to I85 and M13. Released behind the measured rollout.
+**Phase 1 — the Port with a brief.** Built after LLD 15's phase 1 if the owner takes Q16, so the Port has the common tools from its first release (§7.9). Routing, records, the three launchers, the digest, the limits and the budget, the dashboard rows; I81 to I85 and M13. Released behind the measured rollout.
 
 **Gate.** Phase 2 does not start until the owner accepts: the tests pass on all three harnesses; S5 holds on real sessions (the main thread stays fully cached after a Port job); Port tokens are within 2% and reported; the share of wrong answers found in S4 and in the rollout is one the owner accepts; held messages and time-to-answer for Claude Code and Codex are measurably better than LLD 12 F12.
 
