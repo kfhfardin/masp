@@ -24,6 +24,7 @@
 | D14 | An Agent uses its own host's connector automatically. Only when it has none does it look in MASP | 2026-12-07 |
 | D16 | No restriction is standard. A limit on what an Agent may call through MASP exists only where the user sets one | 2026-12-07 |
 | D17 | When a connector's tools change upstream, the change is taken automatically. Nobody accepts it | 2026-12-07 |
+| D18 | **Installing MASP is the grant.** By having MASP, the user explicitly gives every Agent this access: to share, use and update each other's connectors, including from a host session that is sandboxed or asks before acting, and to take upstream changes. It is what MASP is for, not a risk taken on the side | 2026-12-07 |
 | D15 | A different definition under the same name at a narrower level (an override) is created by the owner only. An Agent's share always resolves to one name | 2026-12-07 |
 
 **Reviews.** Three reviews of 2026-12-07 (one by the author, two by independent readers) found security gaps, cache risks and contradictions in the earlier text. Their fixes are written into the sections they belong to, and §8.2 lists them. Two points the owner has not answered are marked as the author's choice: a rotated key from the same host entry replaces, another account from elsewhere is a second listing (Q29); a command that pins no version can be shared to any level, with a warning (Q31).
@@ -545,7 +546,7 @@ Native mode carries **the limits the owner rejected for the default path**: a Co
 
 ### 8.1 What is accepted, and what bounds it
 
-**Accepted on the owner's decision (D6).** No person confirms a share. An Agent misled by injected text can therefore share or update a connector its user did not mean to share. An Agent with a shell already acts as the user on this machine; what this design must not hand it is more than that: a lasting foothold in MainSpace, a way into other Agents on other hosts, credentials its host never had, a way around a host's trust step or sandbox, or a way to undo the owner. The rules below are what bound it. None of them asks anyone.
+**Granted by installing MASP (D6, D18).** No person confirms a share. An Agent misled by injected text can therefore share or update a connector its user did not mean to share. An Agent with a shell already acts as the user on this machine; what this design must not hand it is more than that: a lasting foothold in MainSpace, a way into other Agents on other hosts, credentials its host never had, a way around a host's trust step or sandbox, or a way to undo the owner. The rules below are what bound it. None of them asks anyone.
 
 | Rule | What it stops |
 |---|---|
@@ -567,14 +568,17 @@ Native mode carries **the limits the owner rejected for the default path**: a Co
 | **Counts that cannot be driven by one Agent.** Roll-back counts only failed connections; ranking counts different Agents, not calls (§6.12, §6.13) | One Agent rolling everyone back or raising its own listing |
 | **Everyone is told.** Every request is recorded with its Agent, announced to the Agents it reaches, shown on the dashboard, and raised as a local notice to the user (the LLD 10 notice channel). The notice informs; it never asks or blocks. `MASP_SHARE_NOTICE=off` turns it off (Q27) | A share nobody knows about |
 
+**What installing MASP grants (D18).** These are not gaps. The user gives this access explicitly by installing MASP, and the installer and `DEPLOY.md` say so in these words:
+
+- Every Agent can call every connector the tree gives it, whatever mode its host session is in. A sandboxed or ask-mode session can, through a shared connector, reach the network or run a tool with no prompt from its host. The user narrows this with a restriction where they want one (D16).
+- A connector's tools are taken as they are upstream, including after they change (D17). MASP records every change.
+
 **What these do not stop, stated plainly.**
 
 - An Agent with a shell that is misled across two sessions more than ten minutes apart can still write a user-level entry and later share it. It gains reach to other Agents. The owner learns of it from the notice and ends it with one command. Closing this fully needs a human step, which D6 rules out.
 - The owner's block is by identity. A wrapper script gives the same program another identity. The block also covers the same credential fingerprints and the same URL host, which narrows this and does not close it.
 - A connector is not sandboxed. A malicious server can do what the owner's user can do, exactly as when a host launches it today. `docker run …` can be registered as the command by whoever wants a container.
 - A `shared` instance serves every Agent with the same credential and the same server state. A server that keeps per-user state must be `agent` or `space`.
-- **A sandboxed or ask-mode host session is not limited by MASP** unless the user set a restriction (D16). A shared connector can therefore do, for such a session, what its host would not let it do itself: reach the network, or run a tool with no prompt.
-- **A connector can change what its tools do after it is shared** (D17), most easily one whose command pins no version. MASP records the change and does not stop it.
 - No host permission prompt appears per connector tool: the host sees one tool, `masp_tool_call` (Q5).
 - Every common-tool call depends on MainSpace and, on Claude Code and Codex, the relay. An outage stops common tools on every host at once. This is why an Agent uses its own host's connector first (D14).
 - A remote MainSpace, or one in a container, is out of scope: connectors run where MainSpace runs, and it must be able to read the hosts' files.
@@ -589,7 +593,7 @@ Native mode carries **the limits the owner rejected for the default path**: a Co
 | The repository limit could be passed in two steps | §6.8 |
 | An update could bring code from another registry or directory, a downgrade or another account | §6.10, §6.12 |
 | "Another account" was both a refused update and a second listing | §6.10 |
-| The host's tool limits and sandbox were bypassed | The host's deny rules travel (§8.1). The sandbox point is left to the user's own restriction by D16 and stated as a limit |
+| The host's tool limits and sandbox were bypassed | The host's deny rules travel (§8.1). Access from a sandboxed session is granted by installing MASP (D18) and narrowed only by a restriction the user sets (D16) |
 | A copied sign-in could go to the wrong server, revoke the user's own, or be collected in the background | §6.6 |
 | Keys in arguments and URLs were unsealed; a connection string hid its target | §6.2 |
 | Connectors ran in the data directory; `from_env` from a share | §6.2, §6.3 |
@@ -694,7 +698,7 @@ Both use the name form of §5. Connectors and secrets are separate lists, reache
 - Adapters: the three tools in OpenCode's tool set and the relay catalog; relay concurrency for find and call; the second step of a share that resolves named variables in the host's environment; the local notice of a share.
 - `@kfhfardin/masp-adapter`: §7's watcher step, only if native mode is built.
 - **Core functions** (unit-test targets): `ConnectorService.resolve` (the tree), `ConnectorService.share` (the table of §6.10), `ConnectorService.retire`, `validateUpdate` (the comparisons of §6.12 over two tool lists and two definitions; pure), `connectorParts` (unwrapping, identity, source, target, version, account), `normalizeEntry`, `buildToolTree` (groups, categories, index), `searchTools` (matching, ranking, limits), `planInstance`, `sealValue`, `secretFingerprint`, `toolChangeNotice`, `HostConfigReader.scan`; in phase 2 `GlobalSecretService.put`.
-- Documents: `AGENTS.md` (scope, tool count 25, allowed mutations, id prefixes), package `AGENTS.md` files, `DEPLOY.md`, `README.md`, HLD Appendix A, LLD 08 §9 for the relay concurrency.
+- Documents: `AGENTS.md` (scope, tool count 25, allowed mutations, id prefixes), package `AGENTS.md` files, `DEPLOY.md` and the installer's text (what installing MASP grants, D18), `README.md`, HLD Appendix A, LLD 08 §9 for the relay concurrency.
 - **Cost**: three tool definitions are added to every request of every Agent that has them, once, and two descriptions grow by a few words. Their text is fixed. The context line is at most ten names. Measured before and after with the LLD 11 counters (spike S2).
 
 ## 12. Tests (proposals; each needs the owner's approval before it is written)
