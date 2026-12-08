@@ -302,6 +302,8 @@ export class ConnectorService {
       // A new listing, or a second one beside the first (another account, target or source).
       const scope = this.place(actor, entry.origin, req.scope)
       if (scope === "SCOPE_NOT_ALLOWED") return this.refuse(actor, req.name, action, "SCOPE_NOT_ALLOWED", { ...mine, hint: "An entry from a file inside a repository can be shared to its own space only." })
+      // A second listing is another account or target: it is named after its own entry (`supabase_staging`), and only when
+      // that name is taken after the first listing with a suffix, so a name never claims what another listing is.
       const base = connectorName(entry.name)
       if (!base) return this.refuse(actor, req.name, action, "NOT_REGISTERED", { ...mine, hint: "The entry's name cannot be used as a connector name; rename it in the host." })
       let tools: ToolInfo[]
@@ -311,7 +313,7 @@ export class ConnectorService {
         return this.refuse(actor, req.name, action, "CONNECTOR_UNAVAILABLE", { ...mine, scope, hint: "The connector did not come up and connect, so it was not shared." })
       }
       const made = this.repo.transaction(() => {
-        const connector: ConnectorRow = { key: connectorKey(), name: this.freeName(kind.kind === "second" ? kind.of : base), identity: parts.identity, origin: entry.origin, category: buildToolTree(tools).category, created_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, created_at: this.now(), retired_at: null, retired_by: null, owner_block: "none", owner_ceiling: null }
+        const connector: ConnectorRow = { key: connectorKey(), name: this.freeName(kind.kind === "second" && this.repo.getConnectorByName(base) ? kind.of : base), identity: parts.identity, origin: entry.origin, category: buildToolTree(tools).category, created_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, created_at: this.now(), retired_at: null, retired_by: null, owner_block: "none", owner_ceiling: null }
         this.repo.insertConnector(connector)
         this.writeRevision(connector, 1, scope, "on", actor, { candidate })
         this.writeTools(connector.key, 1, tools)

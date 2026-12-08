@@ -59,9 +59,10 @@ for (const [i, sharer] of available.entries()) {
       expect(await own.callTool(a, "masp_tool_share", { name })).toMatchObject({ result: "shared", connector: name })
       // The same connector from the other host, under another name, creates nothing.
       expect(await other.callTool(b, "masp_tool_share", { name: `I80-Alias-${p}` })).toMatchObject({ error: "ALREADY_SHARED", connector: name })
-      // Another account (from another entry) and another target are second listings beside the first, never replacements.
-      expect(await own.callTool(a, "masp_tool_share", { name: `${name}_acct` })).toMatchObject({ result: "shared", connector: `${name}_2` })
-      expect(await own.callTool(a, "masp_tool_share", { name: `${name}_tgt` })).toMatchObject({ result: "shared", connector: `${name}_3` })
+      // Another account (from another entry) and another target are second listings beside the first, never replacements,
+      // each named after its own entry.
+      expect(await own.callTool(a, "masp_tool_share", { name: `${name}_acct` })).toMatchObject({ result: "shared", connector: `${name}_acct` })
+      expect(await own.callTool(a, "masp_tool_share", { name: `${name}_tgt` })).toMatchObject({ result: "shared", connector: `${name}_tgt` })
       const first = (await listings()).find((l) => l.name === name)!
 
       // The other host's Agent uses `search`; a tool's own errors do not count as failed connections.

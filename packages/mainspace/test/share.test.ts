@@ -142,8 +142,8 @@ it("makes a second listing for another account or target, and refuses what the h
   const a = s.agent("claude-code"), b = s.agent("codex")
   s.later()
   await s.share(b, "GitHub-MCP")
-  expect(await s.share(a, "github", { env: { GH_TOKEN: "another-account" } })).toMatchObject({ result: "shared", name: "github_mcp_2" })
-  expect(s.repo.listConnectors().map((c) => c.name)).toEqual(["github_mcp", "github_mcp_2"])
+  expect(await s.share(a, "github", { env: { GH_TOKEN: "another-account" } })).toMatchObject({ result: "shared", name: "github" })
+  expect(s.repo.listConnectors().map((c) => c.name)).toEqual(["github_mcp", "github"])
 
   expect(error(await s.share(a, "pending"))).toBe("NOT_ACCEPTED_BY_HOST")
   s.content[join(home, ".claude", "settings.json")] = JSON.stringify({ enableAllProjectMcpServers: true })

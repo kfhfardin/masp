@@ -416,8 +416,8 @@ Two requests for the same connector at the same moment are settled by the unique
 | Same source and target, a higher exact version | An **update** (§6.12) |
 | Same source and target, the same version, another account, **from the same host entry the current revision came from** (`source_platform`, `source_file`, `source_name`) | An **update**: the key was rotated where it was first set (Q29) |
 | Same source and target, a lower version, or `unpinned` where the current one is pinned | `UPDATE_WOULD_BREAK` (a downgrade) |
-| Same source and target, another account, from any other entry | A **second listing** (`github_2`): another account beside the first, never a replacement (Q29) |
-| Another target | A **second listing** (`postgres_2`): the same connector pointed somewhere else |
+| Same source and target, another account, from any other entry | A **second listing**, named after its own entry (`github_work`), or after the first with a suffix (`github_2`) when that name is taken: another account beside the first, never a replacement (Q29). A name never claims what another listing is (owner, 2026-12-08) |
+| Another target | A **second listing**, named the same way (`postgres_staging`, or `postgres_2`): the same connector pointed somewhere else |
 | Another source | A **second listing**, marked `other source` on its card. Code from another registry, directory or scheme is never an update of the first |
 
 A request by catalog name (the host has no entry of that name) can only widen or withdraw.

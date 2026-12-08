@@ -122,9 +122,9 @@ it("uses another definition at a narrower set, read from a host's own entry, and
   // A second listing (another account) nobody called for 60 days is retired by the system; the first stays.
   s.write({ notes: entry("1.0.0", "key-1"), other_account: entry("1.0.0", "key-2") })
   const c = s.session("claude-code", "/src/app")
-  expect(await s.share(c, "other_account")).toBe("shared:notes_2:1")
+  expect(await s.share(c, "other_account")).toBe("shared:other_account:1")
   expect(s.catalog.retireUnusedSeconds()).toEqual([])
   s.t.now += 61 * 86_400_000
-  expect(s.catalog.retireUnusedSeconds()).toEqual(["notes_2"])
-  expect(s.repo.listConnectors().map((x) => `${x.name}:${x.retired_by ?? "-"}:${x.owner_block}`)).toEqual(["notes:-:none", "notes_2:system:none"])
+  expect(s.catalog.retireUnusedSeconds()).toEqual(["other_account"])
+  expect(s.repo.listConnectors().map((x) => `${x.name}:${x.retired_by ?? "-"}:${x.owner_block}`)).toEqual(["notes:-:none", "other_account:system:none"])
 })
