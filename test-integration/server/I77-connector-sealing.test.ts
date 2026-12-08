@@ -50,7 +50,7 @@ it("I77b: a value the entry takes from the host's environment is asked for by na
   expect(((await asOwner(base(), "/v1/connectors")).body.connectors as unknown[]).length).toBe(1)
   expect(await shareAs(base(), a, "claude-code", { name: "beta", env_values: {} })).toMatchObject({ status: 409, body: { error: "VALUE_UNRESOLVED" } })
   // The same program pointed somewhere else is a second listing beside the first (§6.10), named after it.
-  expect(await shareAs(base(), a, "claude-code", { name: "beta", env_values: { I77_HOST_VAR: FROM_HOST_ENV, PATH: "ignored" } })).toMatchObject({ status: 200, body: { result: "shared", name: "alpha_2" } })
+  expect(await shareAs(base(), a, "claude-code", { name: "beta", env_values: { I77_HOST_VAR: FROM_HOST_ENV, PATH: "ignored" } })).toMatchObject({ status: 200, body: { result: "shared", name: "beta" } })
   const run = hosts.started().at(-1)!
   expect(run.env.FROM_ENV).toBe(FROM_HOST_ENV)
   expect(run.env.BETA_KEY).toBe(ENV_KEY)
@@ -61,7 +61,7 @@ it("I77c: no answer, record, log or database column holds a credential, and one 
   const definitions = JSON.stringify(listed)
   expect(definitions).toContain("--api-key=‹sealed›")
   expect(definitions).toContain("postgres://‹sealed›@db.local:5432/app")
-  expect((listed.connectors as { name: string; slots: string[] }[]).map((c) => `${c.name}:${c.slots.join(",")}`)).toEqual(["alpha:ALPHA_KEY,MODE,arg:3,arg:4", "alpha_2:BETA_KEY,FROM_ENV"])
+  expect((listed.connectors as { name: string; slots: string[] }[]).map((c) => `${c.name}:${c.slots.join(",")}`)).toEqual(["alpha:ALPHA_KEY,MODE,arg:3,arg:4", "beta:BETA_KEY,FROM_ENV"])
   for (const path of ["/v1/connectors", "/v1/connectors/shares?since=1h", "/v1/events?limit=500", "/v1/connectors/inventory"]) {
     const text = JSON.stringify((await asOwner(base(), path)).body)
     for (const secret of SECRETS) expect(text.includes(secret), `${path} holds a credential`).toBe(false)

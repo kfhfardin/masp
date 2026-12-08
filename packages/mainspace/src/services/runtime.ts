@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -106,13 +106,26 @@ async function listTools(client: Client): Promise<ToolInfo[]> {
 }
 
 /** Stops a connector's whole process tree, not only the process MainSpace started. */
+// Every descendant of a process, deepest last, read once from `ps` (Linux and macOS).
+function descendants(root: number): number[] {
+  const listed = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
+  const children = new Map<number, number[]>()
+  for (const line of (listed.stdout ?? "").split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number)
+    if (pid && ppid !== undefined) children.set(ppid, [...(children.get(ppid) ?? []), pid])
+  }
+  const out: number[] = []
+  for (let queue = [root]; queue.length > 0;) for (const child of children.get(queue.shift()!) ?? []) { out.push(child); queue.push(child) }
+  return out
+}
+
 function killTree(pid: number | undefined): void {
   if (pid === undefined) return
   try {
     if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => undefined)
     else {
-      spawn("pkill", ["-KILL", "-P", String(pid)], { stdio: "ignore" }).on("error", () => undefined)
-      process.kill(pid, "SIGKILL")
+      // The whole tree is read before anything is killed: a child whose parent dies first is re-parented and would be missed.
+      for (const p of [...descendants(pid), pid]) try { process.kill(p, "SIGKILL") } catch { /* already gone */ }
     }
   } catch { /* already gone */ }
 }
