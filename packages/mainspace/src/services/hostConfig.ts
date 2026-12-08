@@ -1,5 +1,5 @@
 import Database from "better-sqlite3"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { parse as parseJsonc } from "jsonc-parser"
@@ -38,6 +38,8 @@ export type HostFiles = {
   /** The `value` of every row of the `credential` table of an OpenCode database (2.x keeps its sign-ins there); none when absent or unreadable. */
   credentials?: ((database: string) => string[]) | undefined
   read: (path: string) => string | undefined
+  /** Replaces a host's file whole (a renewed sign-in handed back, §6.6). Absent in tests that never write. */
+  write?: ((path: string, text: string) => void) | undefined
 }
 
 export const localHostFiles = (env: NodeJS.ProcessEnv = process.env): HostFiles => ({
@@ -54,6 +56,11 @@ export const localHostFiles = (env: NodeJS.ProcessEnv = process.env): HostFiles 
   },
   read: (path) => {
     try { return existsSync(path) ? readFileSync(path, "utf8") : undefined } catch { return undefined }
+  },
+  write: (path, text) => {
+    const temp = `${path}.masp-${process.pid}.tmp`
+    writeFileSync(temp, text, { mode: 0o600 })
+    renameSync(temp, path)
   },
 })
 
@@ -162,14 +169,26 @@ export function readHostEntries(platform: Platform, files: HostFiles, directory?
   return out
 }
 
-/** A sign-in a host holds for one MCP server: the access token and when it runs out (unix ms), where the host records it. */
-export type HostSignIn = { accessToken: string; expiresAt: number | undefined }
+/**
+ * A whole sign-in a host holds for one MCP server: the access token, the refresh token and the client registration it
+ * was issued under, and where the host keeps it (to hand a renewed one back). Times are unix ms.
+ */
+export type HostSignIn = {
+  accessToken: string
+  expiresAt: number | undefined
+  refreshToken: string | undefined
+  clientId: string | undefined
+  clientSecret: string | undefined
+  /** The authorization server the host found for this server, when it recorded one. */
+  authServer: string | undefined
+  from: { platform: Platform; file: string; key: string }
+}
 /** A sign-in with less than this left is treated as run out. */
 export const SIGN_IN_MARGIN_MS = 60_000
 
 // A token is only ever matched to the exact URL it was issued for (scheme, host, port, path, query), over HTTPS, or over
 // HTTP to this machine itself. Never by an entry's name (§6.6).
-const signInUrl = (url: string): string | undefined => {
+export const signInUrl = (url: string): string | undefined => {
   try {
     const u = new URL(url)
     const local = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]"
@@ -178,42 +197,82 @@ const signInUrl = (url: string): string | undefined => {
 }
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined)
 const time = (value: unknown, unit = 1): number | undefined => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value * unit) : undefined)
+const claudeStore = (files: HostFiles) => join(files.claudeConfigDir ?? join(files.home, ".claude"), ".credentials.json")
+const codexStore = (files: HostFiles) => join(files.codexHome ?? join(files.home, ".codex"), ".credentials.json")
+const openCodeData = (files: HostFiles) => join(files.dataHome ?? join(files.home, ".local", "share"), "opencode")
 
 /**
- * LLD 15 §6.6, spike S10: the sign-in a host holds for exactly this URL, read from the host's own file store as the same
- * user, with no prompt. Claude Code: `mcpOAuth` in `.credentials.json`. Codex: `.credentials.json` in its home, its
- * file store (`mcp_oauth_credentials_store = "file"`; by default Codex keeps a sign-in in the system keyring, which is
- * not read). OpenCode 2.x: the `credential` table of `opencode.db` in its data folder; before that, `mcp-auth.json`
- * there. A store kept in a system keychain is never read, because that could prompt the user. Pure but for `files`.
+ * LLD 15 §6.6, spike S10: every sign-in a host holds for exactly this URL, read from the host's own file store as the same
+ * user, with no prompt, whether or not its access token has run out (its refresh token may still be good). Claude Code:
+ * `mcpOAuth` in `.credentials.json`. Codex: `.credentials.json` in its home, its file store (`mcp_oauth_credentials_store
+ * = "file"`; by default Codex keeps a sign-in in the system keyring, which is not read). OpenCode 2.x: the `credential`
+ * table of `opencode.db` in its data folder; before that, `mcp-auth.json` there. A store kept in a system keychain is
+ * never read, because that could prompt the user. Pure but for `files`.
  */
-export function readHostSignIn(platform: Platform, files: HostFiles, url: string): HostSignIn | undefined {
+export function readHostSignIns(platform: Platform, files: HostFiles, url: string): HostSignIn[] {
   const wanted = signInUrl(url)
-  if (wanted === undefined) return undefined
+  if (wanted === undefined) return []
   const found: HostSignIn[] = []
-  const take = (at: unknown, accessToken: unknown, expiresAt: number | undefined) => {
-    const token = text(accessToken), where = text(at)
-    if (token && where && signInUrl(where) === wanted) found.push({ accessToken: token, expiresAt })
+  const take = (at: unknown, file: string, key: string, s: { access: unknown; expiresAt: number | undefined; refresh: unknown; clientId: unknown; clientSecret: unknown; authServer: unknown }) => {
+    const token = text(s.access), where = text(at)
+    if (token && where && signInUrl(where) === wanted)
+      found.push({ accessToken: token, expiresAt: s.expiresAt, refreshToken: text(s.refresh), clientId: text(s.clientId), clientSecret: text(s.clientSecret), authServer: text(s.authServer), from: { platform, file, key } })
   }
   if (platform === "claude-code") {
-    const store = json(files, join(files.claudeConfigDir ?? join(files.home, ".claude"), ".credentials.json"))
-    for (const e of Object.values(record(store.mcpOAuth)).map(record)) take(e.serverUrl, e.accessToken, time(e.expiresAt))
+    const file = claudeStore(files)
+    for (const [key, raw] of Object.entries(record(json(files, file).mcpOAuth))) {
+      const e = record(raw)
+      take(e.serverUrl, file, key, { access: e.accessToken, expiresAt: time(e.expiresAt), refresh: e.refreshToken, clientId: e.clientId, clientSecret: e.clientSecret, authServer: record(e.discoveryState).authorizationServerUrl })
+    }
   } else if (platform === "codex") {
-    const store = json(files, join(files.codexHome ?? join(files.home, ".codex"), ".credentials.json"))
-    for (const e of Object.values(store).map(record)) take(e.server_url, e.access_token, time(e.expires_at))
+    const file = codexStore(files)
+    for (const [key, raw] of Object.entries(json(files, file))) {
+      const e = record(raw)
+      take(e.server_url, file, key, { access: e.access_token, expiresAt: time(e.expires_at), refresh: e.refresh_token, clientId: e.client_id, clientSecret: undefined, authServer: e.issuer })
+    }
   } else {
-    const data = join(files.dataHome ?? join(files.home, ".local", "share"), "opencode")
+    const data = openCodeData(files)
     for (const value of files.credentials?.(join(data, "opencode.db")) ?? []) {
       let e: Record<string, unknown>
       try { e = record(JSON.parse(value)) } catch { continue }
-      if (e.type === "oauth") take(record(e.metadata).serverUrl, e.access, time(e.expires))
+      const meta = record(e.metadata), client = record(meta.client)
+      if (e.type === "oauth") take(meta.serverUrl, join(data, "opencode.db"), "", { access: e.access, expiresAt: time(e.expires), refresh: e.refresh, clientId: client.clientId ?? client.client_id, clientSecret: client.clientSecret ?? client.client_secret, authServer: meta.issuer })
     }
-    const store = json(files, join(data, "mcp-auth.json"))
-    for (const e of Object.values(store).map(record)) {
-      const tokens = record(e.tokens)
-      take(e.serverUrl, tokens.accessToken, time(tokens.expiresAt, 1000))
+    const file = join(data, "mcp-auth.json")
+    for (const [key, raw] of Object.entries(json(files, file))) {
+      const e = record(raw), tokens = record(e.tokens), client = record(e.clientInfo)
+      take(e.serverUrl, file, key, { access: tokens.accessToken, expiresAt: time(tokens.expiresAt, 1000), refresh: tokens.refreshToken, clientId: client.clientId, clientSecret: client.clientSecret, authServer: undefined })
     }
   }
-  return found.sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity))[0]
+  return found
+}
+
+/**
+ * §6.6: hands a sign-in MainSpace renewed back to the host it came from, so the host keeps working when the service
+ * rotates refresh tokens. Only when the host's entry still holds the refresh token MainSpace used: a host that renewed in
+ * the meantime keeps its own. OpenCode's database is never written. True when written.
+ */
+export function writeHostSignIn(files: HostFiles, from: HostSignIn["from"], usedRefresh: string, next: { accessToken: string; refreshToken: string; expiresAt: number | undefined }): boolean {
+  if (!files.write || from.file.endsWith(".db")) return false
+  const text = files.read(from.file)
+  if (text === undefined) return false
+  let store: Record<string, unknown>
+  try { store = record(JSON.parse(text)) } catch { return false }
+  const holder = from.platform === "claude-code" ? record(store.mcpOAuth) : store
+  const e = record(holder[from.key])
+  if (from.platform === "claude-code") {
+    if (e.refreshToken !== usedRefresh) return false
+    holder[from.key] = { ...e, accessToken: next.accessToken, refreshToken: next.refreshToken, ...(next.expiresAt ? { expiresAt: next.expiresAt } : {}) }
+    store.mcpOAuth = holder
+  } else if (from.platform === "codex") {
+    if (e.refresh_token !== usedRefresh) return false
+    holder[from.key] = { ...e, access_token: next.accessToken, refresh_token: next.refreshToken, ...(next.expiresAt ? { expires_at: next.expiresAt } : {}) }
+  } else {
+    const tokens = record(e.tokens)
+    if (tokens.refreshToken !== usedRefresh) return false
+    holder[from.key] = { ...e, tokens: { ...tokens, accessToken: next.accessToken, refreshToken: next.refreshToken, ...(next.expiresAt ? { expiresAt: next.expiresAt / 1000 } : {}) } }
+  }
+  try { files.write(from.file, JSON.stringify(store, null, 2)); return true } catch { return false }
 }
 
 /**
@@ -268,13 +327,16 @@ name". A row
   }
 
   /**
-   * §6.6: the sign-in one of these hosts holds for exactly this URL, unexpired, the longest-lived first. Read only at a
-   * share and when a copied sign-in has run out; never in the background.
+   * §6.6: the sign-ins these hosts hold for exactly this URL, the longest-lived first. Read only for a connector that is
+   * being shared or is shared; never in the background.
    */
-  signIn(platforms: readonly Platform[], url: string): HostSignIn | undefined {
-    const at = this.now()
-    return platforms.flatMap((p) => { const s = readHostSignIn(p, this.files, url); return s && (s.expiresAt === undefined || s.expiresAt > at + SIGN_IN_MARGIN_MS) ? [s] : [] })
-      .sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity))[0]
+  signIns(platforms: readonly Platform[], url: string): HostSignIn[] {
+    return platforms.flatMap((p) => readHostSignIns(p, this.files, url)).sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity))
+  }
+
+  /** §6.6: hands a renewed sign-in back to the host it came from (see writeHostSignIn). */
+  handBack(from: HostSignIn["from"], usedRefresh: string, next: { accessToken: string; refreshToken: string; expiresAt: number | undefined }): boolean {
+    return writeHostSignIn(this.files, from, usedRefresh, next)
   }
 
   /**

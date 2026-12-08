@@ -6,6 +6,7 @@ import { SqliteRepository } from "../src/db/sqlite.js"
 import { ConnectorService, DEFAULT_CATALOG_LIMITS, type ShareOutcome } from "../src/services/catalog.js"
 import type { ToolInfo } from "../src/services/connectors.js"
 import { HostConfigReader } from "../src/services/hostConfig.js"
+import { ConnectorSignIns } from "../src/services/signin.js"
 import { Ledger } from "../src/services/ledger.js"
 import { RegistryService } from "../src/services/registry.js"
 
@@ -37,6 +38,7 @@ function setup(limits = DEFAULT_CATALOG_LIMITS) {
     if (probe.fail) throw new Error("did not come up")
     return probe.tools
   }, () => t.now, 1_800_000, limits)
+  catalog.useSignIns(new ConnectorSignIns(repo, ledger, reader, () => keys, () => t.now, async () => new Response("", { status: 404 })))
   // MainSpace saw the hosts' entries before any session started.
   reader.scan(["claude-code", "codex", "opencode"], [app])
   t.now += 1000
@@ -158,7 +160,7 @@ it("makes a second listing for another account or target, and refuses what the h
   expect(s.repo.listConnectorShares(0, 50).filter((r) => r.agent_id === a().id).map((r) => r.result).reverse()).toEqual(["shared", "NOT_ACCEPTED_BY_HOST", "SCOPE_NOT_ALLOWED", "CONNECTOR_UNAVAILABLE", "shared", "ALREADY_SHARED", "SHARE_LIMIT"])
 })
 
-it("copies the sharing host's own sign-in for exactly the connector's URL, and refuses one with none to copy (§6.6)", async () => {
+it("takes the sharing host's sign-in over for exactly the connector's URL, and refuses one with none to take (§6.6)", async () => {
   const s = setup()
   s.claude({ github: github("1.0.0"), linear: { type: "http", url: "https://mcp.linear.app/mcp" }, masp: { command: "node", args: ["relay.js"] } })
   s.reader.scan(["claude-code"])
@@ -177,20 +179,12 @@ it("copies the sharing host's own sign-in for exactly the connector's URL, and r
   } })
   expect(await s.share(a, "linear")).toMatchObject({ status: "ok", result: "shared", name: "linear" })
   expect(s.probe.seen.at(-1)!.values).toEqual({ "oauth:access_token": "tok-linear" })
-  const key = s.repo.getConnectorByName("linear")!.key
-  const held = s.repo.getConnectorToken(key)!
-  expect(held).toMatchObject({ issued_for_url: "https://mcp.linear.app/mcp", expires_at: s.t.now + 3_600_000 })
+  // MainSpace owns it now: sealed, for exactly this URL, and in no event.
+  const held = s.repo.getConnectorSignIn("https://mcp.linear.app/mcp")!
+  expect(held.state).toBe("signed_in")
   expect(held.ciphertext).not.toContain("tok-linear")
+  expect(s.repo.getConnectorSignIn("https://mcp.linear.app/other")).toBeUndefined()
   expect(JSON.stringify(s.repo.listEvents({ since: 0, limit: 500 }))).not.toContain("tok-linear")
-  expect(s.catalog.signIn(key, "https://mcp.linear.app/mcp")).toEqual({ state: "ok", token: "tok-linear" })
-  expect(s.catalog.signIn(key, "https://mcp.linear.app/other")).toEqual({ state: "none" })
-  // Run out: the hosts' stores are read again, and a newer sign-in a host renewed is kept. MainSpace never refreshes one.
-  s.later(3_600_000)
-  expect(s.catalog.signIn(key, "https://mcp.linear.app/mcp")).toEqual({ state: "expired" })
-  expect(s.catalog.renewSignIn(key, "https://mcp.linear.app/mcp")).toBe(false)
-  s.content[join(home, ".claude", ".credentials.json")] = JSON.stringify({ mcpOAuth: { "linear|2": { serverUrl: "https://mcp.linear.app/mcp", accessToken: "tok-renewed", expiresAt: s.t.now + 3_600_000 } } })
-  expect(s.catalog.renewSignIn(key, "https://mcp.linear.app/mcp")).toBe(true)
-  expect(s.catalog.signIn(key, "https://mcp.linear.app/mcp")).toEqual({ state: "ok", token: "tok-renewed" })
   // MASP's own relay is an entry in every host. Its name is reserved: refused with its own reason, and not in the inventory.
   expect(await s.share(a, "masp")).toMatchObject({ status: "refused", error: "NOT_REGISTERED", hint: expect.stringContaining("keeps for itself") })
   return void userInventory(s)

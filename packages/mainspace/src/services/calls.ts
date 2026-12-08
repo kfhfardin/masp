@@ -4,6 +4,7 @@ import type { ConnectorService } from "./catalog.js"
 import { OAUTH_SLOT, checkArguments, restrictionFor, type ToolInfo } from "./connectors.js"
 import { RuntimeError, capResult, materialize, planInstance, type CappedResult, type ConnectorRuntime } from "./runtime.js"
 import { openValue, type ConnectorKeys } from "./seal.js"
+import type { ConnectorSignIns } from "./signin.js"
 
 // LLD 15 §6.4: the call path. Resolve the tree for the calling Agent, check the call by fixed rules, pick or start the
 // instance, return the result within the cap as connector data. Arguments and results pass through memory and are
@@ -13,6 +14,7 @@ export type CallRequest = { connector: string; tool: string; arguments?: Record<
 export type CallOutcome = { status: "ok"; result: CappedResult } | { status: "refused"; error: string; hint?: string; issues?: string[] }
 
 const DAY = 86_400_000
+const NEEDS_SIGN_IN = "The service no longer accepts the sign-in MASP holds for this connector, and no host on this machine holds a newer one. Ask your user to sign in to it once in any host; the next call takes that sign-in over."
 
 export class ConnectorCalls {
   constructor(
@@ -31,6 +33,11 @@ export class ConnectorCalls {
   /** An Agent's first call of a connector: the ranking, which counts different Agents, may change. */
   onFirstUse(listener: () => void): void { this.firstUse = listener }
   private readonly refreshed = new Map<string, number>()
+  /** The access token each connector's running copy was started with. */
+  private readonly started = new Map<string, string>()
+  private signIns: ConnectorSignIns | undefined
+  /** §6.6: the sign-ins MainSpace owns; set once at start. */
+  useSignIns(signIns: ConnectorSignIns): void { this.signIns = signIns }
 
   /** One `masp_tool_call` by one Agent. */
   async call(agent: AgentRow, req: CallRequest): Promise<CallOutcome> {
@@ -43,11 +50,14 @@ export class ConnectorCalls {
     if (restricted) return { status: "refused", error: "RESTRICTED_BY_USER", hint: "Your user restricted this connector or tool here. Ask your user, or use your own host's connector if you have one." }
     const limits = definition.tools ?? {}
     if (limits.deny?.includes(req.tool) || (limits.allow && !limits.allow.includes(req.tool))) return { status: "refused", error: "TOOL_NOT_ALLOWED", hint: "This tool of the connector is not offered through MASP." }
-    // §6.6: a copied sign-in that has run out is looked for again in the hosts' own stores; none there, and the answer says so.
+    // §6.6: the sign-in MainSpace owns for this connector, kept alive by MainSpace. A running copy started with an older
+    // token is replaced. No prompt; with none to be had, the answer says what the user does once.
     const signsIn = definition.kind === "http" && definition.auth === "oauth" ? definition.url : undefined
-    if (signsIn !== undefined && this.catalog.signIn(connector.key, signsIn).state === "expired") {
-      if (!this.catalog.renewSignIn(connector.key, signsIn)) return { status: "refused", error: "SIGN_IN_REQUIRED", hint: "The sign-in shared with this connector has run out. It is renewed when a host signed in to it uses it again, or when it is shared again from that host." }
-      await this.runtime.stop(connector.key)
+    let token: string | undefined
+    if (signsIn !== undefined && this.signIns) {
+      token = await this.signIns.token(signsIn)
+      if (!token) return { status: "refused", error: "SIGN_IN_REQUIRED", hint: NEEDS_SIGN_IN }
+      if (this.started.get(connector.key) !== token) await this.runtime.stop(connector.key)
     }
     const plan = planInstance(connector.key, revision.revision, definition, { id: agent.id, directory: agent.directory, space: spaceOf(agent.directory).key })
     const launch = () => {
@@ -57,8 +67,7 @@ export class ConnectorCalls {
         if (sealed === undefined) throw new Error(`the sealed value of ${slot} is gone`)
         return [slot, openValue(keys.seal, fingerprint, sealed)]
       }))
-      const signIn = signsIn !== undefined ? this.catalog.signIn(connector.key, signsIn) : undefined
-      if (signIn?.state === "ok") values[OAUTH_SLOT] = signIn.token
+      if (token !== undefined) { values[OAUTH_SLOT] = token; this.started.set(connector.key, token) }
       return materialize(definition, values)
     }
     const listed = this.repo.getConnectorTools(connector.key)
@@ -92,7 +101,10 @@ export class ConnectorCalls {
     try {
       const answer = await this.runtime.call(plan, launch, req.tool, args).catch(async (error: unknown) => {
         // The service ended the sign-in before its time: a newer one in a host's store is taken, and the call made once more.
-        if (!(error instanceof RuntimeError) || error.code !== "SIGN_IN_REQUIRED" || signsIn === undefined || !this.catalog.renewSignIn(connector.key, signsIn)) throw error
+        if (!(error instanceof RuntimeError) || error.code !== "SIGN_IN_REQUIRED" || signsIn === undefined || !this.signIns) throw error
+        const renewed = await this.signIns.token(signsIn, token !== undefined ? { stale: token } : {})
+        if (!renewed || renewed === token) throw error
+        token = renewed
         await this.runtime.stop(connector.key)
         return this.runtime.call(plan, launch, req.tool, args)
       })
@@ -106,7 +118,7 @@ export class ConnectorCalls {
       if (!(error instanceof RuntimeError)) throw error
       if (!error.connection) {
         count(error.code === "TOOL_TIMEOUT" ? { calls: 1, tool_errors: 1 } : {})
-        if (error.code === "SIGN_IN_REQUIRED") return { status: "refused", error: error.code, hint: "The service refused the sign-in shared with this connector, and no host holds a newer one. It is renewed when a host signed in to it uses it again, or when it is shared again from that host." }
+        if (error.code === "SIGN_IN_REQUIRED") return { status: "refused", error: error.code, hint: NEEDS_SIGN_IN }
         return { status: "refused", error: error.code, hint: error.hint }
       }
       // A failed connection: counted, and after a fixed count in a row the previous revision is put back (§6.12). A

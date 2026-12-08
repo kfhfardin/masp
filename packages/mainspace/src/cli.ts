@@ -18,6 +18,7 @@ import { ConnectorService, DEFAULT_CATALOG_LIMITS } from "./services/catalog.js"
 import { HostConfigReader, localHostFiles } from "./services/hostConfig.js"
 import { ConnectorRuntime, connectorProbe } from "./services/runtime.js"
 import { ConnectorCalls } from "./services/calls.js"
+import { ConnectorSignIns } from "./services/signin.js"
 import { ConnectorFind } from "./services/find.js"
 import { ToolNotices } from "./services/toolNotices.js"
 import { lazyConnectorKeys } from "./services/seal.js"
@@ -216,6 +217,10 @@ function serveForever(): number {
   const runtime = new ConnectorRuntime({ env: process.env, now: Date.now, idleMs: config.connectors.idleS * 1000, callTimeoutMs: config.connectors.callTimeoutS * 1000, startTimeoutMs: config.connectors.startTimeoutS * 1000, backoffMs: 1000 })
   connectors.onStop((key) => { void runtime.stop(key) })
   const connectorCalls = new ConnectorCalls(repo, connectors, runtime, connectorKeys, Date.now, config.connectors.resultMax)
+  // §6.6: MainSpace owns the sign-in of every shared connector that signs in, taken over from the host that signed in.
+  const signIns = new ConnectorSignIns(repo, ledger, hostReader, connectorKeys, Date.now)
+  connectors.useSignIns(signIns)
+  connectorCalls.useSignIns(signIns)
   const connectorFind = new ConnectorFind(repo, connectors, hostFiles, Date.now)
   connectorCalls.onFirstUse(() => connectorFind.drop())
   // LLD 15 §6.11: the notice goes the way of the other system notices: queued, at the tail of the Agent's next request.

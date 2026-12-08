@@ -84,7 +84,7 @@ for (const [i, sharer] of available.entries()) {
       expect(service.seen).not.toContain(tokens.otherUrl)
       // One sign-in copied, for the one connector shared, for its exact URL; nothing for the server nobody shared.
       const db = new Database(join(server.dataDir, "masp.db"), { readonly: true })
-      try { expect(db.prepare("SELECT issued_for_url FROM connector_token").all()).toEqual([{ issued_for_url: service.url }]) } finally { db.close() }
+      try { expect(db.prepare("SELECT url FROM connector_signin").all()).toEqual([{ url: service.url }]) } finally { db.close() }
 
       // No token in an answer, a list, the ledger or MainSpace's log.
       const everything = JSON.stringify([

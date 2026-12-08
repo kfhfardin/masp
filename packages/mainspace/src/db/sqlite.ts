@@ -35,7 +35,7 @@ import {
   type UsageRow,
   type UsageStateRow,
   type UsageWarningRow,
-  type ConnectorHealthRow, type ConnectorTokenRow,
+  type ConnectorHealthRow, type ConnectorSignInRow,
   type ConnectorOwnerBlock,
   type ConnectorRevisionRow,
   type ConnectorRow,
@@ -415,6 +415,13 @@ export class SqliteRepository implements Repository {
         expires_at      INTEGER,
         updated_at      INTEGER NOT NULL
       );
+      -- §6.6: the sign-in MainSpace owns for one connector URL, sealed whole. (connector_token above is not used.)
+      CREATE TABLE IF NOT EXISTS connector_signin (
+        url         TEXT PRIMARY KEY,
+        state       TEXT NOT NULL CHECK (state IN ('signed_in', 'needs_sign_in')),
+        ciphertext  TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS connector_tools (
         connector_key  TEXT PRIMARY KEY REFERENCES connector(key),
         revision       INTEGER NOT NULL,
@@ -553,12 +560,12 @@ export class SqliteRepository implements Repository {
   connectorUseSince(connectorKey: string, day: number): ConnectorUseRow[] {
     return this.db.prepare(`SELECT connector_key, tool, agent_id, SUM(calls) AS calls FROM connector_use WHERE connector_key = ? AND day >= ? GROUP BY tool, agent_id HAVING SUM(calls) > 0 ORDER BY tool, agent_id`).all(connectorKey, day) as ConnectorUseRow[]
   }
-  getConnectorToken(connectorKey: string): ConnectorTokenRow | undefined {
-    return this.db.prepare(`SELECT * FROM connector_token WHERE connector_key = ?`).get(connectorKey) as ConnectorTokenRow | undefined
+  getConnectorSignIn(url: string): ConnectorSignInRow | undefined {
+    return this.db.prepare(`SELECT * FROM connector_signin WHERE url = ?`).get(url) as ConnectorSignInRow | undefined
   }
-  putConnectorToken(row: ConnectorTokenRow): void {
-    this.db.prepare(`INSERT INTO connector_token (connector_key, ciphertext, issued_for_url, expires_at, updated_at) VALUES (@connector_key, @ciphertext, @issued_for_url, @expires_at, @updated_at)
-      ON CONFLICT(connector_key) DO UPDATE SET ciphertext = excluded.ciphertext, issued_for_url = excluded.issued_for_url, expires_at = excluded.expires_at, updated_at = excluded.updated_at`).run(row)
+  putConnectorSignIn(row: ConnectorSignInRow): void {
+    this.db.prepare(`INSERT INTO connector_signin (url, state, ciphertext, updated_at) VALUES (@url, @state, @ciphertext, @updated_at)
+      ON CONFLICT(url) DO UPDATE SET state = excluded.state, ciphertext = excluded.ciphertext, updated_at = excluded.updated_at`).run(row)
   }
   getConnectorHealth(connectorKey: string): ConnectorHealthRow | undefined {
     return this.db.prepare(`SELECT * FROM connector_health WHERE connector_key = ?`).get(connectorKey) as ConnectorHealthRow | undefined
