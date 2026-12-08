@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Common Tools: Shared MCP Connectors
 
-**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Proposed, not approved, not built.** Design only: nothing here is built, and each integration test of §12 needs the owner's approval before it is written (T6).
+**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 in progress on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this"); not released. Phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
 
 **What the owner asked for.** A system for common tools: an MCP connector one Agent has can be used by every Agent, in every space and on every host, at runtime, with no restart and no per-host setup; access follows a tree (all Agents, then the host, then the space); and it extends to secrets.
 
@@ -182,7 +182,7 @@ Returns `{ connector, result, scope, reaches, shown_to_user }` where `result` is
 
 **The existing secret tools.** `masp_secret_put` and `masp_secret_take` gain, in their `subspace_id` description, the reserved name `"all"` beside `"self"` (§9). Until phase 2 is installed a call with `"all"` returns `NOT_ENABLED`.
 
-**One change to the tool list.** It goes from 22 to 25 tools, and two descriptions change, in one release. After that release no tool text changes for either phase.
+**One change to the tool list.** It goes from 22 to 25 tools, and two descriptions change, in one release. After that release no tool text changes for either phase. If the owner takes LLD 16's general space (its Q19), the descriptions of `masp_subspace_read` and `masp_subspace_say` also name `"board"` and `"board:all"` in this same release, so four descriptions change, still once.
 
 **Sessions opened before that release** keep their old tool list, because the relay never announces a changed list. Each adapter therefore reports its tool-contract version when it registers a session, and MainSpace owes the context line and notices of this design only to sessions that have the three tools.
 

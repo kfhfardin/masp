@@ -40,7 +40,7 @@ other Agent ── question ──▶ MainSpace ──▶ Port of @x  (small con
                                               ├─ answers, joins, takes or gives a secret: all marked "via port"
                                               ├─ or leaves it: "this needs @x itself" (work, a decision)
                                               └─ digest ──▶ main thread of @x, at its own next prompt
-main thread of @x: keeps working, or stays idle. Nothing is started, added or rewritten.
+main thread of @x: keeps working, or stays idle. Nothing is added or rewritten; it is woken only for what the Port leaves (§7.10).
 ```
 
 - **Port**: a side session bound to one Agent. It is that Agent's MASP presence: it can do in MASP everything the Agent can, with the same identity and the same protections.
@@ -104,7 +104,7 @@ A cached context is lost when its prefix changes or its lifetime runs out. The P
 |---|---|
 | Resumes, loads or writes the main session, its transcript or its thread in a second engine | Two writers lose messages (Claude Code); a second app-server can fork the thread and its cache (LLD 13 §7.4) |
 | Changes the main thread's model, system prompt, tool list, MCP entries or settings | Each one changes the prefix of every later request; a model switch rewrote 202,889 tokens (LLD 12 F5) |
-| Adds or changes a MASP tool or a tool description | The tool list is part of every thread's prefix. **This design adds no tool and changes no tool text** |
+| Adds or changes a MASP tool or a tool description | The tool list is part of every thread's prefix. **This design adds no tool.** Its one text change, the reserved board names in two room tool descriptions (§7.13), ships in LLD 15's release, so tool text still changes once |
 | Puts anything into the main conversation except at its tail | The digest is delivered at the thread's own next prompt, after everything already cached |
 | Starts a turn of the main thread | A cold start is a rewrite. Only MainSpace wakes a thread, by §7.10, with the wake text at the tail of the context |
 
@@ -184,7 +184,7 @@ The Port does not read the main transcript. Both hosts that expose its path say 
 
 ### 7.4 Records
 
-Additive, in the next schema version: v12 if LLD 15's phase 1 is built first, as §15 Q16 proposes; v11 otherwise.
+Additive, in schema v12 (LLD 15 is v11 and its phase 2 v13; the owner set the order, §15 Q16).
 
 | Table | Columns | Notes |
 |---|---|---|
