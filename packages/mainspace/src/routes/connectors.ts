@@ -1,6 +1,7 @@
 import { Hono } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
-import { ConnectorShareRequest, Platform } from "@masp/shared"
+import { ConnectorCallRequest, ConnectorShareRequest, Platform } from "@masp/shared"
+import type { ConnectorCalls } from "../services/calls.js"
 import type { AuthService } from "../services/auth.js"
 import type { ConnectorService, ShareActor } from "../services/catalog.js"
 
@@ -13,7 +14,7 @@ const PERIODS: Record<string, number> = { "1h": 3_600_000, "24h": 24 * 3_600_000
 const STATUS: Record<string, ContentfulStatusCode> = { NOT_REGISTERED: 404, SHARE_LIMIT: 429, HOST_FILES_UNREADABLE: 503, CONNECTOR_UNAVAILABLE: 502 }
 const OUTCOME: Record<string, ContentfulStatusCode> = { NOT_FOUND: 404, RETIRED: 409, VALIDATION: 400 }
 
-export function connectorsRoutes(catalog: ConnectorService, auth: AuthService): Hono {
+export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, calls?: ConnectorCalls): Hono {
   const r = new Hono()
   const done = (c: { json: (body: unknown, status?: ContentfulStatusCode) => Response }, outcome: string | object) =>
     typeof outcome === "string" && outcome !== "ok" ? c.json({ error: outcome }, OUTCOME[outcome] ?? 409) : c.json(typeof outcome === "string" ? { ok: true } : outcome)
@@ -38,6 +39,21 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService): 
     const outcome = await catalog.share(actor, request)
     if (outcome.status === "refused") return c.json({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.failed ? { failed: outcome.failed } : {}), ...(outcome.name ? { name: outcome.name } : {}) }, STATUS[outcome.error] ?? 409)
     return c.json(outcome)
+  })
+
+  // §6.4: one tool call by the Agent its own host's adapter is bound to (the operation behind masp_tool_call). The owner
+  // has no call route: connectors are used by Agents.
+  r.post("/call", async (c) => {
+    if (!calls) return c.json({ error: "NOT_ENABLED" }, 404)
+    const bound = auth.adapterAgent(c.req.raw)
+    const parsed = ConnectorCallRequest.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
+    const actor = catalog.actorOf(bound.actor.agentID)
+    if (!actor || actor.kind !== "agent" || actor.agent.platform !== bound.platform) return c.json({ error: "FORBIDDEN" }, 403)
+    const outcome = await calls.call(actor.agent, parsed.data)
+    if (outcome.status === "ok") return c.json(outcome.result)
+    const status = outcome.error === "CONNECTOR_NOT_AVAILABLE" || outcome.error === "TOOL_NOT_FOUND" ? 404 : outcome.error === "INVALID_ARGUMENTS" ? 400 : outcome.error === "TOOL_NOT_ALLOWED" ? 403 : outcome.error === "TOOL_TIMEOUT" ? 504 : 502
+    return c.json({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.issues ? { issues: outcome.issues } : {}) }, status)
   })
 
   r.get("/", (c) => c.json(catalog.list()))

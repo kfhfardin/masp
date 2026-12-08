@@ -385,7 +385,7 @@ export class SqliteRepository implements Repository {
         source_file         TEXT,
         source_name         TEXT,
         pushed_by_agent_id  TEXT REFERENCES agent(id),
-        via                 TEXT NOT NULL CHECK (via IN ('thread', 'port', 'owner')),
+        via                 TEXT NOT NULL CHECK (via IN ('thread', 'port', 'owner', 'system')),
         created_at          INTEGER NOT NULL,
         superseded_at       INTEGER,
         UNIQUE (connector_key, revision)

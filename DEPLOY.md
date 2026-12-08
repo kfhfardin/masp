@@ -210,6 +210,9 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_ROOM_UNATTENDED_TOKENS` | `5000000` | LLD 14 §13.4. Per Agent per rolling 24 hours: the tokens of turns MASP started or continued for continuous rooms' messages; at it the user is warned (desktop notice on every host and the dashboard's Usage warnings) and the room goes on; at twice it that Agent's continuous-room messages wait for its next turn (the receipt says `paused`) and the user is warned again; typing `approved` in the thread of the Agent that owns the room gives it another full allowance |
 | `MASP_SHARE_MIN_AGE_S` | `600` | LLD 15 §8.1. How long MainSpace must have known a host's MCP entry, unchanged, before an Agent can share it as a common tool (and the entry must also predate that Agent's root session); `TOO_NEW` otherwise. `0` is for tests |
 | `MASP_CONNECTOR_START_TIMEOUT_S` | `30` | LLD 15 §6.12. How long a shared connector has to start, complete the MCP handshake and return its tool list |
+| `MASP_CONNECTOR_IDLE_S` | `600` | LLD 15 §6.3. A running connector no call used for this long is stopped; the next call starts it again |
+| `MASP_CONNECTOR_CALL_TIMEOUT_S` | `120` | LLD 15 §6.3. How long one tool call may take (at most 600) |
+| `MASP_CONNECTOR_RESULT_MAX` | `40000` | LLD 15 §6.3. The characters of a tool result an Agent receives; the rest is cut with a marker |
 | `MASP_WARM_WINDOW_S` | `600` | LLD 13 §5. How long after work stops a session's cache is kept warm before it is closed out |
 | `MASP_KEEPALIVE_MARGIN_S` | `30` | A keep-alive (or a close-out) is sent this long before the cache would expire |
 | `MASP_IDLE_MIN_CONTEXT` | `100000` | Below this context neither a keep-alive nor a close-out is sent |

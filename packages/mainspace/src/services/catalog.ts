@@ -23,8 +23,8 @@ export type ShareOutcome =
 /** The one start of §6.3: bring the connector up with its values, complete the handshake, return its tool list, stop it. */
 export type ConnectorProbe = (definition: ConnectorDefinition, values: Record<string, string>) => Promise<ToolInfo[]>
 
-export type CatalogLimits = { perAgent: number; perFamily: number; perHost: number; tooNewMs: number; inUseDays: number }
-export const DEFAULT_CATALOG_LIMITS: CatalogLimits = { perAgent: 10, perFamily: 10, perHost: 20, tooNewMs: 10 * 60_000, inUseDays: 30 }
+export type CatalogLimits = { perAgent: number; perFamily: number; perHost: number; tooNewMs: number; inUseDays: number; rolledBackMs: number; rollBackAfter: number }
+export const DEFAULT_CATALOG_LIMITS: CatalogLimits = { perAgent: 10, perFamily: 10, perHost: 20, tooNewMs: 10 * 60_000, inUseDays: 30, rolledBackMs: 24 * 3_600_000, rollBackAfter: 3 }
 
 const HOUR = 3_600_000
 const DAY = 86_400_000
@@ -62,6 +62,10 @@ export class ConnectorService {
     private readonly activeWindowMs: number,
     private readonly limits: CatalogLimits = DEFAULT_CATALOG_LIMITS,
   ) {}
+
+  private stop: (connectorKey: string) => void = () => undefined
+  /** Every change that takes a connector away or replaces it stops its running copies at once (§6.3). */
+  onStop(stop: (connectorKey: string) => void): void { this.stop = stop }
 
   /** The Agent a share is made by, from the identity its host's adapter is bound to. */
   actorOf(agentID: string): ShareActor | undefined {
@@ -146,12 +150,12 @@ export class ConnectorService {
     return { entry, definition, parts: connectorParts(definition, fingerprints), fingerprints, sealed, values }
   }
 
-  private writeRevision(connector: ConnectorRow, revision: number, scope: Scope, state: ConnectorRevisionRow["state"], actor: ShareActor, from: { candidate: Candidate } | { copy: ConnectorRevisionRow }): ConnectorRevisionRow {
+  private writeRevision(connector: ConnectorRow, revision: number, scope: Scope, state: ConnectorRevisionRow["state"], actor: ShareActor, from: { candidate: Candidate } | { copy: ConnectorRevisionRow }, system = false): ConnectorRevisionRow {
     const now = this.now()
     const base = "copy" in from
       ? { definition: from.copy.definition, identity: from.copy.identity, source_hash: from.copy.source_hash, target_hash: from.copy.target_hash, version: from.copy.version, account_hash: from.copy.account_hash, config_key: from.copy.config_key, source_platform: from.copy.source_platform, source_file: from.copy.source_file, source_name: from.copy.source_name }
       : { definition: JSON.stringify(from.candidate.definition), identity: from.candidate.parts.identity, source_hash: from.candidate.parts.sourceHash, target_hash: from.candidate.parts.targetHash, version: from.candidate.parts.version, account_hash: from.candidate.parts.accountHash, config_key: from.candidate.parts.configKey, source_platform: from.candidate.entry.platform, source_file: from.candidate.entry.file, source_name: from.candidate.entry.name }
-    const row: ConnectorRevisionRow = { id: connectorRevisionID(), connector_key: connector.key, revision, scope_kind: scope.kind, scope_value: scope.value, state, by: "agent", ...base, pushed_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, via: actor.kind === "agent" ? actor.via : "owner", created_at: now, superseded_at: null }
+    const row: ConnectorRevisionRow = { id: connectorRevisionID(), connector_key: connector.key, revision, scope_kind: scope.kind, scope_value: scope.value, state, by: "agent", ...base, pushed_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, via: system ? "system" : actor.kind === "agent" ? actor.via : "owner", created_at: now, superseded_at: null }
     this.repo.insertConnectorRevision(row)
     if ("copy" in from) this.repo.insertConnectorSlots(connector.key, revision, this.repo.listConnectorSlots(connector.key, from.copy.revision))
     else {
@@ -251,6 +255,9 @@ export class ConnectorService {
         const history = this.repo.listConnectorRevisions(connector.key).filter((r) => r.by === "agent")
         if (actor.kind === "agent" && history.some((r, i) => r.config_key === parts.configKey && history[i + 1]?.via === "owner" && history[i + 1]!.config_key !== r.config_key))
           return this.refuse(actor, req.name, "update", "OWNER_DISABLED", { ...mine, listing: connector.name, hint: "The owner put an earlier revision back; only the owner applies this one again." })
+        // It was just rolled back: the same configuration is refused for 24 hours (§6.12).
+        if (history.some((r, i) => r.config_key === parts.configKey && history[i + 1]?.via === "system" && history[i + 1]!.config_key !== r.config_key && history[i + 1]!.created_at > now - this.limits.rolledBackMs))
+          return this.refuse(actor, req.name, "update", "UPDATE_WOULD_BREAK", { ...mine, listing: connector.name, failed: ["rolled_back"], hint: "This configuration failed to connect three times and was rolled back; it is refused for 24 hours." })
         let tools: ToolInfo[]
         try { tools = await this.probe(candidate.definition, candidate.values) } catch { return this.refuse(actor, req.name, "update", "UPDATE_WOULD_BREAK", { ...mine, listing: connector.name, failed: ["comes_up"], hint: "The new connector did not come up and connect." }) }
         const held = this.repo.getConnectorTools(connector.key)
@@ -266,6 +273,7 @@ export class ConnectorService {
           this.record(actor, { name: connector.name, action: "update", result: "updated", config_key: parts.configKey, scope }, { type: "connector.updated", subject: connector.key, payload: { revision: row.revision, why: kind.why, from_version: old.version, version: parts.version, dropped: check.dropped } })
           return row.revision
         })
+        this.stop(connector.key)
         const reaches = this.reaches(scope)
         return { status: "ok", result: "updated", name: connector.name, scope: scopeText(scope), revision, reaches, text: this.text("Updated", connector.name, candidate.definition, Object.keys(candidate.fingerprints).sort(), scope, reaches, parts.version) }
       }
@@ -338,6 +346,7 @@ export class ConnectorService {
         this.record(actor, { name: connector.name, action, result, config_key: old.config_key, scope }, { type: `connector.${result}`, subject: connector.key, payload: { revision: row.revision, from: scopeText(from) } })
         return row.revision
       })
+      this.stop(connector.key)
       const reaches = to ? this.reaches(scope) : 0
       const definition = JSON.parse(old.definition!) as ConnectorDefinition
       const text = to ? this.text(result === "widened" ? "Widened" : "Narrowed", connector.name, definition, Object.keys(this.repo.listConnectorSlots(connector.key, old.revision)), scope, reaches, old.version) : `Withdrew common tool "${connector.name}". Its name stays bound to it; sharing it again brings it back.`
@@ -356,6 +365,47 @@ export class ConnectorService {
       return connector ? [{ ...revision, name: connector.name, connector }] : []
     })
     return resolveTree(this.pathOf(agent), rows).filter((r) => r.definition !== null).map(({ connector, name: _name, ...revision }) => ({ connector, revision: revision as ConnectorRevisionRow }))
+  }
+
+  /**
+   * §6.3 (D17): the tool list a started connector reported. A changed list is stored, its part of the tree rebuilt and
+   * the change recorded; the next find and call use it. Nobody accepts anything.
+   */
+  recordTools(connectorKey: string, revision: number, tools: ToolInfo[]): boolean {
+    const held = this.repo.getConnectorTools(connectorKey)
+    const before = held ? (JSON.parse(held.tools) as ToolInfo[]) : []
+    const hashOf = (list: ToolInfo[]) => sha256hex(canonicalJson([...list].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations }))))
+    if (held && held.tools_hash === hashOf(tools) && held.revision === revision) return false
+    const old = new Map(before.map((t) => [t.name, canonicalJson(t)])), fresh = new Map(tools.map((t) => [t.name, canonicalJson({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations })]))
+    const added = [...fresh.keys()].filter((n) => !old.has(n)).sort(), removed = [...old.keys()].filter((n) => !fresh.has(n)).sort()
+    const changed = [...fresh.keys()].filter((n) => old.has(n) && old.get(n) !== fresh.get(n)).sort()
+    this.repo.transaction(() => {
+      this.writeTools(connectorKey, revision, tools)
+      if (held && (added.length || removed.length || changed.length)) this.ledger.append({ type: "connector.tools_changed", actor: "system", subject_kind: "connector", subject_id: connectorKey, now: this.now(), payload: { name: this.repo.getConnector(connectorKey)?.name, old_hash: held.tools_hash, new_hash: this.repo.getConnectorTools(connectorKey)!.tools_hash, added, removed, changed } })
+    })
+    return added.length + removed.length + changed.length > 0
+  }
+
+  /**
+   * §6.12: going back is a fixed count. After the current revision failed to connect that many times in a row, the last
+   * revision with another configuration is put back and the failing one is refused for 24 hours.
+   */
+  rollBack(connectorKey: string): { revision: number } | undefined {
+    const connector = this.repo.getConnector(connectorKey)
+    const now = this.current(connectorKey)
+    if (!connector || !now || connector.retired_at !== null) return undefined
+    const previous = this.repo.listConnectorRevisions(connectorKey).filter((r) => r.by === "agent" && r.definition !== null && r.revision < now.revision && r.config_key !== now.config_key).at(-1)
+    if (!previous) return undefined
+    const actor: ShareActor = { kind: "owner", platform: (previous.source_platform ?? "opencode") as Platform }
+    const made = this.repo.transaction(() => {
+      if (!this.repo.supersedeConnectorRevision(now.id, this.now())) return undefined
+      const row = this.writeRevision(connector, this.nextRevision(connectorKey), scopeOfRow(now), now.state, actor, { copy: previous }, true)
+      this.repo.putConnectorHealth({ connector_key: connectorKey, revision: row.revision, connect_failures_in_a_row: 0, last_ok_at: null, last_auth_refused_at: null })
+      this.ledger.append({ type: "connector.rolled_back", actor: "system", subject_kind: "connector", subject_id: connectorKey, now: this.now(), payload: { name: connector.name, revision: row.revision, from_revision: now.revision, to: previous.revision, failed_config_key: now.config_key, updated_by: now.pushed_by_agent_id } })
+      return { revision: row.revision }
+    })
+    if (made) this.stop(connectorKey)
+    return made
   }
 
   // ---- The owner's controls (§6.7). Each holds against every later share and update.
@@ -378,6 +428,7 @@ export class ConnectorService {
       this.repo.patchConnector(connector.key, { owner_block: off ? "off" : "none" })
       this.ownerEvent(off ? "connector.owner_off" : "connector.owner_on", connector)
     })
+    if (off) this.stop(connector.key)
     return "ok"
   }
 
@@ -394,6 +445,7 @@ export class ConnectorService {
       const destroyed = this.repo.destroyUnusedSealedValues(now)
       this.ledger.append({ type: "connector.retired", actor: by, subject_kind: "connector", subject_id: connector.key, now, payload: { name: connector.name, by, values_destroyed: destroyed } })
     })
+    this.stop(connector.key)
     return "ok"
   }
 
@@ -405,6 +457,7 @@ export class ConnectorService {
     if (connector.retired_at !== null) return "RETIRED"
     const old = this.current(connector.key)
     const actor: ShareActor = { kind: "owner", platform: (wanted.source_platform ?? "opencode") as Platform }
+    this.stop(connector.key)
     return this.repo.transaction(() => {
       if (old) this.repo.supersedeConnectorRevision(old.id, this.now())
       const row = this.writeRevision(connector, this.nextRevision(connector.key), old ? scopeOfRow(old) : scopeOfRow(wanted), "on", actor, { copy: wanted })

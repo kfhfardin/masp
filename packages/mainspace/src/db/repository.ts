@@ -229,7 +229,8 @@ export interface ConnectorRevisionRow {
   source_file: string | null
   source_name: string | null
   pushed_by_agent_id: string | null
-  via: "thread" | "port" | "owner"
+  // `system`: MainSpace's own roll-back (§6.12).
+  via: "thread" | "port" | "owner" | "system"
   created_at: number
   superseded_at: number | null
 }

@@ -16,7 +16,8 @@ import { DispatchService } from "./services/dispatch.js"
 import { contentCipher, lazySecretKey } from "./services/secret.js"
 import { ConnectorService, DEFAULT_CATALOG_LIMITS } from "./services/catalog.js"
 import { HostConfigReader, localHostFiles } from "./services/hostConfig.js"
-import { connectorProbe } from "./services/runtime.js"
+import { ConnectorRuntime, connectorProbe } from "./services/runtime.js"
+import { ConnectorCalls } from "./services/calls.js"
 import { lazyConnectorKeys } from "./services/seal.js"
 import { connectorCommand } from "./connector-cli.js"
 import { protectRooms } from "./protect.js"
@@ -203,7 +204,11 @@ function serveForever(): number {
   // LLD 15: the connector catalog. MainSpace keeps its own inventory of what each host has: at start, every five minutes
   // and at each share, for the user's entries and the projects of the Agents active now.
   const hostReader = new HostConfigReader(repo, localHostFiles(), Date.now)
-  const connectors = new ConnectorService(repo, ledger, hostReader, lazyConnectorKeys(config.dataDir), connectorProbe(config.connectors.startTimeoutS * 1000), Date.now, config.activeWindowMin * 60_000, { ...DEFAULT_CATALOG_LIMITS, tooNewMs: config.connectors.minAgeS * 1000 })
+  const connectorKeys = lazyConnectorKeys(config.dataDir)
+  const connectors = new ConnectorService(repo, ledger, hostReader, connectorKeys, connectorProbe(config.connectors.startTimeoutS * 1000), Date.now, config.activeWindowMin * 60_000, { ...DEFAULT_CATALOG_LIMITS, tooNewMs: config.connectors.minAgeS * 1000 })
+  const runtime = new ConnectorRuntime({ env: process.env, now: Date.now, idleMs: config.connectors.idleS * 1000, callTimeoutMs: config.connectors.callTimeoutS * 1000, startTimeoutMs: config.connectors.startTimeoutS * 1000, backoffMs: 1000 })
+  connectors.onStop((key) => { void runtime.stop(key) })
+  const connectorCalls = new ConnectorCalls(repo, connectors, runtime, connectorKeys, Date.now, config.connectors.resultMax)
   const inventory = () => {
     try {
       const active = repo.listAgents({ limit: 1000, presence: "online", presence_cutoff: Date.now() - config.activeWindowMin * 60_000 })
@@ -214,7 +219,7 @@ function serveForever(): number {
   setInterval(inventory, 5 * 60_000).unref()
   const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
   sweep.unref()
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)
@@ -222,9 +227,12 @@ function serveForever(): number {
 
   const shutdown = () => {
     httpServer.close()
-    repo.close()
-    rmSync(pidPath, { force: true })
-    process.exit(0)
+    // Connectors are stopped with their process trees before MainSpace exits; it does not wait long for them.
+    void Promise.race([runtime.stopAll(), new Promise((resolve) => setTimeout(resolve, 3000))]).finally(() => {
+      repo.close()
+      rmSync(pidPath, { force: true })
+      process.exit(0)
+    })
   }
   process.on("SIGINT", shutdown)
   process.on("SIGTERM", shutdown)

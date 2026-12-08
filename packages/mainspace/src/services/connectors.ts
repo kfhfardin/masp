@@ -335,3 +335,29 @@ export function canonicalJson(value: unknown): string {
   }
   return JSON.stringify(value) ?? "null"
 }
+
+const JSON_TYPE = (value: unknown): string => (value === null ? "null" : Array.isArray(value) ? "array" : typeof value === "number" ? (Number.isInteger(value) ? "integer" : "number") : typeof value)
+
+/**
+ * LLD 15 §6.4: a call's arguments against the tool's stored input schema, by fixed comparisons of the top level: the
+ * required fields, each given field's type and enum, and no field the schema closes out. Returns what is wrong, in a
+ * fixed order; nothing for a schema that says nothing.
+ */
+export function checkArguments(schema: unknown, args: Record<string, unknown>): string[] {
+  const s = object(schema)
+  const properties = object(s.properties)
+  const issues: string[] = []
+  for (const name of Array.isArray(s.required) ? s.required.filter((r): r is string => typeof r === "string") : []) if (args[name] === undefined) issues.push(`${name}: required`)
+  for (const name of Object.keys(args).sort()) {
+    if (!(name in properties)) {
+      if (s.additionalProperties === false) issues.push(`${name}: not a field of this tool`)
+      continue
+    }
+    const p = object(properties[name])
+    const got = JSON_TYPE(args[name])
+    const types = typeof p.type === "string" ? [p.type] : Array.isArray(p.type) ? p.type.filter((t): t is string => typeof t === "string") : []
+    if (types.length > 0 && !types.includes(got) && !(got === "integer" && types.includes("number"))) issues.push(`${name}: expected ${types.join(" or ")}, got ${got}`)
+    else if (Array.isArray(p.enum) && !p.enum.some((e) => e === args[name])) issues.push(`${name}: not one of the allowed values`)
+  }
+  return issues
+}

@@ -469,3 +469,9 @@ export const ConnectorShareRequest = z
   })
   .strict()
 export type ConnectorShareRequest = z.infer<typeof ConnectorShareRequest>
+
+/** LLD 15 §6.4: one call of one tool of a common connector. */
+export const ConnectorCallRequest = z
+  .object({ connector: z.string().min(1).max(40), tool: z.string().min(1).max(200), arguments: z.record(z.unknown()).optional() })
+  .strict()
+export type ConnectorCallRequest = z.infer<typeof ConnectorCallRequest>

@@ -12,6 +12,7 @@ import { approvalsRoutes } from "./routes/approvals.js"
 import { usageRoutes } from "./routes/usage.js"
 import { connectorsRoutes } from "./routes/connectors.js"
 import type { ConnectorService } from "./services/catalog.js"
+import type { ConnectorCalls } from "./services/calls.js"
 import { AuthError, type AuthService } from "./services/auth.js"
 import type { ApprovalService } from "./services/approval.js"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -32,6 +33,7 @@ export interface AppDeps {
   usage?: UsageService | undefined
   // LLD 15: the connector catalog; absent in callers that do not serve it.
   connectors?: ConnectorService | undefined
+  connectorCalls?: ConnectorCalls | undefined
   version: string
   dispatchWaitMaxS?: number | undefined
   // MASP_ALLOW_REMOTE=1: the server is deliberately reachable under a non-loopback name, so the Host check is skipped.
@@ -51,7 +53,7 @@ const hostnameOf = (host: string | undefined): string => {
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
+export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
@@ -88,7 +90,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     if (path === "/v1/events") auth.human(c.req.raw)
     // LLD 15: the catalog is the owner's to read and control. The share route admits an Agent through its host's adapter
     // credential, or the owner (routes/connectors.ts).
-    if (path.startsWith("/v1/connectors") && !(path === "/v1/connectors/share" && method === "POST")) auth.human(c.req.raw)
+    if (path.startsWith("/v1/connectors") && !((path === "/v1/connectors/share" || path === "/v1/connectors/call") && method === "POST")) auth.human(c.req.raw)
     if (path === "/v1/agents" && method === "POST") {
       if (who?.kind !== "adapter") throw new AuthError()
       const input = await c.req.raw.clone().json() as { platform?: string }
@@ -180,7 +182,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))
   if (usage) app.route("/v1", usageRoutes(usage, auth))
-  if (connectors) app.route("/v1/connectors", connectorsRoutes(connectors, auth))
+  if (connectors) app.route("/v1/connectors", connectorsRoutes(connectors, auth, connectorCalls))
   app.route("/v1/directory", directoryRoutes(discovery, auth))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
