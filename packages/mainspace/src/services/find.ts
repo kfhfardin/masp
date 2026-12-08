@@ -31,7 +31,12 @@ const cut = (text: string | undefined, max = DESCRIPTION_MAX): string => {
 }
 
 export class ConnectorFind {
-  constructor(private readonly repo: Repository, private readonly catalog: ConnectorService, private readonly files: HostFiles | undefined, private readonly now: () => number) {}
+  // §6.9: the resolved catalog an Agent's host and space can reach, kept in memory and dropped when the catalog changes, so a
+  // find is a lookup. Counts move with calls, so an entry also expires after a minute.
+  private readonly cache = new Map<string, { at: number; listings: Listing[] }>()
+  constructor(private readonly repo: Repository, private readonly catalog: ConnectorService, private readonly files: HostFiles | undefined, private readonly now: () => number, private readonly cacheMs = 60_000) {
+    catalog.onChange(() => this.cache.clear())
+  }
 
   /** The identities of the connectors the Agent's own host has (D14): left out of its context line, listed last here. */
   private ownIdentities(platform: Platform, directory: string): Set<string> {
@@ -46,6 +51,16 @@ export class ConnectorFind {
 
   /** The Agent's listings with their cards and the counts ranking reads. Root sessions are counted, not calls. */
   listings(agent: AgentRow): Listing[] {
+    const key = `${agent.platform}|${spaceOf(agent.directory).key}|${agent.directory}`
+    const held = this.cache.get(key)
+    if (held && held.at > this.now() - this.cacheMs) return held.listings
+    const listings = this.compute(agent)
+    if (this.cache.size > 500) this.cache.clear()
+    this.cache.set(key, { at: this.now(), listings })
+    return listings
+  }
+
+  private compute(agent: AgentRow): Listing[] {
     const resolved = this.catalog.resolve(agent)
     const space = spaceOf(agent.directory).key
     const sinceDay = Math.floor(this.now() / DAY) - 30

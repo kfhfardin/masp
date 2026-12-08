@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Common Tools: Shared MCP Connectors
 
-**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 in progress on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this"); not released. Phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
+**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Not built in phase 1: copying a host's sign-in (waits for spike S10; OAuth connectors are refused at the share), the system credential store for the two connector keys (a key file in the data directory, like `secret.key`), and a restriction by sandboxed session (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
 
 **What the owner asked for.** A system for common tools: an MCP connector one Agent has can be used by every Agent, in every space and on every host, at runtime, with no restart and no per-host setup; access follows a tree (all Agents, then the host, then the space); and it extends to secrets.
 
@@ -184,7 +184,7 @@ Returns `{ connector, result, scope, reaches, shown_to_user }` where `result` is
 
 **One change to the tool list.** It goes from 22 to 25 tools, and two descriptions change, in one release. After that release no tool text changes for either phase. If the owner takes LLD 16's general space (its Q19), the descriptions of `masp_subspace_read` and `masp_subspace_say` also name `"board"` and `"board:all"` in this same release, so four descriptions change, still once.
 
-**Built (2026-12-07):** the notice is a queued system dispatch (ref `tools_`, which MainSpace never lets wake a session, like the optimization notices; I86 found it waking before that rule was added) computed with `toolChangeNotice`, at once for the Agents active in the last hour and otherwise at the Agent's next prompt; MainSpace keeps no per-(host, space) cache of the tree yet, so a find reads the database.
+**Built (2026-12-07):** the notice is a queued system dispatch (ref `tools_`, which MainSpace never lets wake a session, like the optimization notices; I86 found it waking before that rule was added) computed with `toolChangeNotice`, at once for the Agents active in the last hour and otherwise at the Agent's next prompt; the resolved catalog is cached per host and space, dropped at every change and after a minute.
 
 **Sessions opened before that release** keep their old tool list, because the relay never announces a changed list. Each adapter therefore reports its tool-contract version when it registers a session, and MainSpace owes the context line and notices of this design only to sessions that have the three tools.
 

@@ -98,10 +98,13 @@ it("puts categories at the top above twenty connectors, and pages a long answer 
   // The context line: ten names, by use in the Agent's space; with no use yet, by name.
   expect(s.find.contextNames(codex())).toEqual({ names: ["extra0", "extra1", "extra10", "extra11", "extra12", "extra13", "extra14", "extra15", "extra16", "extra17"], more: 12, categories: 3 })
   s.repo.addConnectorUse(s.repo.getConnectorByName("pg")!.key, "query", codex().id, Math.floor(s.t.now / 86_400_000), { calls: 5 })
+  // Counts move with calls; the cached catalog is read again after a minute.
+  s.t.now += 61_000
   expect(s.find.contextNames(codex()).names[0]).toBe("pg")
 
   // A long description list is cut into pages of at most 12,000 characters.
   s.repo.putConnectorTools({ ...s.repo.getConnectorTools(s.repo.getConnectorByName("pg")!.key)!, tools: JSON.stringify(Array.from({ length: 120 }, (_, i) => ({ name: `tool_${String(i).padStart(3, "0")}`, description: "x".repeat(400), inputSchema: schema }))), groups: null })
+  s.t.now += 61_000
   const first = ok(s.find.find(codex(), { path: "pg" }))
   expect(JSON.stringify(first).length).toBeLessThanOrEqual(12_000)
   expect(first.tools[0]!.description.length).toBe(300)

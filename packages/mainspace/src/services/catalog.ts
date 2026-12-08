@@ -66,9 +66,10 @@ export class ConnectorService {
   private stop: (connectorKey: string) => void = () => undefined
   /** Every change that takes a connector away or replaces it stops its running copies at once (§6.3). */
   onStop(stop: (connectorKey: string) => void): void { this.stop = stop }
-  private changed: () => void = () => undefined
-  /** Every change of what Agents are offered: the notice of §6.11 is owed. */
-  onChange(changed: () => void): void { this.changed = changed }
+  private readonly listeners: (() => void)[] = []
+  private changed(): void { for (const listener of this.listeners) listener() }
+  /** Every change of what Agents are offered: the notice of §6.11 is owed, and the find cache is dropped. */
+  onChange(changed: () => void): void { this.listeners.push(changed) }
 
   /** The Agent a share is made by, from the identity its host's adapter is bound to. */
   actorOf(agentID: string): ShareActor | undefined {
@@ -388,6 +389,12 @@ export class ConnectorService {
    * the change recorded; the next find and call use it. Nobody accepts anything.
    */
   recordTools(connectorKey: string, revision: number, tools: ToolInfo[]): boolean {
+    const changes = this.recordToolsOnce(connectorKey, revision, tools)
+    if (changes) this.changed()
+    return changes
+  }
+
+  private recordToolsOnce(connectorKey: string, revision: number, tools: ToolInfo[]): boolean {
     const held = this.repo.getConnectorTools(connectorKey)
     const before = held ? (JSON.parse(held.tools) as ToolInfo[]) : []
     const hashOf = (list: ToolInfo[]) => sha256hex(canonicalJson([...list].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations }))))
