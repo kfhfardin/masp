@@ -28,12 +28,15 @@ export type HostEntry = {
 export type HostFiles = {
   home: string
   codexHome?: string | undefined
+  /** Claude Code's `CLAUDE_CONFIG_DIR`: when set, `.claude.json` and `settings.json` are in it. */
+  claudeConfigDir?: string | undefined
   read: (path: string) => string | undefined
 }
 
 export const localHostFiles = (env: NodeJS.ProcessEnv = process.env): HostFiles => ({
   home: homedir(),
   codexHome: env.CODEX_HOME || undefined,
+  claudeConfigDir: env.CLAUDE_CONFIG_DIR || undefined,
   read: (path) => {
     try { return existsSync(path) ? readFileSync(path, "utf8") : undefined } catch { return undefined }
   },
@@ -67,7 +70,7 @@ function projectOf(projects: unknown, directory: string): Record<string, unknown
 
 /** The user-level configuration file of each host: the one whose absence means MainSpace cannot see that host. */
 export function hostUserFile(platform: Platform, files: HostFiles): string {
-  if (platform === "claude-code") return join(files.home, ".claude.json")
+  if (platform === "claude-code") return join(files.claudeConfigDir ?? files.home, ".claude.json")
   if (platform === "codex") return join(files.codexHome ?? join(files.home, ".codex"), "config.toml")
   const dir = join(files.home, ".config", "opencode")
   return ["opencode.jsonc", "opencode.json", "config.json"].map((f) => join(dir, f)).find((p) => files.read(p) !== undefined) ?? join(dir, "opencode.json")
@@ -95,7 +98,7 @@ export function readHostEntries(platform: Platform, files: HostFiles, directory?
       add(`${userFile}#${directory.replace(/\\/g, "/")}`, "host_project", project.mcpServers, () => true)
       // A repository's .mcp.json is loaded only once the user approved that server: Claude Code records it per project
       // or in a settings file.
-      const settings = [project, json(files, join(files.home, ".claude", "settings.json")), json(files, join(directory, ".claude", "settings.local.json"))]
+      const settings = [project, json(files, join(files.claudeConfigDir ?? join(files.home, ".claude"), "settings.json")), json(files, join(directory, ".claude", "settings.local.json"))]
       const enabled = new Set(settings.flatMap((s) => strings(s.enabledMcpjsonServers)))
       const disabled = new Set(settings.flatMap((s) => strings(s.disabledMcpjsonServers)))
       const every = settings.some((s) => s.enableAllProjectMcpServers === true)

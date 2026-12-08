@@ -18,6 +18,10 @@ it("reads Claude Code's user, per-project and repository entries, the last accep
   })
   expect(names(readHostEntries("claude-code", f, dir))).toEqual(["local_db:host_project:true", "approved:repository:true", "pending:repository:false", "github:host_user:true"])
   expect(names(readHostEntries("claude-code", f))).toEqual(["github:host_user:true"])
+  // With CLAUDE_CONFIG_DIR set, Claude Code keeps .claude.json and settings.json in that directory.
+  const cfg = join("/", "cfg")
+  const moved: HostFiles = { home, claudeConfigDir: cfg, read: (path) => ({ [join(cfg, ".claude.json")]: JSON.stringify({ mcpServers: { moved: { command: "m" } } }) } as Record<string, string>)[path] }
+  expect(names(readHostEntries("claude-code", moved))).toEqual(["moved:host_user:true"])
   // A server the user turned off is not accepted even where every project server is enabled.
   const all = files({
     [join(home, ".claude.json")]: "{}",
