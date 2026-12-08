@@ -465,6 +465,16 @@ export class SqliteRepository implements Repository {
         last_seen_at     INTEGER NOT NULL,
         PRIMARY KEY (platform, file, name, definition_hash)
       );
+      -- D16: the restrictions the user set. None by default; one is cleared, never deleted.
+      CREATE TABLE IF NOT EXISTS connector_restriction (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        connector   TEXT,
+        tool        TEXT,
+        platform    TEXT,
+        space       TEXT,
+        created_at  INTEGER NOT NULL,
+        cleared_at  INTEGER
+      );
       UPDATE schema_version SET version = 11 WHERE version < 11;
     `)
     const have = new Set((this.db.prepare(`PRAGMA table_info(agent)`).all() as { name: string }[]).map((c) => c.name))
@@ -571,6 +581,15 @@ export class SqliteRepository implements Repository {
     if (where.platform !== undefined) { clauses.push(`platform = ?`); args.push(where.platform) }
     if (where.seen_at !== undefined) { clauses.push(`last_seen_at >= ?`); args.push(where.seen_at) }
     return this.db.prepare(`SELECT * FROM host_entry_seen${clauses.length ? " WHERE " + clauses.join(" AND ") : ""} ORDER BY platform, file, name, first_seen_at`).all(...args) as HostEntryRow[]
+  }
+  insertRestriction(r: { connector: string | null; tool: string | null; platform: string | null; space: string | null }, at: number): number {
+    return Number(this.db.prepare(`INSERT INTO connector_restriction (connector, tool, platform, space, created_at, cleared_at) VALUES (?, ?, ?, ?, ?, NULL)`).run(r.connector, r.tool, r.platform, r.space, at).lastInsertRowid)
+  }
+  listRestrictions(): { id: number; connector: string | null; tool: string | null; platform: string | null; space: string | null; created_at: number }[] {
+    return this.db.prepare(`SELECT id, connector, tool, platform, space, created_at FROM connector_restriction WHERE cleared_at IS NULL ORDER BY id`).all() as { id: number; connector: string | null; tool: string | null; platform: string | null; space: string | null; created_at: number }[]
+  }
+  clearRestriction(id: number, at: number): boolean {
+    return this.db.prepare(`UPDATE connector_restriction SET cleared_at = ? WHERE id = ? AND cleared_at IS NULL`).run(at, id).changes === 1
   }
   getHostEntry(platform: string, file: string, name: string, definitionHash: string): HostEntryRow | undefined {
     return this.db.prepare(`SELECT * FROM host_entry_seen WHERE platform = ? AND file = ? AND name = ? AND definition_hash = ?`).get(platform, file, name, definitionHash) as HostEntryRow | undefined

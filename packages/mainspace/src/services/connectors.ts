@@ -361,3 +361,16 @@ export function checkArguments(schema: unknown, args: Record<string, unknown>): 
   }
   return issues
 }
+
+/** A restriction the user set (D16). Each field narrows it; an empty one matches everything of that kind. */
+export type Restriction = { id: number; connector: string | null; tool: string | null; platform: string | null; space: string | null }
+
+/**
+ * LLD 15 §8.1 (D16): the restriction that refuses this call, if the user set one. None exists by default, so with none set
+ * every Agent the tree covers can call every tool of a connector.
+ */
+export function restrictionFor(restrictions: Restriction[], call: { connector: string; tool: string; platform: string; space: string }): Restriction | undefined {
+  return restrictions.find((r) =>
+    (r.connector === null || r.connector === call.connector) && (r.tool === null || r.tool === call.tool) &&
+    (r.platform === null || r.platform === call.platform) && (r.space === null || r.space === call.space))
+}

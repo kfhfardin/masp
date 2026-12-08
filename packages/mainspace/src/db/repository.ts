@@ -322,6 +322,10 @@ export interface Repository {
   seeHostEntry(row: Omit<HostEntryRow, "first_seen_at" | "last_seen_at">, at: number): void
   listHostEntries(where: { platform?: string; seen_at?: number }): HostEntryRow[]
   getHostEntry(platform: string, file: string, name: string, definitionHash: string): HostEntryRow | undefined
+  // D16: the user's restrictions. One is cleared once (cleared_at), never deleted.
+  insertRestriction(r: { connector: string | null; tool: string | null; platform: string | null; space: string | null }, at: number): number
+  listRestrictions(): { id: number; connector: string | null; tool: string | null; platform: string | null; space: string | null; created_at: number }[]
+  clearRestriction(id: number, at: number): boolean
   insertApproval(row: ApprovalRow): void
   getApproval(id: string): ApprovalRow | undefined
   // LLD 14 §13.4: a continuous room's pace (a counter and a pause mark, set forward by its events) and the tokens an Agent

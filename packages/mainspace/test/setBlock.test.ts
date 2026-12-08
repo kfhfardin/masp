@@ -101,3 +101,30 @@ it("retires a listing for good: the name stays bound, the identity stays blocked
   expect(s.repo.listConnectors().map((c) => `${c.name}:${c.owner_block}:${c.retired_by}`)).toEqual(["notes:retired:owner"])
   expect(s.catalog.list().connectors[0]).toMatchObject({ state: "retired", scope: null })
 })
+
+it("uses another definition at a narrower set, read from a host's own entry, and retires unused second listings", async () => {
+  const s = setup()
+  const a = s.session("claude-code", "/src/app"), b = s.session("codex", "/src/app")
+  await s.share(a)
+  // The owner's own definition for Codex Agents, from another entry of the same host.
+  s.write({ notes: entry("1.0.0", "key-1"), notes_eu: entry("1.0.0", "key-eu") })
+  s.session("claude-code", "/src/app")
+  expect(await s.catalog.overrideWith("notes", "host/codex", { platform: "claude-code", name: "notes_eu" })).toBe("ok")
+  expect(await s.catalog.overrideWith("notes", "host/codex", { platform: "claude-code", name: "missing" })).toBe("NOT_REGISTERED")
+  const overrides = s.catalog.list().connectors[0]!.overrides as { scope: string; state: string; revision?: number }[]
+  expect(overrides.map((o) => `${o.scope}:${o.state}`)).toEqual(["host/codex:on"])
+  const key = s.repo.getConnectorByName("notes")!.key
+  const forCodex = s.catalog.resolve(b())[0]!.revision
+  expect(forCodex.by).toBe("owner")
+  expect(s.repo.listConnectorSlots(key, forCodex.revision).NOTES_KEY).not.toBe(s.repo.listConnectorSlots(key, 1).NOTES_KEY)
+  expect(s.catalog.resolve(a())[0]!.revision.revision).toBe(1)
+
+  // A second listing (another account) nobody called for 60 days is retired by the system; the first stays.
+  s.write({ notes: entry("1.0.0", "key-1"), other_account: entry("1.0.0", "key-2") })
+  const c = s.session("claude-code", "/src/app")
+  expect(await s.share(c, "other_account")).toBe("shared:notes_2:1")
+  expect(s.catalog.retireUnusedSeconds()).toEqual([])
+  s.t.now += 61 * 86_400_000
+  expect(s.catalog.retireUnusedSeconds()).toEqual(["notes_2"])
+  expect(s.repo.listConnectors().map((x) => `${x.name}:${x.retired_by ?? "-"}:${x.owner_block}`)).toEqual(["notes:-:none", "notes_2:system:none"])
+})

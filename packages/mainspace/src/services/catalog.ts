@@ -153,12 +153,12 @@ export class ConnectorService {
     return { entry, definition, parts: connectorParts(definition, fingerprints), fingerprints, sealed, values }
   }
 
-  private writeRevision(connector: ConnectorRow, revision: number, scope: Scope, state: ConnectorRevisionRow["state"], actor: ShareActor, from: { candidate: Candidate } | { copy: ConnectorRevisionRow }, system = false): ConnectorRevisionRow {
+  private writeRevision(connector: ConnectorRow, revision: number, scope: Scope, state: ConnectorRevisionRow["state"], actor: ShareActor, from: { candidate: Candidate } | { copy: ConnectorRevisionRow }, system = false, by: "agent" | "owner" = "agent"): ConnectorRevisionRow {
     const now = this.now()
     const base = "copy" in from
       ? { definition: from.copy.definition, identity: from.copy.identity, source_hash: from.copy.source_hash, target_hash: from.copy.target_hash, version: from.copy.version, account_hash: from.copy.account_hash, config_key: from.copy.config_key, source_platform: from.copy.source_platform, source_file: from.copy.source_file, source_name: from.copy.source_name }
       : { definition: JSON.stringify(from.candidate.definition), identity: from.candidate.parts.identity, source_hash: from.candidate.parts.sourceHash, target_hash: from.candidate.parts.targetHash, version: from.candidate.parts.version, account_hash: from.candidate.parts.accountHash, config_key: from.candidate.parts.configKey, source_platform: from.candidate.entry.platform, source_file: from.candidate.entry.file, source_name: from.candidate.entry.name }
-    const row: ConnectorRevisionRow = { id: connectorRevisionID(), connector_key: connector.key, revision, scope_kind: scope.kind, scope_value: scope.value, state, by: "agent", ...base, pushed_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, via: system ? "system" : actor.kind === "agent" ? actor.via : "owner", created_at: now, superseded_at: null }
+    const row: ConnectorRevisionRow = { id: connectorRevisionID(), connector_key: connector.key, revision, scope_kind: scope.kind, scope_value: scope.value, state, by, ...base, pushed_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, via: system ? "system" : actor.kind === "agent" ? actor.via : "owner", created_at: now, superseded_at: null }
     this.repo.insertConnectorRevision(row)
     if ("copy" in from) this.repo.insertConnectorSlots(connector.key, revision, this.repo.listConnectorSlots(connector.key, from.copy.revision))
     else {
@@ -230,6 +230,10 @@ export class ConnectorService {
     const candidate = this.candidate(platform, entry, req.env_values)
     if ("need" in candidate) return { status: "need_env", names: candidate.need }
     if ("error" in candidate) return this.refuse(actor, req.name, action, candidate.error, candidate.hint ? { hint: candidate.hint } : {})
+    // §6.6: copying a host's sign-in waits for spike S10 (where each host keeps it, and whether it can be read without a
+    // prompt). Until then a connector that signs in is refused with that reason, not shared to fail at every call.
+    if (candidate.definition.kind === "http" && candidate.definition.auth === "oauth")
+      return this.refuse(actor, req.name, action, "SIGN_IN_REQUIRED", { hint: "This connector signs in with OAuth. Sharing a host's sign-in is not available in this MainSpace yet; use it from a host where it is signed in, or give it a key in a header." })
     const { parts } = candidate
     const mine = { config_key: parts.configKey }
 
@@ -477,6 +481,73 @@ export class ConnectorService {
   }
 
   /** D15: the owner hides a connector at a narrower set (`off: true`) or removes that override (`off: false`). */
+  /**
+   * D15: the owner uses another definition for this connector at a narrower set, read from a host's own entry exactly as
+   * an Agent's share is (no command line or URL is ever taken), and started once to show it comes up.
+   */
+  async overrideWith(name: string, scopeAt: string, from: { platform: Platform; name: string }): Promise<"ok" | "NOT_FOUND" | "RETIRED" | "VALIDATION" | "NOT_REGISTERED" | "VALUE_UNRESOLVED" | "CONNECTOR_UNAVAILABLE" | "SIGN_IN_REQUIRED"> {
+    const connector = this.named(name)
+    const scope = parseScope(scopeAt)
+    if (!scope || scope.kind === "all") return "VALIDATION"
+    if (!connector) return "NOT_FOUND"
+    if (connector.retired_at !== null) return "RETIRED"
+    const entry = this.reader.find(from.platform, undefined, from.name)
+    if (!entry) return "NOT_REGISTERED"
+    const candidate = this.candidate(from.platform, entry, undefined)
+    if ("need" in candidate) return "VALUE_UNRESOLVED"
+    if ("error" in candidate) return candidate.error === "VALUE_UNRESOLVED" ? "VALUE_UNRESOLVED" : "NOT_REGISTERED"
+    if (candidate.definition.kind === "http" && candidate.definition.auth === "oauth") return "SIGN_IN_REQUIRED"
+    try { await this.probe(candidate.definition, candidate.values) } catch { return "CONNECTOR_UNAVAILABLE" }
+    const actor: ShareActor = { kind: "owner", platform: from.platform }
+    this.repo.transaction(() => {
+      const held = this.repo.currentConnectorRevisions(connector.key).find((r) => r.by === "owner" && sameScope(scopeOfRow(r), scope))
+      if (held) this.repo.supersedeConnectorRevision(held.id, this.now())
+      const row = this.writeRevision(connector, this.nextRevision(connector.key), scope, "on", actor, { candidate }, false, "owner")
+      this.ownerEvent("connector.override_set", connector, { scope: scopeAt, override: "definition", revision: row.revision, config_key: row.config_key })
+    })
+    this.stop(connector.key)
+    this.changed()
+    return "ok"
+  }
+
+  // ---- D16: restrictions are the user's, not the standard. None exists until the user sets one.
+  restrictions(): { restrictions: { id: number; connector: string | null; tool: string | null; platform: string | null; space: string | null; created_at: number }[] } {
+    return { restrictions: this.repo.listRestrictions() }
+  }
+  restrict(r: { connector?: string | undefined; tool?: string | undefined; platform?: string | undefined; space?: string | undefined }): { id: number } {
+    const row = { connector: r.connector ?? null, tool: r.tool ?? null, platform: r.platform ?? null, space: r.space ?? null }
+    return this.repo.transaction(() => {
+      const id = this.repo.insertRestriction(row, this.now())
+      this.ledger.append({ type: "connector.restriction_set", actor: "owner", subject_kind: "connector_restriction", subject_id: String(id), now: this.now(), payload: row })
+      return { id }
+    })
+  }
+  unrestrict(id: number): "ok" | "NOT_FOUND" {
+    return this.repo.transaction(() => {
+      if (!this.repo.clearRestriction(id, this.now())) return "NOT_FOUND" as const
+      this.ledger.append({ type: "connector.restriction_cleared", actor: "owner", subject_kind: "connector_restriction", subject_id: String(id), now: this.now(), payload: {} })
+      return "ok" as const
+    })
+  }
+
+  /**
+   * §6.12: a second listing nobody has called for 60 days is retired by the system. That blocks nothing (an owner's
+   * retirement does), and its sealed values are destroyed when nothing else refers to them. Returns the names retired.
+   */
+  retireUnusedSeconds(days = 60): string[] {
+    const now = this.now()
+    const live = this.repo.listConnectors().filter((c) => c.retired_at === null)
+    const firstOf = new Map<string, number>()
+    for (const c of live) firstOf.set(c.identity, Math.min(firstOf.get(c.identity) ?? Infinity, c.created_at))
+    const retired: string[] = []
+    for (const c of live) {
+      if (c.created_at <= (firstOf.get(c.identity) ?? 0) || c.created_at > now - days * 86_400_000) continue
+      if (this.repo.connectorUseSince(c.key, Math.floor(now / 86_400_000) - days).length > 0) continue
+      if (this.retire(c.name, "system") === "ok") retired.push(c.name)
+    }
+    return retired
+  }
+
   override(name: string, scopeAt: string, off: boolean): "ok" | "NOT_FOUND" | "RETIRED" | "VALIDATION" {
     const connector = this.named(name)
     const scope = parseScope(scopeAt)
@@ -527,7 +598,7 @@ export class ConnectorService {
         source: row ? { platform: row.source_platform, file: row.source_file, name: row.source_name } : null,
         shared_by: pusher?.handle ?? (row?.via === "owner" ? "owner" : null),
         tools: tools ? (JSON.parse(tools.tools) as ToolInfo[]).map((t) => t.name) : [], tools_hash: tools?.tools_hash ?? null, tools_listed_at: tools?.listed_at ?? null,
-        overrides: revisions.filter((r) => r.by === "owner" && r.superseded_at === null).map((r) => ({ scope: scopeText(scopeOfRow(r)), state: r.state })),
+        overrides: revisions.filter((r) => r.by === "owner" && r.superseded_at === null).map((r) => ({ scope: scopeText(scopeOfRow(r)), state: r.state, ...(r.definition ? { definition: JSON.parse(r.definition) as unknown, revision: r.revision } : {}) })),
         revisions: revisions.filter((r) => r.by === "agent").map((r) => ({ revision: r.revision, scope: scopeText(scopeOfRow(r)), state: r.state, version: r.version, config_key: r.config_key, via: r.via, created_at: r.created_at, superseded_at: r.superseded_at })),
         use: { calls: use.reduce((n, u) => n + u.calls, 0), agents: new Set(use.map((u) => u.agent_id)).size },
       }

@@ -224,6 +224,10 @@ function serveForever(): number {
   }
   inventory()
   setInterval(inventory, 5 * 60_000).unref()
+  // §6.12: second listings nobody called for 60 days, once a day.
+  const retireSeconds = () => { try { connectors.retireUnusedSeconds() } catch (e) { log({ level: "warn", msg: "second-listing retirement failed", error: e instanceof Error ? e.message : String(e) }) } }
+  retireSeconds()
+  setInterval(retireSeconds, 24 * 3_600_000).unref()
   const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
   sweep.unref()
   const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })

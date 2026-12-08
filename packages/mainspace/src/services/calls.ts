@@ -1,7 +1,7 @@
 import { spaceOf, type ConnectorDefinition } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { ConnectorService } from "./catalog.js"
-import { checkArguments, type ToolInfo } from "./connectors.js"
+import { checkArguments, restrictionFor, type ToolInfo } from "./connectors.js"
 import { RuntimeError, capResult, materialize, planInstance, type CappedResult, type ConnectorRuntime } from "./runtime.js"
 import { openValue, type ConnectorKeys } from "./seal.js"
 
@@ -31,6 +31,9 @@ export class ConnectorCalls {
     if (!found) return { status: "refused", error: "CONNECTOR_NOT_AVAILABLE", hint: "You have no common tool of this name. masp_tool_find shows what you have." }
     const { connector, revision } = found
     const definition = JSON.parse(revision.definition!) as ConnectorDefinition
+    // D16: only where the user set a restriction.
+    const restricted = restrictionFor(this.repo.listRestrictions(), { connector: connector.name, tool: req.tool, platform: agent.platform, space: spaceOf(agent.directory).key })
+    if (restricted) return { status: "refused", error: "RESTRICTED_BY_USER", hint: "Your user restricted this connector or tool here. Ask your user, or use your own host's connector if you have one." }
     const limits = definition.tools ?? {}
     if (limits.deny?.includes(req.tool) || (limits.allow && !limits.allow.includes(req.tool))) return { status: "refused", error: "TOOL_NOT_ALLOWED", hint: "This tool of the connector is not offered through MASP." }
     const listed = this.repo.getConnectorTools(connector.key)

@@ -8,7 +8,7 @@ type Share = { created_at: number; handle: string | null; platform: string; via:
 
 const flag = (argv: string[], name: string): string | undefined => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined }
 const when = (at: number): string => new Date(at).toISOString().replace("T", " ").slice(0, 16)
-const USAGE = "usage: masp connector list | shares [--since 1h|24h|7d|30d] | inventory | tools <name> | share --from <host> <name> [--scope all|host] | off <name> | on <name> | retire <name> | restore <name> <revision> | override <name> --scope <set> (--off | --remove) | limit <name> --ceiling <set>|none"
+const USAGE = "usage: masp connector list | shares [--since 1h|24h|7d|30d] | inventory | tools <name> | share --from <host> <name> [--scope all|host] | off <name> | on <name> | retire <name> | restore <name> <revision> | override <name> --scope <set> (--off | --remove | --from <host> <entry>) | restrict [--connector x] [--tool y] [--host p] [--space k] | restrict --clear <id> | limit <name> --ceiling <set>|none"
 
 export async function connectorCommand(server: string, argv: string[], out: (line: string) => void = console.log): Promise<number> {
   const base = `${server}/v1/connectors`
@@ -72,9 +72,30 @@ export async function connectorCommand(server: string, argv: string[], out: (lin
       return report(r, `restored ${name} revision ${argv[2]} as revision ${r.body?.revision}`)
     }
     case "override": {
-      const scope = flag(argv, "--scope"), off = argv.includes("--off"), remove = argv.includes("--remove")
+      const scope = flag(argv, "--scope"), off = argv.includes("--off"), remove = argv.includes("--remove"), from = flag(argv, "--from")
+      // D15: another definition, from an entry one host already has: --from <host> <entry>.
+      if (from !== undefined) {
+        const entry = argv[argv.indexOf("--from") + 2]
+        if (!name || !scope || !entry) { console.error(USAGE); return 2 }
+        return report(await json(`${at(name)}/override/${encodeURIComponent(scope)}`, body({ from_platform: from, from_name: entry }, "PUT"), 120_000), `${name} uses ${from}'s ${entry} at ${scope}`)
+      }
       if (!name || !scope || off === remove) { console.error(USAGE); return 2 }
       return report(await json(`${at(name)}/override/${encodeURIComponent(scope)}`, body({ off }, "PUT")), off ? `${name} is hidden at ${scope}` : `override of ${name} at ${scope} removed`)
+    }
+    case "restrict": {
+      // D16: none by default. `restrict` lists; `restrict --clear <id>`; `restrict [--connector x] [--tool y] [--host p] [--space k]`.
+      const clear = flag(argv, "--clear")
+      if (clear !== undefined) return report(await json(`${base}/restrictions`, body({ clear: Number(clear) }, "PUT")), `restriction ${clear} cleared`)
+      const set = { connector: flag(argv, "--connector"), tool: flag(argv, "--tool"), platform: flag(argv, "--host"), space: flag(argv, "--space") }
+      if (Object.values(set).every((v) => v === undefined)) {
+        const r = await json<{ restrictions: { id: number; connector: string | null; tool: string | null; platform: string | null; space: string | null }[] }>(`${base}/restrictions`)
+        if (r.status !== 200) return report(r, "")
+        if (r.body.restrictions.length === 0) { out("no restrictions: every agent the tree covers can call every tool"); return 0 }
+        for (const x of r.body.restrictions) out(`${x.id}  connector ${x.connector ?? "*"}  tool ${x.tool ?? "*"}  host ${x.platform ?? "*"}  space ${x.space ?? "*"}`)
+        return 0
+      }
+      const r = await json<{ id?: number }>(`${base}/restrictions`, body(set, "PUT"))
+      return report(r, `restriction ${r.body?.id} set`)
     }
     case "limit": {
       const ceiling = flag(argv, "--ceiling")

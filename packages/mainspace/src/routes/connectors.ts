@@ -53,7 +53,7 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
     if (!actor || actor.kind !== "agent" || actor.agent.platform !== bound.platform) return c.json({ error: "FORBIDDEN" }, 403)
     const outcome = await calls.call(actor.agent, parsed.data)
     if (outcome.status === "ok") return c.json(outcome.result)
-    const status = outcome.error === "CONNECTOR_NOT_AVAILABLE" || outcome.error === "TOOL_NOT_FOUND" ? 404 : outcome.error === "INVALID_ARGUMENTS" ? 400 : outcome.error === "TOOL_NOT_ALLOWED" ? 403 : outcome.error === "TOOL_TIMEOUT" ? 504 : 502
+    const status = outcome.error === "CONNECTOR_NOT_AVAILABLE" || outcome.error === "TOOL_NOT_FOUND" ? 404 : outcome.error === "INVALID_ARGUMENTS" ? 400 : outcome.error === "TOOL_NOT_ALLOWED" || outcome.error === "RESTRICTED_BY_USER" ? 403 : outcome.error === "TOOL_TIMEOUT" ? 504 : 502
     return c.json({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.issues ? { issues: outcome.issues } : {}) }, status)
   })
 
@@ -75,6 +75,17 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
     return period === undefined ? c.json({ error: "VALIDATION", issues: [{ path: ["since"] }] }, 400) : c.json(catalog.shares(period))
   })
   r.get("/inventory", (c) => c.json(catalog.inventory()))
+  // D16: the user's restrictions. `{connector?, tool?, platform?, space?}` sets one; `{clear: id}` clears it.
+  r.get("/restrictions", (c) => c.json(catalog.restrictions()))
+  r.put("/restrictions", async (c) => {
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>
+    if (typeof body.clear === "number") return done(c, catalog.unrestrict(body.clear))
+    const field = (k: string) => (body[k] === undefined ? undefined : typeof body[k] === "string" && (body[k] as string).length > 0 && (body[k] as string).length <= 1024 ? body[k] as string : null)
+    const set = { connector: field("connector"), tool: field("tool"), platform: field("platform"), space: field("space") }
+    if (Object.values(set).some((v) => v === null) || Object.values(set).every((v) => v === undefined)) return c.json({ error: "VALIDATION", issues: [{ path: ["connector", "tool", "platform", "space"] }] }, 400)
+    if (set.platform !== undefined && !Platform.safeParse(set.platform).success) return c.json({ error: "VALIDATION", issues: [{ path: ["platform"] }] }, 400)
+    return c.json(catalog.restrict({ connector: set.connector ?? undefined, tool: set.tool ?? undefined, platform: set.platform ?? undefined, space: set.space ?? undefined }))
+  })
 
   r.post("/:name/off", (c) => done(c, catalog.setBlock(c.req.param("name"), true)))
   r.post("/:name/on", (c) => done(c, catalog.setBlock(c.req.param("name"), false)))
@@ -85,7 +96,14 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
   })
   // The set is one path segment, URL-encoded: `host%2Fcodex`, `space%2F<key>`.
   r.put("/:name/override/:scope", async (c) => {
-    const body = await c.req.json().catch(() => ({})) as { off?: unknown }
+    const body = await c.req.json().catch(() => ({})) as { off?: unknown; from_platform?: unknown; from_name?: unknown }
+    // D15: another definition, read from a host's own entry (never a command line or URL).
+    if (body.from_platform !== undefined || body.from_name !== undefined) {
+      const platform = Platform.safeParse(body.from_platform)
+      if (!platform.success || typeof body.from_name !== "string" || body.from_name.length === 0) return c.json({ error: "VALIDATION", issues: [{ path: ["from_platform", "from_name"] }] }, 400)
+      const outcome = await catalog.overrideWith(c.req.param("name"), c.req.param("scope"), { platform: platform.data, name: body.from_name })
+      return outcome === "ok" ? c.json({ ok: true }) : c.json({ error: outcome }, outcome === "NOT_FOUND" || outcome === "NOT_REGISTERED" ? 404 : outcome === "VALIDATION" ? 400 : outcome === "CONNECTOR_UNAVAILABLE" ? 502 : 409)
+    }
     if (typeof body.off !== "boolean") return c.json({ error: "VALIDATION", issues: [{ path: ["off"] }] }, 400)
     return done(c, catalog.override(c.req.param("name"), c.req.param("scope"), body.off))
   })
