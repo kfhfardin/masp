@@ -39,6 +39,8 @@ export const RegisterRequest = z.object({
   host_updated_at: z.number().int().nonnegative(),
   origin: Origin,
   idempotency_key: z.string().min(1).max(128),
+  // LLD 15 §6.1: the version of the tool list the adapter gives this session (TOOLS_CONTRACT); absent from older adapters.
+  tools_contract: z.number().int().min(1).max(1000).optional(),
 })
 export type RegisterRequest = z.infer<typeof RegisterRequest>
 

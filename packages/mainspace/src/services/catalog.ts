@@ -66,6 +66,9 @@ export class ConnectorService {
   private stop: (connectorKey: string) => void = () => undefined
   /** Every change that takes a connector away or replaces it stops its running copies at once (§6.3). */
   onStop(stop: (connectorKey: string) => void): void { this.stop = stop }
+  private changed: () => void = () => undefined
+  /** Every change of what Agents are offered: the notice of §6.11 is owed. */
+  onChange(changed: () => void): void { this.changed = changed }
 
   /** The Agent a share is made by, from the identity its host's adapter is bound to. */
   actorOf(agentID: string): ShareActor | undefined {
@@ -274,6 +277,7 @@ export class ConnectorService {
           return row.revision
         })
         this.stop(connector.key)
+        this.changed()
         const reaches = this.reaches(scope)
         return { status: "ok", result: "updated", name: connector.name, scope: scopeText(scope), revision, reaches, text: this.text("Updated", connector.name, candidate.definition, Object.keys(candidate.fingerprints).sort(), scope, reaches, parts.version) }
       }
@@ -293,6 +297,7 @@ export class ConnectorService {
         this.record(actor, { name: connector.name, action: "share", result: "shared", config_key: parts.configKey, scope }, { type: "connector.shared", subject: connector.key, payload: { identity: parts.identity, version: parts.version, origin: entry.origin, tools: tools.length, ...(kind.kind === "second" ? { second_of: kind.of, why: kind.why } : {}) } })
         return connector
       })
+      this.changed()
       const reaches = this.reaches(scope)
       return { status: "ok", result: "shared", name: made.name, scope: scopeText(scope), revision: 1, reaches, text: this.text("Shared", made.name, candidate.definition, Object.keys(candidate.fingerprints).sort(), scope, reaches, parts.version) }
     } catch (error) {
@@ -347,6 +352,7 @@ export class ConnectorService {
         return row.revision
       })
       this.stop(connector.key)
+      this.changed()
       const reaches = to ? this.reaches(scope) : 0
       const definition = JSON.parse(old.definition!) as ConnectorDefinition
       const text = to ? this.text(result === "widened" ? "Widened" : "Narrowed", connector.name, definition, Object.keys(this.repo.listConnectorSlots(connector.key, old.revision)), scope, reaches, old.version) : `Withdrew common tool "${connector.name}". Its name stays bound to it; sharing it again brings it back.`
@@ -404,7 +410,7 @@ export class ConnectorService {
       this.ledger.append({ type: "connector.rolled_back", actor: "system", subject_kind: "connector", subject_id: connectorKey, now: this.now(), payload: { name: connector.name, revision: row.revision, from_revision: now.revision, to: previous.revision, failed_config_key: now.config_key, updated_by: now.pushed_by_agent_id } })
       return { revision: row.revision }
     })
-    if (made) this.stop(connectorKey)
+    if (made) { this.stop(connectorKey); this.changed() }
     return made
   }
 
@@ -429,6 +435,7 @@ export class ConnectorService {
       this.ownerEvent(off ? "connector.owner_off" : "connector.owner_on", connector)
     })
     if (off) this.stop(connector.key)
+    this.changed()
     return "ok"
   }
 
@@ -446,6 +453,7 @@ export class ConnectorService {
       this.ledger.append({ type: "connector.retired", actor: by, subject_kind: "connector", subject_id: connector.key, now, payload: { name: connector.name, by, values_destroyed: destroyed } })
     })
     this.stop(connector.key)
+    this.changed()
     return "ok"
   }
 
@@ -458,12 +466,14 @@ export class ConnectorService {
     const old = this.current(connector.key)
     const actor: ShareActor = { kind: "owner", platform: (wanted.source_platform ?? "opencode") as Platform }
     this.stop(connector.key)
-    return this.repo.transaction(() => {
+    const restored = this.repo.transaction(() => {
       if (old) this.repo.supersedeConnectorRevision(old.id, this.now())
       const row = this.writeRevision(connector, this.nextRevision(connector.key), old ? scopeOfRow(old) : scopeOfRow(wanted), "on", actor, { copy: wanted })
       this.ownerEvent("connector.restored", connector, { revision: row.revision, restored: revision, config_key: wanted.config_key })
       return { revision: row.revision }
     })
+    this.changed()
+    return restored
   }
 
   /** D15: the owner hides a connector at a narrower set (`off: true`) or removes that override (`off: false`). */
@@ -482,6 +492,7 @@ export class ConnectorService {
       else this.repo.insertConnectorRevision({ id: connectorRevisionID(), connector_key: connector.key, revision: this.nextRevision(connector.key), scope_kind: scope.kind, scope_value: scope.value, state: "off", by: "owner", definition: null, identity: connector.identity, source_hash: base?.source_hash ?? "", target_hash: base?.target_hash ?? "", version: base?.version ?? "unpinned", account_hash: base?.account_hash ?? "", config_key: base?.config_key ?? "", source_platform: null, source_file: null, source_name: null, pushed_by_agent_id: null, via: "owner", created_at: now, superseded_at: null })
       this.ownerEvent("connector.override_set", connector, { scope: scopeAt, override: off ? "off" : "removed" })
     })
+    this.changed()
     return "ok"
   }
 

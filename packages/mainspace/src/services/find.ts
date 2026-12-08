@@ -1,4 +1,4 @@
-import { connectorParts, normalizeEntry, spaceOf, type Platform } from "@masp/shared"
+import { TOOLS_CONTRACT, connectorParts, normalizeEntry, spaceOf, type Platform } from "@masp/shared"
 import type { AgentRow, ConnectorRow, Repository } from "../db/repository.js"
 import type { ConnectorService } from "./catalog.js"
 import { searchTools, wordsOf, type SearchEntry, type ToolInfo } from "./connectors.js"
@@ -99,6 +99,13 @@ export class ConnectorFind {
     const listings = this.listings(agent)
     const shown = this.ranked(listings).filter((l) => !l.second && !l.mine && !l.card.dormant)
     return { names: shown.slice(0, max).map((l) => l.connector.name), more: Math.max(0, listings.length - Math.min(max, shown.length)), categories: new Set(listings.map((l) => l.connector.category)).size }
+  }
+
+  /** The context line's data for a session given the three tools; nothing for a session with the older tool list. */
+  contextFor(agentID: string): { names: string[]; more: number; categories: number } | undefined {
+    const agent = this.repo.getAgent(agentID)
+    if (!agent || (agent.tools_contract ?? 0) < TOOLS_CONTRACT) return undefined
+    return this.contextNames(agent)
   }
 
   find(agent: AgentRow, req: FindRequest): FindAnswer | { error: string; hint: string } {

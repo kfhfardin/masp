@@ -1109,6 +1109,13 @@ export class SqliteRepository implements Repository {
       .run(at, at, at, title ?? null, id)
   }
 
+  setToolsSeen(id: string, json: string): void {
+    this.db.prepare(`UPDATE agent SET tools_seen = ? WHERE id = ?`).run(json, id)
+  }
+  setToolsContract(id: string, contract: number): void {
+    this.db.prepare(`UPDATE agent SET tools_contract = ? WHERE id = ? AND (tools_contract IS NULL OR tools_contract < ?)`).run(contract, id, contract)
+  }
+
   describeAgent(id: string, patch: { handle?: string; title?: string | null; summary?: string | null }, at: number): void {
     this.db
       .prepare(

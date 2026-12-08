@@ -34,6 +34,9 @@ export interface AgentRow {
   described_at: number | null
   // Schema v7: the Agent's own title (masp_describe). It replaces the host's `title` wherever a title is shown.
   agent_title: string | null
+  // LLD 15 §6.11 (schema v11): what the Agent was last told of, and the tool contract its adapter gave the session.
+  tools_seen?: string | null
+  tools_contract?: number | null
 }
 
 // LLD 11: one Agent's tokens for one model in one 10-minute bucket.
@@ -364,6 +367,9 @@ export interface Repository {
   touchAgent(id: string, at: number, title?: string): void
   // Box 2: the agent's own handle, title and summary (the third allowed UPDATE).
   describeAgent(id: string, patch: { handle?: string; title?: string | null; summary?: string | null }, at: number): void
+  // LLD 15 §6.11: the set the Agent was last told of; the tool contract moves forward only.
+  setToolsSeen(id: string, json: string): void
+  setToolsContract(id: string, contract: number): void
   findActiveByHandle(handle: string, presenceCutoff: number): AgentRow | undefined
   getAgent(id: string): AgentRow | undefined
   listAgents(opts: ListAgentsOptions): AgentRow[]

@@ -50,6 +50,9 @@ export const RosterView = z.object({
     }).optional(),
     // LLD 12 §7.1: the working rules are in this Agent's context block (false only for group 0 of a measured rollout).
     working_rules: z.boolean().optional(),
+    // LLD 15 §6.5: the common tools this Agent has (at most ten names, the most used in its space), for a session given the
+    // three tools. Absent: the session has the older tool list, and its block says nothing about common tools.
+    common_tools: z.object({ names: z.array(z.string()), more: z.number().int(), categories: z.number().int() }).optional(),
   }).optional(),
 })
 export type RosterView = z.infer<typeof RosterView>

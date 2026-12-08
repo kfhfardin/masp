@@ -1,4 +1,4 @@
-import { AgentIdle, shareToolAnswer, type IdleAction } from "@masp/shared"
+import { AgentIdle, TOOLS_CONTRACT, shareToolAnswer, type IdleAction } from "@masp/shared"
 import { AgentsOutput, Dispatch, DispatchListResponse, RegisterResponse, RosterEntry, UsageCursorConflict, UsageReportResponse, type AgentsInput, type DeliveredVia, type RegisterRequest, type UsageReport } from "@masp/shared"
 import type { DeliveredOutcome, DispatchClient } from "./dispatch.js"
 import type { UsageAnswer, UsageClient } from "./usage.js"
@@ -307,7 +307,8 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
       const res = await this.fetchImpl(`${this.base}/v1/agents`, {
         method: "POST",
         headers: { "content-type": "application/json", ...this.authHeaders() },
-        body: JSON.stringify(req),
+        // Every adapter of this release gives a live session the 25 tools (LLD 15 §6.1).
+        body: JSON.stringify(req.origin === "live" ? { ...req, tools_contract: TOOLS_CONTRACT } : req),
         signal: AbortSignal.timeout(this.timeoutMs),
       })
       if (res.status === 201 || res.status === 200) {

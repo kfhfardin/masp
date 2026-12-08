@@ -19,6 +19,7 @@ import { HostConfigReader, localHostFiles } from "./services/hostConfig.js"
 import { ConnectorRuntime, connectorProbe } from "./services/runtime.js"
 import { ConnectorCalls } from "./services/calls.js"
 import { ConnectorFind } from "./services/find.js"
+import { ToolNotices } from "./services/toolNotices.js"
 import { lazyConnectorKeys } from "./services/seal.js"
 import { connectorCommand } from "./connector-cli.js"
 import { protectRooms } from "./protect.js"
@@ -212,6 +213,9 @@ function serveForever(): number {
   connectors.onStop((key) => { void runtime.stop(key) })
   const connectorCalls = new ConnectorCalls(repo, connectors, runtime, connectorKeys, Date.now, config.connectors.resultMax)
   const connectorFind = new ConnectorFind(repo, connectors, hostFiles, Date.now)
+  // LLD 15 §6.11: the notice goes the way of the other system notices: queued, at the tail of the Agent's next request.
+  const toolNotices = new ToolNotices(repo, connectors, (agentID, text, ref) => { dispatch.create(agentID, { text, mode: "queue" }, "system", { kind: "system", ref }) }, Date.now)
+  connectors.onChange(() => { try { toolNotices.afterChange() } catch (e) { log({ level: "warn", msg: "tool notices failed", error: e instanceof Error ? e.message : String(e) }) } })
   const inventory = () => {
     try {
       const active = repo.listAgents({ limit: 1000, presence: "online", presence_cutoff: Date.now() - config.activeWindowMin * 60_000 })
@@ -222,7 +226,7 @@ function serveForever(): number {
   setInterval(inventory, 5 * 60_000).unref()
   const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
   sweep.unref()
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

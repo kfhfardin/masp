@@ -14,6 +14,7 @@ import { connectorsRoutes } from "./routes/connectors.js"
 import type { ConnectorService } from "./services/catalog.js"
 import type { ConnectorCalls } from "./services/calls.js"
 import type { ConnectorFind } from "./services/find.js"
+import type { ToolNotices } from "./services/toolNotices.js"
 import { AuthError, type AuthService } from "./services/auth.js"
 import type { ApprovalService } from "./services/approval.js"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -36,6 +37,7 @@ export interface AppDeps {
   connectors?: ConnectorService | undefined
   connectorCalls?: ConnectorCalls | undefined
   connectorFind?: ConnectorFind | undefined
+  toolNotices?: ToolNotices | undefined
   version: string
   dispatchWaitMaxS?: number | undefined
   // MASP_ALLOW_REMOTE=1: the server is deliberately reachable under a non-loopback name, so the Host check is skipped.
@@ -55,7 +57,7 @@ const hostnameOf = (host: string | undefined): string => {
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
+export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
@@ -177,9 +179,9 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     await next()
   })
 
-  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: usage ? (id, at) => usage.sessionEnded(id, at) : undefined, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id) } }))
+  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: usage ? (id, at) => usage.sessionEnded(id, at) : undefined, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id); try { toolNotices?.forAgent(id) } catch { /* a notice is never worth failing a prompt */ } } }))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
-  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined))
+  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined, connectorFind ? (id) => connectorFind.contextFor(id) : undefined))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))
