@@ -1,4 +1,4 @@
-import { connectorKey, connectorName, connectorParts, connectorRevisionID, connectorShareID, normalizeEntry, spaceOf, type ConnectorDefinition, type ConnectorParts, type Platform } from "@masp/shared"
+import { connectorKey, connectorName, connectorParts, connectorRevisionID, connectorShareID, normalizeEntry, Platform, RESERVED_CONNECTOR_NAMES, spaceOf, type ConnectorDefinition, type ConnectorParts } from "@masp/shared"
 import { sha256hex } from "../crypto.js"
 import { UniqueViolation, type AgentRow, type ConnectorOrigin, type ConnectorRevisionRow, type ConnectorRow, type ConnectorShareRow, type Repository } from "../db/repository.js"
 import { buildToolTree, canonicalJson, resolveTree, scopeCovers, shareKind, validateUpdate, type ListingParts, type ToolInfo, type TreePath } from "./connectors.js"
@@ -231,6 +231,9 @@ export class ConnectorService {
       if (!listing || listing.retired_at !== null) return this.refuse(actor, req.name, action, "NOT_REGISTERED", { hint: "Your host has no MCP entry of this name in a configuration file, and the catalog has no connector of this name." })
       return this.rescope(actor, listing, req.scope, attempt)
     }
+    // A name MASP keeps for itself (its own relay is the entry `masp` in every host) is never a connector.
+    if ((RESERVED_CONNECTOR_NAMES as readonly string[]).includes(entry.name.trim().toLowerCase()))
+      return this.refuse(actor, req.name, action, "NOT_REGISTERED", { hint: `"${entry.name.trim().toLowerCase()}" is a name MASP keeps for itself, so this entry cannot be shared. MASP's own tools are already on every host.` })
     if (!entry.accepted) return this.refuse(actor, req.name, action, "NOT_ACCEPTED_BY_HOST", { hint: "The host has not accepted this project's server yet. Approve it in the host first." })
     if (root && !(entry.firstSeenAt < root.host_created_at && entry.firstSeenAt <= now - this.limits.tooNewMs))
       return this.refuse(actor, req.name, action, "TOO_NEW", { hint: "This entry was added or changed after your session started. Share it from a later session." })
@@ -636,6 +639,8 @@ export class ConnectorService {
 
   /** What each host has, as MainSpace last saw it: names, files and acceptance only. */
   inventory(): { entries: { platform: string; file: string; name: string; accepted: boolean; first_seen_at: number; last_seen_at: number }[] } {
-    return { entries: this.repo.listHostEntries({}).map((e) => ({ platform: e.platform, file: e.file, name: e.name, accepted: e.accepted === 1, first_seen_at: e.first_seen_at, last_seen_at: e.last_seen_at })) }
+    const now = this.reader.current(Platform.options)
+    const listed = (e: { platform: string; file: string; name: string }) => connectorName(e.name) !== undefined && (!now.files.has(e.platform + "\n" + e.file) || now.entries.has([e.platform, e.file, e.name].join("\n")))
+    return { entries: this.repo.listHostEntries({}).filter(listed).map((e) => ({ platform: e.platform, file: e.file, name: e.name, accepted: e.accepted === 1, first_seen_at: e.first_seen_at, last_seen_at: e.last_seen_at })) }
   }
 }

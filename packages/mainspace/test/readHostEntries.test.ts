@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { readHostEntries, type HostFiles } from "../src/services/hostConfig.js"
+import { listable, readHostEntries, type HostFiles } from "../src/services/hostConfig.js"
 
 const home = join("/", "home", "u")
 const dir = join("/", "src", "app")
@@ -65,4 +65,14 @@ it("answers nothing for files that are absent or broken", () => {
   expect(readHostEntries("claude-code", files({}), dir)).toEqual([])
   expect(readHostEntries("codex", files({ [join(home, ".codex", "config.toml")]: "not = [toml" }), dir)).toEqual([])
   expect(readHostEntries("opencode", files({ [join(home, ".config", "opencode", "opencode.json")]: "[1, 2]" }))).toEqual([])
+})
+
+// The inventory lists only what could be shared: not MASP's own relay, and not a block that names no command or URL.
+it("tells which entries the inventory lists", () => {
+  const f = files({
+    [join(home, ".claude.json")]: JSON.stringify({ mcpServers: { masp: { command: "node", args: ["relay.js"] }, github: { command: "npx" }, linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }),
+    [join(home, ".config", "opencode", "opencode.json")]: JSON.stringify({ mcp: { servers: { tilion: { type: "remote", url: "https://x.example/mcp" } }, pg: { type: "local", command: ["pg"] }, empty: { type: "local", command: [] } } }),
+  })
+  expect(readHostEntries("claude-code", f).filter(listable).map((e) => e.name)).toEqual(["github", "linear"])
+  expect(readHostEntries("opencode", f).filter(listable).map((e) => e.name)).toEqual(["pg"])
 })

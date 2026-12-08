@@ -160,12 +160,19 @@ it("makes a second listing for another account or target, and refuses what the h
 
 it("refuses a connector that signs in with OAuth until copying a host's sign-in is built (§6.6)", async () => {
   const s = setup()
-  s.claude({ github: github("1.0.0"), linear: { type: "http", url: "https://mcp.linear.app/mcp" } })
+  s.claude({ github: github("1.0.0"), linear: { type: "http", url: "https://mcp.linear.app/mcp" }, masp: { command: "node", args: ["relay.js"] } })
   s.reader.scan(["claude-code"])
   s.later(1000)
   const a = s.agent("claude-code")
   s.later()
   expect(await s.share(a, "linear")).toMatchObject({ status: "refused", error: "SIGN_IN_REQUIRED" })
+  // MASP's own relay is an entry in every host. Its name is reserved: refused with its own reason, and not in the inventory.
+  expect(await s.share(a, "masp")).toMatchObject({ status: "refused", error: "NOT_REGISTERED", hint: expect.stringContaining("keeps for itself") })
+  const userEntries = () => s.catalog.inventory().entries.filter((e) => e.file === claudeFile).map((e) => e.name).sort()
+  expect(userEntries()).toEqual(["github", "linear"])
+  // An entry the host's file no longer has is no longer listed.
+  s.claude({ github: github("1.0.0") })
+  expect(userEntries()).toEqual(["github"])
   expect(s.repo.listConnectors()).toEqual([])
   expect(s.probe.seen).toEqual([])
 })

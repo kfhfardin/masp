@@ -149,6 +149,16 @@ export function readHostEntries(platform: Platform, files: HostFiles, directory?
   return out
 }
 
+/**
+ * Whether an entry can ever be shared, so whether the inventory lists it: its name converts to a connector name (not a
+ * reserved one, such as MASP's own relay) and it names a command or a URL. Pure.
+ */
+export function listable(entry: Pick<HostEntry, "name" | "entry">): boolean {
+  const raw = record(entry.entry)
+  const has = (v: unknown) => (typeof v === "string" && v.trim() !== "") || (Array.isArray(v) && v.length > 0)
+  return connectorName(entry.name) !== undefined && (has(raw.command) || has(raw.url))
+}
+
 export class HostConfigReader {
   constructor(private readonly repo: Repository, private readonly files: HostFiles, private readonly now: () => number) {}
 
@@ -164,13 +174,30 @@ export class HostConfigReader {
     this.repo.transaction(() => {
       for (const platform of platforms) {
         const entries = [...readHostEntries(platform, this.files), ...directories.flatMap((d) => readHostEntries(platform, this.files, d).filter((e) => e.origin !== "host_user"))]
-        for (const e of entries) {
+        for (const e of entries.filter(listable)) {
           this.repo.seeHostEntry({ platform, file: e.file, name: e.name, definition_hash: e.hash, accepted: e.accepted ? 1 : 0 }, at)
           seen++
         }
       }
     })
     return seen
+  }
+
+  /**
+   * For the inventory: each host's own user file, and the listable entries it holds now as "platform
+file
+name". A row
+   * of such a file that is not among them was removed, renamed or cannot be shared, and is not listed.
+   */
+  current(platforms: readonly Platform[]): { files: Set<string>; entries: Set<string> } {
+    const files = new Set<string>(), entries = new Set<string>()
+    for (const platform of platforms) {
+      const file = hostUserFile(platform, this.files)
+      if (this.files.read(file) === undefined) continue
+      files.add(platform + "\n" + file)
+      for (const e of readHostEntries(platform, this.files).filter(listable)) entries.add([platform, e.file, e.name].join("\n"))
+    }
+    return { files, entries }
   }
 
   /**
