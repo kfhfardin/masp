@@ -1,0 +1,72 @@
+import { Hono } from "hono"
+import type { ContentfulStatusCode } from "hono/utils/http-status"
+import { ConnectorShareRequest, Platform } from "@masp/shared"
+import type { AuthService } from "../services/auth.js"
+import type { ConnectorService, ShareActor } from "../services/catalog.js"
+
+// LLD 15 §6.2. One route takes a share: from an Agent through its own host's adapter credential with the Agent's bound
+// identity, or from the owner. Its body is a name and a scope (and, in the second step, the values of the variables the
+// entry names): there is no route by which anyone sends MainSpace a command line or a URL to run. Every other route is
+// the owner's, and none returns a credential value. Access is decided here for the share and in server.ts for the rest.
+
+const PERIODS: Record<string, number> = { "1h": 3_600_000, "24h": 24 * 3_600_000, "7d": 7 * 24 * 3_600_000, "30d": 30 * 24 * 3_600_000 }
+const STATUS: Record<string, ContentfulStatusCode> = { NOT_REGISTERED: 404, SHARE_LIMIT: 429, HOST_FILES_UNREADABLE: 503, CONNECTOR_UNAVAILABLE: 502 }
+const OUTCOME: Record<string, ContentfulStatusCode> = { NOT_FOUND: 404, RETIRED: 409, VALIDATION: 400 }
+
+export function connectorsRoutes(catalog: ConnectorService, auth: AuthService): Hono {
+  const r = new Hono()
+  const done = (c: { json: (body: unknown, status?: ContentfulStatusCode) => Response }, outcome: string | object) =>
+    typeof outcome === "string" && outcome !== "ok" ? c.json({ error: outcome }, OUTCOME[outcome] ?? 409) : c.json(typeof outcome === "string" ? { ok: true } : outcome)
+
+  r.post("/share", async (c) => {
+    const who = auth.identify(c.req.raw)
+    const parsed = ConnectorShareRequest.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
+    const { platform, via: _via, ...request } = parsed.data
+    let actor: ShareActor | undefined
+    if (who?.kind === "human") {
+      const from = Platform.safeParse(platform)
+      if (!from.success || request.env_values) return c.json({ error: "VALIDATION", issues: [{ path: ["platform"] }] }, 400)
+      actor = { kind: "owner", platform: from.data }
+    } else {
+      // The Agent is the one its host's adapter is bound to; nothing in the body names the sharer.
+      const bound = auth.adapterAgent(c.req.raw)
+      actor = catalog.actorOf(bound.actor.agentID)
+      if (!actor || actor.kind !== "agent" || actor.agent.platform !== bound.platform) return c.json({ error: "FORBIDDEN" }, 403)
+      if (parsed.data.via === "port") actor = { ...actor, via: "port" }
+    }
+    const outcome = await catalog.share(actor, request)
+    if (outcome.status === "refused") return c.json({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.failed ? { failed: outcome.failed } : {}), ...(outcome.name ? { name: outcome.name } : {}) }, STATUS[outcome.error] ?? 409)
+    return c.json(outcome)
+  })
+
+  r.get("/", (c) => c.json(catalog.list()))
+  r.get("/shares", (c) => {
+    const period = PERIODS[c.req.query("since") ?? "7d"]
+    return period === undefined ? c.json({ error: "VALIDATION", issues: [{ path: ["since"] }] }, 400) : c.json(catalog.shares(period))
+  })
+  r.get("/inventory", (c) => c.json(catalog.inventory()))
+
+  r.post("/:name/off", (c) => done(c, catalog.setBlock(c.req.param("name"), true)))
+  r.post("/:name/on", (c) => done(c, catalog.setBlock(c.req.param("name"), false)))
+  r.post("/:name/retire", (c) => done(c, catalog.retire(c.req.param("name"))))
+  r.post("/:name/restore/:revision", (c) => {
+    const revision = Number(c.req.param("revision"))
+    return Number.isInteger(revision) && revision > 0 ? done(c, catalog.restore(c.req.param("name"), revision)) : c.json({ error: "VALIDATION", issues: [{ path: ["revision"] }] }, 400)
+  })
+  // The set is one path segment, URL-encoded: `host%2Fcodex`, `space%2F<key>`.
+  r.put("/:name/override/:scope", async (c) => {
+    const body = await c.req.json().catch(() => ({})) as { off?: unknown }
+    if (typeof body.off !== "boolean") return c.json({ error: "VALIDATION", issues: [{ path: ["off"] }] }, 400)
+    return done(c, catalog.override(c.req.param("name"), c.req.param("scope"), body.off))
+  })
+  r.patch("/:name", async (c) => {
+    const body = await c.req.json().catch(() => ({})) as { category?: unknown; ceiling?: unknown }
+    const category = typeof body.category === "string" && /^[a-z]{1,20}$/.test(body.category) ? body.category : undefined
+    const ceiling = body.ceiling === null || typeof body.ceiling === "string" ? body.ceiling : undefined
+    if ((body.category !== undefined && category === undefined) || (body.ceiling !== undefined && ceiling === undefined) || (category === undefined && ceiling === undefined)) return c.json({ error: "VALIDATION", issues: [{ path: ["category", "ceiling"] }] }, 400)
+    return done(c, catalog.patch(c.req.param("name"), { ...(category !== undefined ? { category } : {}), ...(ceiling !== undefined ? { ceiling } : {}) }))
+  })
+
+  return r
+}

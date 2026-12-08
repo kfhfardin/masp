@@ -70,7 +70,7 @@ export function connectorName(raw: string): string | undefined {
   return name
 }
 
-const SEALED_MARK = "‹sealed›"
+export const SEALED_MARK = "‹sealed›"
 const CREDENTIAL_FLAG = /^--?(?:[a-z0-9]+[-_])*(?:token|secret|password|passwd|api[-_]?key|apikey|access[-_]?key|auth|bearer|credential|credentials)$/i
 const CREDENTIAL_QUERY = /^(?:[a-z0-9]+[-_])*(?:token|secret|password|key|apikey|api[-_]?key|access[-_]?token|auth|signature|sig)$/i
 const KEY_PREFIX = /^(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abpsr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,})$/
@@ -453,3 +453,19 @@ export function compareVersions(a: string, b: string): number | undefined {
   }
   return 0
 }
+
+/**
+ * LLD 15 §6.8: what a share carries. A name and a scope; in the second step, the values of the variables the host's
+ * entry names. Strict: a request that carries a definition, a command or a URL is refused whole.
+ */
+export const ConnectorShareRequest = z
+  .object({
+    name: z.string().min(1).max(100),
+    scope: z.enum(["all", "host", "space", "none"]).optional(),
+    env_values: z.record(z.string().max(8192)).optional(),
+    via: z.enum(["thread", "port"]).optional(),
+    /** The owner's own share only: the host whose entry is meant. */
+    platform: z.string().optional(),
+  })
+  .strict()
+export type ConnectorShareRequest = z.infer<typeof ConnectorShareRequest>

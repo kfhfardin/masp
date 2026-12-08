@@ -92,6 +92,7 @@ Keep the server and adapters on the same `MASP_DATA_DIR` for native local operat
 |---|---|
 | `masp.db`, optional `masp.db-wal` / `masp.db-shm` | SQLite state, retained history and ledger; the schema migrates forward at startup |
 | `secret.key` or `MASP_SECRET_KEY` | AES-256-GCM key for secrets, approval proposals/results, sealed room content and self-spaces; generated when first needed |
+| `connector.key` | LLD 15: two keys, one sealing the credentials of shared connectors and one for their keyed fingerprints; generated when a connector is first shared. Losing it makes every shared connector's credentials unreadable (share them again from their hosts) |
 | `owner.key` | Owner sign-in (directly, or through `masp-adapter dashboard`) and the owner CLI credential |
 | `adapter-opencode.key`, `adapter-claude-code.key`, `adapter-codex.key` | Trusted platform-adapter credentials created by the server |
 | `<platform>/auth.json` | Installed `{ "server": "<origin>", "token": "<platform credential>" }`; adapters send it only to that origin |
@@ -207,6 +208,8 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_HELD_NOTICE_S` | `120` | A room message held this long produces the local held-message notice |
 | `MASP_WAIT_BUDGET_S` / `MASP_WAIT_BUDGET_READS` | `1800` / `20` | Waiting in turn: per Agent and room, the waiting and the waited reads that returned messages allowed between two user prompts |
 | `MASP_ROOM_UNATTENDED_TOKENS` | `5000000` | LLD 14 §13.4. Per Agent per rolling 24 hours: the tokens of turns MASP started or continued for continuous rooms' messages; at it the user is warned (desktop notice on every host and the dashboard's Usage warnings) and the room goes on; at twice it that Agent's continuous-room messages wait for its next turn (the receipt says `paused`) and the user is warned again; typing `approved` in the thread of the Agent that owns the room gives it another full allowance |
+| `MASP_SHARE_MIN_AGE_S` | `600` | LLD 15 §8.1. How long MainSpace must have known a host's MCP entry, unchanged, before an Agent can share it as a common tool (and the entry must also predate that Agent's root session); `TOO_NEW` otherwise. `0` is for tests |
+| `MASP_CONNECTOR_START_TIMEOUT_S` | `30` | LLD 15 §6.12. How long a shared connector has to start, complete the MCP handshake and return its tool list |
 | `MASP_WARM_WINDOW_S` | `600` | LLD 13 §5. How long after work stops a session's cache is kept warm before it is closed out |
 | `MASP_KEEPALIVE_MARGIN_S` | `30` | A keep-alive (or a close-out) is sent this long before the cache would expire |
 | `MASP_IDLE_MIN_CONTEXT` | `100000` | Below this context neither a keep-alive nor a close-out is sent |

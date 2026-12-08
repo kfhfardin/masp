@@ -8,14 +8,14 @@ import { join } from "node:path"
 
 interface AgentLite { agent_id: string; handle: string; presence: string; platform: string; summary: string | null; last_seen: number }
 
-async function json<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T }> {
+export async function json<T>(url: string, init?: RequestInit, timeoutMs = 10_000): Promise<{ status: number; body: T }> {
   const headers = new Headers(init?.headers)
   const origin = new URL(url).origin
   const configured = new URL(process.env.MASP_SERVER ?? `http://127.0.0.1:${process.env.MASP_PORT ?? 8787}`).origin
   if (origin === configured) {
     try { headers.set("authorization", "Bearer " + readFileSync(join(process.env.MASP_DATA_DIR ?? join(homedir(), ".masp"), "owner.key"), "utf8").trim()); headers.set("origin", origin) } catch { /* server returns authentication required */ }
   }
-  const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(10_000) })
+  const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })
   return { status: res.status, body: (await res.json().catch(() => null)) as T }
 }
 

@@ -14,6 +14,11 @@ import { createApp } from "./server.js"
 import { DiscoveryService } from "./services/discovery.js"
 import { DispatchService } from "./services/dispatch.js"
 import { contentCipher, lazySecretKey } from "./services/secret.js"
+import { ConnectorService, DEFAULT_CATALOG_LIMITS } from "./services/catalog.js"
+import { HostConfigReader, localHostFiles } from "./services/hostConfig.js"
+import { connectorProbe } from "./services/runtime.js"
+import { lazyConnectorKeys } from "./services/seal.js"
+import { connectorCommand } from "./connector-cli.js"
 import { protectRooms } from "./protect.js"
 import { RoomWait, SubspaceService } from "./services/subspace.js"
 import { UsageService } from "./services/usage.js"
@@ -54,6 +59,17 @@ const USAGE = `masp ${VERSION}
       Tokens each agent consumed (uncached input, cache write, cache read, output), as their hosts recorded them.
   masp usage conditions [--since 1h|6h|24h|7d|all] [--by agent|condition|model|space] [--json] [--server URL]
       What each token condition counted (never added into one total), then requests, context and output per model.
+  masp connector list | shares [--since 7d] | inventory | tools <name>
+      The common tools agents shared (LLD 15): every listing with its set, version and tools, who shared or updated what,
+      and what MainSpace sees in each host's configuration. Never a credential value.
+  masp connector share --from <host> <name> [--scope all|host]
+      Your own share of an entry one host has; the same path as an agent's.
+  masp connector off <name> | on <name> | retire <name> | restore <name> <revision>
+      Block a connector everywhere, lift that, retire it for good, or put an earlier revision back.
+  masp connector override <name> --scope host/<platform>|space/<key> (--off | --remove)
+      Hide a connector at one narrower set, or remove that override.
+  masp connector limit <name> --ceiling all|host/<platform>|space/<key>|none
+      A set no agent can widen this connector past.
   masp --version
 `
 
@@ -131,6 +147,8 @@ async function main(argv: string[]): Promise<number> {
       if (!by.success) { console.error(USAGE); return 2 }
       return listUsage({ server, since: flag(argv, "--since") ?? "24h", by: by.data, agent: flag(argv, "--agent"), json: argv.includes("--json") })
     }
+    case "connector":
+      return connectorCommand(server, argv.slice(1))
     case "dispatches":
       return listDispatches({ server, pending: argv.includes("--pending"), agent: flag(argv, "--agent"), limit: Number(flag(argv, "--limit") ?? 50) || 50 })
     default:
@@ -182,9 +200,21 @@ function serveForever(): number {
   usage.useRoomBudget(config.roomUnattendedTokens, (id) => dispatch.roomBudgetOf(id))
   const roomWait = new RoomWait(repo, dispatch, Date.now, { seconds: config.opt.waitBudgetS, reads: config.opt.waitBudgetReads }, (id) => usage.cacheOf(id).ttl_s)
   approvals.waitWith(roomWait)
+  // LLD 15: the connector catalog. MainSpace keeps its own inventory of what each host has: at start, every five minutes
+  // and at each share, for the user's entries and the projects of the Agents active now.
+  const hostReader = new HostConfigReader(repo, localHostFiles(), Date.now)
+  const connectors = new ConnectorService(repo, ledger, hostReader, lazyConnectorKeys(config.dataDir), connectorProbe(config.connectors.startTimeoutS * 1000), Date.now, config.activeWindowMin * 60_000, { ...DEFAULT_CATALOG_LIMITS, tooNewMs: config.connectors.minAgeS * 1000 })
+  const inventory = () => {
+    try {
+      const active = repo.listAgents({ limit: 1000, presence: "online", presence_cutoff: Date.now() - config.activeWindowMin * 60_000 })
+      hostReader.scan(PLATFORMS, [...new Set(active.map((a) => a.directory))])
+    } catch (e) { log({ level: "warn", msg: "host inventory failed", error: e instanceof Error ? e.message : String(e) }) }
+  }
+  inventory()
+  setInterval(inventory, 5 * 60_000).unref()
   const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
   sweep.unref()
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

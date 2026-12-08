@@ -6,6 +6,7 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 ## Layout
 - `src/cli.ts`: `masp serve | setup | doctor | service | send | dispatches | verify-state | protect-rooms`; env parsing, bind guard, wiring. Not core.
 - `src/protect.ts`: `masp protect-rooms --backup-dir`, the LLD 09 §15.6 one-time migration for rooms created before 0.11.0 (service stopped; verified backup with keys; `sealExistingRooms`; `verify-state` against the backup). Not core.
+- `src/connector-cli.ts`: `masp connector list | shares | inventory | tools | share | off | on | retire | restore | override | limit` (LLD 15 §6.7) over the owner's HTTP routes. No command takes a raw command line or URL. Not core (I74).
 - `src/send.ts`: `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory; ambiguity is an error), `--wait` follow. Not core (I27).
 - `src/setup/`: server-side `setup` (delegates to the universal adapter), server-only `doctor`, `service`; see its AGENTS.md. **Core:** `unsafeWindowsArg`, `isServeCommandLine`, `windowsPowerShell`. The server holds no host-configuration code; that lives in `packages/adapter`.
 - `src/server.ts`: `createApp(deps)`, the Hono app factory, with the browser guard on every route: a non-loopback `Host` (DNS rebinding, skipped only with `MASP_ALLOW_REMOTE=1`), `Sec-Fetch-Site: cross-site|same-site` and a foreign `Origin` are refused with 403. CLI and adapter clients send none of those headers. Not core.

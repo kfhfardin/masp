@@ -63,6 +63,12 @@ export class ConnectorService {
     private readonly limits: CatalogLimits = DEFAULT_CATALOG_LIMITS,
   ) {}
 
+  /** The Agent a share is made by, from the identity its host's adapter is bound to. */
+  actorOf(agentID: string): ShareActor | undefined {
+    const agent = this.repo.getAgent(agentID)
+    return agent ? { kind: "agent", agent, via: "thread" } : undefined
+  }
+
   private pathOf(agent: AgentRow): TreePath {
     return { platform: agent.platform, space: spaceOf(agent.directory).key }
   }
