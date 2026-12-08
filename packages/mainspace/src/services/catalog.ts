@@ -252,7 +252,9 @@ export class ConnectorService {
     const mine = { config_key: parts.configKey }
 
     const same = this.repo.listConnectors().filter((c) => c.identity === parts.identity)
-    if (same.some((c) => c.owner_block !== "none")) return this.refuse(actor, req.name, action, "OWNER_DISABLED", { ...mine, hint: "The owner turned this connector off or retired it." })
+    // The owner's off holds for everyone until the owner's on. The owner's retirement holds for agents; the owner may share
+    // the same connector again on purpose, as a new listing.
+    if (same.some((c) => c.owner_block === "off" || (c.owner_block === "retired" && actor.kind === "agent"))) return this.refuse(actor, req.name, action, "OWNER_DISABLED", { ...mine, hint: "The owner turned this connector off or retired it." })
     const live = same.flatMap((connector) => {
       const row = connector.retired_at === null ? this.current(connector.key) : undefined
       return row ? [{ connector, row }] : []

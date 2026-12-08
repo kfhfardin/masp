@@ -496,13 +496,13 @@ The candidate is started once, alone, in an empty temporary directory, with its 
 
 - A request that §6.10 routes to an update is never turned into a second listing.
 - A second listing is shown after the first everywhere and is never named in a context line (§6.13).
-- A second listing nobody has called for 60 days is retired by the system (`retired_by: system`). That does not block the identity, and its sealed values are destroyed when nothing else refers to them. An owner's retirement does block.
+- A second listing nobody has called for 60 days is retired by the system (`retired_by: system`). That does not block the identity, and its sealed values are destroyed when nothing else refers to them. An owner's retirement blocks every agent's share of that connector; the owner may share it again on purpose, as a new listing.
 
 **Widening, narrowing, withdrawing.**
 
 - Any Agent can widen a listing. That breaks nobody.
 - Narrowing it, or withdrawing it (`scope: "none"`), is allowed when no other Agent called it in the last 30 days and refused with `IN_USE` otherwise. A withdrawn listing is no longer offered; its name stays bound to it and its values are kept until it is retired.
-- The owner's off or retirement holds against every later share and update.
+- The owner's off holds against every later share and update; the owner's retirement against every later share and update by an agent.
 
 `pushed_by_agent_id` on a revision records who did it. It is not a right.
 
