@@ -11,6 +11,9 @@ export const ID_PREFIX = {
   invitation: "inv_",
   request: "req_",
   usageWarning: "uwn_",
+  connector: "con_",
+  connectorRevision: "crv_",
+  connectorShare: "csh_",
 } as const
 
 // UUIDv7: 48-bit unix ms timestamp, version nibble 7, 74 random bits. Sorts by creation time.
@@ -60,6 +63,19 @@ export function requestID(): string {
 
 export function usageWarningID(): string {
   return ID_PREFIX.usageWarning + uuidv7()
+}
+
+// LLD 15: a connector's stable key, one of its revisions, one share request.
+export function connectorKey(): string {
+  return ID_PREFIX.connector + uuidv7()
+}
+
+export function connectorRevisionID(): string {
+  return ID_PREFIX.connectorRevision + uuidv7()
+}
+
+export function connectorShareID(): string {
+  return ID_PREFIX.connectorShare + uuidv7()
 }
 
 export function isAgentID(s: unknown): s is string {

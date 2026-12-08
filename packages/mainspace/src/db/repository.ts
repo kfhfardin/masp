@@ -190,7 +190,134 @@ export interface PrincipalRow {
   created_at: number
 }
 
+// LLD 15 §6.2 (schema v11): the connector catalog. Children are keyed by the connector's stable `key`.
+export type ConnectorOrigin = "host_user" | "host_project" | "repository"
+export type ConnectorOwnerBlock = "none" | "off" | "retired"
+
+export interface ConnectorRow {
+  key: string
+  name: string
+  identity: string
+  origin: ConnectorOrigin
+  category: string
+  created_by_agent_id: string | null
+  created_at: number
+  retired_at: number | null
+  retired_by: "owner" | "system" | null
+  owner_block: ConnectorOwnerBlock
+  // `all`, `host/<platform>` or `space/<key>`: a set no Agent can widen past. Null: no ceiling.
+  owner_ceiling: string | null
+}
+
+export interface ConnectorRevisionRow {
+  id: string
+  connector_key: string
+  revision: number
+  scope_kind: "all" | "host" | "space"
+  scope_value: string
+  state: "on" | "off" | "withdrawn"
+  by: "agent" | "owner"
+  // JSON of a ConnectorDefinition; null on an owner's `off` override.
+  definition: string | null
+  identity: string
+  source_hash: string
+  target_hash: string
+  version: string
+  account_hash: string
+  config_key: string
+  source_platform: string | null
+  source_file: string | null
+  source_name: string | null
+  pushed_by_agent_id: string | null
+  via: "thread" | "port" | "owner"
+  created_at: number
+  superseded_at: number | null
+}
+
+export interface ConnectorToolsRow {
+  connector_key: string
+  revision: number
+  tools_hash: string
+  tools: string
+  groups: string | null
+  listed_at: number
+}
+
+export interface ConnectorHealthRow {
+  connector_key: string
+  revision: number
+  connect_failures_in_a_row: number
+  last_ok_at: number | null
+  last_auth_refused_at: number | null
+}
+
+export interface ConnectorShareRow {
+  id: string
+  agent_id: string | null
+  platform: string
+  via: "thread" | "port" | "owner"
+  name: string
+  scope_kind: string
+  scope_value: string
+  config_key: string | null
+  action: "share" | "update" | "widen" | "withdraw"
+  result: string
+  created_at: number
+}
+
+export interface HostEntryRow {
+  platform: string
+  file: string
+  name: string
+  definition_hash: string
+  accepted: number
+  first_seen_at: number
+  last_seen_at: number
+}
+
+export interface ConnectorUseRow {
+  connector_key: string
+  tool: string
+  agent_id: string
+  calls: number
+}
+
 export interface Repository {
+  // LLD 15 §6.2 (schema v11): the connector catalog. UPDATEs: the superseded_at, retired_at and destroyed_at stamps (each
+  // once), owner_block, owner_ceiling and category, the tool-list and health upserts, the additive use counters, and
+  // host_entry_seen.last_seen_at and accepted. Nothing is deleted.
+  insertConnector(row: ConnectorRow): void
+  getConnector(key: string): ConnectorRow | undefined
+  getConnectorByName(name: string): ConnectorRow | undefined
+  listConnectors(): ConnectorRow[]
+  patchConnector(key: string, patch: { owner_block?: ConnectorOwnerBlock; owner_ceiling?: string | null; category?: string }): void
+  retireConnector(key: string, by: "owner" | "system", at: number): boolean
+  insertConnectorRevision(row: ConnectorRevisionRow): void
+  // The revisions in force: not superseded. Every connector's, or one connector's.
+  currentConnectorRevisions(connectorKey?: string): ConnectorRevisionRow[]
+  listConnectorRevisions(connectorKey: string): ConnectorRevisionRow[]
+  // Compare-and-swap: true only for the caller that superseded it.
+  supersedeConnectorRevision(id: string, at: number): boolean
+  putSealedValue(fingerprint: string, ciphertext: string, at: number): void
+  getSealedValue(fingerprint: string): string | undefined
+  // Stamps every sealed value no current revision refers to; returns how many.
+  destroyUnusedSealedValues(at: number): number
+  insertConnectorSlots(connectorKey: string, revision: number, slots: Record<string, string>): void
+  listConnectorSlots(connectorKey: string, revision: number): Record<string, string>
+  putConnectorTools(row: ConnectorToolsRow): void
+  getConnectorTools(connectorKey: string): ConnectorToolsRow | undefined
+  addConnectorUse(connectorKey: string, tool: string, agentID: string, day: number, add: { calls?: number; connect_errors?: number; tool_errors?: number }): void
+  connectorUseSince(connectorKey: string, day: number): ConnectorUseRow[]
+  getConnectorHealth(connectorKey: string): ConnectorHealthRow | undefined
+  putConnectorHealth(row: ConnectorHealthRow): void
+  insertConnectorShare(row: ConnectorShareRow): void
+  listConnectorShares(since: number, limit: number): ConnectorShareRow[]
+  // Requests that were not refused for the rate itself, by any of these Agents or by one host, since a time.
+  countConnectorShares(where: { agent_ids?: string[]; platform?: string }, since: number): number
+  // The inventory: a first sighting inserts with first_seen_at; a later one moves last_seen_at and accepted.
+  seeHostEntry(row: Omit<HostEntryRow, "first_seen_at" | "last_seen_at">, at: number): void
+  listHostEntries(where: { platform?: string; seen_at?: number }): HostEntryRow[]
+  getHostEntry(platform: string, file: string, name: string, definitionHash: string): HostEntryRow | undefined
   insertApproval(row: ApprovalRow): void
   getApproval(id: string): ApprovalRow | undefined
   // LLD 14 §13.4: a continuous room's pace (a counter and a pause mark, set forward by its events) and the tokens an Agent

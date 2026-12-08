@@ -291,3 +291,47 @@ export function toolChangeNotice(seen: SeenTools, current: Record<string, Curren
   const line = `[MASP] ${first[0]!.toUpperCase()}${first.slice(1)}${parts.slice(1).map((text) => `; ${text}`).join("")}.${added.length > 0 ? " Find its tools with masp_tool_find." : ""}`
   return { line: added.length > 1 ? line.replace("Find its tools", "Find their tools") : line, next }
 }
+
+/** One entry of the scope tree: a listing's current row or an owner's override. */
+export type TreeRow = {
+  name: string
+  scope_kind: "all" | "host" | "space"
+  scope_value: string
+  state: "on" | "off" | "withdrawn"
+  by: "agent" | "owner"
+}
+
+/** Where an Agent sits: its host and the Box 2 key of its space. */
+export type TreePath = { platform: string; space: string }
+
+export function scopeCovers(row: Pick<TreeRow, "scope_kind" | "scope_value">, path: TreePath): boolean {
+  if (row.scope_kind === "all") return true
+  return row.scope_value === (row.scope_kind === "host" ? path.platform : path.space)
+}
+
+const LEVEL = { space: 0, host: 1, all: 2 } as const
+
+/**
+ * LLD 15 §5: the connectors one Agent has. For each name the lowest level that holds it decides, as a whole entry: a
+ * definition means the Agent has it, `off` or a withdrawal means it does not. At one level the owner's entry decides.
+ */
+export function resolveTree<T extends TreeRow>(path: TreePath, rows: T[]): T[] {
+  const chosen = new Map<string, T>()
+  for (const row of rows) {
+    if (!scopeCovers(row, path)) continue
+    const held = chosen.get(row.name)
+    const lower = held === undefined || LEVEL[row.scope_kind] < LEVEL[held.scope_kind] || (LEVEL[row.scope_kind] === LEVEL[held.scope_kind] && row.by === "owner" && held.by !== "owner")
+    if (lower) chosen.set(row.name, row)
+  }
+  return [...chosen.values()].filter((row) => row.state === "on").sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
+/** One text for one value, whatever the order of its keys: what every hash of a definition or a tool list is taken over. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]"
+  if (value !== null && typeof value === "object") {
+    const o = value as Record<string, unknown>
+    return "{" + Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => JSON.stringify(k) + ":" + canonicalJson(o[k])).join(",") + "}"
+  }
+  return JSON.stringify(value) ?? "null"
+}
