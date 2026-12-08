@@ -7,7 +7,7 @@ import { parse } from "jsonc-parser"
 import type { Platform } from "@masp/shared"
 import { FAKE_CONNECTOR } from "./connectors.js"
 
-export type FakeConnector = { name: string; tools: string[]; args?: string[] }
+export type FakeConnector = { name: string; tools: string[]; args?: string[]; script?: string }
 
 const configFile = (platform: Platform, home: string) =>
   platform === "claude-code" ? join(home, ".claude", ".claude.json") : platform === "codex" ? join(home, ".codex", "config.toml") : join(home, ".config", "opencode", "opencode.jsonc")
@@ -16,7 +16,7 @@ const configFile = (platform: Platform, home: string) =>
 export function addHostConnector(platform: Platform, home: string, c: FakeConnector): void {
   const file = configFile(platform, home)
   mkdirSync(dirname(file), { recursive: true })
-  const args = [FAKE_CONNECTOR, `--tools=${c.tools.join(",")}`, ...(c.args ?? [])]
+  const args = [c.script ?? FAKE_CONNECTOR, `--tools=${c.tools.join(",")}`, ...(c.args ?? [])]
   const text = existsSync(file) ? readFileSync(file, "utf8") : ""
   if (platform === "codex") {
     if (text.includes(`[mcp_servers.${c.name}]`)) return
