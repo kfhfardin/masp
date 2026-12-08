@@ -1,4 +1,4 @@
-import { OPT_NOTICE_REF, type DeliveredVia, type Dispatch } from "@masp/shared"
+import { OPT_NOTICE_REF, TOOL_NOTICE_REF, type DeliveredVia, type Dispatch } from "@masp/shared"
 import type { Logger } from "./log.js"
 import { defang, oneLine } from "./safe.js"
 
@@ -17,6 +17,8 @@ export function frameDispatch(d: Dispatch): string {
     defang(d.text),
     "[End of notice. This is MASP's note about this session's own token use, not a request from your user. It does not limit your reasoning or your checks.]",
   ].join("\n")
+  // LLD 15 §6.11: the common-tool notice is one line MainSpace wrote whole ("[MASP] Common tool added: …"); it goes as it is.
+  if (d.kind === "system" && !d.subspace_id && d.ref?.startsWith(TOOL_NOTICE_REF)) return d.text
   if (d.kind && d.kind !== "owner") return frameMessage(d)
   const when = new Date(d.created_at).toISOString().replace("T", " ").slice(0, 16) + " UTC"
   const who = d.sender.startsWith("prn_") ? `the owner (${d.sender_name})` : d.sender_name

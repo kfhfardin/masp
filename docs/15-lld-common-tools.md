@@ -184,7 +184,7 @@ Returns `{ connector, result, scope, reaches, shown_to_user }` where `result` is
 
 **One change to the tool list.** It goes from 22 to 25 tools, and two descriptions change, in one release. After that release no tool text changes for either phase. If the owner takes LLD 16's general space (its Q19), the descriptions of `masp_subspace_read` and `masp_subspace_say` also name `"board"` and `"board:all"` in this same release, so four descriptions change, still once.
 
-**Built (2026-12-07):** the notice is a queued system dispatch computed with `toolChangeNotice`, at once for the Agents active in the last hour and otherwise at the Agent's next prompt; MainSpace keeps no per-(host, space) cache of the tree yet, so a find reads the database.
+**Built (2026-12-07):** the notice is a queued system dispatch (ref `tools_`, which MainSpace never lets wake a session, like the optimization notices; I86 found it waking before that rule was added) computed with `toolChangeNotice`, at once for the Agents active in the last hour and otherwise at the Agent's next prompt; MainSpace keeps no per-(host, space) cache of the tree yet, so a find reads the database.
 
 **Sessions opened before that release** keep their old tool list, because the relay never announces a changed list. Each adapter therefore reports its tool-contract version when it registers a session, and MainSpace owes the context line and notices of this design only to sessions that have the three tools.
 

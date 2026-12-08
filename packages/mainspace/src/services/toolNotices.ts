@@ -1,4 +1,4 @@
-import { TOOLS_CONTRACT } from "@masp/shared"
+import { TOOLS_CONTRACT, TOOL_NOTICE_REF } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { ConnectorService } from "./catalog.js"
 import { toolChangeNotice, type CurrentTool, type SeenTools } from "./connectors.js"
@@ -8,7 +8,7 @@ import { toolChangeNotice, type CurrentTool, type SeenTools } from "./connectors
 // system notices, so it reaches the model at the tail of its next request and never starts a turn. Only sessions whose
 // adapter gave them the three tools (`agent.tools_contract`) are told anything.
 
-export const TOOL_NOTICE_REF = "tools_"
+export { TOOL_NOTICE_REF }
 const DAY = 86_400_000
 const RECENT_MS = 3_600_000
 
