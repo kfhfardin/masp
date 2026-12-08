@@ -155,7 +155,8 @@ export class NativeHost {
     this.calls.delete(marker)
     if (item!.error) throw new Error(JSON.stringify(item!.error))
     const result = item!.result as { structuredContent?: Json; content: { text?: string }[] }
-    return result.structuredContent ?? JSON.parse(result.content.find(c => c.text)?.text ?? "{}") as Json
+    if (result.structuredContent) return result.structuredContent
+    try { return JSON.parse(result.content.find(c => c.text)?.text ?? "{}") as Json } catch { return { text: result.content.map(c => c.text ?? "").join("\n\n") } }
   }
   async stop(): Promise<void> {
     const child = this.process

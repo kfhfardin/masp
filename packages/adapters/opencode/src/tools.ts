@@ -153,7 +153,9 @@ export function rpcHandlers(tools: ToolInfoLike[]): Record<string, (input: unkno
       const tool = tools.find((t) => t.name === call.name)
       if (!tool || !call.sessionID) return { error: "UNKNOWN_TOOL", tools: tools.map((t) => t.name) }
       const r = await tool.execute(call.input ?? {}, { sessionID: call.sessionID })
-      return r.content ? (JSON.parse(r.content) as unknown) : {}
+      if (!r.content) return {}
+      // A common tool's result is the connector's own text, not JSON (LLD 15 §6.4).
+      try { return JSON.parse(r.content) as unknown } catch { return { text: r.content } }
     },
   }
 }

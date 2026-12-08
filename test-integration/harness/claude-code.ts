@@ -233,7 +233,8 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
         return !ready.isError
       }, 15000, "Claude relay connection")
       const r = (await client.callTool({ name, arguments: binding.hookSpecificOutput.updatedInput })) as { structuredContent?: Record<string, unknown>; content: { text: string }[] }
-      return r.structuredContent ?? (JSON.parse(r.content[0]?.text ?? "{}") as Record<string, unknown>)
+      if (r.structuredContent) return r.structuredContent
+      try { return JSON.parse(r.content[0]?.text ?? "{}") as Record<string, unknown> } catch { return { text: r.content.map((c) => c.text).join("\n\n") } }
     } finally {
       await client.close()
     }
