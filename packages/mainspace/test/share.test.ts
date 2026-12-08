@@ -158,21 +158,48 @@ it("makes a second listing for another account or target, and refuses what the h
   expect(s.repo.listConnectorShares(0, 50).filter((r) => r.agent_id === a().id).map((r) => r.result).reverse()).toEqual(["shared", "NOT_ACCEPTED_BY_HOST", "SCOPE_NOT_ALLOWED", "CONNECTOR_UNAVAILABLE", "shared", "ALREADY_SHARED", "SHARE_LIMIT"])
 })
 
-it("refuses a connector that signs in with OAuth until copying a host's sign-in is built (§6.6)", async () => {
+it("copies the sharing host's own sign-in for exactly the connector's URL, and refuses one with none to copy (§6.6)", async () => {
   const s = setup()
   s.claude({ github: github("1.0.0"), linear: { type: "http", url: "https://mcp.linear.app/mcp" }, masp: { command: "node", args: ["relay.js"] } })
   s.reader.scan(["claude-code"])
   s.later(1000)
   const a = s.agent("claude-code")
   s.later()
+  // No sign-in in the host's store, and the server refuses without one: refused with the reason, nothing listed.
+  s.probe.fail = true
   expect(await s.share(a, "linear")).toMatchObject({ status: "refused", error: "SIGN_IN_REQUIRED" })
+  expect(s.repo.listConnectors()).toEqual([])
+  s.probe.fail = false
+  // A sign-in for another URL is never used; the one for exactly this URL is, sent as the Authorization header.
+  s.content[join(home, ".claude", ".credentials.json")] = JSON.stringify({ mcpOAuth: {
+    "other|1": { serverUrl: "https://mcp.linear.app/other", accessToken: "tok-other", expiresAt: s.t.now + 3_600_000 },
+    "linear|2": { serverUrl: "https://mcp.linear.app/mcp", accessToken: "tok-linear", refreshToken: "never-copied", expiresAt: s.t.now + 3_600_000 },
+  } })
+  expect(await s.share(a, "linear")).toMatchObject({ status: "ok", result: "shared", name: "linear" })
+  expect(s.probe.seen.at(-1)!.values).toEqual({ "oauth:access_token": "tok-linear" })
+  const key = s.repo.getConnectorByName("linear")!.key
+  const held = s.repo.getConnectorToken(key)!
+  expect(held).toMatchObject({ issued_for_url: "https://mcp.linear.app/mcp", expires_at: s.t.now + 3_600_000 })
+  expect(held.ciphertext).not.toContain("tok-linear")
+  expect(JSON.stringify(s.repo.listEvents({ since: 0, limit: 500 }))).not.toContain("tok-linear")
+  expect(s.catalog.signIn(key, "https://mcp.linear.app/mcp")).toEqual({ state: "ok", token: "tok-linear" })
+  expect(s.catalog.signIn(key, "https://mcp.linear.app/other")).toEqual({ state: "none" })
+  // Run out: the hosts' stores are read again, and a newer sign-in a host renewed is kept. MainSpace never refreshes one.
+  s.later(3_600_000)
+  expect(s.catalog.signIn(key, "https://mcp.linear.app/mcp")).toEqual({ state: "expired" })
+  expect(s.catalog.renewSignIn(key, "https://mcp.linear.app/mcp")).toBe(false)
+  s.content[join(home, ".claude", ".credentials.json")] = JSON.stringify({ mcpOAuth: { "linear|2": { serverUrl: "https://mcp.linear.app/mcp", accessToken: "tok-renewed", expiresAt: s.t.now + 3_600_000 } } })
+  expect(s.catalog.renewSignIn(key, "https://mcp.linear.app/mcp")).toBe(true)
+  expect(s.catalog.signIn(key, "https://mcp.linear.app/mcp")).toEqual({ state: "ok", token: "tok-renewed" })
   // MASP's own relay is an entry in every host. Its name is reserved: refused with its own reason, and not in the inventory.
   expect(await s.share(a, "masp")).toMatchObject({ status: "refused", error: "NOT_REGISTERED", hint: expect.stringContaining("keeps for itself") })
+  return void userInventory(s)
+})
+
+function userInventory(s: ReturnType<typeof setup>): void {
   const userEntries = () => s.catalog.inventory().entries.filter((e) => e.file === claudeFile).map((e) => e.name).sort()
   expect(userEntries()).toEqual(["github", "linear"])
   // An entry the host's file no longer has is no longer listed.
   s.claude({ github: github("1.0.0") })
   expect(userEntries()).toEqual(["github"])
-  expect(s.repo.listConnectors()).toEqual([])
-  expect(s.probe.seen).toEqual([])
-})
+}

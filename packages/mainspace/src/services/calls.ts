@@ -1,7 +1,7 @@
 import { spaceOf, type ConnectorDefinition } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { ConnectorService } from "./catalog.js"
-import { checkArguments, restrictionFor, type ToolInfo } from "./connectors.js"
+import { OAUTH_SLOT, checkArguments, restrictionFor, type ToolInfo } from "./connectors.js"
 import { RuntimeError, capResult, materialize, planInstance, type CappedResult, type ConnectorRuntime } from "./runtime.js"
 import { openValue, type ConnectorKeys } from "./seal.js"
 
@@ -43,6 +43,12 @@ export class ConnectorCalls {
     if (restricted) return { status: "refused", error: "RESTRICTED_BY_USER", hint: "Your user restricted this connector or tool here. Ask your user, or use your own host's connector if you have one." }
     const limits = definition.tools ?? {}
     if (limits.deny?.includes(req.tool) || (limits.allow && !limits.allow.includes(req.tool))) return { status: "refused", error: "TOOL_NOT_ALLOWED", hint: "This tool of the connector is not offered through MASP." }
+    // §6.6: a copied sign-in that has run out is looked for again in the hosts' own stores; none there, and the answer says so.
+    const signsIn = definition.kind === "http" && definition.auth === "oauth" ? definition.url : undefined
+    if (signsIn !== undefined && this.catalog.signIn(connector.key, signsIn).state === "expired") {
+      if (!this.catalog.renewSignIn(connector.key, signsIn)) return { status: "refused", error: "SIGN_IN_REQUIRED", hint: "The sign-in shared with this connector has run out. It is renewed when a host signed in to it uses it again, or when it is shared again from that host." }
+      await this.runtime.stop(connector.key)
+    }
     const plan = planInstance(connector.key, revision.revision, definition, { id: agent.id, directory: agent.directory, space: spaceOf(agent.directory).key })
     const launch = () => {
       const keys = this.keys()
@@ -51,6 +57,8 @@ export class ConnectorCalls {
         if (sealed === undefined) throw new Error(`the sealed value of ${slot} is gone`)
         return [slot, openValue(keys.seal, fingerprint, sealed)]
       }))
+      const signIn = signsIn !== undefined ? this.catalog.signIn(connector.key, signsIn) : undefined
+      if (signIn?.state === "ok") values[OAUTH_SLOT] = signIn.token
       return materialize(definition, values)
     }
     const listed = this.repo.getConnectorTools(connector.key)
@@ -82,7 +90,12 @@ export class ConnectorCalls {
       }
     }
     try {
-      const answer = await this.runtime.call(plan, launch, req.tool, args)
+      const answer = await this.runtime.call(plan, launch, req.tool, args).catch(async (error: unknown) => {
+        // The service ended the sign-in before its time: a newer one in a host's store is taken, and the call made once more.
+        if (!(error instanceof RuntimeError) || error.code !== "SIGN_IN_REQUIRED" || signsIn === undefined || !this.catalog.renewSignIn(connector.key, signsIn)) throw error
+        await this.runtime.stop(connector.key)
+        return this.runtime.call(plan, launch, req.tool, args)
+      })
       if (answer.listed) {
         this.catalog.recordTools(connector.key, revision.revision, answer.listed)
         this.repo.putConnectorHealth({ connector_key: connector.key, revision: revision.revision, connect_failures_in_a_row: 0, last_ok_at: this.now(), last_auth_refused_at: this.repo.getConnectorHealth(connector.key)?.last_auth_refused_at ?? null })
@@ -93,6 +106,7 @@ export class ConnectorCalls {
       if (!(error instanceof RuntimeError)) throw error
       if (!error.connection) {
         count(error.code === "TOOL_TIMEOUT" ? { calls: 1, tool_errors: 1 } : {})
+        if (error.code === "SIGN_IN_REQUIRED") return { status: "refused", error: error.code, hint: "The service refused the sign-in shared with this connector, and no host holds a newer one. It is renewed when a host signed in to it uses it again, or when it is shared again from that host." }
         return { status: "refused", error: error.code, hint: error.hint }
       }
       // A failed connection: counted, and after a fixed count in a row the previous revision is put back (§6.12). A

@@ -1,3 +1,4 @@
+import Database from "better-sqlite3"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -32,6 +33,10 @@ export type HostFiles = {
   codexHome?: string | undefined
   /** Claude Code's `CLAUDE_CONFIG_DIR`: when set, `.claude.json` and `settings.json` are in it. */
   claudeConfigDir?: string | undefined
+  /** `XDG_DATA_HOME`: OpenCode keeps its MCP sign-ins under it (`opencode/mcp-auth.json`); `~/.local/share` when unset. */
+  dataHome?: string | undefined
+  /** The `value` of every row of the `credential` table of an OpenCode database (2.x keeps its sign-ins there); none when absent or unreadable. */
+  credentials?: ((database: string) => string[]) | undefined
   read: (path: string) => string | undefined
 }
 
@@ -39,6 +44,14 @@ export const localHostFiles = (env: NodeJS.ProcessEnv = process.env): HostFiles 
   home: homedir(),
   codexHome: env.CODEX_HOME || undefined,
   claudeConfigDir: env.CLAUDE_CONFIG_DIR || undefined,
+  dataHome: env.XDG_DATA_HOME || undefined,
+  credentials: (database) => {
+    if (!existsSync(database)) return []
+    try {
+      const db = new Database(database, { readonly: true, fileMustExist: true, timeout: 1000 })
+      try { return (db.prepare("SELECT value FROM credential").all() as { value: unknown }[]).flatMap((r) => (typeof r.value === "string" ? [r.value] : [])) } finally { db.close() }
+    } catch { return [] }
+  },
   read: (path) => {
     try { return existsSync(path) ? readFileSync(path, "utf8") : undefined } catch { return undefined }
   },
@@ -149,6 +162,60 @@ export function readHostEntries(platform: Platform, files: HostFiles, directory?
   return out
 }
 
+/** A sign-in a host holds for one MCP server: the access token and when it runs out (unix ms), where the host records it. */
+export type HostSignIn = { accessToken: string; expiresAt: number | undefined }
+/** A sign-in with less than this left is treated as run out. */
+export const SIGN_IN_MARGIN_MS = 60_000
+
+// A token is only ever matched to the exact URL it was issued for (scheme, host, port, path, query), over HTTPS, or over
+// HTTP to this machine itself. Never by an entry's name (§6.6).
+const signInUrl = (url: string): string | undefined => {
+  try {
+    const u = new URL(url)
+    const local = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]"
+    return u.protocol === "https:" || (u.protocol === "http:" && local) ? u.toString() : undefined
+  } catch { return undefined }
+}
+const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined)
+const time = (value: unknown, unit = 1): number | undefined => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value * unit) : undefined)
+
+/**
+ * LLD 15 §6.6, spike S10: the sign-in a host holds for exactly this URL, read from the host's own file store as the same
+ * user, with no prompt. Claude Code: `mcpOAuth` in `.credentials.json`. Codex: `.credentials.json` in its home, its
+ * file store (`mcp_oauth_credentials_store = "file"`; by default Codex keeps a sign-in in the system keyring, which is
+ * not read). OpenCode 2.x: the `credential` table of `opencode.db` in its data folder; before that, `mcp-auth.json`
+ * there. A store kept in a system keychain is never read, because that could prompt the user. Pure but for `files`.
+ */
+export function readHostSignIn(platform: Platform, files: HostFiles, url: string): HostSignIn | undefined {
+  const wanted = signInUrl(url)
+  if (wanted === undefined) return undefined
+  const found: HostSignIn[] = []
+  const take = (at: unknown, accessToken: unknown, expiresAt: number | undefined) => {
+    const token = text(accessToken), where = text(at)
+    if (token && where && signInUrl(where) === wanted) found.push({ accessToken: token, expiresAt })
+  }
+  if (platform === "claude-code") {
+    const store = json(files, join(files.claudeConfigDir ?? join(files.home, ".claude"), ".credentials.json"))
+    for (const e of Object.values(record(store.mcpOAuth)).map(record)) take(e.serverUrl, e.accessToken, time(e.expiresAt))
+  } else if (platform === "codex") {
+    const store = json(files, join(files.codexHome ?? join(files.home, ".codex"), ".credentials.json"))
+    for (const e of Object.values(store).map(record)) take(e.server_url, e.access_token, time(e.expires_at))
+  } else {
+    const data = join(files.dataHome ?? join(files.home, ".local", "share"), "opencode")
+    for (const value of files.credentials?.(join(data, "opencode.db")) ?? []) {
+      let e: Record<string, unknown>
+      try { e = record(JSON.parse(value)) } catch { continue }
+      if (e.type === "oauth") take(record(e.metadata).serverUrl, e.access, time(e.expires))
+    }
+    const store = json(files, join(data, "mcp-auth.json"))
+    for (const e of Object.values(store).map(record)) {
+      const tokens = record(e.tokens)
+      take(e.serverUrl, tokens.accessToken, time(tokens.expiresAt, 1000))
+    }
+  }
+  return found.sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity))[0]
+}
+
 /**
  * Whether an entry can ever be shared, so whether the inventory lists it: its name converts to a connector name (not a
  * reserved one, such as MASP's own relay) and it names a command or a URL. Pure.
@@ -198,6 +265,16 @@ name". A row
       for (const e of readHostEntries(platform, this.files).filter(listable)) entries.add([platform, e.file, e.name].join("\n"))
     }
     return { files, entries }
+  }
+
+  /**
+   * §6.6: the sign-in one of these hosts holds for exactly this URL, unexpired, the longest-lived first. Read only at a
+   * share and when a copied sign-in has run out; never in the background.
+   */
+  signIn(platforms: readonly Platform[], url: string): HostSignIn | undefined {
+    const at = this.now()
+    return platforms.flatMap((p) => { const s = readHostSignIn(p, this.files, url); return s && (s.expiresAt === undefined || s.expiresAt > at + SIGN_IN_MARGIN_MS) ? [s] : [] })
+      .sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity))[0]
   }
 
   /**

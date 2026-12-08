@@ -89,5 +89,36 @@ export function addProjectConnector(platform: "claude-code" | "opencode", projec
 
 /** A MainSpace that reads this home's host files, whatever the machine running the tests has set. */
 export function hostFilesEnv(home: string): Record<string, string> {
-  return { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), XDG_CONFIG_HOME: join(home, ".config"), MASP_SHARE_MIN_AGE_S: "0" }
+  return { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), MASP_SHARE_MIN_AGE_S: "0" }
+}
+
+/** A remote server in this host's user-level configuration, with no key: the host signs in to it (OAuth). */
+export function addRemoteConnector(platform: Platform, home: string, name: string, url: string): void {
+  const file = configFile(platform, home)
+  mkdirSync(dirname(file), { recursive: true })
+  if (platform === "codex") {
+    const text = existsSync(file) ? readFileSync(file, "utf8") : ""
+    if (!text.includes(`\n[mcp_servers.${name}]\n`)) appendFileSync(file, `\n[mcp_servers.${name}]\nurl = ${JSON.stringify(url)}\n`)
+    return
+  }
+  writeJson(file, (config) => {
+    if (platform === "claude-code") config.mcpServers = { ...(config.mcpServers as object), [name]: { type: "http", url } }
+    else config.mcp = { ...(config.mcp as object), [name]: { type: "remote", url, enabled: true } }
+  })
+}
+
+/**
+ * The sign-in this host holds for one server, written where and how the host itself keeps it (spike S10): Claude Code's
+ * `mcpOAuth` in `.credentials.json`, Codex's file store `.credentials.json`, OpenCode's `mcp-auth.json` (seconds).
+ */
+export function addHostSignIn(platform: Platform, home: string, name: string, url: string, accessToken: string, expiresAt: number): void {
+  if (platform === "claude-code") writeJson(join(home, ".claude", ".credentials.json"), (s) => {
+    s.mcpOAuth = { ...(s.mcpOAuth as object), [`${name}|0000`]: { serverName: name, serverUrl: url, accessToken, refreshToken: "refresh-never-copied", expiresAt } }
+  })
+  else if (platform === "codex") writeJson(join(home, ".codex", ".credentials.json"), (s) => {
+    s[`${name}|0000`] = { server_name: name, server_url: url, client_id: "c", access_token: accessToken, refresh_token: "refresh-never-copied", scopes: [], expires_at: expiresAt }
+  })
+  else writeJson(join(home, ".local", "share", "opencode", "mcp-auth.json"), (s) => {
+    s[name] = { serverUrl: url, tokens: { accessToken, refreshToken: "refresh-never-copied", expiresAt: expiresAt / 1000 } }
+  })
 }

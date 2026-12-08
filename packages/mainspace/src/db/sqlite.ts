@@ -35,7 +35,7 @@ import {
   type UsageRow,
   type UsageStateRow,
   type UsageWarningRow,
-  type ConnectorHealthRow,
+  type ConnectorHealthRow, type ConnectorTokenRow,
   type ConnectorOwnerBlock,
   type ConnectorRevisionRow,
   type ConnectorRow,
@@ -552,6 +552,13 @@ export class SqliteRepository implements Repository {
   }
   connectorUseSince(connectorKey: string, day: number): ConnectorUseRow[] {
     return this.db.prepare(`SELECT connector_key, tool, agent_id, SUM(calls) AS calls FROM connector_use WHERE connector_key = ? AND day >= ? GROUP BY tool, agent_id HAVING SUM(calls) > 0 ORDER BY tool, agent_id`).all(connectorKey, day) as ConnectorUseRow[]
+  }
+  getConnectorToken(connectorKey: string): ConnectorTokenRow | undefined {
+    return this.db.prepare(`SELECT * FROM connector_token WHERE connector_key = ?`).get(connectorKey) as ConnectorTokenRow | undefined
+  }
+  putConnectorToken(row: ConnectorTokenRow): void {
+    this.db.prepare(`INSERT INTO connector_token (connector_key, ciphertext, issued_for_url, expires_at, updated_at) VALUES (@connector_key, @ciphertext, @issued_for_url, @expires_at, @updated_at)
+      ON CONFLICT(connector_key) DO UPDATE SET ciphertext = excluded.ciphertext, issued_for_url = excluded.issued_for_url, expires_at = excluded.expires_at, updated_at = excluded.updated_at`).run(row)
   }
   getConnectorHealth(connectorKey: string): ConnectorHealthRow | undefined {
     return this.db.prepare(`SELECT * FROM connector_health WHERE connector_key = ?`).get(connectorKey) as ConnectorHealthRow | undefined

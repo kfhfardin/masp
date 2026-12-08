@@ -247,6 +247,15 @@ export interface ConnectorToolsRow {
   listed_at: number
 }
 
+/** LLD 15 §6.6: the sealed access token of a sign-in copied at a share, and the one URL it was issued for. */
+export interface ConnectorTokenRow {
+  connector_key: string
+  ciphertext: string
+  issued_for_url: string
+  expires_at: number | null
+  updated_at: number
+}
+
 export interface ConnectorHealthRow {
   connector_key: string
   revision: number
@@ -314,6 +323,8 @@ export interface Repository {
   connectorUseSince(connectorKey: string, day: number): ConnectorUseRow[]
   getConnectorHealth(connectorKey: string): ConnectorHealthRow | undefined
   putConnectorHealth(row: ConnectorHealthRow): void
+  getConnectorToken(connectorKey: string): ConnectorTokenRow | undefined
+  putConnectorToken(row: ConnectorTokenRow): void
   insertConnectorShare(row: ConnectorShareRow): void
   listConnectorShares(since: number, limit: number): ConnectorShareRow[]
   // Requests that were not refused for the rate itself, by any of these Agents or by one host, since a time.

@@ -152,6 +152,8 @@ export type ToolTree = {
   groups: Record<string, string[]> | null
 }
 
+/** LLD 15 §6.6: the value slot of a copied sign-in's access token. It is sent as the Authorization header and never stored in a definition. */
+export const OAUTH_SLOT = "oauth:access_token"
 export const GROUP_THRESHOLD = 12
 
 /**

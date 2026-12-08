@@ -1,10 +1,10 @@
 import { connectorKey, connectorName, connectorParts, connectorRevisionID, connectorShareID, normalizeEntry, Platform, RESERVED_CONNECTOR_NAMES, spaceOf, type ConnectorDefinition, type ConnectorParts } from "@masp/shared"
 import { sha256hex } from "../crypto.js"
 import { UniqueViolation, type AgentRow, type ConnectorOrigin, type ConnectorRevisionRow, type ConnectorRow, type ConnectorShareRow, type Repository } from "../db/repository.js"
-import { buildToolTree, canonicalJson, resolveTree, scopeCovers, shareKind, validateUpdate, type ListingParts, type ToolInfo, type TreePath } from "./connectors.js"
-import type { HostConfigReader, HostEntry } from "./hostConfig.js"
+import { OAUTH_SLOT, buildToolTree, canonicalJson, resolveTree, scopeCovers, shareKind, validateUpdate, type ListingParts, type ToolInfo, type TreePath } from "./connectors.js"
+import { SIGN_IN_MARGIN_MS, type HostConfigReader, type HostEntry, type HostSignIn } from "./hostConfig.js"
 import type { Ledger } from "./ledger.js"
-import { secretFingerprint, sealValue, type ConnectorKeys } from "./seal.js"
+import { openValue, secretFingerprint, sealValue, type ConnectorKeys } from "./seal.js"
 
 // LLD 15 §6.2, §6.8, §6.10, §6.12: the connector catalog. A share carries a name and a scope; MainSpace reads the
 // host's own entry, decides by fixed rules what the share is, and lets it in only once the connector came up and
@@ -241,10 +241,12 @@ export class ConnectorService {
     const candidate = this.candidate(platform, entry, req.env_values)
     if ("need" in candidate) return { status: "need_env", names: candidate.need }
     if ("error" in candidate) return this.refuse(actor, req.name, action, candidate.error, candidate.hint ? { hint: candidate.hint } : {})
-    // §6.6: copying a host's sign-in waits for spike S10 (where each host keeps it, and whether it can be read without a
-    // prompt). Until then a connector that signs in is refused with that reason, not shared to fail at every call.
-    if (candidate.definition.kind === "http" && candidate.definition.auth === "oauth")
-      return this.refuse(actor, req.name, action, "SIGN_IN_REQUIRED", { hint: "This connector signs in with OAuth. Sharing a host's sign-in is not available in this MainSpace yet; use it from a host where it is signed in, or give it a key in a header." })
+    // §6.6: authentication moves with the connector. The sharing host's own sign-in for exactly this URL is read from that
+    // host's store now, at the share, and goes with the connector as its Authorization header. Nothing is read otherwise.
+    const signsIn = candidate.definition.kind === "http" && candidate.definition.auth === "oauth"
+    const signIn = signsIn && candidate.definition.kind === "http" ? this.reader.signIn([platform], candidate.definition.url) : undefined
+    if (signIn) candidate.values[OAUTH_SLOT] = signIn.accessToken
+    const noSignIn = { hint: "This connector needs a sign-in and this host holds none that MainSpace can read for its URL. Sign in to it in this host, use it once, then share it again from this host." }
     const { parts } = candidate
     const mine = { config_key: parts.configKey }
 
@@ -263,6 +265,8 @@ export class ConnectorService {
     const listed = (name: string) => live.find((l) => l.connector.name === name)!
 
     try {
+      // Sharing it again from a signed-in host renews the copied sign-in.
+      if ((kind.kind === "already" || kind.kind === "widen") && signIn) this.keepSignIn(listed(kind.name).connector.key, candidate.definition, signIn)
       if (kind.kind === "already" || kind.kind === "widen") return this.rescope(actor, listed(kind.name).connector, req.scope, attempt)
       if (kind.kind === "refused") return this.refuse(actor, req.name, "update", "UPDATE_WOULD_BREAK", { ...mine, listing: kind.name, failed: [kind.why], hint: kind.why === "downgrade" ? "The catalog holds a higher version." : "The catalog holds a pinned version; pin an exact version in your entry." })
 
@@ -285,6 +289,7 @@ export class ConnectorService {
         const revision = this.repo.transaction(() => {
           if (!this.repo.supersedeConnectorRevision(old.id, this.now())) throw new Retry()
           const row = this.writeRevision(connector, this.nextRevision(connector.key), scope, "on", actor, { candidate })
+          if (signIn) this.keepSignIn(connector.key, candidate.definition, signIn)
           const category = this.writeTools(connector.key, row.revision, tools)
           if (category !== connector.category && connector.category === "other") this.repo.patchConnector(connector.key, { category })
           this.record(actor, { name: connector.name, action: "update", result: "updated", config_key: parts.configKey, scope }, { type: "connector.updated", subject: connector.key, payload: { revision: row.revision, why: kind.why, from_version: old.version, version: parts.version, dropped: check.dropped } })
@@ -302,11 +307,16 @@ export class ConnectorService {
       const base = connectorName(entry.name)
       if (!base) return this.refuse(actor, req.name, action, "NOT_REGISTERED", { ...mine, hint: "The entry's name cannot be used as a connector name; rename it in the host." })
       let tools: ToolInfo[]
-      try { tools = await this.probe(candidate.definition, candidate.values) } catch { return this.refuse(actor, req.name, action, "CONNECTOR_UNAVAILABLE", { ...mine, scope, hint: "The connector did not come up and connect, so it was not shared." }) }
+      try { tools = await this.probe(candidate.definition, candidate.values) } catch {
+        // A connector that signs in, with no sign-in to read: it may still need none (a public server), so it was tried.
+        if (signsIn && !signIn) return this.refuse(actor, req.name, action, "SIGN_IN_REQUIRED", { ...mine, ...noSignIn })
+        return this.refuse(actor, req.name, action, "CONNECTOR_UNAVAILABLE", { ...mine, scope, hint: "The connector did not come up and connect, so it was not shared." })
+      }
       const made = this.repo.transaction(() => {
         const connector: ConnectorRow = { key: connectorKey(), name: this.freeName(kind.kind === "second" ? kind.of : base), identity: parts.identity, origin: entry.origin, category: buildToolTree(tools).category, created_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, created_at: this.now(), retired_at: null, retired_by: null, owner_block: "none", owner_ceiling: null }
         this.repo.insertConnector(connector)
         this.writeRevision(connector, 1, scope, "on", actor, { candidate })
+        if (signIn) this.keepSignIn(connector.key, candidate.definition, signIn)
         this.writeTools(connector.key, 1, tools)
         this.record(actor, { name: connector.name, action: "share", result: "shared", config_key: parts.configKey, scope }, { type: "connector.shared", subject: connector.key, payload: { identity: parts.identity, version: parts.version, origin: entry.origin, tools: tools.length, ...(kind.kind === "second" ? { second_of: kind.of, why: kind.why } : {}) } })
         return connector
@@ -375,6 +385,39 @@ export class ConnectorService {
       if (error instanceof Retry && attempt < 2) return this.rescope(actor, this.repo.getConnector(connector.key)!, asked, attempt + 1)
       throw error
     }
+  }
+
+  private keepSignIn(connectorKey: string, definition: ConnectorDefinition, signIn: HostSignIn): void {
+    if (definition.kind !== "http") return
+    this.repo.putConnectorToken({ connector_key: connectorKey, ciphertext: sealValue(this.keys().seal, `token:${connectorKey}`, signIn.accessToken), issued_for_url: definition.url, expires_at: signIn.expiresAt ?? null, updated_at: this.now() })
+  }
+
+  /**
+   * §6.6: the copied sign-in a call sends. `none`: the connector was shared without one. `expired`: it has run out. The
+   * token is given only for the exact URL it was issued for.
+   */
+  signIn(connectorKey: string, url: string): { state: "none" | "expired" } | { state: "ok"; token: string } {
+    const row = this.repo.getConnectorToken(connectorKey)
+    if (!row || row.issued_for_url !== url) return { state: "none" }
+    if (row.expires_at !== null && row.expires_at <= this.now() + SIGN_IN_MARGIN_MS) return { state: "expired" }
+    return { state: "ok", token: openValue(this.keys().seal, `token:${connectorKey}`, row.ciphertext) }
+  }
+
+  /**
+   * §6.6, keeping it alive: a host that still uses the connector has renewed its own sign-in, so the hosts' stores are
+   * read again for this URL. True when a newer one was found and kept. MainSpace never refreshes a token itself, because
+   * many services revoke the whole sign-in when a refresh token is used twice. Only for a connector whose sign-in was
+   * copied at a share.
+   */
+  renewSignIn(connectorKey: string, url: string): boolean {
+    const row = this.repo.getConnectorToken(connectorKey)
+    if (!row || row.issued_for_url !== url) return false
+    const found = this.reader.signIn(Platform.options, url)
+    if (!found) return false
+    const held = openValue(this.keys().seal, `token:${connectorKey}`, row.ciphertext)
+    if (found.accessToken === held && (found.expiresAt ?? null) === row.expires_at) return false
+    this.repo.putConnectorToken({ connector_key: connectorKey, ciphertext: sealValue(this.keys().seal, `token:${connectorKey}`, found.accessToken), issued_for_url: url, expires_at: found.expiresAt ?? null, updated_at: this.now() })
+    return true
   }
 
   /** §5: the connectors one Agent has now, decided at the moment of the question. Nothing the owner blocked or retired. */

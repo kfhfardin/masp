@@ -7,7 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { SEALED_MARK, type ConnectorDefinition } from "@masp/shared"
 import type { ConnectorProbe } from "./catalog.js"
-import type { ToolInfo } from "./connectors.js"
+import { OAUTH_SLOT, type ToolInfo } from "./connectors.js"
 
 // LLD 15 §6.3: starting and running connectors. One start at a share (the validation of §6.12: it comes up and makes
 // its connection), and after that an instance per connector that starts on the first call, serves many Agents, and is
@@ -37,7 +37,8 @@ export function materialize(definition: ConnectorDefinition, values: Record<stri
       if (colon >= 0) url.password = encodeURIComponent(found.slice(colon + 1))
     } else if (slot.startsWith("url:query:")) url.searchParams.append(slot.slice("url:query:".length), found)
   }
-  return { kind: "http", url: url.toString(), headers: record(definition.headers ?? {}) }
+  const signIn = values[OAUTH_SLOT]
+  return { kind: "http", url: url.toString(), headers: { ...record(definition.headers ?? {}), ...(signIn ? { Authorization: `Bearer ${signIn}` } : {}) } }
 }
 
 const PASSED = ["PATH", "Path", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SystemRoot", "SystemDrive", "windir", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "PATHEXT", "ComSpec", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles",
@@ -161,8 +162,12 @@ export function connectorProbe(timeoutMs = 30_000, env: NodeJS.ProcessEnv = proc
   }
 }
 
+// A remote server that refused the sign-in it was sent (HTTP 401), however the MCP client words it.
+const refusedSignIn = (error: unknown): boolean =>
+  (error as { code?: unknown } | null)?.code === 401 || /401|unauthori[sz]ed|invalid_token/i.test(error instanceof Error ? error.message : String(error))
+
 export class RuntimeError extends Error {
-  constructor(readonly code: "CONNECTOR_UNAVAILABLE" | "TOOL_TIMEOUT", readonly hint: string, /** A failed connection (start, handshake, a lost process), as roll-back counts it. */ readonly connection: boolean) { super(code) }
+  constructor(readonly code: "CONNECTOR_UNAVAILABLE" | "TOOL_TIMEOUT" | "SIGN_IN_REQUIRED", readonly hint: string, /** A failed connection (start, handshake, a lost process), as roll-back counts it. */ readonly connection: boolean) { super(code) }
 }
 
 export type RuntimeOptions = { env: NodeJS.ProcessEnv; now: () => number; idleMs: number; callTimeoutMs: number; startTimeoutMs: number; backoffMs: number }
@@ -205,6 +210,8 @@ export class ConnectorRuntime {
       return started
     }, (error: unknown) => {
       this.drop(instance)
+      // Refused for its sign-in: not a failed connection (it is not counted toward roll-back and has no back-off).
+      if (refusedSignIn(error)) throw new RuntimeError("SIGN_IN_REQUIRED", "The service refused the sign-in shared with this connector.", false)
       const count = (this.failures.get(plan.key)?.count ?? 0) + 1
       this.failures.set(plan.key, { count, until: this.o.now() + Math.min(60_000, this.o.backoffMs * 2 ** (count - 1)) })
       throw new RuntimeError("CONNECTOR_UNAVAILABLE", `The connector did not come up and connect (${error instanceof Error ? error.message.slice(0, 120) : "start failed"}). Try again shortly.`, true)
@@ -241,6 +248,11 @@ export class ConnectorRuntime {
         return { content: result.content, isError: result.isError === true, listed: fresh ? started.tools : undefined }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
+        if (refusedSignIn(error)) {
+          this.drop(instance)
+          void shut(started)
+          throw new RuntimeError("SIGN_IN_REQUIRED", "The service refused the sign-in shared with this connector.", false)
+        }
         if (/timed out/i.test(message)) throw new RuntimeError("TOOL_TIMEOUT", `The tool did not answer within ${Math.round(this.o.callTimeoutMs / 1000)} s.`, false)
         if (instance.closed || /closed|not connected|EPIPE|ECONNRESET|fetch failed/i.test(message)) {
           this.drop(instance)
