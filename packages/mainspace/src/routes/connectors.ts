@@ -1,7 +1,8 @@
 import { Hono } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
-import { ConnectorCallRequest, ConnectorShareRequest, Platform } from "@masp/shared"
+import { CONNECTOR_TOOLS, ConnectorCallRequest, ConnectorShareRequest, Platform } from "@masp/shared"
 import type { ConnectorCalls } from "../services/calls.js"
+import type { ConnectorFind } from "../services/find.js"
 import type { AuthService } from "../services/auth.js"
 import type { ConnectorService, ShareActor } from "../services/catalog.js"
 
@@ -14,7 +15,7 @@ const PERIODS: Record<string, number> = { "1h": 3_600_000, "24h": 24 * 3_600_000
 const STATUS: Record<string, ContentfulStatusCode> = { NOT_REGISTERED: 404, SHARE_LIMIT: 429, HOST_FILES_UNREADABLE: 503, CONNECTOR_UNAVAILABLE: 502 }
 const OUTCOME: Record<string, ContentfulStatusCode> = { NOT_FOUND: 404, RETIRED: 409, VALIDATION: 400 }
 
-export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, calls?: ConnectorCalls): Hono {
+export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, calls?: ConnectorCalls, finder?: ConnectorFind): Hono {
   const r = new Hono()
   const done = (c: { json: (body: unknown, status?: ContentfulStatusCode) => Response }, outcome: string | object) =>
     typeof outcome === "string" && outcome !== "ok" ? c.json({ error: outcome }, OUTCOME[outcome] ?? 409) : c.json(typeof outcome === "string" ? { ok: true } : outcome)
@@ -54,6 +55,18 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
     if (outcome.status === "ok") return c.json(outcome.result)
     const status = outcome.error === "CONNECTOR_NOT_AVAILABLE" || outcome.error === "TOOL_NOT_FOUND" ? 404 : outcome.error === "INVALID_ARGUMENTS" ? 400 : outcome.error === "TOOL_NOT_ALLOWED" ? 403 : outcome.error === "TOOL_TIMEOUT" ? 504 : 502
     return c.json({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.issues ? { issues: outcome.issues } : {}) }, status)
+  })
+
+  // §6.1: the operation behind masp_tool_find, for the Agent its own host's adapter is bound to. Starts no connector.
+  r.post("/find", async (c) => {
+    if (!finder) return c.json({ error: "NOT_ENABLED" }, 404)
+    const bound = auth.adapterAgent(c.req.raw)
+    const parsed = CONNECTOR_TOOLS.masp_tool_find.input.omit({ agent_id: true }).strict().safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
+    const actor = catalog.actorOf(bound.actor.agentID)
+    if (!actor || actor.kind !== "agent" || actor.agent.platform !== bound.platform) return c.json({ error: "FORBIDDEN" }, 403)
+    const answer = finder.find(actor.agent, parsed.data)
+    return "error" in answer ? c.json(answer, 404) : c.json(answer)
   })
 
   r.get("/", (c) => c.json(catalog.list()))

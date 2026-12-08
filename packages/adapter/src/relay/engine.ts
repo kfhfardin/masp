@@ -9,6 +9,19 @@ import { atomicWrite, dataDir } from "../install/state.js"
 import { classifyFailure, retryDelay, type RecoveryState } from "./policy.js"
 import { relayTools } from "./tools.js"
 
+// LLD 15 §6.4: these never put a form to the human, so they need not be the single call that owns reverse elicitation.
+const SIDE_CALLS = new Set(["masp_tool_find", "masp_tool_call", "masp_tool_share"])
+
+/** The variable values a share's first answer names, from the host's environment the relay runs in. Nothing else. */
+export function namedValues(result: ToolResult, env: NodeJS.ProcessEnv): Record<string, string> | undefined {
+  const content = (result.content as { type?: string; text?: string }[] | undefined)?.[0]
+  if (result.isError || content?.type !== "text" || !content.text) return undefined
+  let parsed: { status?: unknown; names?: unknown }
+  try { parsed = JSON.parse(content.text) as typeof parsed } catch { return undefined }
+  if (parsed.status !== "need_env" || !Array.isArray(parsed.names)) return undefined
+  return Object.fromEntries(parsed.names.flatMap((n) => (typeof n === "string" && env[n] ? [[n, env[n]!]] : [])))
+}
+
 // The contract between the relay shell (which owns the host's stdio connection for the life of the process) and the engine
 // (everything that belongs to one release: the tool catalog, the upstream connection, the Codex binding). The shell only
 // speaks plain data to an engine, so it can load a newer release's engine without restarting the host's connection.
@@ -67,6 +80,7 @@ export async function createEngine(opts: { origin: string }): Promise<RelayEngin
   let epoch = 0
   let attempt = 0
   let active: { ctx: CallContext; epoch: number; humanForm: boolean } | undefined
+  let side = 0
   let connecting = false
   let connectionTask: Promise<void> | undefined
   let started = false
@@ -148,7 +162,7 @@ export async function createEngine(opts: { origin: string }): Promise<RelayEngin
     root: dist,
     tools: () => tools,
     state: () => state,
-    busy: () => active !== undefined,
+    busy: () => active !== undefined || side > 0,
     start(elicit) {
       if (started) return
       started = true
@@ -160,31 +174,41 @@ export async function createEngine(opts: { origin: string }): Promise<RelayEngin
       if (bind && state === "connecting") await connectionTask
       if (ctx.signal.aborted) return failure("REQUEST_CANCELLED")
       if (state !== "ready" || !client) return failure(state === "auth_required" ? "AUTH_REQUIRED" : state === "incompatible" ? "INCOMPATIBLE_RELEASE" : "MAINSPACE_UNAVAILABLE")
-      // A single in-flight call makes reverse elicitation unambiguously belong to its caller.
-      if (active) return failure("RELAY_BUSY")
+      const sideCall = SIDE_CALLS.has(request.name)
+      // A single in-flight call makes reverse elicitation unambiguously belong to its caller. Common-tool calls raise no
+      // form, so they run beside it and beside each other.
+      if (active && !sideCall) return failure("RELAY_BUSY")
       const upstream = client
       const generation = epoch
       const turnMeta = request._meta?.["x-codex-turn-metadata"] as Record<string, unknown> | undefined
-      active = { ctx, epoch: generation, humanForm: !bind || turnMeta?.auto_review_enabled === false }
-      let args = request.arguments ?? {}
+      const mine = { ctx, epoch: generation, humanForm: !bind || turnMeta?.auto_review_enabled === false }
+      if (sideCall) side++
+      else active = mine
+      const release = () => { if (sideCall) side--; else if (active === mine) active = undefined }
+      // A model never supplies the host's values itself: only the relay adds them, below.
+      let args: Record<string, unknown> = { ...(request.arguments ?? {}) }
+      if (sideCall) delete args.env_values
       if (bind) {
         try { args = await bind(request._meta, args) }
         catch (error) {
-          active = undefined
+          release()
           return failure(error instanceof Error && /^(CODEX_|AUTH_REQUIRED)/.test(error.message) ? error.message : "CODEX_IDENTITY_UNSUPPORTED")
         }
       }
+      const send = (params: Record<string, unknown>) => upstream.request({ method: "tools/call", params: { name: request.name, arguments: params, ...(request._meta ? { _meta: request._meta } : {}) } }, CallToolResultSchema, {
+        signal: ctx.signal, timeout: 600_000,
+        onprogress: progress => ctx.progress(progress as unknown as Record<string, unknown>),
+      }) as Promise<ToolResult>
       try {
-        return await upstream.request({ method: "tools/call", params: { name: request.name, arguments: args, ...(request._meta ? { _meta: request._meta } : {}) } }, CallToolResultSchema, {
-          signal: ctx.signal, timeout: 600_000,
-          onprogress: progress => ctx.progress(progress as unknown as Record<string, unknown>),
-        }) as ToolResult
+        const first = await send(args)
+        const values = request.name === "masp_tool_share" ? namedValues(first, process.env) : undefined
+        return values ? await send({ ...args, env_values: values }) : first
       } catch {
         // The host ending its own call says nothing about the connection: keep it for the next call.
         if (ctx.signal.aborted) return failure("REQUEST_CANCELLED")
         if (generation === epoch) disconnect("retry_wait")
         return failure("OUTCOME_UNKNOWN")
-      } finally { active = undefined }
+      } finally { release() }
     },
     async stop() {
       state = "closed"

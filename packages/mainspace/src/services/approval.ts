@@ -77,6 +77,8 @@ export class ApprovalService {
   // call ends the wait and claims nothing.
   command(actor: Agent, name: SubspaceToolName, input: Payload, signal?: AbortSignal): unknown {
     // LLD 09: "self" is the caller's own self-space. Another Agent's self-space does not exist for this caller.
+    // LLD 15 §9: "all" is reserved for global secrets (phase 2); nothing else may take that name.
+    if (input.subspace_id === "all") throw new SubspaceError(name === "masp_secret_put" || name === "masp_secret_take" ? "NOT_ENABLED" : "NOT_FOUND", 404, name.startsWith("masp_secret_") ? { hint: "Global secrets are not turned on in this MainSpace yet." } : {})
     if (input.subspace_id === "self") input = { ...input, subspace_id: this.rooms.resolveSelf(actor.agentID).id }
     const payload = this.normalize(name, input, actor)
     const room = payload.subspace_id as string | undefined

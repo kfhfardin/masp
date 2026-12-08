@@ -97,7 +97,7 @@ it("I39: stable stdio survives outages, binds callers, joins and shares secrets 
     expect((await host.call(b, "masp_whoami")).error).toBeFalsy()
 
     await server.stop(); server = undefined
-    expect((await host.client.listTools()).tools).toHaveLength(22)
+    expect((await host.client.listTools()).tools).toHaveLength(25)
     await waitFor(async () => relayState(home) !== "ready", 10_000, "backend outage detected")
     const unavailable = await host.client.callTool({ name: "masp_agents", arguments: {} })
     expect(JSON.stringify(unavailable)).toContain("MAINSPACE_UNAVAILABLE")
