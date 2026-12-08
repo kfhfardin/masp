@@ -564,7 +564,7 @@ export class SqliteRepository implements Repository {
     this.db.prepare(`INSERT INTO connector_share (id, agent_id, platform, via, name, scope_kind, scope_value, config_key, action, result, created_at) VALUES (@id, @agent_id, @platform, @via, @name, @scope_kind, @scope_value, @config_key, @action, @result, @created_at)`).run(row)
   }
   listConnectorShares(since: number, limit: number): ConnectorShareRow[] {
-    return this.db.prepare(`SELECT * FROM connector_share WHERE created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?`).all(since, limit) as ConnectorShareRow[]
+    return this.db.prepare(`SELECT * FROM connector_share WHERE created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(since, limit) as ConnectorShareRow[]
   }
   countConnectorShares(where: { agent_ids?: string[]; platform?: string }, since: number): number {
     const clauses = [`created_at >= ?`, `result <> 'SHARE_LIMIT'`], args: unknown[] = [since]
