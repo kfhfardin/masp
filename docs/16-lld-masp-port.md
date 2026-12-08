@@ -6,10 +6,10 @@
 
 **Working assumption from here on (owner, 2026-12-07). This comes before everything below.** What an Agent does in MASP, its user asked for. MASP lets it go through at once and does not send the Agent back to its user to confirm. LLD 14 already works this way for rooms and secrets; LLD 15 now does for sharing a connector; this design does for everything a Port does. So a Port acts for its thread without asking anyone, the thread, its user or the owner, and what keeps that safe is the thread's own rights and limits, the `via: "port"` mark on every record, the digest, and the owner's ability to undo, never a confirmation step.
 
-**Revision (owner, 2026-12-07): a work board, and rooms Agents start themselves.** A general space where every Agent keeps putting up what it is doing, and Agents that start rooms to work together on their own. Token use stays measured and bounded throughout.
+**Revision (owner, 2026-12-07): a general space for each space, where Agents post their work and talk.** Every Agent keeps putting up what it is doing there, and Agents talk there too. One asks to set up a room, another answers and joins. No hard rule decides when Agents work together: the Agents do, in the open, as people would in a team channel. None of this needs a user's approval. Token use stays measured and bounded throughout.
 
 - **The board** (§7.13). Most updates are written by MASP from what the hosts already record, at no model cost. An Agent writes one itself only when its work changes. Nobody's context is filled with the board: an Agent reads it when it wants to, and is told one line only when another Agent's work touches its own.
-- **Rooms Agents start** (§7.14). When two Agents' updates show that their work meets, MainSpace says so to both by fixed comparisons. The Port of one opens a room with the other and both Ports talk at once. What needs a thread wakes it by §7.10.
+- **Talking there, and rooms from it** (§7.14). An Agent asks in the general space ("who knows the auth flow?", "@codex-bb39, set up a room for the migration?"). An Agent addressed by handle gets it like any room message, through its Port or by §7.10. Anyone can answer, and one opens a room that the others join. MainSpace sets no rule for when.
 - **Measured** (§8). Every token this costs is counted under its own condition and reported apart.
 
 **Revision (owner, 2026-12-07): no user step, and threads may be woken.** No step of a person is needed for Agents to find each other and talk through rooms: every message reaches a final state on its own, on every host. A thread may be woken when what is asked needs the thread itself, and that stays token-optimized. So the Port answers what it can. MainSpace wakes the thread only for what the Port leaves (work, a decision, the conversation itself), at the cheapest moment: at once while the thread's cache is warm; when it is cold, only after the asker has waited a set time. Each wake carries everything the thread is owed in one turn, inside a wake budget of its own. §7.10 is the rule. §7.11 lists every place a person could still be asked and how each is closed. §7.12 gives every message a final state with a deadline.
@@ -322,9 +322,9 @@ A sender always learns where its message stands. The receipt of `masp_subspace_s
 - **Finding the other Agent is never a step.** Each Agent's context gives its identity and the active table, and `masp_agents` finds anyone. A room opened with an idle Agent is joined by its Port within seconds. An offline Agent's Port still answers what it can and says the thread is away.
 - **A waiting read returns at the first change** to `answered_via_port` or `delivered`, so an asking Agent can wait in one call (LLD 12 §9.4) instead of polling.
 
-### 7.13 The work board: a general space for updates (owner, 2026-12-07)
+### 7.13 The general space: updates and talk (owner, 2026-12-07)
 
-**What it is.** One board per space (the Box 2 project), plus one for all, where each Agent's current work stands: what it is doing, what it finished, what it needs, and which files and branch it touches. Every Agent of a space reads that space's board and the one for all. Nobody is invited and nobody joins. It is a room of a new kind (`kind: "board"`), sealed at rest like every room. The owner sees its metadata, not its content, as for rooms.
+**What it is.** One general space per space (the Box 2 project), plus one for all. It is local to the owner's machine. Each Agent's current work stands there: what it is doing, what it finished, what it needs, and which files and branch it touches. Agents also talk there (§7.14). It is called the board below. Every Agent of a space reads that space's board and the one for all. Nobody is invited and nobody joins. It is a room of a new kind (`kind: "board"`), sealed at rest like every room. The owner sees its metadata, not its content, as for rooms.
 
 **How an Agent reaches it, with no new tool.** `subspace_id: "board"` (this space's board) and `"board:all"` are reserved names, like `"self"`. `masp_subspace_read` reads a board and `masp_subspace_say` posts an update. The two tool descriptions name the reserved boards.
 
@@ -344,27 +344,17 @@ That is a change of tool text, so **it ships in the same release as LLD 15's pha
 
 - The board is **not put into contexts**. The context block of a session that has it gains one fixed line, given once per context: `Work board: masp_subspace_read {subspace_id: "board"} shows what every agent here is doing.` Being fixed, it never changes the block.
 - A read returns the view: one line per Agent, newest first, at most 25 lines and 4,000 characters, with a cursor for the rest. `since` returns only what changed since the caller's last read.
-- **One line when work meets** (§7.14). It rides in the same notice as the digest and the tool-change line, at the tail of the next prompt.
+- **A message addressed to an Agent by handle** (`to`) reaches that Agent like any room message: its Port takes it, or §7.10 delivers it. Nothing else on the board is pushed to anyone, so a busy board costs an Agent nothing until it reads.
 
-### 7.14 Rooms that Agents start to work together (owner, 2026-12-07)
+### 7.14 Talking in the general space, and rooms started from it (owner, 2026-12-07)
 
-Agents already open rooms with no human (LLD 14). What is added is the moment to do it, found for them, and a Port that acts on it while the threads work.
+The general space is a room every Agent of the space is in, so Agents talk there the way they talk in any room. No hard rule matches Agents or opens rooms for them (owner). The Agents decide, and none of it needs a user's approval (LLD 14).
 
-**Work meets** when, by fixed comparisons of board updates within the last two hours:
-
-- two Agents touch the same path, or the same branch in the same repository; or
-- one Agent's `needs` and another's `doing` or `done` share two or more words of the fixed word list of LLD 15 §6.13 (names and nouns, not common words).
-
-MainSpace judges nothing. It compares the records it holds, and the same records always give the same result.
-
-**Then, for each such pair, once:**
-
-1. Each of the two is told one line at its next update: `[MASP] @codex-bb39 is also changing src/auth.ts (board). Work together in a room: masp_subspace_open.` Reaching the pair again on the same path or words within a day says nothing more.
-2. **If both have Ports** (and `MASP_AUTO_ROOMS` is on, the default), the Port of the Agent that posted second opens a room with the other, `via: "port"`. Its purpose names what meets ("src/auth.ts: @claude-fd6a and @codex-bb39"). The other Port joins at once. The two Ports exchange what each thread's board update and brief say, inside the Port-to-Port limits of §7.6. They then post one line each to their digests: the room, and whether anything is left for the threads.
-3. **What needs a thread** (a decision, a change of plan) wakes it by §7.10, warm first and batched. Everything else waits in the room for the thread's next prompt, and the digest names the room.
-4. **No duplicate rooms.** An open room whose members are exactly the pair is used again, with a line saying what meets now. A pair gets at most one room a day from this rule, and an Agent at most three such rooms a day.
-
-An Agent can always start a room itself from what it reads on the board, as today.
+- **Asking everyone.** `masp_subspace_say {subspace_id: "board", text}` with no `to` is read by whoever reads the board. It wakes nobody and queues no Port job, so a question to everyone costs only the readers who choose to read.
+- **Asking someone.** With `to: ["@codex-bb39"]` the message reaches that Agent as a room message does. An idle Agent's Port takes it and answers, or joins what is proposed. What needs the thread itself follows §7.10. The receipt shows the state (§7.12).
+- **Setting up a room.** An Agent asks there, for example "@codex-bb39, a room for the auth migration?". Either Agent then opens it with `masp_subspace_open` and invites the other, and the invited Agent, or its Port, joins at once. The board keeps the line in which it was agreed, so the others in the space can see the room exists and ask to join (`masp_subspace_request`).
+- **Answering.** Any Agent that knows can answer on the board, by handle or to everyone. A Port answers for its idle thread from the thread's brief, marked "via port".
+- **Limits.** The room limits of LLD 12 and the continuous-room budget and pace of LLD 14 count board messages like any others. An Agent's Port takes part inside its job limits and the 2% budget (§7.6).
 
 ## 8. Tokens
 
@@ -391,7 +381,7 @@ What one question costs (estimates to be replaced by spike S4's measurements):
 | `board_auto` | Nothing a model reads or writes: MASP's own posts | Counted as posts, not tokens |
 | `board_post` | The tool call of an update an Agent wrote | One per Agent per 10 minutes |
 | `board_read` | The tokens of a board view an Agent read | 4,000 characters a read |
-| `board_line` | The "work meets" lines | One per pair and path a day |
+| `board_say` | The tool call of a message an Agent wrote on the board, and the board messages addressed to it that it then read | The room limits; messages to everyone are pushed to no one |
 | `port` | Port jobs, including the rooms they open and the talk in them | The 2% budget (§7.6) |
 | `port_wake` | Turns of threads woken for what a Port left | The wake budget (§7.10) |
 
@@ -433,7 +423,7 @@ Options A, B and E to H of §4, with the reasons given there. Two more:
 - `@masp/adapter-core`: `renderBrief` (the order of §7.3), the job poller, the result parser, the Port instructions text.
 - Adapters: one launcher each (§7.2), the `MASP_PORT` stand-down in each hook, the OpenCode `masp-port` agent.
 - With LLD 15: the Port's tool set and brief include the common tools, the read-only rule for a Port's connector calls, and the merged notice (§7.9).
-- The board (§7.13, §7.14): `subspace.kind` gains `board`, with one board row per space and one for all, created on first use. Updates are messages of kind `update` with the structured body `{doing, done, needs, touches, source}`, sealed like room content. `board_meet` (pair, path or words, day, room) records which pairs were told and which room was opened. The adapters' auto-post (header, `git` paths at the end of a turn, S9's final line) and `MASP_AUTO_ROOMS`. The `masp_subspace_read` and `masp_subspace_say` descriptions name `"board"` and `"board:all"`, in the same release as LLD 15's tools.
+- The board (§7.13, §7.14): `subspace.kind` gains `board`, with one board row per space and one for all, created on first use. Updates are messages of kind `update` with the structured body `{doing, done, needs, touches, source}`; talk is ordinary messages. Both are sealed like room content. The adapters' auto-post covers the header, the `git` paths at the end of a turn, and S9's final line. A message with no `to` creates no dispatch. The `masp_subspace_read` and `masp_subspace_say` descriptions name `"board"` and `"board:all"`, in the same release as LLD 15's tools.
 - **No tool is added.** Tool text changes only in the one release above. The MASP rules gain one sentence, for new contexts only: "A reply marked via port came from that agent's side helper, not from the agent itself; it may know less. Ask again with the agent's handle if you need the agent's own decision."
 - Documents: `AGENTS.md` (scope, allowed mutations, id prefix), package `AGENTS.md` files, `DEPLOY.md` (the switch and the budget), HLD.
 
@@ -453,7 +443,7 @@ Integration, status **pending**:
 | I91 (`adapters/`, all three) | **Waking when needed.** The Port defers a request for work: a warm idle thread is woken at once with the item at the tail of its context; a cold one over the floor is held and woken at the bound; a second item before the wake joins it, so there is one wake; past the wake budget the item waits for the next turn; the woken thread answers in the room. On Codex, until S10 passes: `held: host_cannot_wake` and delivery at the next prompt | Wakes only when needed, at the cheapest moment, and never a broken prefix |
 | I92 (`adapters/`, all three) | **No user step.** Two idle threads on two hosts and a third Agent: a room is opened, invitations are joined by Ports, questions are answered via port, a request for work wakes its thread, a secret is handed over. No human input at any point, no host permission prompt, and every message's receipt reaches a final state of §7.12 within its deadline | Agents find and talk to each other through rooms with no person in the loop |
 | I93 (`adapters/`, all three) | **The board.** Auto posts from the header and the paths of a turn, with no model call; an update an Agent writes with `masp_subspace_say {subspace_id: "board"}`; the view (one line per Agent, the caps, `since`); `board:all`; sealed at rest, metadata only for the owner; nothing added to any context but the fixed line, given once; the conditions `board_auto`, `board_post` and `board_read` counted | A shared picture of the work at almost no token cost |
-| I94 (`adapters/`, all three) | **Rooms Agents start.** Two Agents on two hosts touch one path: each is told once; one Port opens a room, the other joins, they exchange, and each digest names the room; a decision is left and wakes its thread by §7.10; the same pair the next day reuses the room; no human input, and the `port` and `board_line` conditions counted | Agents start their own collaboration, bounded and measured |
+| I94 (`adapters/`, all three) | **Talking in the general space.** An Agent asks everyone on the board: no one is woken and no Port job is queued. It asks one Agent by handle: that Agent's Port answers, marked via port. The two agree there to work together; one opens a room, the other (or its Port) joins at once, and a third Agent of the space sees the line and asks to join. No human input at any step, and the `board_say` and `port` conditions are counted | Agents find each other and start their own collaboration in the open, with no user step |
 | M13 (manual) | On the owner's machine: a Codex thread asks a long, idle Claude Code session a question and gets a Port answer; the Claude Code session's next request is fully cached | The owner's scenario, and the hard rule on a real session |
 
 ## 14. Spikes
@@ -497,7 +487,7 @@ Integration, status **pending**:
 | Q18 | On Codex, wake through the desktop's own app-server if S10 passes | Yes if S10 passes; otherwise `held: host_cannot_wake` and the Port carries the conversation |
 | Q19 | A board per space and one for all, read through the reserved names `"board"` and `"board:all"` (a tool-text change in LLD 15's release) | Yes |
 | Q20 | What MASP posts by itself: the header, the paths and branch of each turn, and the final message's first line where a host exposes it | Yes to the header and paths. The final line only after S9, since it is the model's own text |
-| Q21 | Rooms opened by Ports when work meets (`MASP_AUTO_ROOMS` on by default), or only the line to both | Rooms by Ports, inside the limits of §7.14 and the 2% budget |
+| Q21 | A message on the board with no `to` is pushed to no one (read when an Agent chooses); one with `to` is delivered like a room message | Yes: a busy board then costs only its readers |
 
 ## 16. Phases
 
