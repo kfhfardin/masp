@@ -504,3 +504,41 @@ Integration, status **pending**:
 MASP: LLD 11 (metering), LLD 12 (findings F1 to F13, the cache model, the hold decision, receipts), LLD 13 (§7 host mechanisms and their exclusions), LLD 14 (continuous rooms, standing permission).
 
 Claude Code 2.1.327: its command help on this machine, and code.claude.com/docs (interactive mode and `/btw`, sessions, sub-agents, hooks, headless, prompt caching, plugins, channels). Codex 0.173: learn.chatgpt.com/docs (app-server, non-interactive mode, developer commands, hooks, subagents) and github.com/openai/codex (app-server protocol source, pull request 44862, issue 44716). OpenCode 2.4: opencode.ai/docs (API, agents, plugins) and issue 55243 in its repository. Concord MCP 0.26.0: github.com/Get-Concord-AI/concord-mcp, source read 2026-12-02.
+
+## 18. Changes to earlier documents
+
+Each earlier statement this design changes carries an amendment note directly after it, marked "proposed, not built". The original text is kept.
+
+| Document | Section | What changes |
+|---|---|---|
+| 01 Viability and upgrade | §1 Executive summary | Idle Claude Code and Codex threads may be woken for what a Port leaves |
+| 02 Visual architecture | §7 Wake-up and notification paths | The wake rule of §7.10 for Port-deferred items |
+| 02 Visual architecture | §14 Data model | Schema v12: Port records, `message.via`, Agents of kind `port`, `subspace.kind` `board` |
+| 03 HLD | §1.2 Scope | Idle wake is no longer only future work |
+| 03 HLD | §3 Terminology | The `board` kind and the reserved names `"board"` and `"board:all"` |
+| 03 HLD | §6.13 Notifier | Items go to the Port first; the wake rule for what it leaves |
+| 03 HLD | §8.4 Events | The `port.*` event family and `via: "port"` on existing events |
+| 03 HLD | §9 Data model and storage | Schema v12 and its allowed mutations |
+| 04 Registration | §4.1 Entity model | A Port is an Agent of kind `port` under its thread |
+| 04 Registration | §15 Adjacent boxes | Idle wake for Port-deferred items |
+| 05 Discovery | §6.3 Rendered context | The fixed work-board line and the via-port rules sentence |
+| 05 Discovery | Appendix A | Idle wake for Port-deferred items |
+| 06 Dispatch | §1.2 Adapter duty D8 | Items for an idle thread go to its Port; the wake rule; Codex `held: host_cannot_wake` |
+| 06 Dispatch | §15 Later parts | Part 3 is designed in part |
+| 07 SubSpaces | §1 Scope | Idle wake for Port-deferred items |
+| 07 SubSpaces | §1.1 Definitions | `kind: "board"`, message kind `update`, `via` |
+| 07 SubSpaces | §5.1 HTTP | Receipt states `to_port`, `answered_via_port`, `held` with `until` and reasons |
+| 07 SubSpaces | §5.2 Tools | The read and say descriptions name the boards, in LLD 15's release |
+| 07 SubSpaces | §6.2 Say and fan-out | Port first for idle recipients; a board message with no `to` is pushed to no one |
+| 08 Universal adapter | §14.8 Conversation and reconnect | Codex `turn/start` through the desktop's own app-server, if S10 passes |
+| 09 Self-spaces | §5.1 Schema v6 | `subspace.kind` gains `board` |
+| 09 Self-spaces | §6.1 The `self` alias | `"board"` and `"board:all"` reserved beside `"self"` |
+| 10 Host confirmation | §8 Limits | A Port joins or declines an invitation to an idle thread at once |
+| 11 Usage metering | §10 Dashboard | Ports metered under their thread and reported apart, with their own conditions |
+| 12 Token optimization | §9.2 The hold decision | The Port step before `will_wake` and `held`; the cold bound and wake budget |
+| 12 Token optimization | §9.4 Waiting in turn | No user prompt is needed to start an exchange |
+| 12 Token optimization | §9.5 Delivery receipt | The new receipt states and held reasons |
+| 12 Token optimization | §12.1 Conditions | `port`, `port_wake`, `board_auto`, `board_post`, `board_read`, `board_say` |
+| 13 Advanced token optimization | §7.4 Mechanisms | The Codex `turn/start` exclusion is revisited for one case |
+| 14 Standing permission | §13.3 How each host keeps the exchange going | The Codex idle host limit is revisited through S10 |
+| README (documentation map) | Documents table, row 16 | Threads may be woken; the general space and its tool-text change |

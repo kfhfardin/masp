@@ -32,6 +32,8 @@ Find pending items for owned sessions, claim each once, inject provenance-framed
 
 A completely idle Claude Code or Codex session receives its items at its next turn.
 
+> **Amended by LLD 16 (§7.1, §7.10; proposed, not built):** Items for an idle thread first go to its Port (a side session MASP starts for each thread). What the Port leaves wakes the thread at once while its cache is warm, or after a set wait when it is cold, in one wake inside a per-thread wake budget. On Codex the items wait for the next prompt (`held: host_cannot_wake`) until that design's spike S10 passes.
+
 ### 1.3 Acceptance criteria
 
 | ID | Criterion |
@@ -164,6 +166,8 @@ Core targets: `DispatchService.create`, `DispatchService.markDelivered`, `Dispat
 ## 15. Later parts
 
 Part 2 is implemented as SubSpaces and native consent (LLD 07), not a generic `masp_send` API. Part 3 is idle Claude Code/Codex wake-up; Part 4 is A2A federation; both are roadmap work. Multi-user administrator visibility/delegation belongs to future identity work and never lets a MainSpace administrator supply another thread's human consent.
+
+> **Amended by LLD 16 (§7.10; proposed, not built):** Part 3 is designed in part: a thread is woken only for what its Port leaves, by that design's wake rule. Delivering every message by waking the thread stays rejected.
 
 ## Cost rules for delivery (2026-11-10)
 

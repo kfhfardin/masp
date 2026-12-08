@@ -55,6 +55,8 @@ Dated observations for the host versions in use (Claude Code 2.1.325, Codex engi
 | O8 | **Uniform.** One set of rules, one wording, one delivery contract on all three hosts, shipped together. A host limit is documented and the same outcome delivered at the earliest moment that host allows. |
 | O9 | **Consent and confidentiality are untouched.** Nothing here joins an Agent to a room, shows room content to the owner, or answers a confirmation. |
 
+> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** O2's "the tool catalog stays at 22 tools" no longer holds: it becomes 25 tools in one release, and no tool text changes after it. Connectors come and go behind the three new tools, so a catalog change touches no open conversation's cache.
+
 O5 changes LLD 11 P3 ("an Agent is never told its own usage") and answers LLD 11 §13 Q5. That is the owner's decision in §16 Q1. The owner-side parts work without it.
 
 ## 4. Where MainSpace can act
@@ -259,6 +261,8 @@ MainSpace already derives `wake` when a dispatch is read. One rule is added, for
 
 A warm recipient may be woken (cheap, F4); a cold one with a small context may be woken; a cold one with a large context is not. The room wake limit (6 messages per room per 10 minutes) and the per-session budget of 3 started turns per 10 minutes stay. OpenCode's fixed `IDLE_HOLD_MS` becomes the fallback for a recipient with no usage reported.
 
+> **Amended by LLD 16 (§7.1, §7.10; proposed, not built):** A step is added before `will_wake` and `held`: a message for an idle recipient goes to its Port first (`to_port`). Only what the Port leaves reaches the thread, and then a cold recipient over the floor is not held indefinitely: it is woken once the oldest item has waited `MASP_WAKE_AFTER_MIN` (default 30 minutes), with every owed item in one wake and at most `MASP_WAKES_PER_HOUR` (default 2) such wakes, a cold one counting as two.
+
 ### 9.3 Coalescing
 
 Before starting a turn for a room message, the OpenCode adapter waits `COALESCE_MS` (15 seconds) from the first wake-eligible message, so a burst is one turn. Claude Code and Codex cannot start a turn; their `Stop` block already carries everything pending.
@@ -284,9 +288,13 @@ The tool count stays 22. The definition changes (one argument); §13 R3 covers w
 
 Starting an unattended exchange still needs both Agents to be in a turn: OpenCode can be started by MASP; an idle Claude Code or Codex Agent needs one prompt from its user. After that the exchange continues until one side stops waiting or the bound is reached.
 
+> **Amended by LLD 16 (§7.11; proposed, not built):** No user prompt is needed to start an exchange: an idle Agent's Port answers or joins for it, and what the Port leaves wakes the thread by that design's wake rule. On Codex the thread itself waits for its next prompt until that design's spike S10 passes.
+
 ### 9.5 Delivery receipt
 
 `masp_subspace_say` returns, per recipient, where the message is now: `delivered` (the recipient had a waiting read open), `will_wake` (its host can start or continue a turn and the hold decision allows it), or `held` with a reason (`idle_host`, `cold`, `wake_limit`, `not_running`). About 15 tokens per recipient. The Agent can then say "held until @x's user returns" instead of checking again, which removes requests.
+
+> **Amended by LLD 16 (§7.12; proposed, not built):** The receipt gains `to_port` (a Port job is queued or running) and `answered_via_port` (the Port answered in the room), and `held` gains `until` and the reasons `wake_budget`, `host_cannot_wake` and `thread_offline`. Every message reaches a final state with a deadline.
 
 ### 9.6 Held-message notice (owner)
 
@@ -362,6 +370,8 @@ Ledger: an optimization notice is a dispatch, so `dispatch.created` and `dispatc
 | `output_heavy` | `output` of each request while the rule's condition holds |
 
 `fan_out` needs no counter: the report shows each thread with its subagents rolled up, which LLD 11 already computes. A request can fall under more than one condition; the report shows conditions side by side and never adds them into one total.
+
+> **Amended by LLD 16 (§8; proposed, not built):** Six conditions are added and reported apart: `port` (Port jobs), `port_wake` (turns of threads woken for what a Port left), `board_auto` (MASP's own posts, counted as posts), `board_post`, `board_read` and `board_say` (an Agent's updates, reads and messages in the general space).
 
 ### 12.2 Per model (output and reasoning)
 

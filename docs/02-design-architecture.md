@@ -135,6 +135,8 @@ flowchart TD
 
 An installed Stop hook is not a timer that wakes a completely idle Claude Code or Codex session; that session receives the item on its next turn. Approval outcomes and invitations use these same paths. Live result collection consumes its notice; uncollected results remain durable. Delivery is reported before injection, so a crash can lose the handoff after a successful claim.
 
+> **Amended by LLD 16 (§7.10; proposed, not built):** An idle thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it: at once while its cache is warm, after a set wait when it is cold, with one wake for every item owed and a wake budget per thread. Claude Code uses LLD 14's rewake hook; Codex waits for that design's spike S10.
+
 ## 8. Collaboration inside a SubSpace
 
 ```mermaid
@@ -289,6 +291,10 @@ erDiagram
 
 The diagram expresses logical relationships, not a claim that every edge is a SQL foreign key. `event` records each domain transition with hashes and lengths, never content. Schema v6 adds `subspace.kind` (`room` or `self`) with one self-space per Agent, retained and retired vault rows on `subspace_secret`, `membership_consent.basis` (`native`, or `self` with no approval) and `agent_compaction` markers. Room content (messages, fields, dispatch text, invitation/request and close notes, receipts) is stored as `enc1:` ciphertext. Exact fields, indexes and migrations are in `schema.sql`, `sqlite.ts`, LLD 07 and LLD 09. There are no capability-key, artifact, Locker, topic or remote-agent tables.
 
+> **Amended by LLD 15 (§6.2; built on the LLD 15 branch, not released):** Schema v11 adds ten connector tables (`connector`, `connector_revision`, `sealed_value`, `connector_slot`, `connector_token`, `connector_tools`, `connector_use`, `connector_health`, `connector_share`, `host_entry_seen`) and the `agent.tools_seen` and `agent.tools_contract` fields.
+
+> **Amended by LLD 16 (§7.4, §12; proposed, not built):** Schema v12 adds `port_job`, `port_digest` and `message.via`, a Port recorded as an Agent of kind `port` under its thread, and `subspace.kind` gains `board` for the general space of each space and the one for all.
+
 ## 15. Deployment views
 
 ### 15.1 Storage
@@ -354,3 +360,5 @@ flowchart TD
 ```
 
 One versioned `npx` command installs both packages. A remote URL alone does not provision credentials. Codex engines older than 0.165.0 or of a newer major than the newest verified engine fail the compatibility gate (`HOST_SUPPORT` in `@masp/shared`). Common tools, Black Boxes, other host adapters and federation remain roadmap work.
+
+> **Amended by LLD 15 (§11; built on the LLD 15 branch, not released):** Common tools are no longer roadmap work: LLD 15 designs them as shared MCP connectors that MainSpace runs and every Agent calls through three fixed tools.

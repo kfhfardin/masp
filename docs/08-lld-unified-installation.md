@@ -276,6 +276,8 @@ Explicit `disable` entries persist. A user-removed or user-changed owned entry i
 - The plugin registers sessions and serves the 22 tools in process with the native permission API. Registration support alone does not prove participation support: a 2.0.28 host lacked the native permission API that 2.2.x provides, so the catalog minimum is 2.2.0.
 - Unknown versions or capabilities are reported honestly and never marked configured. Restarting the application is the user's choice.
 
+> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** The plugin serves 25 tools in process: `masp_tool_find`, `masp_tool_call` and `masp_tool_share` are added. The plugin reaches the same MainSpace connector operation over HTTP.
+
 ### 8.2 Claude Code
 
 - Seven hooks are installed in `~/.claude/settings.json` (or under `CLAUDE_CONFIG_DIR`): `SessionStart`, `SubagentStart`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `SessionEnd` and `PreToolUse`. `SessionStart`, `UserPromptSubmit`, `Stop` and `PreToolUse` are synchronous; the others are asynchronous. `PreToolUse` binds each MASP tool call to the actual session or subagent.
@@ -336,6 +338,8 @@ Calls made while unavailable return a structured tool error promptly — `MAINSP
 - The relay never persists secret results or raw tool payloads. If a secret was consumed before the failure, the uncertainty is reported and the existing explicit handoff/reissue policy applies.
 - A pending approval lost with the connection stays pending in MainSpace; the agent can resume it after recovery, with fresh native confirmation when needed. A late answer from an invalidated request mapping is never retargeted to a new call.
 - Membership consent lives in MainSpace. Reconnection neither renews nor revokes it, and ordinary entitled conversation resumes without a new prompt.
+
+> **Amended by LLD 15 (§6.4, §11; built on the LLD 15 branch, not released):** `masp_tool_find` and `masp_tool_call` never raise a form, so the relay lets them run concurrently with each other and with one ordinary MASP call (spike S6). Every other business call keeps the one-at-a-time rule. The stale-session fault of LLD 15 §13 must be closed first.
 
 ## 10. Diagnostics and readiness
 
@@ -534,6 +538,8 @@ Invitations arrive with the shared invitation frame (I46): the agent is told to 
 Delivery uses Codex's trusted hooks: entitled roster, room and dispatch context on `SessionStart` and `UserPromptSubmit`, and a bounded `Stop`/`SubagentStop` continuation. A `Stop` block creates a continuation prompt, so the reason is framed as MASP-originated peer data with sender and room provenance, never as a fresh human instruction. The continuation is skipped when `stop_hook_active` is set and is limited to three wakes per thread in ten minutes. Child delivery uses that child's confirmed identity; otherwise the work stays pending. Dispatches are claimed before injection with channel `codex.context` or `codex.stop`.
 
 A completely idle Codex thread receives work at its next turn; idle wake-up is roadmap work. App-server `turn/steer`, `thread/inject_items` and `turn/start` are not used.
+
+> **Amended by LLD 16 (§7.10, §14 S10; proposed, not built):** `turn/start` through the app-server that already holds the thread (the desktop's own, never a second one) is the candidate for waking an idle Codex thread for what its Port leaves. It is used only if that design's spike S10 shows the thread is not forked and its cache is kept; until then the items wait for the next prompt with `held: host_cannot_wake`.
 
 The relay keeps tool discovery available, reconnects with bounded backoff, discards stale sessions and never replays a submitted call or consuming read (§9). A new explicit retry carries its own native request context and is bound independently. Membership consent is retained; the transport is not an Agent.
 

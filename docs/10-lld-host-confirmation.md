@@ -73,6 +73,8 @@ The pending result keeps `status: "approval_required"` and adds `confirmation: "
 - The rules section changes what an Agent says and does; it cannot make a host show a form its settings answer automatically. Codex users who set MCP prompts to auto-approve must change that setting to be asked.
 - An idle Claude Code or Codex session still learns of an invitation at its next turn (LLD 06); see §9.
 
+> **Amended by LLD 16 (§7.11; proposed, not built):** An invitation to an idle thread is taken by its Port (a side session MASP starts for each thread), which joins or declines at once as the thread would. No person is asked.
+
 ## 9. On-arrival confirmation in idle sessions (D4, host limit)
 
 OpenCode raises its permission request as soon as an invitation arrives, even in an idle session. Claude Code and Codex cannot be brought to the same point today. Findings (2026-11-05):
@@ -103,6 +105,8 @@ Next step 1, approved by the owner on 2026-11-05 together with its test (I48). I
 | Plan and text | `planInviteNotices` and `inviteNotice` in `@masp/adapter-core`, identical for every host. |
 | Worker | `packages/adapter/src/notify/`: the watcher checks every five seconds; `masp-adapter notify` checks once; `masp-adapter notify on\|off` is the switch (`<data>/notify/config.json`). |
 | Display | `showNotice`, the same on every system: a small window in front of other windows with the notice and only an OK button, plus an ordinary notification kept in the notification list. Windows: PowerShell WinForms window and toast. macOS: `osascript` dialog and notification. Linux: `zenity` or `kdialog` dialog, and a critical `notify-send` notification. `MASP_NOTIFY_COMMAND` (a JSON argv array) replaces both. |
+
+> **Amended by LLD 15 (§8.1; built on the LLD 15 branch, not released):** The same local notice channel also announces every connector share and update (and, in phase 2, every global-secret push). It informs and never asks or blocks; `MASP_SHARE_NOTICE=off` turns it off.
 
 Why a window: in the owner's acceptance on Windows (M11, 2026-11-05) every toast reached Notification Center but none popped up, with Do Not Disturb off, under the PowerShell sender, File Explorer's sender and a registered MASP sender alike. A notification list alone does not get the user's attention, so the window carries the notice and the notification keeps a record.
 
