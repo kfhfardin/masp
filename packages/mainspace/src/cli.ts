@@ -217,6 +217,7 @@ function serveForever(): number {
   connectors.onStop((key) => { void runtime.stop(key) })
   const connectorCalls = new ConnectorCalls(repo, connectors, runtime, connectorKeys, Date.now, config.connectors.resultMax)
   const connectorFind = new ConnectorFind(repo, connectors, hostFiles, Date.now)
+  connectorCalls.onFirstUse(() => connectorFind.drop())
   // LLD 15 §6.11: the notice goes the way of the other system notices: queued, at the tail of the Agent's next request.
   const toolNotices = new ToolNotices(repo, connectors, (agentID, text, ref) => { dispatch.create(agentID, { text, mode: "queue" }, "system", { kind: "system", ref }) }, Date.now)
   connectors.onChange(() => { try { toolNotices.afterChange() } catch (e) { log({ level: "warn", msg: "tool notices failed", error: e instanceof Error ? e.message : String(e) }) } })

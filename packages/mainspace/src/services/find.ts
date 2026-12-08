@@ -38,6 +38,9 @@ export class ConnectorFind {
     catalog.onChange(() => this.cache.clear())
   }
 
+  /** Drops the cached catalog: a change the catalog does not announce (an Agent's first call of a connector). */
+  drop(): void { this.cache.clear() }
+
   /** The identities of the connectors the Agent's own host has (D14): left out of its context line, listed last here. */
   private ownIdentities(platform: Platform, directory: string): Set<string> {
     if (!this.files) return new Set()

@@ -26,6 +26,10 @@ export class ConnectorCalls {
   ) {}
 
   /** When each connector's tool list was last asked for because a call named a tool it did not list. */
+  private readonly users = new Set<string>()
+  private firstUse: () => void = () => undefined
+  /** An Agent's first call of a connector: the ranking, which counts different Agents, may change. */
+  onFirstUse(listener: () => void): void { this.firstUse = listener }
   private readonly refreshed = new Map<string, number>()
 
   /** One `masp_tool_call` by one Agent. */
@@ -68,7 +72,15 @@ export class ConnectorCalls {
     if (issues.length > 0) return { status: "refused", error: "INVALID_ARGUMENTS", issues, hint: "The arguments do not fit the tool's input schema." }
 
     const day = Math.floor(this.now() / DAY)
-    const count = (add: { calls?: number; connect_errors?: number; tool_errors?: number }) => this.repo.addConnectorUse(connector.key, req.tool, agent.id, day, add)
+    const count = (add: { calls?: number; connect_errors?: number; tool_errors?: number }) => {
+      this.repo.addConnectorUse(connector.key, req.tool, agent.id, day, add)
+      const pair = `${connector.key}|${agent.id}`
+      if (add.calls && !this.users.has(pair)) {
+        if (this.users.size > 10_000) this.users.clear()
+        this.users.add(pair)
+        this.firstUse()
+      }
+    }
     try {
       const answer = await this.runtime.call(plan, launch, req.tool, args)
       if (answer.listed) {
