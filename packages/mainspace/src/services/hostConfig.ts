@@ -288,6 +288,11 @@ export function listable(entry: Pick<HostEntry, "name" | "entry">): boolean {
 export class HostConfigReader {
   constructor(private readonly repo: Repository, private readonly files: HostFiles, private readonly now: () => number) {}
 
+  /** The entries of this host an Agent in this folder could share now: listable and accepted by the host. */
+  shareable(platform: Platform, directory: string): HostEntry[] {
+    return readHostEntries(platform, this.files, directory).filter((e) => e.accepted && listable(e))
+  }
+
   /** Whether MainSpace can read this host's files at all (it cannot in the container image). */
   readable(platform: Platform): boolean {
     return this.files.read(hostUserFile(platform, this.files)) !== undefined

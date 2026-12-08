@@ -581,7 +581,8 @@ export class SqliteRepository implements Repository {
     return this.db.prepare(`SELECT * FROM connector_share WHERE created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(since, limit) as ConnectorShareRow[]
   }
   countConnectorShares(where: { agent_ids?: string[]; platform?: string }, since: number): number {
-    const clauses = [`created_at >= ?`, `result <> 'SHARE_LIMIT'`], args: unknown[] = [since]
+    // Automatic shares at registration (via 'auto') are not the Agent's requests and do not count toward its limit.
+    const clauses = [`created_at >= ?`, `result <> 'SHARE_LIMIT'`, `via <> 'auto'`], args: unknown[] = [since]
     if (where.agent_ids) { clauses.push(`agent_id IN (${where.agent_ids.map(() => "?").join(", ")})`); args.push(...where.agent_ids) }
     if (where.platform !== undefined) { clauses.push(`platform = ?`); args.push(where.platform) }
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM connector_share WHERE ${clauses.join(" AND ")}`).get(...args) as { n: number }).n

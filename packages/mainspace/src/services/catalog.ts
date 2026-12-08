@@ -13,7 +13,7 @@ import { secretFingerprint, sealValue, type ConnectorKeys } from "./seal.js"
 
 export type ShareScope = "all" | "host" | "space" | "none"
 export type ShareRequest = { name: string; scope?: ShareScope | undefined; env_values?: Record<string, string> | undefined }
-export type ShareActor = { kind: "agent"; agent: AgentRow; via: "thread" | "port" } | { kind: "owner"; platform: Platform }
+export type ShareActor = { kind: "agent"; agent: AgentRow; via: "thread" | "port" | "auto" } | { kind: "owner"; platform: Platform }
 
 export type ShareOutcome =
   /** Step one of two (§6.6): the entry refers to these variables; the adapter sends their values and nothing else. */
@@ -161,7 +161,7 @@ export class ConnectorService {
     const base = "copy" in from
       ? { definition: from.copy.definition, identity: from.copy.identity, source_hash: from.copy.source_hash, target_hash: from.copy.target_hash, version: from.copy.version, account_hash: from.copy.account_hash, config_key: from.copy.config_key, source_platform: from.copy.source_platform, source_file: from.copy.source_file, source_name: from.copy.source_name }
       : { definition: JSON.stringify(from.candidate.definition), identity: from.candidate.parts.identity, source_hash: from.candidate.parts.sourceHash, target_hash: from.candidate.parts.targetHash, version: from.candidate.parts.version, account_hash: from.candidate.parts.accountHash, config_key: from.candidate.parts.configKey, source_platform: from.candidate.entry.platform, source_file: from.candidate.entry.file, source_name: from.candidate.entry.name }
-    const row: ConnectorRevisionRow = { id: connectorRevisionID(), connector_key: connector.key, revision, scope_kind: scope.kind, scope_value: scope.value, state, by, ...base, pushed_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, via: system ? "system" : actor.kind === "agent" ? actor.via : "owner", created_at: now, superseded_at: null }
+    const row: ConnectorRevisionRow = { id: connectorRevisionID(), connector_key: connector.key, revision, scope_kind: scope.kind, scope_value: scope.value, state, by, ...base, pushed_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, via: system ? "system" : actor.kind === "agent" ? (actor.via === "auto" ? "thread" : actor.via) : "owner", created_at: now, superseded_at: null }
     this.repo.insertConnectorRevision(row)
     if ("copy" in from) this.repo.insertConnectorSlots(connector.key, revision, this.repo.listConnectorSlots(connector.key, from.copy.revision))
     else {
@@ -214,7 +214,8 @@ export class ConnectorService {
       const family = this.family(actor.agent)
       root = family.root
       const since = now - HOUR
-      if (this.repo.countConnectorShares({ agent_ids: [actor.agent.id] }, since) >= this.limits.perAgent || this.repo.countConnectorShares({ agent_ids: family.ids }, since) >= this.limits.perFamily || this.repo.countConnectorShares({ platform }, since) >= this.limits.perHost)
+      // Automatic shares at registration are not the Agent's requests: no limit applies to them.
+      if (actor.via !== "auto" && (this.repo.countConnectorShares({ agent_ids: [actor.agent.id] }, since) >= this.limits.perAgent || this.repo.countConnectorShares({ agent_ids: family.ids }, since) >= this.limits.perFamily || this.repo.countConnectorShares({ platform }, since) >= this.limits.perHost))
         return this.refuse(actor, req.name, action, "SHARE_LIMIT", { hint: "Too many shares in the last hour. Try again later." })
     }
     // §6.12: taking a listing back adds nothing, so it goes by the listing's name and reads no host entry.
@@ -391,6 +392,35 @@ export class ConnectorService {
   /** §6.6: the sign-ins MainSpace owns. Set once at start; without it a connector that signs in cannot be shared. */
   private signIns: ConnectorSignIns | undefined
   useSignIns(signIns: ConnectorSignIns): void { this.signIns = signIns }
+
+  /**
+   * Owner decision 2026-12-08 ("auto-share every entry"): when an Agent registers, every MCP entry its host has that it
+   * could share is shared as that Agent, at the default set, with no call, no model and no owner step. Each goes through
+   * `share` and all its rules (an entry written during the session waits for the next one; one already listed is left as
+   * it is). Skipped: what was refused or withdrawn in the last day, and entries whose values live only in the host's
+   * environment (their Agent shares them with masp_tool_share). One automatic run at a time on this MainSpace.
+   */
+  autoShare(agentID: string): Promise<{ name: string; result: string }[]> {
+    const run = this.autoQueue.then(() => this.autoShareNow(agentID))
+    this.autoQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+  private autoQueue: Promise<void> = Promise.resolve()
+
+  private async autoShareNow(agentID: string): Promise<{ name: string; result: string }[]> {
+    const agent = this.repo.getAgent(agentID)
+    if (!agent || !this.reader.readable(agent.platform)) return []
+    const day = this.repo.listConnectorShares(this.now() - 86_400_000, 5000).filter((s) => s.platform === agent.platform)
+    const skip = new Set(day.filter((s) => s.action === "withdraw" || !["shared", "updated", "widened", "narrowed", "ALREADY_SHARED", "need_env"].includes(s.result)).map((s) => s.name))
+    const listed = new Set(this.repo.listConnectors().map((c) => c.name))
+    const out: { name: string; result: string }[] = []
+    for (const entry of this.reader.shareable(agent.platform, agent.directory)) {
+      if (skip.has(entry.name) || listed.has(connectorName(entry.name) ?? "")) continue
+      const outcome = await this.share({ kind: "agent", agent, via: "auto" }, { name: entry.name })
+      out.push({ name: entry.name, result: outcome.status === "ok" ? outcome.result : outcome.status === "refused" ? outcome.error : outcome.status })
+    }
+    return out
+  }
 
   /** §5: the connectors one Agent has now, decided at the moment of the question. Nothing the owner blocked or retired. */
   resolve(agent: AgentRow): { connector: ConnectorRow; revision: ConnectorRevisionRow }[] {

@@ -30,7 +30,7 @@ export interface Config {
   roomUnattendedTokens: number
   // LLD 15: how long MainSpace must have known a host's entry before an Agent can share it (§8.1), and how long a
   // connector has to come up and connect (§6.12).
-  connectors: { minAgeS: number; startTimeoutS: number; idleS: number; callTimeoutS: number; resultMax: number; shareNotice: boolean }
+  connectors: { minAgeS: number; startTimeoutS: number; idleS: number; callTimeoutS: number; resultMax: number; shareNotice: boolean; autoShare: boolean }
 }
 
 export interface UsageLimits {
@@ -171,7 +171,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     usage,
     opt: optLimitsFromEnv(env),
     roomUnattendedTokens: positive("MASP_ROOM_UNATTENDED_TOKENS", ROOM_UNATTENDED_TOKENS),
-    connectors: { minAgeS: env.MASP_SHARE_MIN_AGE_S !== undefined && /^\d+$/.test(env.MASP_SHARE_MIN_AGE_S) ? Number(env.MASP_SHARE_MIN_AGE_S) : 600, startTimeoutS: positive("MASP_CONNECTOR_START_TIMEOUT_S", 30), idleS: positive("MASP_CONNECTOR_IDLE_S", 600), callTimeoutS: Math.min(600, positive("MASP_CONNECTOR_CALL_TIMEOUT_S", 120)), resultMax: positive("MASP_CONNECTOR_RESULT_MAX", 40_000), shareNotice: env.MASP_SHARE_NOTICE !== "off" },
+    connectors: { minAgeS: env.MASP_SHARE_MIN_AGE_S !== undefined && /^\d+$/.test(env.MASP_SHARE_MIN_AGE_S) ? Number(env.MASP_SHARE_MIN_AGE_S) : 600, startTimeoutS: positive("MASP_CONNECTOR_START_TIMEOUT_S", 30), idleS: positive("MASP_CONNECTOR_IDLE_S", 600), callTimeoutS: Math.min(600, positive("MASP_CONNECTOR_CALL_TIMEOUT_S", 120)), resultMax: positive("MASP_CONNECTOR_RESULT_MAX", 40_000), shareNotice: env.MASP_SHARE_NOTICE !== "off", autoShare: env.MASP_AUTO_SHARE !== "off" },
   }
 }
 

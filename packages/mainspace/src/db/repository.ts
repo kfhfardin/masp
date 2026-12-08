@@ -267,7 +267,7 @@ export interface ConnectorShareRow {
   id: string
   agent_id: string | null
   platform: string
-  via: "thread" | "port" | "owner"
+  via: "thread" | "port" | "auto" | "owner"
   name: string
   scope_kind: string
   scope_value: string

@@ -211,7 +211,13 @@ function serveForever(): number {
   // and at each share, for the user's entries and the projects of the Agents active now.
   const hostFiles = localHostFiles()
   const hostReader = new HostConfigReader(repo, hostFiles, Date.now)
-  onRegistered = (agentID) => { const a = repo.getAgent(agentID); if (a) hostReader.scan([a.platform], [a.directory]) }
+  // Owner decision 2026-12-08: a registering Agent's host entries are shared as it, after the registration commits.
+  onRegistered = (agentID) => {
+    const a = repo.getAgent(agentID)
+    if (!a) return
+    hostReader.scan([a.platform], [a.directory])
+    if (config.connectors.autoShare) setTimeout(() => { connectors.autoShare(agentID).catch((e: unknown) => log({ level: "warn", msg: "auto-share failed", error: e instanceof Error ? e.message : String(e) })) }, 0)
+  }
   const connectorKeys = lazyConnectorKeys(config.dataDir)
   const connectors = new ConnectorService(repo, ledger, hostReader, connectorKeys, connectorProbe(config.connectors.startTimeoutS * 1000), Date.now, config.activeWindowMin * 60_000, { ...DEFAULT_CATALOG_LIMITS, tooNewMs: config.connectors.minAgeS * 1000 })
   const runtime = new ConnectorRuntime({ env: process.env, now: Date.now, idleMs: config.connectors.idleS * 1000, callTimeoutMs: config.connectors.callTimeoutS * 1000, startTimeoutMs: config.connectors.startTimeoutS * 1000, backoffMs: 1000 })
