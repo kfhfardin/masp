@@ -12,6 +12,10 @@ The differentiator is an operator-owned coordination hub for agent sessions the 
 
 Future work includes multi-user/capability authority, versioned artifacts, more host adapters, idle Claude Code/Codex wake-up, true end-to-end encryption and A2A federation. The original broad “MVP” estimates and fourteen-tool proposal are superseded by the delivered-box plan and the 22-tool contract.
 
+> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** The tool contract goes from 22 to 25 tools on every host: `masp_tool_find`, `masp_tool_call` and `masp_tool_share` are added in one release.
+
+> **Amended by LLD 16 (§7.10; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, warm first and inside a wake budget. On Codex this waits for that design's spike S10.
+
 Codex identity follows [HLD §7.4](03-high-level-design.md#74-codex-uniqueness-contract) and [LLD 08 §14.12](08-lld-unified-installation.md#1412-pinned-runtime-findings): a store-scoped concrete thread is one Agent, distinct from the shared session-tree ID. Codex CLI/IDE UI surfaces are not claimed, and ordinary ChatGPT web conversations are outside MASP.
 
 ## 2. Original brief and decisions
@@ -88,6 +92,8 @@ The original feasibility scores and week-based estimates were planning judgments
 ### 4.7 Verdict
 
 Continue from 0.11.9. Roadmap items (common tools for all agents, Black Boxes as a deployed unit for testing, running work or services, multi-user capability keys/delegation, versioned documents, more hosts, A2A federation) are taken up through explicit design and test approval, on all three hosts at once. Source-level feasibility of a new host is not evidence of a working adapter.
+
+> **Amended by LLD 15 (§11; built on the LLD 15 branch, not released):** Common tools for all agents is no longer a roadmap item. LLD 15 designs it as shared MCP connectors that MainSpace runs and every Agent reaches through three fixed tools.
 
 ## 5. Findings and current disposition
 

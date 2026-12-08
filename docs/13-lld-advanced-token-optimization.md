@@ -229,6 +229,8 @@ Editing a host's settings is something the installer already does for hooks and 
 | `asyncRewake` keep-alive or checkpoint turn, either host | No, if timed while warm | Yes: a full cached read per turn; it could fit the budget in a long session, but on Claude Code it also holds a hook process for up to an hour | No | **Excluded, as redundant rather than over budget**: the keep-instructions, the `Stop` checkpoint and the host's own compactions reach the same outcomes for fewer tokens (Q9) |
 | Codex `queue --resume`, app-server `turn/start`, `thread/compact/start` | **Yes, risk**: the TUI and the desktop app each run their own app-server; loading the same thread in a second one would fork the conversation and its cache | Yes | Yes | **Excluded** |
 
+> **Amended by LLD 16 (§7.10, §14 S10; proposed, not built):** The exclusion is revisited for one case: `turn/start` through the app-server that already holds the thread (the desktop's own, never a second one), to wake an idle Codex thread for what its Port leaves. It is used only if that design's spike S10 shows the thread is not forked and its cache is kept. `queue --resume` and a second app-server stay excluded.
+
 ## 8. Measuring it
 
 `UsageSample.kind` (LLD 11 §5.1) gains two values, `keepalive` and `closeout`, set by the adapter for the requests of those turns. With them the optimization report (LLD 12 §12) shows, per Agent, host and model:
@@ -250,6 +252,8 @@ Early returns with high regrowth are the signal that the ten-minute window is co
 - **Server**: `POST /v1/agents/{id}/idle` (adapter only) records an idle action for the ledger: `{ action: "keepalive" | "closeout" | "checkpoint", outcome: "done" | "skipped" | "aborted" | "failed", reason? }`. It writes one ledger event, `agent.kept_warm`, `agent.closed_out` or `agent.checkpointed`, with the outcome and no content. No new table: the counts come from the usage samples and the ledger.
 - **Adapter state**: the pending plan (timers) lives in the long-lived OpenCode plugin's memory and is rebuilt from the session's last activity on restart; the watcher keeps the notice mark in the store, as for other notices.
 - **Optimization report**: three more rows per Agent in `usage_condition` (`keepalive`, `closeout`, `checkpoint`), additive counters as in LLD 12 §11.2.
+
+> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** "The catalog stays at 22" no longer holds: it becomes 25 tools with `masp_tool_find`, `masp_tool_call` and `masp_tool_share`.
 
 Allowed mutations: unchanged from LLD 12 (additive counters). Nothing is deleted. A compaction is the host's operation on the host's own conversation; MASP's domain records are untouched by it.
 

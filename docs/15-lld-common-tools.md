@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Common Tools: Shared MCP Connectors
 
-**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Proposed, not approved, not built.** Design only: nothing here is built, and each integration test of §12 needs the owner's approval before it is written (T6).
+**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 in progress on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this"); not released. Phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
 
 **What the owner asked for.** A system for common tools: an MCP connector one Agent has can be used by every Agent, in every space and on every host, at runtime, with no restart and no per-host setup; access follows a tree (all Agents, then the host, then the space); and it extends to secrets.
 
@@ -182,7 +182,7 @@ Returns `{ connector, result, scope, reaches, shown_to_user }` where `result` is
 
 **The existing secret tools.** `masp_secret_put` and `masp_secret_take` gain, in their `subspace_id` description, the reserved name `"all"` beside `"self"` (§9). Until phase 2 is installed a call with `"all"` returns `NOT_ENABLED`.
 
-**One change to the tool list.** It goes from 22 to 25 tools, and two descriptions change, in one release. After that release no tool text changes for either phase.
+**One change to the tool list.** It goes from 22 to 25 tools, and two descriptions change, in one release. After that release no tool text changes for either phase. If the owner takes LLD 16's general space (its Q19), the descriptions of `masp_subspace_read` and `masp_subspace_say` also name `"board"` and `"board:all"` in this same release, so four descriptions change, still once.
 
 **Built (2026-12-07):** the notice is a queued system dispatch computed with `toolChangeNotice`, at once for the Agents active in the last hour and otherwise at the Agent's next prompt; MainSpace keeps no per-(host, space) cache of the tree yet, so a find reads the database.
 
@@ -834,3 +834,37 @@ Host configuration (for §7 and promotion): Claude Code (code.claude.com/docs/en
 Protocol security: modelcontextprotocol.io/specification/2025-06-18/basic/security_best_practices and /authorization; advisories GHSA-7f8r-222p-6f5g and GHSA-6xpm-ggf7-wc3p; Invariant Labs on tool poisoning.
 
 Unverified, carried into spikes: non-text results through an OpenCode plugin tool; Codex behaviour with parallel MCP calls to one server; whether Claude Code reads a config edit mid-session (native mode only).
+
+## 17. Changes to earlier documents
+
+Each earlier statement this design changes carries an amendment note directly after it, marked with the status of the part that changes it. The original text is kept. Phase 1 items are built on the LLD 15 branch and not released; phase 2 items (global secrets) are proposed and not built.
+
+| Document | Section | What changes |
+|---|---|---|
+| 01 Viability and upgrade | §1 Executive summary | The 22-tool contract becomes 25 tools |
+| 01 Viability and upgrade | §4.7 Verdict | Common tools for all agents leave the roadmap |
+| 02 Visual architecture | §14 Data model | Schema v11: ten connector tables, `agent.tools_seen`, `agent.tools_contract` |
+| 02 Visual architecture | §17 Installation topology | Common tools are no longer roadmap work |
+| 03 HLD | §1.2 Scope | 25 tools on every host, added in one release |
+| 03 HLD | §2.2 Non-goals | Common tools for all agents leave the list |
+| 03 HLD | §8.1 MCP surface | 25 tools; MainSpace reads the hosts' MCP files and runs connectors as an MCP client, tools only |
+| 03 HLD | §8.3 REST API | Routes under `/v1/connectors`; optional `tools_contract` on registration |
+| 03 HLD | §8.4 Events | The `connector.*` event family |
+| 03 HLD | §9 Data model and storage | Schema v11 and its allowed mutations; phase 2 is v13 |
+| 03 HLD | Appendix A | The common-tools row is designed |
+| 04 Registration | §4.1 Entity model | Agent fields `tools_contract` and `tools_seen` |
+| 04 Registration | §5 Interface specification | Optional `tools_contract` in the registration body |
+| 05 Discovery | §6.3 Rendered context | The common-tools line and one rules sentence, for sessions with the three tools; later changes as a one-line notice |
+| 07 SubSpaces | §1.2 Adapter contract | 25 tools on every host |
+| 07 SubSpaces | §5.2 Tools | The secret tools reserve `subspace_id: "all"`; `NOT_ENABLED` until phase 2 |
+| 08 Universal adapter | §8.1 OpenCode | The plugin serves 25 tools |
+| 08 Universal adapter | §9.3 In-flight calls | Find and call may run concurrently through the relay |
+| 09 Self-spaces | §6.1 The `self` alias | 25 tools; `"all"` reserved beside `"self"` on the secret tools |
+| 10 Host confirmation | §10 Local desktop notification | The notice channel also announces shares and updates (and phase 2 pushes) |
+| 11 Usage metering | §3 Principles (P1) | The catalog no longer stays at 22 tools |
+| 12 Token optimization | §3 Principles (O2) | The catalog no longer stays at 22 tools |
+| 13 Advanced token optimization | §9 Data design | The catalog no longer stays at 22 tools |
+| 14 Standing permission | §3 The contract | The three new tools ask no one and sit with the Free tools |
+| 14 Standing permission | §4.9 Credentials | Phase 2: global secrets every Agent can take, not used up by a take |
+| README (documentation map) | Roadmap line | Common tools leave the roadmap |
+| README (documentation map) | Documents table, row 15 | The row describes an earlier draft of this design |
