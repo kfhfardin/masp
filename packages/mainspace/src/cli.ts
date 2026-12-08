@@ -234,7 +234,7 @@ function serveForever(): number {
   setInterval(retireSeconds, 24 * 3_600_000).unref()
   const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
   sweep.unref()
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

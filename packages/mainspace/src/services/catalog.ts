@@ -616,6 +616,17 @@ export class ConnectorService {
     return { shares: this.repo.listConnectorShares(this.now() - sinceMs, limit).map((s) => ({ ...s, handle: s.agent_id ? this.repo.getAgent(s.agent_id)?.handle ?? null : null })) }
   }
 
+  /**
+   * §8.1: what this host's Agents shared, updated, widened, narrowed or withdrew in the last day, for the user's local
+   * notice. Refused requests are not announced. Metadata only.
+   */
+  notices(platform: Platform, sinceMs = 86_400_000): { shares: { id: string; handle: string; action: string; result: string; name: string; scope: string; created_at: number }[] } {
+    const done = new Set(["shared", "updated", "widened", "narrowed", "withdrawn"])
+    return { shares: this.repo.listConnectorShares(this.now() - sinceMs, 500)
+      .filter((s) => s.platform === platform && s.agent_id !== null && done.has(s.result))
+      .map((s) => ({ id: s.id, handle: this.repo.getAgent(s.agent_id!)?.handle ?? "an agent", action: s.action, result: s.result, name: s.name, scope: s.scope_kind === "all" ? "all" : `${s.scope_kind}/${s.scope_value}`, created_at: s.created_at })) }
+  }
+
   /** What each host has, as MainSpace last saw it: names, files and acceptance only. */
   inventory(): { entries: { platform: string; file: string; name: string; accepted: boolean; first_seen_at: number; last_seen_at: number }[] } {
     return { entries: this.repo.listHostEntries({}).map((e) => ({ platform: e.platform, file: e.file, name: e.name, accepted: e.accepted === 1, first_seen_at: e.first_seen_at, last_seen_at: e.last_seen_at })) }

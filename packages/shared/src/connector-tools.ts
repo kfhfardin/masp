@@ -58,3 +58,9 @@ export function shareToolAnswer(outcome: Record<string, unknown>): Record<string
   if (outcome.status === "ok") return { connector: outcome.name, result: outcome.result, scope: outcome.scope, reaches: outcome.reaches, shown_to_user: outcome.text }
   return { error: "UNEXPECTED", hint: "MainSpace gave no result for this share." }
 }
+
+/** LLD 15 §8.1: a share by one of this host's Agents, for the user's local notice. Metadata only; never a value. */
+export const ShareNotice = z.object({ id: z.string(), handle: z.string(), action: z.string(), result: z.string(), name: z.string(), scope: z.string(), created_at: z.number().int() })
+export type ShareNotice = z.infer<typeof ShareNotice>
+export const ShareNoticeList = z.object({ shares: z.array(ShareNotice) })
+export type ShareNoticeList = z.infer<typeof ShareNoticeList>

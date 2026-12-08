@@ -15,7 +15,7 @@ const PERIODS: Record<string, number> = { "1h": 3_600_000, "24h": 24 * 3_600_000
 const STATUS: Record<string, ContentfulStatusCode> = { NOT_REGISTERED: 404, SHARE_LIMIT: 429, HOST_FILES_UNREADABLE: 503, CONNECTOR_UNAVAILABLE: 502 }
 const OUTCOME: Record<string, ContentfulStatusCode> = { NOT_FOUND: 404, RETIRED: 409, VALIDATION: 400 }
 
-export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, calls?: ConnectorCalls, finder?: ConnectorFind): Hono {
+export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, calls?: ConnectorCalls, finder?: ConnectorFind, shareNotices = true): Hono {
   const r = new Hono()
   const done = (c: { json: (body: unknown, status?: ContentfulStatusCode) => Response }, outcome: string | object) =>
     typeof outcome === "string" && outcome !== "ok" ? c.json({ error: outcome }, OUTCOME[outcome] ?? 409) : c.json(typeof outcome === "string" ? { ok: true } : outcome)
@@ -67,6 +67,13 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
     if (!actor || actor.kind !== "agent" || actor.agent.platform !== bound.platform) return c.json({ error: "FORBIDDEN" }, 403)
     const answer = finder.find(actor.agent, parsed.data)
     return "error" in answer ? c.json(answer, 404) : c.json(answer)
+  })
+
+  // §8.1: the shares of one host's Agents, for that host's adapter to raise the user's local notice. MASP_SHARE_NOTICE=off: none.
+  r.get("/notices", (c) => {
+    const platform = Platform.safeParse(c.req.query("platform"))
+    if (!platform.success) return c.json({ error: "VALIDATION", issues: [{ path: ["platform"] }] }, 400)
+    return c.json(shareNotices ? catalog.notices(platform.data) : { shares: [] })
   })
 
   r.get("/", (c) => c.json(catalog.list()))

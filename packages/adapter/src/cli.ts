@@ -5,7 +5,7 @@ import { loadCatalog, Platform } from "./catalog.js"
 import { doctor, install, setEnabled, type Options } from "./install/coordinator.js"
 import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
-import { checkHeldMessages, checkInvitations, checkTypedCodes, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
+import { checkHeldMessages, checkInvitations, checkShareNotices, checkTypedCodes, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
 import { showNotice } from "./notify/desktop.js"
 import { openDashboard } from "./dashboard.js"
 
@@ -117,7 +117,7 @@ async function main(args: string[]): Promise<number> {
       if (checking || !current) return
       checking = true
       // LLD 11 §8 and LLD 12 §9.6: usage warnings and held-message notices travel the same path, in the same round.
-      void checkTypedCodes(data, current.server).catch(() => 0).then(() => checkInvitations(data, current.server)).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).then(() => checkHeldMessages(data, current.server)).catch(() => 0).finally(() => { checking = false })
+      void checkTypedCodes(data, current.server).catch(() => 0).then(() => checkInvitations(data, current.server)).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).then(() => checkHeldMessages(data, current.server)).catch(() => 0).then(() => checkShareNotices(data, current.server)).catch(() => 0).finally(() => { checking = false })
     }, 5_000)
     // LLD 11 §6.2: token usage written during long turns, read every 30 seconds, one pass at a time.
     let sweeping = false

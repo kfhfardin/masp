@@ -213,6 +213,7 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_CONNECTOR_IDLE_S` | `600` | LLD 15 §6.3. A running connector no call used for this long is stopped; the next call starts it again |
 | `MASP_CONNECTOR_CALL_TIMEOUT_S` | `120` | LLD 15 §6.3. How long one tool call may take (at most 600) |
 | `MASP_CONNECTOR_RESULT_MAX` | `40000` | LLD 15 §6.3. The characters of a tool result an Agent receives; the rest is cut with a marker |
+| `MASP_SHARE_NOTICE` | `on` | LLD 15 §8.1. `off`: no local notice to the user when an Agent shares, updates, widens, narrows or withdraws a common tool. The share record and the ledger keep every request either way |
 | `MASP_WARM_WINDOW_S` | `600` | LLD 13 §5. How long after work stops a session's cache is kept warm before it is closed out |
 | `MASP_KEEPALIVE_MARGIN_S` | `30` | A keep-alive (or a close-out) is sent this long before the cache would expire |
 | `MASP_IDLE_MIN_CONTEXT` | `100000` | Below this context neither a keep-alive nor a close-out is sent |

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { harnesses, type HostSession, type Rig } from "../harness/index.js"
-import { get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
+import { authHeaders, get, registrationHeaders, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 import { addHostConnector, addProjectConnector, hostFilesEnv } from "../helpers/host-connector.js"
 
 // LLD 15 §6.8 and §8.1: a share goes through at once, with no user step, and each bound that replaces a human holds on
@@ -77,6 +77,12 @@ for (const h of harnesses) {
         ...(carried.error === "NOT_REGISTERED" ? [] : []),
         ...(h.platform !== "codex" ? ["SCOPE_NOT_ALLOWED"] : []), ...(h.platform === "claude-code" ? ["NOT_ACCEPTED_BY_HOST"] : [])]))
       expect(await rig.consentPrompts(s)).toEqual([])
+
+      // The user is told: this host's adapter lists what its Agents shared, for the local notice (never the refused ones).
+      const notices = await (await fetch(server.baseUrl + "/v1/connectors/notices?platform=" + h.platform, { headers: registrationHeaders(server.baseUrl, h.platform) })).json() as { shares: { handle: string; result: string; name: string }[] }
+      expect(notices.shares.map((n) => `${n.handle}:${n.result}:${n.name}`)).toContain(`${me}:shared:i79_ok_${p}`)
+      expect(notices.shares.every((n) => ["shared", "updated", "widened", "narrowed", "withdrawn"].includes(n.result))).toBe(true)
+      expect((await fetch(server.baseUrl + "/v1/connectors/notices?platform=" + h.platform, { headers: authHeaders(server.baseUrl) })).status).toBe(403)
     }, 240_000)
   })
 }

@@ -18,3 +18,6 @@ Tells the user, on this machine, that a subspace invitation reached one of their
 
 ## Testing
 `planInviteNotices.test.ts` (adapter-core) for the plan; integration I48 on all three harnesses for the route, the worker and the scope; I59 for the cache-expiring and held-message notices.
+
+## LLD 15
+- `shares.ts`: `planShareNotices` → `test/planShareNotices.test.ts` (**core**): the user's local notice for each common tool one of this machine's Agents shared, updated, widened, narrowed or withdrew, once (§8.1). `checkShareNotices` in `worker.ts` reads `GET /v1/connectors/notices?platform=` under each host's adapter credential in the watcher's round; state in `<data>/notify/shares.json`. It informs; it never asks or blocks.
