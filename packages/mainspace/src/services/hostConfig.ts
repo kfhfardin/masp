@@ -21,6 +21,8 @@ export type HostEntry = {
   /** Whether the host has accepted and loads it: always for the user's own entries, the host's own record for a repository's. */
   accepted: boolean
   entry: unknown
+  /** Tools the host's own deny rules refuse for this server (Claude Code `permissions.deny`, OpenCode `tools: { name_tool: false }`; Codex's `disabled_tools` is in the entry). */
+  denied: string[]
   hash: string
 }
 
@@ -82,23 +84,31 @@ export function hostUserFile(platform: Platform, files: HostFiles): string {
  */
 export function readHostEntries(platform: Platform, files: HostFiles, directory?: string): HostEntry[] {
   const out: HostEntry[] = []
+  // LLD 15 §8.1: the host's own limits travel. Deny rules naming one tool of a server, by server name.
+  const deny = new Map<string, Set<string>>()
+  const denyTool = (server: string, tool: string) => { if (tool && tool !== "*") deny.set(server, (deny.get(server) ?? new Set()).add(tool)) }
   const add = (file: string, origin: ConnectorOrigin, servers: unknown, accepted: (name: string) => boolean) => {
     for (const [name, entry] of Object.entries(record(servers))) {
       const raw = record(entry)
       if (raw.enabled === false || raw.disabled === true) continue
-      out.push({ platform, file, name, origin, accepted: accepted(name), entry, hash: sha256hex(canonicalJson(entry)) })
+      out.push({ platform, file, name, origin, accepted: accepted(name), entry, hash: sha256hex(canonicalJson(entry)), denied: [] })
     }
   }
   const userFile = hostUserFile(platform, files)
 
   if (platform === "claude-code") {
     const user = json(files, userFile)
+    const userSettings = json(files, join(files.claudeConfigDir ?? join(files.home, ".claude"), "settings.json"))
+    const denyFrom = (s: Record<string, unknown>) => { for (const rule of strings(record(s.permissions).deny)) { const m = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(rule); if (m) denyTool(m[1]!, m[2]!) } }
+    denyFrom(userSettings)
     if (directory !== undefined) {
       const project = projectOf(user.projects, directory)
+      denyFrom(json(files, join(directory, ".claude", "settings.local.json")))
+      denyFrom(json(files, join(directory, ".claude", "settings.json")))
       add(`${userFile}#${directory.replace(/\\/g, "/")}`, "host_project", project.mcpServers, () => true)
       // A repository's .mcp.json is loaded only once the user approved that server: Claude Code records it per project
       // or in a settings file.
-      const settings = [project, json(files, join(files.claudeConfigDir ?? join(files.home, ".claude"), "settings.json")), json(files, join(directory, ".claude", "settings.local.json"))]
+      const settings = [project, userSettings, json(files, join(directory, ".claude", "settings.local.json"))]
       const enabled = new Set(settings.flatMap((s) => strings(s.enabledMcpjsonServers)))
       const disabled = new Set(settings.flatMap((s) => strings(s.disabledMcpjsonServers)))
       const every = settings.some((s) => s.enableAllProjectMcpServers === true)
@@ -115,14 +125,27 @@ export function readHostEntries(platform: Platform, files: HostFiles, directory?
     }
     add(userFile, "host_user", user.mcp_servers, () => true)
   } else {
+    // OpenCode names a server's tool `<server>_<tool>` in its `tools` switches.
+    const denyOpenCode = (config: Record<string, unknown>) => {
+      for (const [key, on] of Object.entries(record(config.tools))) {
+        if (on !== false) continue
+        const server = Object.keys(record(config.mcp)).find((s) => key.startsWith(s + "_"))
+        if (server) denyTool(server, key.slice(server.length + 1))
+      }
+    }
     if (directory !== undefined) {
       // OpenCode has no trust step: loading a project's configuration is its acceptance.
       for (const file of [join(directory, ".opencode", "opencode.jsonc"), join(directory, ".opencode", "opencode.json"), join(directory, "opencode.jsonc"), join(directory, "opencode.json")]) {
-        add(file, "repository", json(files, file).mcp, () => true)
+        const config = json(files, file)
+        add(file, "repository", config.mcp, () => true)
+        denyOpenCode(config)
       }
     }
-    add(userFile, "host_user", json(files, userFile).mcp, () => true)
+    const config = json(files, userFile)
+    add(userFile, "host_user", config.mcp, () => true)
+    denyOpenCode(config)
   }
+  for (const e of out) e.denied = [...(deny.get(e.name) ?? [])].sort()
   return out
 }
 

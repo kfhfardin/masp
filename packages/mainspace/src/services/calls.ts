@@ -25,6 +25,9 @@ export class ConnectorCalls {
     private readonly rollBackAfter = 3,
   ) {}
 
+  /** When each connector's tool list was last asked for because a call named a tool it did not list. */
+  private readonly refreshed = new Map<string, number>()
+
   /** One `masp_tool_call` by one Agent. */
   async call(agent: AgentRow, req: CallRequest): Promise<CallOutcome> {
     const found = this.catalog.resolve(agent).find((r) => r.connector.name === req.connector)
@@ -36,16 +39,6 @@ export class ConnectorCalls {
     if (restricted) return { status: "refused", error: "RESTRICTED_BY_USER", hint: "Your user restricted this connector or tool here. Ask your user, or use your own host's connector if you have one." }
     const limits = definition.tools ?? {}
     if (limits.deny?.includes(req.tool) || (limits.allow && !limits.allow.includes(req.tool))) return { status: "refused", error: "TOOL_NOT_ALLOWED", hint: "This tool of the connector is not offered through MASP." }
-    const listed = this.repo.getConnectorTools(connector.key)
-    const tools = listed ? (JSON.parse(listed.tools) as ToolInfo[]) : []
-    const tool = tools.find((t) => t.name === req.tool)
-    if (!tool) return { status: "refused", error: "TOOL_NOT_FOUND", hint: `${connector.name} has: ${tools.slice(0, 12).map((t) => t.name).join(", ")}${tools.length > 12 ? `, and ${tools.length - 12} more` : ""}.` }
-    const args = req.arguments ?? {}
-    const issues = checkArguments(tool.inputSchema, args)
-    if (issues.length > 0) return { status: "refused", error: "INVALID_ARGUMENTS", issues, hint: "The arguments do not fit the tool's input schema." }
-
-    const day = Math.floor(this.now() / DAY)
-    const count = (add: { calls?: number; connect_errors?: number; tool_errors?: number }) => this.repo.addConnectorUse(connector.key, req.tool, agent.id, day, add)
     const plan = planInstance(connector.key, revision.revision, definition, { id: agent.id, directory: agent.directory, space: spaceOf(agent.directory).key })
     const launch = () => {
       const keys = this.keys()
@@ -56,6 +49,26 @@ export class ConnectorCalls {
       }))
       return materialize(definition, values)
     }
+    const listed = this.repo.getConnectorTools(connector.key)
+    let tools = listed ? (JSON.parse(listed.tools) as ToolInfo[]) : []
+    let tool = tools.find((t) => t.name === req.tool)
+    // D17: a tool that appeared upstream is callable at the next call. An unknown name asks the connector for its list
+    // once, at most once a minute per connector, so unknown names cannot start connectors over and over.
+    if (!tool && (this.refreshed.get(connector.key) ?? 0) < this.now() - 60_000) {
+      this.refreshed.set(connector.key, this.now())
+      try {
+        tools = await this.runtime.listTools(plan, launch)
+        this.catalog.recordTools(connector.key, revision.revision, tools)
+        tool = tools.find((t) => t.name === req.tool)
+      } catch { /* the call below reports the connector's state */ }
+    }
+    if (!tool) return { status: "refused", error: "TOOL_NOT_FOUND", hint: `${connector.name} has: ${tools.slice(0, 12).map((t) => t.name).join(", ")}${tools.length > 12 ? `, and ${tools.length - 12} more` : ""}.` }
+    const args = req.arguments ?? {}
+    const issues = checkArguments(tool.inputSchema, args)
+    if (issues.length > 0) return { status: "refused", error: "INVALID_ARGUMENTS", issues, hint: "The arguments do not fit the tool's input schema." }
+
+    const day = Math.floor(this.now() / DAY)
+    const count = (add: { calls?: number; connect_errors?: number; tool_errors?: number }) => this.repo.addConnectorUse(connector.key, req.tool, agent.id, day, add)
     try {
       const answer = await this.runtime.call(plan, launch, req.tool, args)
       if (answer.listed) {

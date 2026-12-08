@@ -213,6 +213,7 @@ const PAGE = `<!doctype html>
   <a href="#usage" data-view="usage">Usage <span class="n" id="nav-usage"></span></a>
   <a href="#dispatches" data-view="dispatches">Dispatches <span class="n" id="nav-dispatches"></span></a>
 <a href="#subspaces" data-view="subspaces">Subspaces <span class="n" id="nav-subspaces"></span></a>
+<a href="#connectors" data-view="connectors">Connectors <span class="n" id="nav-connectors"></span></a>
 <a href="#owner" data-view="owner">Owner</a>
   <a href="#ledger" data-view="ledger">Ledger <span class="n" id="nav-events"></span></a>
   <div class="group">Later boxes</div>
@@ -373,6 +374,27 @@ const PAGE = `<!doctype html>
     </div>
   </section>
 
+  <section class="view" id="view-connectors">
+    <div class="section">
+      <h2>Common tools <span class="muted">connectors agents shared for each other (LLD 15); credentials are sealed and never shown</span></h2>
+      <div class="controls"><input id="connector-search" type="search" aria-label="Search connectors" placeholder="Search connectors, categories or tools"><select id="connector-category" aria-label="Filter category"><option value="">All categories</option></select></div>
+      <div class="tbl"><table><thead><tr><th>Connector</th><th>Category</th><th>State</th><th>Set</th><th>Version</th><th>Tools</th><th>Agents, 30 days</th><th>Shared by</th><th></th></tr></thead><tbody id="connector-rows"></tbody></table></div>
+      <div class="empty" id="connector-empty">No connector is shared yet. An agent shares one its host has with masp_tool_share.</div>
+    </div>
+    <div class="section">
+      <h2>Recent shares and changes <span class="muted">every request, including refused ones, last 7 days</span></h2>
+      <div class="tbl"><table><thead><tr><th>When</th><th>Agent</th><th>Action</th><th>Connector</th><th>Set</th><th>Result</th></tr></thead><tbody id="connector-shares"></tbody></table></div>
+    </div>
+    <div class="section">
+      <h2>Restrictions <span class="muted">none by default; set them with masp connector restrict</span></h2>
+      <div id="connector-restrictions"></div>
+    </div>
+    <div class="section">
+      <h2>What each host has <span class="muted">MainSpace's own reading of the hosts' configuration files</span></h2>
+      <div class="tbl"><table><thead><tr><th>Host</th><th>Entry</th><th>Accepted by the host</th><th>First seen</th><th>File</th></tr></thead><tbody id="connector-inventory"></tbody></table></div>
+    </div>
+  </section>
+
   <section class="view" id="view-owner">
     <div class="section"><div class="owner" id="owner"></div></div>
     <div class="section">
@@ -429,7 +451,52 @@ function showView() {
   for (const el of document.querySelectorAll(".view")) el.classList.toggle("show", el.id === "view-" + page);
   for (const a of document.querySelectorAll("nav a[data-view]")) a.classList.toggle("active", a.dataset.view === (page === "usage-agent" ? "usage" : v));
   if (page === "usage" || page === "usage-agent") loadUsage(true);
+  if (page === "connectors") loadConnectors();
 }
+
+// LLD 15 §6.7, §6.13: the connector catalog for the owner. Grouped by category, listings of one identity together, first
+// listing first. Turn off, on and retire act at once; nothing here shows or takes a credential.
+let connectors = [];
+const STATE_LABEL = { idle: "ready", off: "off", withdrawn: "withdrawn", retired: "retired" };
+function renderConnectors() {
+  const query = $("connector-search").value.toLowerCase(), cat = $("connector-category").value;
+  const cats = [...new Set(connectors.map(c => c.category))].sort();
+  const sel = $("connector-category");
+  if (sel.options.length !== cats.length + 1) sel.innerHTML = '<option value="">All categories</option>' + cats.map(c => '<option value="' + esc(c) + '">' + esc(c) + '</option>').join("");
+  const shown = connectors.filter(c => (!cat || c.category === cat) && (c.name + " " + c.category + " " + (c.tools || []).join(" ")).toLowerCase().includes(query))
+    .sort((a, b) => a.category.localeCompare(b.category) || a.identity.localeCompare(b.identity) || a.created_at - b.created_at);
+  const live = connectors.filter(c => c.state !== "retired");
+  $("nav-connectors").textContent = live.length || "";
+  $("connector-rows").innerHTML = shown.map(c => {
+    const actions = c.state === "retired" ? "" : (c.owner_block === "off" ? '<button data-connector-act="on" data-name="' + esc(c.name) + '">Turn on</button>' : '<button data-connector-act="off" data-name="' + esc(c.name) + '">Turn off</button>') + ' <button data-connector-act="retire" data-name="' + esc(c.name) + '">Retire</button>';
+    const sets = esc(c.scope || "-") + (c.overrides || []).map(o => '<div class="muted">' + esc(o.state === "off" ? "hidden at " : "owner's definition at ") + esc(o.scope) + '</div>').join("") + (c.owner_ceiling ? '<div class="muted">limited to ' + esc(c.owner_ceiling) + '</div>' : "");
+    return '<tr><td><strong>' + esc(c.name) + '</strong><div class="muted">' + esc(c.identity) + (c.origin === "repository" ? ' · from a repository' : '') + '</div></td><td>' + esc(c.category) + '</td><td>' + esc(STATE_LABEL[c.state] || c.state) + '</td><td>' + sets + '</td><td>' + esc(c.version || "-") + (c.version === "unpinned" ? ' <span class="badge">unpinned</span>' : '') + '</td><td title="' + esc((c.tools || []).join(", ")) + '">' + (c.tools || []).length + '</td><td>' + num(c.use && c.use.agents) + '</td><td>' + esc(c.shared_by || "-") + '</td><td>' + actions + '</td></tr>';
+  }).join("");
+  $("connector-empty").hidden = connectors.length > 0;
+}
+async function loadConnectors() {
+  try {
+    const [list, shares, restrictions, inventory] = await Promise.all(["/v1/connectors", "/v1/connectors/shares?since=7d", "/v1/connectors/restrictions", "/v1/connectors/inventory"].map(p => fetch(p).then(r => r.ok ? r.json() : null)));
+    if (!list) { $("connector-empty").hidden = false; $("connector-empty").textContent = "Owner sign-in required."; return; }
+    connectors = list.connectors;
+    renderConnectors();
+    $("connector-shares").innerHTML = (shares ? shares.shares : []).map(s => '<tr><td>' + esc(full(s.created_at)) + '</td><td>' + esc(s.handle || "owner") + '</td><td>' + esc(s.action) + '</td><td>' + esc(s.name) + '</td><td>' + esc(s.scope_kind === "all" || !s.scope_kind ? (s.scope_kind || "-") : s.scope_kind + "/" + s.scope_value) + '</td><td>' + esc(s.result) + '</td></tr>').join("") || '<tr><td colspan="6" class="muted">No shares in the last 7 days.</td></tr>';
+    const rs = restrictions ? restrictions.restrictions : [];
+    $("connector-restrictions").innerHTML = rs.length ? rs.map(r => '<div>' + esc(r.id) + ' · connector ' + esc(r.connector || "any") + ' · tool ' + esc(r.tool || "any") + ' · host ' + esc(r.platform || "any") + ' · space ' + esc(r.space || "any") + '</div>').join("") : '<div class="muted">No restrictions: every agent the tree covers can call every tool of a connector.</div>';
+    $("connector-inventory").innerHTML = (inventory ? inventory.entries : []).map(e => '<tr><td>' + esc(platformLabel(e.platform)) + '</td><td>' + esc(e.name) + '</td><td>' + (e.accepted ? "yes" : "no") + '</td><td>' + esc(full(e.first_seen_at)) + '</td><td class="muted">' + esc(e.file) + '</td></tr>').join("");
+  } catch { $("connector-empty").hidden = false; $("connector-empty").textContent = "MainSpace unavailable"; }
+}
+$("connector-search").addEventListener("input", renderConnectors);
+$("connector-category").addEventListener("change", renderConnectors);
+$("connector-rows").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-connector-act]");
+  if (!b) return;
+  const act = b.dataset.connectorAct, name = b.dataset.name;
+  if (act === "retire" && !confirm("Retire " + name + " for good? Its name stays bound and every agent loses it.")) return;
+  b.disabled = true;
+  await fetch("/v1/connectors/" + encodeURIComponent(name) + "/" + act, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  loadConnectors();
+});
 window.addEventListener("hashchange", showView);
 
 // LLD 11: token usage. Read-only: the dashboard only asks MainSpace for what the adapters already reported.

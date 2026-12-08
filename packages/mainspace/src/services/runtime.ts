@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -123,7 +123,9 @@ async function shut(started: Started): Promise<void> {
   if (started.temp) try { rmSync(started.temp, { recursive: true, force: true }) } catch { /* a process that is still exiting holds it; the temp directory is the system's */ }
 }
 
-async function start(launch: Launch, cwd: string | undefined, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Started> {
+async function start(launch: Launch, wanted: string | undefined, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Started> {
+  // An Agent's folder that is not on this machine (moved, or another machine's path): an empty folder of its own instead.
+  const cwd = wanted !== undefined && existsSync(wanted) ? wanted : undefined
   const temp = launch.kind === "stdio" && cwd === undefined ? mkdtempSync(join(tmpdir(), "masp-connector-")) : undefined
   const transport = launch.kind === "stdio"
     ? new StdioClientTransport({ command: launch.command, args: launch.args, env: { ...minimalEnv(env), ...launch.env }, cwd: (cwd ?? temp)!, stderr: "ignore" })
@@ -215,6 +217,19 @@ export class ConnectorRuntime {
    * One tool call. Starts the instance when none runs (`listed` then holds the tool list it reported). A lost process
    * or a failed start is `CONNECTOR_UNAVAILABLE`; a tool's own error is a result, not a failure of the connector.
    */
+  /** The tool list the connector reports now (§6.3, D17): from its running copy, or from one started for the purpose. */
+  async listTools(plan: InstancePlan, launch: () => Launch): Promise<ToolInfo[]> {
+    const { instance, fresh } = this.instance(plan, launch)
+    instance.inFlight++
+    try {
+      const started = await instance.started
+      return fresh ? started.tools : await listTools(started.client)
+    } finally {
+      instance.inFlight--
+      instance.lastUsed = this.o.now()
+    }
+  }
+
   async call(plan: InstancePlan, launch: () => Launch, tool: string, args: Record<string, unknown>): Promise<{ content: unknown; isError: boolean; listed: ToolInfo[] | undefined }> {
     const { instance, fresh } = this.instance(plan, launch)
     instance.inFlight++

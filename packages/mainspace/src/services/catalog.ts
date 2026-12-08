@@ -149,7 +149,8 @@ export class ConnectorService {
       sealed[fingerprint] = sealValue(keys.seal, fingerprint, value)
       values[slot] = value
     }
-    const definition: ConnectorDefinition = normal.denied.length > 0 ? { ...normal.definition, tools: { deny: [...normal.denied].sort() } } : normal.definition
+    const denied = [...new Set([...normal.denied, ...entry.denied])].sort()
+    const definition: ConnectorDefinition = denied.length > 0 ? { ...normal.definition, tools: { deny: denied } } : normal.definition
     return { entry, definition, parts: connectorParts(definition, fingerprints), fingerprints, sealed, values }
   }
 
@@ -214,6 +215,12 @@ export class ConnectorService {
       if (this.repo.countConnectorShares({ agent_ids: [actor.agent.id] }, since) >= this.limits.perAgent || this.repo.countConnectorShares({ agent_ids: family.ids }, since) >= this.limits.perFamily || this.repo.countConnectorShares({ platform }, since) >= this.limits.perHost)
         return this.refuse(actor, req.name, action, "SHARE_LIMIT", { hint: "Too many shares in the last hour. Try again later." })
     }
+    // §6.12: taking a listing back adds nothing, so it goes by the listing's name and reads no host entry.
+    if (req.scope === "none") {
+      const listing = this.repo.getConnectorByName(req.name) ?? this.repo.getConnectorByName(connectorName(req.name) ?? "")
+      if (!listing || listing.retired_at !== null) return this.refuse(actor, req.name, action, "NOT_REGISTERED", { hint: "The catalog has no connector of this name." })
+      return this.rescope(actor, listing, "none", attempt)
+    }
     const readable = this.reader.readable(platform)
     const entry = !readable ? undefined : this.reader.find(platform, actor.kind === "agent" ? actor.agent.directory : undefined, req.name)
     if (!entry) {
@@ -254,7 +261,6 @@ export class ConnectorService {
     try {
       if (kind.kind === "already" || kind.kind === "widen") return this.rescope(actor, listed(kind.name).connector, req.scope, attempt)
       if (kind.kind === "refused") return this.refuse(actor, req.name, "update", "UPDATE_WOULD_BREAK", { ...mine, listing: kind.name, failed: [kind.why], hint: kind.why === "downgrade" ? "The catalog holds a higher version." : "The catalog holds a pinned version; pin an exact version in your entry." })
-      if (req.scope === "none") return this.refuse(actor, req.name, action, "NOT_REGISTERED", { ...mine, hint: "This connector is not shared, so there is nothing to withdraw." })
 
       if (kind.kind === "update") {
         const { connector, row: old } = listed(kind.name)

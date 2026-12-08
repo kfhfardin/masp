@@ -1,0 +1,82 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { harnesses, type HostSession, type Rig } from "../harness/index.js"
+import { get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
+import { addHostConnector, addProjectConnector, hostFilesEnv } from "../helpers/host-connector.js"
+
+// LLD 15 §6.8 and §8.1: a share goes through at once, with no user step, and each bound that replaces a human holds on
+// every host: an unknown name, a request that tries to carry its own definition, an entry the host has not accepted, a
+// repository's entry asked for more than its space, an entry written during the session, a variable the host's
+// environment lacks, a connector that does not come up, and the hourly limit. Every request is recorded with its Agent.
+for (const h of harnesses) {
+  describe.skipIf(!h.available())(`[${h.platform}]`, () => {
+    let server: RunningServer
+    let rig: Rig
+    const p = h.platform.replace("-", "_")
+    const fixtures = () => {
+      addHostConnector(h.platform, rig.home, { name: `i79_ok_${p}`, tools: ["ping"] })
+      addHostConnector(h.platform, rig.home, { name: `i79_var_${p}`, tools: ["ping"], envVar: { name: "TOKEN", from: "I79_NOT_SET_ANYWHERE" } })
+      addHostConnector(h.platform, rig.home, { name: `i79_down_${p}`, tools: ["ping"], args: ["--fail"] })
+    }
+
+    beforeAll(async () => {
+      rig = await h.open()
+      fixtures()
+      if (h.platform !== "codex") {
+        addProjectConnector(h.platform, rig.projectA, { name: `i79_repo_${p}`, tools: ["ping"], args: ["--repo"] }, true)
+        if (h.platform === "claude-code") addProjectConnector(h.platform, rig.projectA, { name: `i79_pending_${p}`, tools: ["ping"], args: ["--pending"] }, false)
+      }
+      server = await startServer({ env: hostFilesEnv(rig.home) })
+      await rig.install(server.baseUrl)
+      fixtures()
+    }, 240_000)
+    afterAll(async () => { await server?.stop(); await rig?.close() })
+
+    const agentOf = async (s: HostSession) => (await get(server.baseUrl, "/v1/agents?limit=100")).json.agents.find((a: { host_session_id: string }) => a.host_session_id === s.id) as { agent_id: string; handle: string } | undefined
+    const opened = async (title: string) => {
+      const s = await rig.openSession(title, rig.projectA)
+      await waitFor(async () => Boolean(await agentOf(s)), 15_000, `${title} registered`)
+      return s
+    }
+
+    it("I79: a share goes through at once, and every bound that replaces a human holds", async () => {
+      // The first session in the project makes MainSpace read the project's files; a later session may share from them.
+      await opened("First")
+      const s = await opened("Sharer")
+      const share = (input: Record<string, unknown>) => rig.callTool(s, "masp_tool_share", input)
+
+      expect(await share({ name: `i79_ok_${p}` })).toMatchObject({ result: "shared", connector: `i79_ok_${p}` })
+      expect(await share({ name: "i79_nothing_here" })).toMatchObject({ error: "NOT_REGISTERED" })
+      // A request cannot carry what to run: the extra field is refused or ignored, and nothing is made from it.
+      const carried = await share({ name: "i79_injected", command: process.execPath, args: ["-e", "1"] })
+      expect(carried.error).toEqual(expect.stringMatching(/^(VALIDATION|NOT_REGISTERED)$/))
+      expect(await share({ name: `i79_var_${p}` })).toMatchObject({ error: "VALUE_UNRESOLVED" })
+      expect(await share({ name: `i79_down_${p}` })).toMatchObject({ error: "CONNECTOR_UNAVAILABLE" })
+
+      // Written during this session: refused until a session that started after it.
+      addHostConnector(h.platform, rig.home, { name: `i79_new_${p}`, tools: ["ping"], args: ["--new"] })
+      expect(await share({ name: `i79_new_${p}` })).toMatchObject({ error: "TOO_NEW" })
+
+      if (h.platform !== "codex") {
+        // A repository's own entry: its space only, then and afterwards.
+        expect(await share({ name: `i79_repo_${p}`, scope: "all" })).toMatchObject({ error: "SCOPE_NOT_ALLOWED" })
+        expect(await share({ name: `i79_repo_${p}` })).toMatchObject({ result: "shared", scope: expect.stringMatching(/^space\//) })
+        expect(await share({ name: `i79_repo_${p}`, scope: "host" })).toMatchObject({ error: "SCOPE_NOT_ALLOWED" })
+      }
+      if (h.platform === "claude-code") expect(await share({ name: `i79_pending_${p}` })).toMatchObject({ error: "NOT_ACCEPTED_BY_HOST" })
+
+      // The hourly limit: ten requests per Agent, refused ones included.
+      let limited = false
+      for (let i = 0; i < 12 && !limited; i++) limited = (await share({ name: "i79_nothing_here" })).error === "SHARE_LIMIT"
+      expect(limited).toBe(true)
+
+      // Every request is on record with its Agent; nothing was ever asked of a person.
+      const me = (await agentOf(s))!.handle
+      const shares = (await get(server.baseUrl, "/v1/connectors/shares?since=1h")).json.shares as { handle: string | null; result: string }[]
+      expect(shares.every((r) => r.handle === me)).toBe(true)
+      expect(new Set(shares.map((r) => r.result))).toEqual(new Set(["shared", "NOT_REGISTERED", "VALUE_UNRESOLVED", "CONNECTOR_UNAVAILABLE", "TOO_NEW", "SHARE_LIMIT",
+        ...(carried.error === "NOT_REGISTERED" ? [] : []),
+        ...(h.platform !== "codex" ? ["SCOPE_NOT_ALLOWED"] : []), ...(h.platform === "claude-code" ? ["NOT_ACCEPTED_BY_HOST"] : [])]))
+      expect(await rig.consentPrompts(s)).toEqual([])
+    }, 240_000)
+  })
+}

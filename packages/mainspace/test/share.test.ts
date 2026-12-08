@@ -157,3 +157,15 @@ it("makes a second listing for another account or target, and refuses what the h
   expect(error(await s.share(s.agent("claude-code", app, a().host_session_id), "github"))).toBe("SHARE_LIMIT")
   expect(s.repo.listConnectorShares(0, 50).filter((r) => r.agent_id === a().id).map((r) => r.result).reverse()).toEqual(["shared", "NOT_ACCEPTED_BY_HOST", "SCOPE_NOT_ALLOWED", "CONNECTOR_UNAVAILABLE", "shared", "ALREADY_SHARED", "SHARE_LIMIT"])
 })
+
+it("refuses a connector that signs in with OAuth until copying a host's sign-in is built (§6.6)", async () => {
+  const s = setup()
+  s.claude({ github: github("1.0.0"), linear: { type: "http", url: "https://mcp.linear.app/mcp" } })
+  s.reader.scan(["claude-code"])
+  s.later(1000)
+  const a = s.agent("claude-code")
+  s.later()
+  expect(await s.share(a, "linear")).toMatchObject({ status: "refused", error: "SIGN_IN_REQUIRED" })
+  expect(s.repo.listConnectors()).toEqual([])
+  expect(s.probe.seen).toEqual([])
+})

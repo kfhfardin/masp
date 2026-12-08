@@ -190,7 +190,10 @@ function serveForever(): number {
   const discovery = new DiscoveryService(repo, ledger, registry, Date.now, config.activeWindowMin * 60_000, config.rosterMax)
   const dispatch = new DispatchService(repo, ledger, Date.now, () => safeUsername())
   const subspaces = new SubspaceService(repo, ledger, dispatch, cipher, Date.now, config.activeWindowMin * 60_000, () => safeUsername(), { members: config.subspaceMaxMembers, message: config.messageMax }, { max: config.selfDigestMax, notes: config.selfDigestNotes })
-  registry.onLiveRegistration((agentID, now) => { subspaces.provisionSelf(agentID, now) })
+  // LLD 15 §6.8: the inventory also reads an Agent's project folder as soon as the Agent registers, so a repository's entry is
+  // known from then on (a later session there may share it; the one that just started may not, by the rule against new entries).
+  let onRegistered: (agentID: string) => void = () => undefined
+  registry.onLiveRegistration((agentID, now) => { subspaces.provisionSelf(agentID, now); try { onRegistered(agentID) } catch { /* the inventory is never worth failing a registration */ } })
   const auth = AuthService.load(repo, config.dataDir, config.allowRemote)
   const approvals = new ApprovalService(repo, subspaces, ledger, cipher, auth, dispatch, Date.now, config.activeWindowMin * 60_000)
   dispatch.requireConsent((room, agent) => approvals.hasConsent(room, agent))
@@ -207,6 +210,7 @@ function serveForever(): number {
   // and at each share, for the user's entries and the projects of the Agents active now.
   const hostFiles = localHostFiles()
   const hostReader = new HostConfigReader(repo, hostFiles, Date.now)
+  onRegistered = (agentID) => { const a = repo.getAgent(agentID); if (a) hostReader.scan([a.platform], [a.directory]) }
   const connectorKeys = lazyConnectorKeys(config.dataDir)
   const connectors = new ConnectorService(repo, ledger, hostReader, connectorKeys, connectorProbe(config.connectors.startTimeoutS * 1000), Date.now, config.activeWindowMin * 60_000, { ...DEFAULT_CATALOG_LIMITS, tooNewMs: config.connectors.minAgeS * 1000 })
   const runtime = new ConnectorRuntime({ env: process.env, now: Date.now, idleMs: config.connectors.idleS * 1000, callTimeoutMs: config.connectors.callTimeoutS * 1000, startTimeoutMs: config.connectors.startTimeoutS * 1000, backoffMs: 1000 })

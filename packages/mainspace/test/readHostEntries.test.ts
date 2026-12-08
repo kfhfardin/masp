@@ -51,6 +51,16 @@ it("reads OpenCode's JSON with comments, and gives one definition one hash whate
   expect(entries[0]!.hash).toMatch(/^[0-9a-f]{64}$/)
 })
 
+it("carries the host's own deny rules for a server's tools", () => {
+  const f = files({
+    [join(home, ".claude.json")]: JSON.stringify({ mcpServers: { github: { command: "gh-mcp" } } }),
+    [join(home, ".claude", "settings.json")]: JSON.stringify({ permissions: { deny: ["mcp__github__delete_repository", "Bash(rm:*)"] } }),
+    [join(home, ".config", "opencode", "opencode.json")]: JSON.stringify({ mcp: { pg: { type: "local", command: ["pg"] } }, tools: { pg_drop_table: false, pg_query: true } }),
+  })
+  expect(readHostEntries("claude-code", f).map((e) => e.denied)).toEqual([["delete_repository"]])
+  expect(readHostEntries("opencode", f).map((e) => e.denied)).toEqual([["drop_table"]])
+})
+
 it("answers nothing for files that are absent or broken", () => {
   expect(readHostEntries("claude-code", files({}), dir)).toEqual([])
   expect(readHostEntries("codex", files({ [join(home, ".codex", "config.toml")]: "not = [toml" }), dir)).toEqual([])
