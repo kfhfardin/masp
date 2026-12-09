@@ -1,6 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { protectedKeyText, systemVault } from "./keystore.js"
 
 // LLD 15 §6.2 and §9.4: a credential value is stored once, sealed, and told apart by a keyed hash.
 
@@ -29,28 +28,17 @@ export function openValue(sealKey: Buffer, fingerprint: string, sealed: string):
 export type ConnectorKeys = { seal: Buffer; fingerprint: Buffer }
 
 /**
- * The connector seal key and the separate fingerprint key, from MASP_DATA_DIR/connector.key, created 0600 on first use.
- * Read on first need, so a MainSpace that never shares a connector creates nothing.
+ * The connector seal key and the separate fingerprint key: connector.key in the system key store (a file in
+ * MASP_DATA_DIR with MASP_KEY_STORE=file), created on first use. Read on first need, so a MainSpace that never shares a
+ * connector creates nothing.
  */
-export function lazyConnectorKeys(dataDir: string): () => ConnectorKeys {
+export function lazyConnectorKeys(dataDir: string, env: NodeJS.ProcessEnv = process.env): () => ConnectorKeys {
   let keys: ConnectorKeys | undefined
   const parse = (text: string): ConnectorKeys => {
     const [seal, fingerprint] = text.trim().split(/\s+/).map((part) => Buffer.from(part, "base64url"))
     if (seal?.length !== 32 || fingerprint?.length !== 32) throw new Error("connector.key must hold two 32-byte keys")
     return { seal, fingerprint }
   }
-  return () => {
-    if (keys) return keys
-    const path = join(dataDir, "connector.key")
-    if (!existsSync(path)) {
-      mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-      try {
-        writeFileSync(path, [randomBytes(32), randomBytes(32)].map((key) => key.toString("base64url") + "\n").join(""), { mode: 0o600, flag: "wx" })
-        try { chmodSync(path, 0o600) } catch { /* Windows: the ACL of the data dir applies */ }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-      }
-    }
-    return (keys = parse(readFileSync(path, "utf8")))
-  }
+  const create = () => [randomBytes(32), randomBytes(32)].map((key) => key.toString("base64url") + "\n").join("")
+  return () => keys ??= parse(protectedKeyText("connector.key", dataDir, create, systemVault(dataDir, env)))
 }

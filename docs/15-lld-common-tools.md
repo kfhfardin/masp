@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Common Tools: Shared MCP Connectors
 
-**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Native mode (§7) is removed (owner, 2026-12-09). Not built in phase 1: the system credential store for the two connector keys (a key file in the data directory, like `secret.key`), and a restriction by sandboxed session, which stays in the design but is not implemented (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
+**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Native mode (§7) is removed (owner, 2026-12-09). The system credential store holds MainSpace's encryption keys, `connector.key` and `secret.key` (owner, 2026-12-09: Windows DPAPI and the macOS Keychain by default, libsecret on Linux with `MASP_KEY_STORE=system`). Not built in phase 1: a restriction by sandboxed session, which stays in the design but is not implemented (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
 
 **What the owner asked for.** A system for common tools: an MCP connector one Agent has can be used by every Agent, in every space and on every host, at runtime, with no restart and no per-host setup; access follows a tree (all Agents, then the host, then the space); and it extends to secrets.
 
@@ -211,7 +211,7 @@ Also: `agent.tools_seen` (JSON: connector name to revision, for the notice of §
 
 Children are keyed by the connector's stable `key`, never by a revision's row id, so an update orphans nothing and the 30-day counts continue across revisions.
 
-**Sealing keys.** A connector seal key and a separate fingerprint key, both new, are held in the system credential store where one exists (DPAPI on Windows, Keychain on macOS, libsecret on Linux) and in a key file in the data directory otherwise. The fingerprint is HMAC-SHA-256 of a value under the fingerprint key (§9.4).
+**Sealing keys.** A connector seal key and a separate fingerprint key, both new, are held in the system credential store where one exists (DPAPI on Windows, Keychain on macOS, libsecret on Linux) and in a key file in the data directory otherwise. **Built (owner, 2026-12-09)**, for `secret.key` too: on Windows and macOS by default; on Linux only with `MASP_KEY_STORE=system`, since a service started at boot has no unlocked keyring. A key file left from before is moved in at first use and replaced by a marker; `masp keys export` writes the keys out for a move to another machine. The fingerprint is HMAC-SHA-256 of a value under the fingerprint key (§9.4).
 
 **Definition** (`ConnectorDefinition` in `@masp/shared`):
 

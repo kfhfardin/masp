@@ -23,6 +23,7 @@ import { ConnectorFind } from "./services/find.js"
 import { ToolNotices } from "./services/toolNotices.js"
 import { lazyConnectorKeys } from "./services/seal.js"
 import { connectorCommand } from "./connector-cli.js"
+import { exportKeys } from "./keys.js"
 import { protectRooms } from "./protect.js"
 import { RoomWait, SubspaceService } from "./services/subspace.js"
 import { UsageService } from "./services/usage.js"
@@ -74,6 +75,8 @@ const USAGE = `masp ${VERSION}
       Hide a connector at one narrower set, or remove that override.
   masp connector limit <name> --ceiling all|host/<platform>|space/<key>|none
       A set no agent can widen this connector past.
+  masp keys export --to <new or empty directory>
+      The encryption keys as plain files, for moving MainSpace to another machine or user (the system key store holds them).
   masp --version
 `
 
@@ -122,6 +125,9 @@ async function main(argv: string[]): Promise<number> {
       return verifyState(argv[1], flag(argv, "--baseline"))
     case "protect-rooms":
       return protectRooms(configFromEnv().dataDir, flag(argv, "--backup-dir"), server)
+    case "keys":
+      if (argv[1] !== "export") { console.error(USAGE); return 2 }
+      return exportKeys(configFromEnv().dataDir, flag(argv, "--to"))
     case "doctor":
       return doctor({ server })
     case "service": {

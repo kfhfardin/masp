@@ -1,6 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { protectedKeyText, systemVault } from "./keystore.js"
 
 // Box 6 Part 2 (LLD 07 §4.3, §6.5): the MainSpace secret key and the only code that touches a secret's value.
 // AES-256-GCM, random 12-byte IV, the subspace id and name as additional authenticated data, so a ciphertext
@@ -20,21 +19,12 @@ export class AesGcmSecretKey implements SecretKey {
     return new AesGcmSecretKey(randomBytes(32))
   }
 
-  // From MASP_SECRET_KEY (base64url, 32 bytes) or MASP_DATA_DIR/secret.key, created 0600 on first use.
+  // From MASP_SECRET_KEY (base64url, 32 bytes), or secret.key in the system key store (a file in MASP_DATA_DIR with
+  // MASP_KEY_STORE=file), created on first use.
   static load(env: NodeJS.ProcessEnv, dataDir: string): AesGcmSecretKey {
     if (env.MASP_SECRET_KEY) return new AesGcmSecretKey(Buffer.from(env.MASP_SECRET_KEY, "base64url"))
-    const path = join(dataDir, "secret.key")
-    if (existsSync(path)) return new AesGcmSecretKey(Buffer.from(readFileSync(path, "utf8").trim(), "base64url"))
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    const key = randomBytes(32)
-    try {
-      writeFileSync(path, key.toString("base64url") + "\n", { mode: 0o600, flag: "wx" })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-      return new AesGcmSecretKey(Buffer.from(readFileSync(path, "utf8").trim(), "base64url"))
-    }
-    try { chmodSync(path, 0o600) } catch { /* Windows: the ACL of the data dir applies */ }
-    return new AesGcmSecretKey(key)
+    const text = protectedKeyText("secret.key", dataDir, () => randomBytes(32).toString("base64url") + "\n", systemVault(dataDir, env))
+    return new AesGcmSecretKey(Buffer.from(text.trim(), "base64url"))
   }
 
   encrypt(subspaceID: string, name: string, value: string): Buffer {

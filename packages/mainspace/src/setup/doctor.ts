@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
+import { MOVED_STUB, systemVault } from "../services/keystore.js"
 import { dataDir } from "./paths.js"
 import { serviceStatus } from "./service.js"
 
@@ -47,6 +48,10 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
   const secretPath = join(dataDir(env), "secret.key")
   if (env.MASP_SECRET_KEY) {
     Buffer.from(env.MASP_SECRET_KEY, "base64url").length === 32 ? r.ok("subspace secret key supplied by environment") : r.bad("MASP_SECRET_KEY must encode 32 bytes")
+  } else if (existsSync(secretPath) && readFileSync(secretPath, "utf8") === MOVED_STUB) {
+    let store: string
+    try { store = systemVault(dataDir(env), env)?.kind ?? "none" } catch (error) { store = (error as Error).message }
+    store === "none" ? r.bad("secret.key is in the system key store, but MASP_KEY_STORE=file reads only files") : r.ok(`encryption keys in the system key store (${store})`)
   } else if (existsSync(secretPath)) {
     const valid = Buffer.from(readFileSync(secretPath, "utf8").trim(), "base64url").length === 32
     const privateMode = process.platform === "win32" || (statSync(secretPath).mode & 0o077) === 0
