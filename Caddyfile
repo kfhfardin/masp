@@ -4,6 +4,9 @@
 # Local MASP bearer credentials and browser-origin checks still apply behind this proxy; see DEPLOY.md.
 # Basic auth below is an operator example, not a drop-in adapter login: it uses the same Authorization header.
 # Configure and verify a compatible access policy before using this as a remote deployment.
+#
+# Post-quantum: Caddy 2.10 and later (the compose image) offers the hybrid X25519MLKEM768 key exchange first by default,
+# with X25519 for clients that lack it. Leave the tls curves at their default; see DEPLOY.md.
 
 {$MASP_DOMAIN} {
 	# basic_auth {

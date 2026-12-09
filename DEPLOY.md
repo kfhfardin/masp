@@ -268,6 +268,14 @@ The installer records the selected data directory in the OpenCode plugin option 
 
 These files are a topology starting point, not a multi-user deployment. A platform credential authorizes a trusted adapter across all its sessions; sharing it among unrelated users is not per-user authorization. `masp-adapter setup --server https://…` writes the URL and host integration but does not provision remote credentials. Authenticated browser actions require matching origins, so an HTTPS reverse-proxy deployment needs its origin behavior verified; the loopback tests do not establish it.
 
+### Post-quantum encryption
+
+What MainSpace stores is already quantum-resistant: room content, room secrets and connector credentials are sealed with AES-256-GCM under 256-bit keys, fingerprints are HMAC-SHA-256 and agent keys are kept as SHA-256 hashes. None of it uses public-key cryptography, which is what a quantum computer would break. On one machine, adapters reach MainSpace over loopback, and nothing crosses a network.
+
+A remote MainSpace is reached over TLS, whose key exchange is public-key cryptography, so traffic recorded today could be decrypted later. The compose profile pins Caddy 2.10 or later, which offers the hybrid post-quantum key exchange X25519MLKEM768 first by default (classical X25519 combined with ML-KEM-768), and falls back to X25519 for a client that lacks it. Leave Caddy's `curves` at the default; restricting them to `x25519mlkem768` alone refuses every client without it.
+
+A connection is post-quantum only when both ends support it. The adapters run on Node.js, and a Node.js built with OpenSSL 3.0 (Node.js 22) does not offer ML-KEM, so its connections use X25519 until it runs on a Node.js built with OpenSSL 3.5 or later. Check what a client negotiated with `openssl s_client -connect <host>:443 -groups X25519MLKEM768` (OpenSSL 3.5 or later) or the negotiated group a browser shows. MASP does not check the key exchange itself. Behind another proxy or load balancer, its TLS settings decide.
+
 An SSH tunnel can carry a connection to a remote single-owner MainSpace, but it does not replace MASP's credentials. Do not use `https://user:password@host` as an adapter-auth workaround (the installer rejects origins with embedded credentials). Proxy Basic authentication occupies the `Authorization` header that carries MASP's bearer credential, so it is not a drop-in replacement for application identity.
 
 ## Release workflow
