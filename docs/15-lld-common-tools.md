@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Common Tools: Shared MCP Connectors
 
-**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Native mode (§7) is removed (owner, 2026-12-09). The system credential store holds MainSpace's encryption keys, `connector.key` and `secret.key` (owner, 2026-12-09: Windows DPAPI and the macOS Keychain by default, libsecret on Linux with `MASP_KEY_STORE=system`). Not built in phase 1: a restriction by sandboxed session, which stays in the design but is not implemented (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
+**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Native mode (§7) is removed (owner, 2026-12-09). The system credential store holds MainSpace's encryption keys, `connector.key` and `secret.key` (owner, 2026-12-09: Windows DPAPI and the macOS Keychain by default, libsecret on Linux with `MASP_KEY_STORE=system`). Not built in phase 1: a restriction by sandboxed session, which stays in the design but is not implemented (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 step 1, global secrets (§9), built 2026-12-10 (schema v12); the rest of phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
 
 **What the owner asked for.** A system for common tools: an MCP connector one Agent has can be used by every Agent, in every space and on every host, at runtime, with no restart and no per-host setup; access follows a tree (all Agents, then the host, then the space); and it extends to secrets.
 
@@ -602,6 +602,8 @@ The candidate is started once, alone, in an empty temporary directory, with its 
 
 ## 9. Part B — Global secrets: an API key every Agent can take (phase 2)
 
+> **Built 2026-12-10 (owner: "build them before LLD 16"), schema v12, on the LLD 15 branch; not released.** Built as written below, with three differences: taking a secret back with an empty value is not built (the owner retires one; its Agent puts a new value); the launcher `masp-adapter run --secret` is not built (Q8: offered); the rules sentence is part of the common-tools sentence, so only sessions with the common-tool tools get it. The other active Agents (last hour) are told when one is put; an Agent that was not active learns it from `masp_tool_find`. Owner: `masp secrets list | retire <name>` and `GET /v1/secrets`. Tests: `globalSecretPut.test.ts`, I88.
+
 **Rule (D9, D10).** An API key one Agent holds is pushed for all other Agents. It becomes a **global secret**: every Agent can take it, and no MASP surface shows it to a person. Each has one unique name, and a keyed hash, not the name, decides whether two are the same.
 
 Part A covers a credential used **by a connector**, which no model ever sees. Part B is for a key an Agent needs in its own work: a script, a CLI, a request it makes itself.
@@ -655,7 +657,7 @@ Both use the name form of §5. Connectors and secrets are separate lists, reache
 - The hash is keyed, so the database alone does not let anyone test guesses. Only its first eight hex characters are ever shown.
 - An Agent never sees a fingerprint: it uses names.
 
-### 9.5 Data and wire (schema v13, after LLD 16's v12)
+### 9.5 Data and wire (schema v12; LLD 16 moves to v13, owner 2026-12-10)
 
 | | |
 |---|---|

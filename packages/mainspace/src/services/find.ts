@@ -151,9 +151,12 @@ export class ConnectorFind {
             return { path: c, kind: "category" as const, summary: `${members.length} connector${members.length === 1 ? "" : "s"}: ${members.slice(0, 3).map((l) => l.connector.name).join(", ")}${members.length > 3 ? ", …" : ""}`, tools: members.reduce((n, l) => n + l.tools.length, 0) }
           })
         : listings.map(childOf)
-      children.push({ path: "secrets", kind: "secrets", summary: "Global secrets shared for every agent: not enabled on this MainSpace yet." })
+      const count = this.repo.listGlobalSecrets(true).length
+      children.push({ path: "secrets", kind: "secrets", summary: count ? `${count} global secret${count === 1 ? "" : "s"} every agent can take (names only; take one with masp_secret_take {subspace_id: "all", name})` : "No global secrets yet. Put one with masp_secret_put {subspace_id: \"all\", name, value}." })
     } else if (parts[0] === "secrets") {
-      return { path, children: [], tools: [], next_cursor: null, note: "Global secrets are not enabled on this MainSpace yet." }
+      // §9.2: names only, never a value or a fingerprint.
+      const secrets = this.repo.listGlobalSecrets(true).map((r) => ({ path: `secrets/${r.name}`, kind: "secrets" as const, summary: `put by ${this.repo.getAgent(r.pushed_by_agent_id)?.handle ?? "an agent"}, ${new Date(r.created_at).toISOString().slice(0, 10)}${r.revision > 1 ? `, updated ${r.revision - 1}×` : ""}` }))
+      return { path, children: secrets, tools: [], next_cursor: null, note: secrets.length ? "Take one with masp_secret_take {subspace_id: \"all\", name}. Prefer a common tool when one does the job: it uses the key without showing it to you." : "No global secrets yet." }
     } else if (!byName.has(parts[0]!) && categories.includes(parts[0]!) && parts.length === 1) {
       scope = listings.filter((l) => l.connector.category === parts[0])
       children = scope.map(childOf)

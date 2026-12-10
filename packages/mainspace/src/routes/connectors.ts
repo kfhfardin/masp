@@ -5,6 +5,7 @@ import type { ConnectorCalls } from "../services/calls.js"
 import type { ConnectorFind } from "../services/find.js"
 import type { AuthService } from "../services/auth.js"
 import type { ConnectorService, ShareActor } from "../services/catalog.js"
+import type { GlobalSecretService } from "../services/globalSecrets.js"
 
 // LLD 15 §6.2. One route takes a share: from an Agent through its own host's adapter credential with the Agent's bound
 // identity, or from the owner. Its body is a name and a scope (and, in the second step, the values of the variables the
@@ -15,7 +16,7 @@ const PERIODS: Record<string, number> = { "1h": 3_600_000, "24h": 24 * 3_600_000
 const STATUS: Record<string, ContentfulStatusCode> = { NOT_REGISTERED: 404, SHARE_LIMIT: 429, HOST_FILES_UNREADABLE: 503, CONNECTOR_UNAVAILABLE: 502 }
 const OUTCOME: Record<string, ContentfulStatusCode> = { NOT_FOUND: 404, RETIRED: 409, VALIDATION: 400 }
 
-export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, calls?: ConnectorCalls, finder?: ConnectorFind, shareNotices = true): Hono {
+export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, calls?: ConnectorCalls, finder?: ConnectorFind, shareNotices = true, globals?: GlobalSecretService): Hono {
   const r = new Hono()
   const done = (c: { json: (body: unknown, status?: ContentfulStatusCode) => Response }, outcome: string | object) =>
     typeof outcome === "string" && outcome !== "ok" ? c.json({ error: outcome }, OUTCOME[outcome] ?? 409) : c.json(typeof outcome === "string" ? { ok: true } : outcome)
@@ -73,7 +74,8 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
   r.get("/notices", (c) => {
     const platform = Platform.safeParse(c.req.query("platform"))
     if (!platform.success) return c.json({ error: "VALIDATION", issues: [{ path: ["platform"] }] }, 400)
-    return c.json(shareNotices ? catalog.notices(platform.data) : { shares: [] })
+    // LLD 15 §9.1: a global secret put by one of the platform's Agents is announced the same way (action "secret").
+    return c.json(shareNotices ? { shares: [...catalog.notices(platform.data).shares, ...(globals?.notices(platform.data) ?? [])] } : { shares: [] })
   })
 
   r.get("/", (c) => c.json(catalog.list()))

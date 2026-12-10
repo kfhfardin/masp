@@ -11,6 +11,8 @@ import { uiRoutes } from "./routes/ui.js"
 import { approvalsRoutes } from "./routes/approvals.js"
 import { usageRoutes } from "./routes/usage.js"
 import { connectorsRoutes } from "./routes/connectors.js"
+import { secretsRoutes } from "./routes/secrets.js"
+import type { GlobalSecretService } from "./services/globalSecrets.js"
 import type { ConnectorService } from "./services/catalog.js"
 import type { ConnectorCalls } from "./services/calls.js"
 import type { ConnectorFind } from "./services/find.js"
@@ -38,6 +40,8 @@ export interface AppDeps {
   connectorCalls?: ConnectorCalls | undefined
   connectorFind?: ConnectorFind | undefined
   toolNotices?: ToolNotices | undefined
+  // LLD 15 §9: the global secrets; absent in callers that do not serve them.
+  globalSecrets?: GlobalSecretService | undefined
   // LLD 15 §8.1: MASP_SHARE_NOTICE=off stops the user's local notice of shares.
   shareNotices?: boolean | undefined
   version: string
@@ -59,7 +63,7 @@ const hostnameOf = (host: string | undefined): string => {
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
+export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
@@ -93,7 +97,7 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
   app.use("/v1/*", async (c, next) => {
     const path = c.req.path, method = c.req.method
     const who = auth.identify(c.req.raw)
-    if (path === "/v1/events") auth.human(c.req.raw)
+    if (path === "/v1/events" || path.startsWith("/v1/secrets")) auth.human(c.req.raw)
     // LLD 15: the catalog is the owner's to read and control. The share route admits an Agent through its host's adapter
     // credential, or the owner (routes/connectors.ts).
     // The share notices: only a platform's own adapter credential, for that platform (as for invitations, LLD 10 §10).
@@ -192,7 +196,8 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))
   if (usage) app.route("/v1", usageRoutes(usage, auth))
-  if (connectors) app.route("/v1/connectors", connectorsRoutes(connectors, auth, connectorCalls, connectorFind, shareNotices ?? true))
+  if (connectors) app.route("/v1/connectors", connectorsRoutes(connectors, auth, connectorCalls, connectorFind, shareNotices ?? true, globalSecrets))
+  if (globalSecrets) app.route("/v1/secrets", secretsRoutes(globalSecrets))
   app.route("/v1/directory", directoryRoutes(discovery, auth))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))

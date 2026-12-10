@@ -184,7 +184,7 @@ The Port does not read the main transcript. Both hosts that expose its path say 
 
 ### 7.4 Records
 
-Additive, in schema v12 (LLD 15 is v11 and its phase 2 v13; the owner set the order, §15 Q16).
+Additive, in schema v13 (LLD 15 is v11 and its global secrets v12, built first on the owner's word of 2026-12-10; §15 Q16).
 
 | Table | Columns | Notes |
 |---|---|---|
@@ -513,12 +513,12 @@ Each earlier statement this design changes carries an amendment note directly af
 |---|---|---|
 | 01 Viability and upgrade | §1 Executive summary | Idle Claude Code and Codex threads may be woken for what a Port leaves |
 | 02 Visual architecture | §7 Wake-up and notification paths | The wake rule of §7.10 for Port-deferred items |
-| 02 Visual architecture | §14 Data model | Schema v12: Port records, `message.via`, Agents of kind `port`, `subspace.kind` `board` |
+| 02 Visual architecture | §14 Data model | Schema v13: Port records, `message.via`, Agents of kind `port`, `subspace.kind` `board` |
 | 03 HLD | §1.2 Scope | Idle wake is no longer only future work |
 | 03 HLD | §3 Terminology | The `board` kind and the reserved names `"board"` and `"board:all"` |
 | 03 HLD | §6.13 Notifier | Items go to the Port first; the wake rule for what it leaves |
 | 03 HLD | §8.4 Events | The `port.*` event family and `via: "port"` on existing events |
-| 03 HLD | §9 Data model and storage | Schema v12 and its allowed mutations |
+| 03 HLD | §9 Data model and storage | Schema v13 and its allowed mutations |
 | 04 Registration | §4.1 Entity model | A Port is an Agent of kind `port` under its thread |
 | 04 Registration | §15 Adjacent boxes | Idle wake for Port-deferred items |
 | 05 Discovery | §6.3 Rendered context | The fixed work-board line and the via-port rules sentence |

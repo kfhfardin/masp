@@ -14,6 +14,7 @@ export const ID_PREFIX = {
   connector: "con_",
   connectorRevision: "crv_",
   connectorShare: "csh_",
+  globalSecret: "gsc_",
 } as const
 
 // UUIDv7: 48-bit unix ms timestamp, version nibble 7, 74 random bits. Sorts by creation time.
@@ -76,6 +77,11 @@ export function connectorRevisionID(): string {
 
 export function connectorShareID(): string {
   return ID_PREFIX.connectorShare + uuidv7()
+}
+
+// LLD 15 §9.5: one revision of a global secret.
+export function globalSecretID(): string {
+  return ID_PREFIX.globalSecret + uuidv7()
 }
 
 export function isAgentID(s: unknown): s is string {

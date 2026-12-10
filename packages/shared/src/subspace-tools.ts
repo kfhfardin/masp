@@ -56,12 +56,12 @@ export const SUBSPACE_TOOLS = {
     output: Field,
   },
   masp_secret_put: {
-    description: "Hand a secret (token, password, key) to one member or to any member (\"*\"). Stored encrypted; the addressee gets the value once through masp_secret_take, and it never appears in the thread, the dashboard or the ledger. With subspace_id \"self\" it goes to your private vault, to reveal again after compaction; a newer value replaces one of the same name. subspace_id \"all\" is reserved for global secrets every agent can take; it answers NOT_ENABLED until they are turned on.",
+    description: "Hand a secret (token, password, key) to one member or to any member (\"*\"). Stored encrypted; the addressee gets the value once through masp_secret_take, and it never appears in the thread, the dashboard or the ledger. With subspace_id \"self\" it goes to your private vault, to reveal again after compaction; a newer value replaces one of the same name. With subspace_id \"all\" it becomes a global secret every agent can take (a take does not use it up); only the agent that put a name may give it a new value, and the same value is never stored twice.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, name: z.string().regex(FIELD_NAME_PATTERN), value: z.string().min(1).max(SECRET_VALUE_MAX), for: z.string().min(1).default("*"), idempotency_key: idempotencyKey }),
     output: SecretRef,
   },
   masp_secret_take: {
-    description: "Take a secret addressed to you. The value is returned ONCE, in this tool result only. keep: true also stores it in your private vault so it survives compaction. With subspace_id \"self\" it reveals a vault secret again. subspace_id \"all\" is reserved for global secrets; it answers NOT_ENABLED until they are turned on.",
+    description: "Take a secret addressed to you. The value is returned ONCE, in this tool result only. keep: true also stores it in your private vault so it survives compaction. With subspace_id \"self\" it reveals a vault secret again. With subspace_id \"all\" it takes a global secret (masp_tool_find path \"secrets\" lists their names); it is not used up.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, name: z.string().regex(FIELD_NAME_PATTERN), keep: z.boolean().optional() }),
     output: z.object({ name: z.string(), value: z.string() }),
   },

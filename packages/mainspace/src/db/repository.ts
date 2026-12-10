@@ -255,6 +255,27 @@ export interface ConnectorSignInRow {
   updated_at: number
 }
 
+/** LLD 15 §9.5: one revision of a global secret. Its value is the `sealed_value` row of its fingerprint. */
+export interface GlobalSecretRow {
+  id: string
+  name: string
+  fingerprint: string
+  revision: number
+  pushed_by_agent_id: string
+  via: "thread" | "port"
+  created_at: number
+  superseded_at: number | null
+  retired_at: number | null
+}
+
+export interface GlobalSecretTakeRow {
+  secret_id: string
+  agent_id: string
+  first_at: number
+  last_at: number
+  count: number
+}
+
 export interface ConnectorHealthRow {
   connector_key: string
   revision: number
@@ -324,6 +345,17 @@ export interface Repository {
   putConnectorHealth(row: ConnectorHealthRow): void
   getConnectorSignIn(url: string): ConnectorSignInRow | undefined
   putConnectorSignIn(row: ConnectorSignInRow): void
+  // LLD 15 §9: global secrets. Current means neither superseded nor retired.
+  insertGlobalSecret(row: GlobalSecretRow): void
+  currentGlobalSecret(by: { name: string } | { fingerprint: string }): GlobalSecretRow | undefined
+  listGlobalSecrets(currentOnly: boolean): GlobalSecretRow[]
+  // Compare-and-swap stamps: true only for the caller that made the change.
+  supersedeGlobalSecret(id: string, at: number): boolean
+  retireGlobalSecret(id: string, at: number): boolean
+  // Additive: returns true on this Agent's first take of this revision.
+  recordGlobalTake(secretID: string, agentID: string, at: number): boolean
+  listGlobalTakes(secretID: string): GlobalSecretTakeRow[]
+  countGlobalPushes(where: { agent_ids?: string[]; platform?: string }, since: number): number
   insertConnectorShare(row: ConnectorShareRow): void
   listConnectorShares(since: number, limit: number): ConnectorShareRow[]
   // Requests that were not refused for the rate itself, by any of these Agents or by one host, since a time.

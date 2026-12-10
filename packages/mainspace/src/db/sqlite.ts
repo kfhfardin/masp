@@ -35,7 +35,7 @@ import {
   type UsageRow,
   type UsageStateRow,
   type UsageWarningRow,
-  type ConnectorHealthRow, type ConnectorSignInRow,
+  type ConnectorHealthRow, type ConnectorSignInRow, type GlobalSecretRow, type GlobalSecretTakeRow,
   type ConnectorOwnerBlock,
   type ConnectorRevisionRow,
   type ConnectorRow,
@@ -347,6 +347,7 @@ export class SqliteRepository implements Repository {
     this.migrateV9()
     this.migrateV10()
     this.migrateV11()
+    this.migrateV12()
   }
 
   // Schema v11 (LLD 15 §6.2): the connector catalog. New tables and two agent columns only; nothing rewritten.
@@ -490,6 +491,37 @@ export class SqliteRepository implements Repository {
     if (!have.has("tools_contract")) this.db.exec(`ALTER TABLE agent ADD COLUMN tools_contract INTEGER`)
   }
 
+  // Schema v12 (LLD 15 §9.5, global secrets; owner 2026-12-10: built before LLD 16, which moves to v13). Two new tables;
+  // nothing rewritten. The value is the `sealed_value` row of the fingerprint, shared with any connector that uses it.
+  private migrateV12(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS global_secret (
+        id                  TEXT PRIMARY KEY,
+        name                TEXT NOT NULL,
+        fingerprint         TEXT NOT NULL,
+        revision            INTEGER NOT NULL,
+        pushed_by_agent_id  TEXT NOT NULL REFERENCES agent(id),
+        via                 TEXT NOT NULL CHECK (via IN ('thread', 'port')),
+        created_at          INTEGER NOT NULL,
+        superseded_at       INTEGER,
+        retired_at          INTEGER,
+        UNIQUE (name, revision)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS global_secret_name_idx ON global_secret(name) WHERE superseded_at IS NULL AND retired_at IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS global_secret_fingerprint_idx ON global_secret(fingerprint) WHERE superseded_at IS NULL AND retired_at IS NULL;
+      CREATE INDEX IF NOT EXISTS global_secret_time_idx ON global_secret(created_at);
+      CREATE TABLE IF NOT EXISTS global_secret_take (
+        secret_id   TEXT NOT NULL REFERENCES global_secret(id),
+        agent_id    TEXT NOT NULL REFERENCES agent(id),
+        first_at    INTEGER NOT NULL,
+        last_at     INTEGER NOT NULL,
+        count       INTEGER NOT NULL,
+        PRIMARY KEY (secret_id, agent_id)
+      );
+      UPDATE schema_version SET version = 12 WHERE version < 12;
+    `)
+  }
+
   insertConnector(row: ConnectorRow): void {
     try {
       this.db.prepare(`INSERT INTO connector (key, name, identity, origin, category, created_by_agent_id, created_at, retired_at, retired_by, owner_block, owner_ceiling) VALUES (@key, @name, @identity, @origin, @category, @created_by_agent_id, @created_at, @retired_at, @retired_by, @owner_block, @owner_ceiling)`).run(row)
@@ -533,9 +565,10 @@ export class SqliteRepository implements Repository {
   }
   destroyUnusedSealedValues(at: number): number {
     // The ciphertext is overwritten, the row is kept: destruction of a credential, not deletion of history. A value stays
-    // while any revision that can still be restored (its connector not retired) refers to it.
+    // while any revision that can still be restored (its connector not retired) or a current global secret refers to it.
     return this.db.prepare(`UPDATE sealed_value SET ciphertext = '', destroyed_at = ? WHERE destroyed_at IS NULL AND fingerprint NOT IN (
-      SELECT s.fingerprint FROM connector_slot s JOIN connector c ON c.key = s.connector_key WHERE c.retired_at IS NULL)`).run(at).changes
+      SELECT s.fingerprint FROM connector_slot s JOIN connector c ON c.key = s.connector_key WHERE c.retired_at IS NULL)
+      AND fingerprint NOT IN (SELECT fingerprint FROM global_secret WHERE superseded_at IS NULL AND retired_at IS NULL)`).run(at).changes
   }
   insertConnectorSlots(connectorKey: string, revision: number, slots: Record<string, string>): void {
     const insert = this.db.prepare(`INSERT INTO connector_slot (connector_key, revision, slot, fingerprint) VALUES (?, ?, ?, ?)`)
@@ -562,6 +595,39 @@ export class SqliteRepository implements Repository {
   }
   getConnectorSignIn(url: string): ConnectorSignInRow | undefined {
     return this.db.prepare(`SELECT * FROM connector_signin WHERE url = ?`).get(url) as ConnectorSignInRow | undefined
+  }
+  insertGlobalSecret(row: GlobalSecretRow): void {
+    try {
+      this.db.prepare(`INSERT INTO global_secret (id, name, fingerprint, revision, pushed_by_agent_id, via, created_at, superseded_at, retired_at)
+        VALUES (@id, @name, @fingerprint, @revision, @pushed_by_agent_id, @via, @created_at, @superseded_at, @retired_at)`).run(row)
+    } catch (error) { throw uniqueOr(error) }
+  }
+  currentGlobalSecret(by: { name: string } | { fingerprint: string }): GlobalSecretRow | undefined {
+    const [column, value] = "name" in by ? ["name", by.name] : ["fingerprint", by.fingerprint]
+    return this.db.prepare(`SELECT * FROM global_secret WHERE ${column} = ? AND superseded_at IS NULL AND retired_at IS NULL`).get(value) as GlobalSecretRow | undefined
+  }
+  listGlobalSecrets(currentOnly: boolean): GlobalSecretRow[] {
+    return this.db.prepare(`SELECT * FROM global_secret${currentOnly ? " WHERE superseded_at IS NULL AND retired_at IS NULL" : ""} ORDER BY name, revision`).all() as GlobalSecretRow[]
+  }
+  supersedeGlobalSecret(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE global_secret SET superseded_at = ? WHERE id = ? AND superseded_at IS NULL AND retired_at IS NULL`).run(at, id).changes === 1
+  }
+  retireGlobalSecret(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE global_secret SET retired_at = ? WHERE id = ? AND superseded_at IS NULL AND retired_at IS NULL`).run(at, id).changes === 1
+  }
+  recordGlobalTake(secretID: string, agentID: string, at: number): boolean {
+    const first = this.db.prepare(`INSERT INTO global_secret_take (secret_id, agent_id, first_at, last_at, count) VALUES (?, ?, ?, ?, 1) ON CONFLICT(secret_id, agent_id) DO NOTHING`).run(secretID, agentID, at, at).changes === 1
+    if (!first) this.db.prepare(`UPDATE global_secret_take SET count = count + 1, last_at = MAX(last_at, ?) WHERE secret_id = ? AND agent_id = ?`).run(at, secretID, agentID)
+    return first
+  }
+  listGlobalTakes(secretID: string): GlobalSecretTakeRow[] {
+    return this.db.prepare(`SELECT * FROM global_secret_take WHERE secret_id = ? ORDER BY first_at`).all(secretID) as GlobalSecretTakeRow[]
+  }
+  countGlobalPushes(where: { agent_ids?: string[]; platform?: string }, since: number): number {
+    const clauses = [`g.created_at >= ?`], args: unknown[] = [since]
+    if (where.agent_ids) { clauses.push(`g.pushed_by_agent_id IN (${where.agent_ids.map(() => "?").join(", ") || "NULL"})`); args.push(...where.agent_ids) }
+    if (where.platform) { clauses.push(`a.platform = ?`); args.push(where.platform) }
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM global_secret g JOIN agent a ON a.id = g.pushed_by_agent_id WHERE ${clauses.join(" AND ")}`).get(...args) as { n: number }).n
   }
   putConnectorSignIn(row: ConnectorSignInRow): void {
     this.db.prepare(`INSERT INTO connector_signin (url, state, ciphertext, updated_at) VALUES (@url, @state, @ciphertext, @updated_at)

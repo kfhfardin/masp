@@ -22,8 +22,10 @@ import { ConnectorSignIns } from "./services/signin.js"
 import { ConnectorFind } from "./services/find.js"
 import { ToolNotices } from "./services/toolNotices.js"
 import { lazyConnectorKeys } from "./services/seal.js"
+import { GlobalSecretService } from "./services/globalSecrets.js"
 import { connectorCommand } from "./connector-cli.js"
 import { exportKeys } from "./keys.js"
+import { secretsCommand } from "./secrets-cli.js"
 import { protectRooms } from "./protect.js"
 import { RoomWait, SubspaceService } from "./services/subspace.js"
 import { UsageService } from "./services/usage.js"
@@ -75,6 +77,8 @@ const USAGE = `masp ${VERSION}
       Hide a connector at one narrower set, or remove that override.
   masp connector limit <name> --ceiling all|host/<platform>|space/<key>|none
       A set no agent can widen this connector past.
+  masp secrets list | retire <name>
+      The global secrets every agent can take (LLD 15 §9): names, who put and took each. Never a value.
   masp keys export --to <new or empty directory>
       The encryption keys as plain files, for moving MainSpace to another machine or user (the system key store holds them).
   masp --version
@@ -159,6 +163,8 @@ async function main(argv: string[]): Promise<number> {
     }
     case "connector":
       return connectorCommand(server, argv.slice(1))
+    case "secrets":
+      return secretsCommand(server, argv.slice(1))
     case "dispatches":
       return listDispatches({ server, pending: argv.includes("--pending"), agent: flag(argv, "--agent"), limit: Number(flag(argv, "--limit") ?? 50) || 50 })
     default:
@@ -234,6 +240,11 @@ function serveForever(): number {
   connectors.useSignIns(signIns)
   connectorCalls.useSignIns(signIns)
   const connectorFind = new ConnectorFind(repo, connectors, hostFiles, Date.now)
+  // LLD 15 §9 (owner 2026-12-10, before LLD 16): global secrets, sealed under the connector key. The other Agents active in
+  // the last hour are told at their next request, as a queued system line that starts no turn.
+  const globalSecrets = new GlobalSecretService(repo, ledger, connectorKeys, Date.now)
+  globalSecrets.tellWith((agentIDs, text, ref) => { for (const id of agentIDs) dispatch.create(id, { text, mode: "queue" }, "system", { kind: "system", ref }) })
+  approvals.useGlobalSecrets(globalSecrets)
   connectorCalls.onFirstUse(() => connectorFind.drop())
   // LLD 15 §6.11: the notice goes the way of the other system notices: queued, at the tail of the Agent's next request.
   const toolNotices = new ToolNotices(repo, connectors, (agentID, text, ref) => { dispatch.create(agentID, { text, mode: "queue" }, "system", { kind: "system", ref }) }, Date.now)
@@ -256,7 +267,7 @@ function serveForever(): number {
   // before serving, so no request waits behind the first read and a health check right after start is answered.
   if (existsSync(join(config.dataDir, "secret.key"))) cipher.encrypt("startup", "check", "")
   if (existsSync(join(config.dataDir, "connector.key"))) connectorKeys()
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

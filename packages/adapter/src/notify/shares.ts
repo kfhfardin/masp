@@ -14,6 +14,8 @@ export function planShareNotices(shares: ShareNotice[], seen: readonly string[] 
   const known = new Set(seen)
   const notices = shares.filter((s) => !known.has(s.id)).map((s) => {
     const who = oneLine(s.handle).slice(0, 60), name = oneLine(s.name).slice(0, 40)
+    // LLD 15 §9.1: a global secret put by one of this machine's Agents. Its name only, never its value.
+    if (s.action === "secret") return { id: s.id, title: `MASP global secret ${s.result === "updated" ? "updated" : "added"}`, body: `${who} ${s.result === "updated" ? "updated" : "put"} the global secret ${name} for every agent. To retire it: masp secrets retire ${name}` }
     const what = s.result === "withdrawn" ? `${who} withdrew the common tool ${name}.` : `${who} ${VERB[s.result] ?? oneLine(s.result)} the common tool ${name} for ${REACH(s.scope)}.`
     return { id: s.id, title: "MASP common tool " + (VERB[s.result] ?? "changed"), body: `${what} To undo: masp connector off ${name}` }
   })

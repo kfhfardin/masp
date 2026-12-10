@@ -67,7 +67,7 @@ it("lists connectors, then a large connector's groups, a group's tools and one t
   expect(ok(s.find.find(codex(), { path: "github/issues/create_issue" })).tools).toEqual([{ path: "github/issues/create_issue", connector: "github", tool: "create_issue", description: "Does create issue", input_schema: schema }])
   expect(ok(s.find.find(codex(), { path: "pg" })).tools.map((x) => x.path)).toEqual(["pg/list_tables", "pg/query"])
   expect(s.find.find(codex(), { path: "nothing" })).toMatchObject({ error: "NOT_FOUND" })
-  expect(ok(s.find.find(codex(), { path: "secrets" })).note).toContain("not enabled")
+  expect(ok(s.find.find(codex(), { path: "secrets" })).note).toContain("No global secrets yet")
 })
 
 it("searches what the Agent can reach, with schemas for the best three only, in a fixed order", async () => {
