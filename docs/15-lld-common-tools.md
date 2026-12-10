@@ -808,7 +808,7 @@ The results are recorded in `TESTING.md`. Phase 1 can be released on its own.
 
 Starts only after the gate, with its own review. Each step can be released separately.
 
-1. **Global secrets** (§9), schema v13.
+1. **Global secrets** (§9), schema v12. Built 2026-12-10, before LLD 16 (owner); see the note in §9.
 2. **Managing a connector's credential**: replace and rotate a value from the dashboard or `masp connector secret` without sharing again.
 3. **A fresh sign-in through MASP**, for connectors no host is signed in to or whose host store cannot be read (§6.6, spike S4): MainSpace as the OAuth client, tokens sealed and refreshed.
 4. Optimisation found in phase 1's use, for example expiry and rotation reminders. Decided from phase 1's measurements, not designed here.
