@@ -54,6 +54,9 @@ for (const [i, sharer] of available.entries()) {
     const listings = async () => ((await get(server.baseUrl, "/v1/connectors")).json.connectors as { name: string; state: string; revision: number; scope: string | null }[])
 
     it("I80: one connector, one listing; updates in place after they come up; second listings for another account or target; nothing dead left", async () => {
+      // MainSpace first saw these entries at its start; Codex keeps a thread's creation time in whole seconds, so the sessions
+      // start a second later, or the same second could count as before the entries were seen (TOO_NEW).
+      await new Promise((r) => setTimeout(r, 1_100))
       const a = await session(own, "Sharer")
       const b = await session(other, "Other host")
       expect(await own.callTool(a, "masp_tool_share", { name })).toMatchObject({ result: "shared", connector: name })

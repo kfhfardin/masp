@@ -127,6 +127,8 @@ it("I78g: a revision that fails to connect three times in a row is rolled back, 
   // The key is rotated in the same host entry: an update in place (§6.10), shared by a session that started after it.
   hosts.claude({ tools: entry(KEY_2) })
   expect(await shareAs(base(), a1, "claude-code", { name: "tools" })).toMatchObject({ status: 409, body: { error: "TOO_NEW" } })
+  // A session that starts in the same millisecond MainSpace first saw the entry does not count as later.
+  await new Promise((r) => setTimeout(r, 20))
   const later = await registerAgent(base(), "claude-code", "i78-later", spaceA)
   const updated = await shareAs(base(), later, "claude-code", { name: "tools" })
   expect(updated).toMatchObject({ status: 200, body: { result: "updated", name: "tools" } })
