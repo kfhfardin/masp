@@ -186,7 +186,12 @@ export async function install(options: Options): Promise<{ code: number; state?:
       result.files = Object.fromEntries(filesFor(platform).map(file => [file, fileHash(file)]))
       result.status = "configured_pending_activation"
     }
-    if (!(await health(options.server))) throw new Error("MainSpace unavailable during final verification")
+    // A MainSpace just started may be busy for a moment (moving its keys into the system key store on the first start of
+    // 0.12.5), so the final check waits as the first one does rather than judging one two-second answer.
+    for (const deadline = Date.now() + 30_000; !(await health(options.server));) {
+      if (Date.now() > deadline) throw new Error("MainSpace unavailable during final verification")
+      await new Promise(resolve => setTimeout(resolve, 300))
+    }
     saveState(data, next)
     checkpoint("verified")
     if (options.watch && next.managedAll && options.command !== "reconcile") installWatcher(data, launcher)

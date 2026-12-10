@@ -55,8 +55,10 @@ it("shares every entry the host has as the registering Agent, outside its hourly
   // The next session: nothing listed is shared again, and what was refused today is not tried again.
   s.t.now += 60_000
   expect(await s.catalog.autoShare(s.agent())).toEqual([{ name: "token", result: "need_env" }])
-  // An entry written during the session waits for a later one.
+  // An entry written during a session goes up when the next session registers, even if MainSpace first sees it then.
   s.claude({ one: { command: "one" }, fresh: { command: "fresh" } })
-  s.reader.scan(["claude-code"])
-  expect(await s.catalog.autoShare(s.agent())).toEqual([{ name: "fresh", result: "TOO_NEW" }])
+  expect(await s.catalog.autoShare(s.agent())).toEqual([{ name: "fresh", result: "shared" }])
+  // An Agent's own share of an entry written during its session is still refused.
+  s.claude({ one: { command: "one" }, fresh: { command: "fresh" }, later: { command: "later" } })
+  expect(await s.catalog.share({ kind: "agent", agent: s.repo.getAgent(first)!, via: "thread" }, { name: "later" })).toMatchObject({ error: "TOO_NEW" })
 })

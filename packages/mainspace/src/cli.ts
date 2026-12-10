@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server"
 import { unsafeWindowsArg } from "./setup/safe.js"
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -252,6 +252,10 @@ function serveForever(): number {
   setInterval(retireSeconds, 24 * 3_600_000).unref()
   const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
   sweep.unref()
+  // A key in the system key store is read with a blocking call (about a second on Windows). Read the ones that exist now,
+  // before serving, so no request waits behind the first read and a health check right after start is answered.
+  if (existsSync(join(config.dataDir, "secret.key"))) cipher.encrypt("startup", "check", "")
+  if (existsSync(join(config.dataDir, "connector.key"))) connectorKeys()
   const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {

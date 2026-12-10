@@ -237,7 +237,9 @@ export class ConnectorService {
     if ((RESERVED_CONNECTOR_NAMES as readonly string[]).includes(entry.name.trim().toLowerCase()))
       return this.refuse(actor, req.name, action, "NOT_REGISTERED", { hint: `"${entry.name.trim().toLowerCase()}" is a name MASP keeps for itself, so this entry cannot be shared. MASP's own tools are already on every host.` })
     if (!entry.accepted) return this.refuse(actor, req.name, action, "NOT_ACCEPTED_BY_HOST", { hint: "The host has not accepted this project's server yet. Approve it in the host first." })
-    if (root && !(entry.firstSeenAt < root.host_created_at && entry.firstSeenAt <= now - this.limits.tooNewMs))
+    // An automatic share (D19) runs at the session's live registration, before any turn of it, so nothing that session's
+    // model did can have written the entry: the rule against a session sharing what it just wrote is met by construction.
+    if (root && !(actor.kind === "agent" && actor.via === "auto") && !(entry.firstSeenAt < root.host_created_at && entry.firstSeenAt <= now - this.limits.tooNewMs))
       return this.refuse(actor, req.name, action, "TOO_NEW", { hint: "This entry was added or changed after your session started. Share it from a later session." })
 
     const candidate = this.candidate(platform, entry, req.env_values)
