@@ -621,7 +621,7 @@ export class SqliteRepository implements Repository {
     return first
   }
   listGlobalTakes(secretID: string): GlobalSecretTakeRow[] {
-    return this.db.prepare(`SELECT * FROM global_secret_take WHERE secret_id = ? ORDER BY first_at`).all(secretID) as GlobalSecretTakeRow[]
+    return this.db.prepare(`SELECT * FROM global_secret_take WHERE secret_id = ? ORDER BY first_at, agent_id`).all(secretID) as GlobalSecretTakeRow[]
   }
   countGlobalPushes(where: { agent_ids?: string[]; platform?: string }, since: number): number {
     const clauses = [`g.created_at >= ?`], args: unknown[] = [since]

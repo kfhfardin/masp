@@ -41,7 +41,8 @@ it("stores a new name, takes it as often as needed, and tells the other active a
   expect(s.told[0]!.to).not.toContain(a.id)
   // The first take by each agent is recorded once, with how often it took it.
   const listed = s.globals.list().secrets[0]!
-  expect(listed.taken_by).toEqual([{ handle: b.handle, first_at: s.t.now, count: 2 }, { handle: c.handle, first_at: s.t.now, count: 1 }])
+  expect(listed.taken_by).toHaveLength(2)
+  expect(listed.taken_by).toEqual(expect.arrayContaining([{ handle: b.handle, first_at: s.t.now, count: 2 }, { handle: c.handle, first_at: s.t.now, count: 1 }]))
   expect(s.repo.listEvents({ since: 0, limit: 100 }).filter((e) => e.type === "secret.global_taken")).toHaveLength(2)
   expect(s.globals.names()).toEqual([{ name: "openai_key", put_by: a.handle, updated_at: s.t.now, revision: 1 }])
   expect(s.code(() => s.globals.take(b, "missing"))).toBe("NOT_FOUND")
