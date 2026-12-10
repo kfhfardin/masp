@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { expect, it } from "vitest"
-import { LOCAL_PRINCIPAL_ID, type Platform } from "@masp/shared"
+import { LOCAL_PRINCIPAL_ID, TOOL_NOTICE_REF, type Platform } from "@masp/shared"
 import { SqliteRepository } from "../src/db/sqlite.js"
 import { GlobalSecretService, PUSHER_GONE_MS } from "../src/services/globalSecrets.js"
 import { Ledger } from "../src/services/ledger.js"
@@ -17,9 +17,9 @@ function setup() {
   const ledger = new Ledger(repo)
   const registry = new RegistryService(repo, ledger, () => t.now, 600_000)
   const keys = { seal: randomBytes(32), fingerprint: randomBytes(32) }
-  const told: { to: string[]; text: string }[] = []
+  const told: { to: string[]; text: string; ref: string }[] = []
   const globals = new GlobalSecretService(repo, ledger, () => keys, () => t.now)
-  globals.tellWith((to, text) => told.push({ to, text }))
+  globals.tellWith((to, text, ref) => told.push({ to, text, ref }))
   let n = 0
   const agent = (platform: Platform = "claude-code", parent?: string) => {
     const id = `s${++n}`
@@ -37,7 +37,8 @@ it("stores a new name, takes it as often as needed, and tells the other active a
   expect(s.globals.take(b, "openai_key")).toEqual({ name: "openai_key", value: "sk-one" })
   expect(s.globals.take(b, "openai_key")).toEqual({ name: "openai_key", value: "sk-one" })
   expect(s.globals.take(c, "openai_key").value).toBe("sk-one")
-  expect(s.told).toEqual([{ to: expect.arrayContaining([b.id, c.id]), text: expect.stringContaining('the global secret "openai_key"') }])
+  // Told as a tool notice: MASP's own line, never a room message, and it wakes no one.
+  expect(s.told).toEqual([{ to: expect.arrayContaining([b.id, c.id]), text: expect.stringContaining('the global secret "openai_key"'), ref: expect.stringMatching(new RegExp(`^${TOOL_NOTICE_REF}`)) }])
   expect(s.told[0]!.to).not.toContain(a.id)
   // The first take by each agent is recorded once, with how often it took it.
   const listed = s.globals.list().secrets[0]!

@@ -1,4 +1,4 @@
-import { globalSecretID } from "@masp/shared"
+import { TOOL_NOTICE_REF, globalSecretID } from "@masp/shared"
 import type { AgentRow, GlobalSecretRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import { openValue, sealValue, secretFingerprint, type ConnectorKeys } from "./seal.js"
@@ -21,7 +21,8 @@ export class GlobalSecretService {
   private tell: Teller = () => undefined
   constructor(private readonly repo: Repository, private readonly ledger: Ledger, private readonly keys: () => ConnectorKeys, private readonly now = Date.now, private readonly activeMs = HOUR) {}
 
-  /** §9.2: the line every other active Agent gets at its next request when a secret is added or updated. */
+  /** §9.2: the line every other active Agent gets at its next request when a secret is added or updated. It goes as a
+   * tool notice (`TOOL_NOTICE_REF`): shown as MASP's own line, never framed as a room message, and it starts no turn. */
   tellWith(teller: Teller): void { this.tell = teller }
 
   /** The table of §9.4, in one transaction with its ledger event. Throws SubspaceError with the refusal. */
@@ -58,7 +59,7 @@ export class GlobalSecretService {
     }
     const { row, result } = done
     const others = this.repo.listAgents({ limit: 1000, presence: "online", presence_cutoff: now - this.activeMs }).filter((a) => a.id !== agent.id).map((a) => a.id)
-    try { this.tell(others, `[MASP] ${agent.handle} ${result === "stored" ? "put" : "updated"} the global secret "${name}". Take it when you need it: masp_secret_take {subspace_id: "all", name: "${name}"}.`, `gsecret_${name}_${row.revision}`) } catch { /* telling is never worth failing a put */ }
+    try { this.tell(others, `[MASP] ${agent.handle} ${result === "stored" ? "put" : "updated"} the global secret "${name}". Take it when you need it: masp_secret_take {subspace_id: "all", name: "${name}"}.`, `${TOOL_NOTICE_REF}secret_${name}_${row.revision}`) } catch { /* telling is never worth failing a put */ }
     return { name, result, revision: row.revision, text: `${result === "stored" ? "Stored" : "Updated"} the global secret "${name}" for every agent. Tell your user its name, never its value.` }
   }
 
