@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Common Tools: Shared MCP Connectors
 
-**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Native mode (§7) is removed (owner, 2026-12-09). The system credential store holds MainSpace's encryption keys, `connector.key` and `secret.key` (owner, 2026-12-09: Windows DPAPI and the macOS Keychain by default, libsecret on Linux with `MASP_KEY_STORE=system`). Not built in phase 1: a restriction by sandboxed session, which stays in the design but is not implemented (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 step 1, global secrets (§9), built 2026-12-10 (schema v12); the rest of phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
+**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Native mode (§7) is removed (owner, 2026-12-09). A fresh sign-in through MASP is not part of the design (D21, owner 2026-12-10). The system credential store holds MainSpace's encryption keys, `connector.key` and `secret.key` (owner, 2026-12-09: Windows DPAPI and the macOS Keychain by default, libsecret on Linux with `MASP_KEY_STORE=system`). Not built in phase 1: a restriction by sandboxed session, which stays in the design but is not implemented (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 step 1, global secrets (§9), built 2026-12-10 (schema v12); the rest of phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
 
 **What the owner asked for.** A system for common tools: an MCP connector one Agent has can be used by every Agent, in every space and on every host, at runtime, with no restart and no per-host setup; access follows a tree (all Agents, then the host, then the space); and it extends to secrets.
 
@@ -16,6 +16,7 @@
 | D6 | **No human step.** When an Agent shares a connector its user is assumed to have asked for it. MASP never sends an Agent back to a person to confirm. The owner may act and is never needed | 2026-12-07 |
 | D19 | **Every entry goes up on its own** (owner, 2026-12-08: "auto-share every entry"). When an Agent registers on any host, MainSpace shares every MCP entry that host has which the Agent could share, as that Agent, at the default set (all agents), with no tool call, no model and no owner step. Each goes through every rule of a share: an entry written during the session goes up at the next one (an automatic share runs at the session's live registration, before any turn of it, so it does not wait for MainSpace to have seen the entry earlier), an entry already listed is left as it is, the owner's off and retirement hold, a repository's entry stays in its space. Skipped: what was refused or withdrawn in the last day, and an entry whose values live only in the host's environment (its Agent shares it with `masp_tool_share`, which sends them). These shares are recorded with `via: auto` and do not count toward the Agent's hourly limit. `MASP_AUTO_SHARE=off` turns it off | 2026-12-08 |
 | D20 | **No native mode.** Agents discover and call connectors through MASP only; MASP never writes a connector into a host's configuration (§7 removed) | 2026-12-09 |
+| D21 | **No fresh sign-in through MASP.** MASP never runs an OAuth sign-in of its own. A connector that signs in is shared only with the sign-in a host already has (§6.6); one no host is signed in to is not shared | 2026-12-10 |
 | D7 | A shared connector reaches every Agent at that Agent's next update. This design and LLD 16 (the MASP Port) meet there and are built one after the other | 2026-12-07 |
 | D8 | Authentication moves with the connector: once one Agent's host is authenticated, every Agent can use it | 2026-12-07 |
 | D9 | Global secrets: an API key one Agent holds is pushed for all Agents. Every Agent can take it; no MASP surface shows it to a person | 2026-12-07 |
@@ -241,7 +242,7 @@ Children are keyed by the connector's stable `key`, never by a revision's row id
 | `PUT /v1/connectors/restrictions` | Owner | Set or clear a restriction (§8). None exists by default |
 | `PATCH /v1/connectors/{name}` | Owner | Correct the category, rename or merge groups |
 | `GET /v1/connectors/shares` | Owner | The share record |
-| Phase 2: `PUT …/credentials/{slot}`, `POST …/login` | Owner | Replace a value; a fresh sign-in |
+| Phase 2: `PUT …/credentials/{slot}` | Owner | Replace a value |
 
 Agents reach connectors only through the three tools. There is no route by which anyone sends MainSpace a command line or URL to run.
 
@@ -324,7 +325,6 @@ masp connector restrict …                        # set or clear a restriction 
 masp connector test <name>                       # start once, print tool names
 # phase 2
 masp connector secret <name> <slot>              # replace a value; prompts for it
-masp connector login <name>                      # a fresh sign-in in the browser
 ```
 
 There is no command that takes a raw command line or URL (D2).
@@ -725,7 +725,7 @@ Integration, status **pending**. Server tests run against a real `masp serve`; `
 | S1 | Do models on each host reach a tool through find and call reliably from the context line alone, including under OpenCode 2 Code Mode, and do they use their own host's connector first | §6.1, §6.5 wording |
 | S2 | Token cost of the three definitions and the context line per request, per host | §11 |
 | S3 | Result content other than text (images) through the relay and an OpenCode plugin tool; each host's own limit on tool output | §6.3 caps |
-| S4 | The MCP SDK's OAuth client against two real remote servers from a background service on Windows | Phase 2 sign-in |
+| S4 | Removed: MASP runs no sign-in of its own (D21) | — |
 | S5 | A stdio server started by the MainSpace background service on Windows: `npx` and `uvx` resolution, the minimal environment, clean stop of the process tree | §6.3 |
 | S6 | Concurrent calls through the relay and the Codex binding | §6.4 |
 | S7 | Memory of MainSpace with five connectors running `shared` | §6.3 |
@@ -777,7 +777,7 @@ Phase 1 is the common connectors, validated to work. Phase 2 is the credential w
 
 **In**: everything in §5 to §8 except what is marked phase 2. That includes the three tools and both tool-text changes, the catalog and its ten tables, running connectors, MainSpace's own inventory, the share with its checks, the copy of keys, headers and an existing sign-in (§6.6), the fingerprint, updates with validation and roll-back, the marketplace arrangement, the notice at the next update, the owner's controls and optional restrictions, the dashboard panel and the phase 1 commands.
 
-**Not in phase 1**: replacing a credential from the dashboard or CLI (in phase 1 a key is changed in the host's entry and shared again from there), a fresh sign-in through MASP, global secrets (§9). Native mode is removed (§7).
+**Not in phase 1**: replacing a credential from the dashboard or CLI (in phase 1 a key is changed in the host's entry and shared again from there), global secrets (§9). Native mode is removed (§7), and MASP runs no sign-in of its own (D21).
 
 **Order**
 
@@ -797,7 +797,7 @@ Phase 1 is the common connectors, validated to work. Phase 2 is the credential w
 | Real use (M12) | On the owner's machine, at least three real connectors shared from Claude Code are found and called from an open Codex thread and an OpenCode session with no restart, for one week of normal work, and one is updated from another host |
 | No duplicates | Sharing the same connector again from another host, under another name, creates nothing (S9 on the owner's real entries) |
 | Discovery | A model reaches the right tool in at most two finds on each host (S1, S8), and a find answers within the target |
-| Sign-in | A copied sign-in stays usable for a working day with its host idle, or sign-in connectors are moved to phase 2 (S10) |
+| Sign-in | A copied sign-in stays usable for a working day with its host idle, or sign-in connectors are not shared (S10; MASP runs no sign-in of its own, D21) |
 | Cache | The request prefix of an open session is unchanged across a share, an update and a notice on each host (I86), and across the upgrade for sessions that keep the old tool list |
 | Cost | The added tokens per request are measured with the LLD 11 counters and accepted by the owner (S2) |
 | Failures | A crashing connector, a MainSpace restart and a relay reconnect each leave the next call working or give a clear retry hint |
@@ -810,8 +810,7 @@ Starts only after the gate, with its own review. Each step can be released separ
 
 1. **Global secrets** (§9), schema v12. Built 2026-12-10, before LLD 16 (owner); see the note in §9.
 2. **Managing a connector's credential**: replace and rotate a value from the dashboard or `masp connector secret` without sharing again.
-3. **A fresh sign-in through MASP**, for connectors no host is signed in to or whose host store cannot be read (§6.6, spike S4): MainSpace as the OAuth client, tokens sealed and refreshed.
-4. Optimisation found in phase 1's use, for example expiry and rotation reminders. Decided from phase 1's measurements, not designed here.
+3. Optimisation found in phase 1's use, for example expiry and rotation reminders. Decided from phase 1's measurements, not designed here.
 
 New tests for phase 2 beyond I88 are proposed when it is reviewed (T6).
 
