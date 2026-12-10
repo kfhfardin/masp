@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Common Tools: Shared MCP Connectors
 
-**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Native mode (§7) is removed (owner, 2026-12-09). MASP refreshes a sign-in it took over and never runs a sign-in of its own (D21, owner 2026-12-10). The system credential store holds MainSpace's encryption keys, `connector.key` and `secret.key` (owner, 2026-12-09: Windows DPAPI and the macOS Keychain by default, libsecret on Linux with `MASP_KEY_STORE=system`). Not built in phase 1: a restriction by sandboxed session, which stays in the design but is not implemented (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 step 1, global secrets (§9), built 2026-12-10 (schema v12); the rest of phase 2 not built.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
+**Document 15** · proposed 2026-11-29 · rewritten as one text 2026-12-07 · **Phase 1 built on the local branch `feat/lld-15-common-tools` (owner, 2026-12-07: "start building this", "Complete LLD 15"); not released. Native mode (§7) is removed (owner, 2026-12-09). MASP refreshes a sign-in it took over and never runs a sign-in of its own (D21, owner 2026-12-10). The system credential store holds MainSpace's encryption keys, `connector.key` and `secret.key` (owner, 2026-12-09: Windows DPAPI and the macOS Keychain by default, libsecret on Linux with `MASP_KEY_STORE=system`). Not built in phase 1: a restriction by sandboxed session, which stays in the design but is not implemented (no host reports a session's mode to MainSpace). The validation gate of §15 (spikes, M12, a week of real use) is the owner's. Phase 2 step 1, global secrets (§9), built 2026-12-10 (schema v12), with the dashboard's Secrets panel. Phase 2 step 2, replacing a connector's key, built 2026-12-10 (owner: "Finish LLD 15"; I96). Phase 2 step 3 is decided from measured use and has nothing to build yet.** The rest of this sentence predates the build: and each integration test of §12 needs the owner's approval before it is written (T6).
 
 **What the owner asked for.** A system for common tools: an MCP connector one Agent has can be used by every Agent, in every space and on every host, at runtime, with no restart and no per-host setup; access follows a tree (all Agents, then the host, then the space); and it extends to secrets.
 
@@ -242,7 +242,7 @@ Children are keyed by the connector's stable `key`, never by a revision's row id
 | `PUT /v1/connectors/restrictions` | Owner | Set or clear a restriction (§8). None exists by default |
 | `PATCH /v1/connectors/{name}` | Owner | Correct the category, rename or merge groups |
 | `GET /v1/connectors/shares` | Owner | The share record |
-| Phase 2: `PUT …/credentials/{slot}` | Owner | Replace a value |
+| `PUT /v1/connectors/{name}/credentials/{slot}` (phase 2 step 2, built) | Owner | Replace a value: started with it first, then the next revision; never answered back |
 
 Agents reach connectors only through the three tools. There is no route by which anyone sends MainSpace a command line or URL to run.
 
@@ -323,8 +323,7 @@ masp connector retire <name>
 masp connector tools <name>                      # its tools, and what changed upstream and when
 masp connector restrict …                        # set or clear a restriction (§8); none by default
 masp connector test <name>                       # start once, print tool names
-# phase 2
-masp connector secret <name> <slot>              # replace a value; prompts for it
+masp connector secret <name> <slot>              # replace a value; prompts for it (phase 2 step 2, built)
 ```
 
 There is no command that takes a raw command line or URL (D2).
@@ -602,7 +601,7 @@ The candidate is started once, alone, in an empty temporary directory, with its 
 
 ## 9. Part B — Global secrets: an API key every Agent can take (phase 2)
 
-> **Built 2026-12-10 (owner: "build them before LLD 16"), schema v12, on the LLD 15 branch; not released.** Built as written below, with three differences: taking a secret back with an empty value is not built (the owner retires one; its Agent puts a new value); the launcher `masp-adapter run --secret` is not built (Q8: offered); the rules sentence is part of the common-tools sentence, so only sessions with the common-tool tools get it. The other active Agents (last hour) are told when one is put; an Agent that was not active learns it from `masp_tool_find`. Owner: `masp secrets list | retire <name>` and `GET /v1/secrets`. Tests: `globalSecretPut.test.ts`, I88.
+> **Built 2026-12-10 (owner: "build them before LLD 16"), schema v12, on the LLD 15 branch; not released.** Built as written below, with three differences: taking a secret back with an empty value is not built (the owner retires one; its Agent puts a new value); the launcher `masp-adapter run --secret` is not built (Q8: offered); the rules sentence is part of the common-tools sentence, so only sessions with the common-tool tools get it. The other active Agents (last hour) are told when one is put; an Agent that was not active learns it from `masp_tool_find`. Owner: `masp secrets list | retire <name>`, `GET /v1/secrets` and the dashboard's Secrets panel (names, who put and took each, Retire; never a value). Tests: `globalSecretPut.test.ts`, I88.
 
 **Rule (D9, D10).** An API key one Agent holds is pushed for all other Agents. It becomes a **global secret**: every Agent can take it, and no MASP surface shows it to a person. Each has one unique name, and a keyed hash, not the name, decides whether two are the same.
 
@@ -809,7 +808,7 @@ The results are recorded in `TESTING.md`. Phase 1 can be released on its own.
 Starts only after the gate, with its own review. Each step can be released separately.
 
 1. **Global secrets** (§9), schema v12. Built 2026-12-10, before LLD 16 (owner); see the note in §9.
-2. **Managing a connector's credential**: replace and rotate a value from the dashboard or `masp connector secret` without sharing again.
+2. **Managing a connector's credential**: replace and rotate a value from the dashboard or `masp connector secret` without sharing again. **Built 2026-12-10** (`ConnectorService.replaceCredential`, I96): MainSpace starts the connector with the new value first and keeps every tool in use, then writes the next revision and stops running copies, so the next call uses it. The old value stays sealed while a revision that can be restored refers to it; the host entry's old key is not taken back by a share (only the owner applies a configuration the owner replaced). A sign-in slot is never replaced: MainSpace refreshes it (D21).
 3. Optimisation found in phase 1's use, for example expiry and rotation reminders. Decided from phase 1's measurements, not designed here.
 
 New tests for phase 2 beyond I88 are proposed when it is reviewed (T6).

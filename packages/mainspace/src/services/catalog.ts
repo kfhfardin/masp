@@ -5,7 +5,7 @@ import { OAUTH_SLOT, buildToolTree, canonicalJson, resolveTree, scopeCovers, sha
 import type { HostConfigReader, HostEntry } from "./hostConfig.js"
 import type { ConnectorSignIns } from "./signin.js"
 import type { Ledger } from "./ledger.js"
-import { secretFingerprint, sealValue, type ConnectorKeys } from "./seal.js"
+import { openValue, secretFingerprint, sealValue, type ConnectorKeys } from "./seal.js"
 
 // LLD 15 §6.2, §6.8, §6.10, §6.12: the connector catalog. A share carries a name and a scope; MainSpace reads the
 // host's own entry, decides by fixed rules what the share is, and lets it in only once the connector came up and
@@ -156,14 +156,14 @@ export class ConnectorService {
     return { entry, definition, parts: connectorParts(definition, fingerprints), fingerprints, sealed, values }
   }
 
-  private writeRevision(connector: ConnectorRow, revision: number, scope: Scope, state: ConnectorRevisionRow["state"], actor: ShareActor, from: { candidate: Candidate } | { copy: ConnectorRevisionRow }, system = false, by: "agent" | "owner" = "agent"): ConnectorRevisionRow {
+  private writeRevision(connector: ConnectorRow, revision: number, scope: Scope, state: ConnectorRevisionRow["state"], actor: ShareActor, from: { candidate: Candidate } | { copy: ConnectorRevisionRow; slots?: Record<string, string>; account?: { account_hash: string; config_key: string } }, system = false, by: "agent" | "owner" = "agent"): ConnectorRevisionRow {
     const now = this.now()
     const base = "copy" in from
-      ? { definition: from.copy.definition, identity: from.copy.identity, source_hash: from.copy.source_hash, target_hash: from.copy.target_hash, version: from.copy.version, account_hash: from.copy.account_hash, config_key: from.copy.config_key, source_platform: from.copy.source_platform, source_file: from.copy.source_file, source_name: from.copy.source_name }
+      ? { definition: from.copy.definition, identity: from.copy.identity, source_hash: from.copy.source_hash, target_hash: from.copy.target_hash, version: from.copy.version, account_hash: from.account?.account_hash ?? from.copy.account_hash, config_key: from.account?.config_key ?? from.copy.config_key, source_platform: from.copy.source_platform, source_file: from.copy.source_file, source_name: from.copy.source_name }
       : { definition: JSON.stringify(from.candidate.definition), identity: from.candidate.parts.identity, source_hash: from.candidate.parts.sourceHash, target_hash: from.candidate.parts.targetHash, version: from.candidate.parts.version, account_hash: from.candidate.parts.accountHash, config_key: from.candidate.parts.configKey, source_platform: from.candidate.entry.platform, source_file: from.candidate.entry.file, source_name: from.candidate.entry.name }
     const row: ConnectorRevisionRow = { id: connectorRevisionID(), connector_key: connector.key, revision, scope_kind: scope.kind, scope_value: scope.value, state, by, ...base, pushed_by_agent_id: actor.kind === "agent" ? actor.agent.id : null, via: system ? "system" : actor.kind === "agent" ? (actor.via === "auto" ? "thread" : actor.via) : "owner", created_at: now, superseded_at: null }
     this.repo.insertConnectorRevision(row)
-    if ("copy" in from) this.repo.insertConnectorSlots(connector.key, revision, this.repo.listConnectorSlots(connector.key, from.copy.revision))
+    if ("copy" in from) this.repo.insertConnectorSlots(connector.key, revision, from.slots ?? this.repo.listConnectorSlots(connector.key, from.copy.revision))
     else {
       for (const [fingerprint, ciphertext] of Object.entries(from.candidate.sealed)) this.repo.putSealedValue(fingerprint, ciphertext, now)
       this.repo.insertConnectorSlots(connector.key, revision, from.candidate.fingerprints)
@@ -279,7 +279,7 @@ export class ConnectorService {
         // The owner put an earlier revision back over this one: an Agent does not undo that (§8.1).
         const history = this.repo.listConnectorRevisions(connector.key).filter((r) => r.by === "agent")
         if (actor.kind === "agent" && history.some((r, i) => r.config_key === parts.configKey && history[i + 1]?.via === "owner" && history[i + 1]!.config_key !== r.config_key))
-          return this.refuse(actor, req.name, "update", "OWNER_DISABLED", { ...mine, listing: connector.name, hint: "The owner put an earlier revision back; only the owner applies this one again." })
+          return this.refuse(actor, req.name, "update", "OWNER_DISABLED", { ...mine, listing: connector.name, hint: "The owner replaced this configuration (put an earlier revision back or replaced a key); only the owner applies it again." })
         // It was just rolled back: the same configuration is refused for 24 hours (§6.12).
         if (history.some((r, i) => r.config_key === parts.configKey && history[i + 1]?.via === "system" && history[i + 1]!.config_key !== r.config_key && history[i + 1]!.created_at > now - this.limits.rolledBackMs))
           return this.refuse(actor, req.name, "update", "UPDATE_WOULD_BREAK", { ...mine, listing: connector.name, failed: ["rolled_back"], hint: "This configuration failed to connect three times and was rolled back; it is refused for 24 hours." })
@@ -541,6 +541,59 @@ export class ConnectorService {
     })
     this.changed()
     return restored
+  }
+
+  /**
+   * Phase 2 step 2 (§16): the owner replaces one sealed value of a listing, a rotated key, without sharing it again. The
+   * connector must come up and connect with it and keep every tool in use; then the next revision carries it and running
+   * copies stop, so the next call uses it. A sign-in is MainSpace's own refresh (§6.6, D21), never replaced here. The
+   * old value stays sealed while a revision that can be restored refers to it, and the host entry's old key is not
+   * taken back by a later share (only the owner applies a configuration the owner replaced).
+   */
+  async replaceCredential(name: string, slot: string, value: string): Promise<{ revision: number; result: "updated" | "unchanged" } | "NOT_FOUND" | "RETIRED" | "VALIDATION" | "SIGN_IN_MANAGED" | "CONNECTOR_UNAVAILABLE" | "UPDATE_WOULD_BREAK"> {
+    const connector = this.named(name)
+    if (!connector) return "NOT_FOUND"
+    if (connector.retired_at !== null) return "RETIRED"
+    const old = this.current(connector.key)
+    if (!old || old.definition === null) return "NOT_FOUND"
+    if (slot === OAUTH_SLOT) return "SIGN_IN_MANAGED"
+    const slots = this.repo.listConnectorSlots(connector.key, old.revision)
+    if (!(slot in slots) || value.length === 0 || value.length > 16_384 || value.trim() !== value) return "VALIDATION"
+    const keys = this.keys()
+    const fingerprint = secretFingerprint(keys.fingerprint, value)
+    if (slots[slot] === fingerprint) return { revision: old.revision, result: "unchanged" }
+    const definition = JSON.parse(old.definition) as ConnectorDefinition
+    const values: Record<string, string> = {}
+    for (const [s, f] of Object.entries(slots)) {
+      if (s === slot) { values[s] = value; continue }
+      const sealed = this.repo.getSealedValue(f)
+      if (sealed === undefined) return "CONNECTOR_UNAVAILABLE"
+      values[s] = openValue(keys.seal, f, sealed)
+    }
+    if (definition.kind === "http" && definition.auth === "oauth" && this.signIns) {
+      const token = await this.signIns.token(definition.url)
+      if (token) values[OAUTH_SLOT] = token
+    }
+    let tools: ToolInfo[]
+    try { tools = await this.probe(definition, values) } catch { return "CONNECTOR_UNAVAILABLE" }
+    const held = this.repo.getConnectorTools(connector.key)
+    const used = [...new Set(this.repo.connectorUseSince(connector.key, Math.floor(this.now() / DAY) - this.limits.inUseDays).map((u) => u.tool))]
+    if (!validateUpdate(held ? (JSON.parse(held.tools) as ToolInfo[]) : [], tools, used).ok) return "UPDATE_WOULD_BREAK"
+    const next = { ...slots, [slot]: fingerprint }
+    const parts = connectorParts(definition, next)
+    const actor: ShareActor = { kind: "owner", platform: (old.source_platform ?? "opencode") as Platform }
+    const revision = this.repo.transaction(() => {
+      if (!this.repo.supersedeConnectorRevision(old.id, this.now())) return undefined
+      this.repo.putSealedValue(fingerprint, sealValue(keys.seal, fingerprint, value), this.now())
+      const row = this.writeRevision(connector, this.nextRevision(connector.key), scopeOfRow(old), "on", actor, { copy: old, slots: next, account: { account_hash: parts.accountHash, config_key: parts.configKey } })
+      this.writeTools(connector.key, row.revision, tools)
+      this.ownerEvent("connector.credential_replaced", connector, { slot, revision: row.revision, config_key: parts.configKey })
+      return row.revision
+    })
+    if (revision === undefined) return "UPDATE_WOULD_BREAK"
+    this.stop(connector.key)
+    this.changed()
+    return { revision, result: "updated" }
   }
 
   /** D15: the owner hides a connector at a narrower set (`off: true`) or removes that override (`off: false`). */

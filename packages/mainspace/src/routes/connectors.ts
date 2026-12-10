@@ -103,6 +103,15 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
     const revision = Number(c.req.param("revision"))
     return Number.isInteger(revision) && revision > 0 ? done(c, catalog.restore(c.req.param("name"), revision)) : c.json({ error: "VALIDATION", issues: [{ path: ["revision"] }] }, 400)
   })
+  // Phase 2 step 2: the owner replaces one sealed value (a rotated key). The value comes in the body and is never
+  // answered, logged or put in the ledger; the slot is one path segment, URL-encoded (`env%3AGITHUB_TOKEN`).
+  r.put("/:name/credentials/:slot", async (c) => {
+    const body = await c.req.json().catch(() => ({})) as { value?: unknown }
+    if (typeof body.value !== "string") return c.json({ error: "VALIDATION", issues: [{ path: ["value"] }] }, 400)
+    const outcome = await catalog.replaceCredential(c.req.param("name"), c.req.param("slot"), body.value)
+    if (typeof outcome === "object") return c.json({ ok: true, ...outcome })
+    return c.json({ error: outcome }, outcome === "NOT_FOUND" ? 404 : outcome === "VALIDATION" ? 400 : outcome === "CONNECTOR_UNAVAILABLE" ? 502 : 409)
+  })
   // The set is one path segment, URL-encoded: `host%2Fcodex`, `space%2F<key>`.
   r.put("/:name/override/:scope", async (c) => {
     const body = await c.req.json().catch(() => ({})) as { off?: unknown; from_platform?: unknown; from_name?: unknown }

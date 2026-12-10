@@ -77,6 +77,8 @@ const USAGE = `masp ${VERSION}
       Hide a connector at one narrower set, or remove that override.
   masp connector limit <name> --ceiling all|host/<platform>|space/<key>|none
       A set no agent can widen this connector past.
+  masp connector secret <name> <slot>
+      Replace one sealed value of a connector (a rotated key) without sharing again. Prompted for, never shown.
   masp secrets list | retire <name>
       The global secrets every agent can take (LLD 15 §9): names, who put and took each. Never a value.
   masp keys export --to <new or empty directory>

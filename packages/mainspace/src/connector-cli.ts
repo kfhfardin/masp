@@ -1,5 +1,30 @@
 import { json } from "./send.js"
 
+/** A value typed with no echo when stdin is a terminal, else stdin read whole (one trailing newline dropped). Never an argument, so it is in no shell history. */
+export async function readValue(prompt: string, input: NodeJS.ReadStream = process.stdin, write: (s: string) => void = (s) => process.stderr.write(s)): Promise<string> {
+  if (!input.isTTY) {
+    let text = ""
+    for await (const chunk of input) text += String(chunk)
+    return text.replace(/\r?\n$/, "")
+  }
+  write(prompt)
+  input.setRawMode(true)
+  input.resume()
+  return await new Promise<string>((resolve, reject) => {
+    let value = ""
+    const done = (fn: () => void) => { input.setRawMode(false); input.pause(); input.off("data", onData); write("\n"); fn() }
+    const onData = (chunk: Buffer) => {
+      for (const ch of chunk.toString("utf8")) {
+        if (ch === "\r" || ch === "\n") return done(() => resolve(value))
+        if (ch === "\u0003") return done(() => reject(new Error("cancelled")))
+        if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1)
+        else value += ch
+      }
+    }
+    input.on("data", onData)
+  })
+}
+
 // `masp connector …` (LLD 15 §6.7): the owner's command-line face of the connector catalog, over the same HTTP the
 // dashboard uses. No command takes a raw command line or URL (D2): a share names an entry a host already has.
 
@@ -8,7 +33,7 @@ type Share = { created_at: number; handle: string | null; platform: string; via:
 
 const flag = (argv: string[], name: string): string | undefined => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined }
 const when = (at: number): string => new Date(at).toISOString().replace("T", " ").slice(0, 16)
-const USAGE = "usage: masp connector list | shares [--since 1h|24h|7d|30d] | inventory | tools <name> | share --from <host> <name> [--scope all|host] | off <name> | on <name> | retire <name> | restore <name> <revision> | override <name> --scope <set> (--off | --remove | --from <host> <entry>) | restrict [--connector x] [--tool y] [--host p] [--space k] | restrict --clear <id> | limit <name> --ceiling <set>|none"
+const USAGE = "usage: masp connector list | shares [--since 1h|24h|7d|30d] | inventory | tools <name> | share --from <host> <name> [--scope all|host] | off <name> | on <name> | retire <name> | restore <name> <revision> | override <name> --scope <set> (--off | --remove | --from <host> <entry>) | restrict [--connector x] [--tool y] [--host p] [--space k] | restrict --clear <id> | limit <name> --ceiling <set>|none | secret <name> <slot>"
 
 export async function connectorCommand(server: string, argv: string[], out: (line: string) => void = console.log): Promise<number> {
   const base = `${server}/v1/connectors`
@@ -96,6 +121,15 @@ export async function connectorCommand(server: string, argv: string[], out: (lin
       }
       const r = await json<{ id?: number }>(`${base}/restrictions`, body(set, "PUT"))
       return report(r, `restriction ${r.body?.id} set`)
+    }
+    case "secret": {
+      // Phase 2 step 2: replace one sealed value (a rotated key) without sharing again; the value is prompted for, never an argument.
+      const slot = argv[2]
+      if (!name || !slot) { console.error(USAGE); return 2 }
+      let value: string
+      try { value = await readValue(`New value for ${slot} of ${name} (not shown): `) } catch { console.error("cancelled"); return 1 }
+      const r = await json<{ revision?: number; result?: string }>(`${at(name)}/credentials/${encodeURIComponent(slot)}`, body({ value }, "PUT"), 120_000)
+      return report(r, r.body?.result === "unchanged" ? `${name}: ${slot} already holds that value` : `${name}: ${slot} replaced; revision ${r.body?.revision} is in use from the next call`)
     }
     case "limit": {
       const ceiling = flag(argv, "--ceiling")

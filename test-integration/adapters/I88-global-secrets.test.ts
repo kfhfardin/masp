@@ -73,8 +73,12 @@ describe.skipIf(available.length < 2)(`[${available.map((h) => h.platform).join(
     const events = (await get(server.baseUrl, "/v1/events?limit=500")).json as { events: { type: string }[] }
     expect(events.events.filter((e) => e.type === "secret.global_taken")).toHaveLength(sessions.length * (sessions.length - 1))
 
+    // The dashboard's Secrets panel (owner 2026-12-10) reads the same owner route; the page itself holds no value.
+    const page = await (await fetch(server.baseUrl + "/")).text()
+    expect(page).toContain('id="view-secrets"')
+    expect(page).toContain('fetch("/v1/secrets")')
     // No route, page, log or ledger row has a value; the database holds only sealed copies.
-    const everything = JSON.stringify([listed, events, (await get(server.baseUrl, "/v1/connectors")).json]) + (await (await fetch(server.baseUrl + "/")).text()) + output
+    const everything = JSON.stringify([listed, events, (await get(server.baseUrl, "/v1/connectors")).json]) + page + output
       + readFileSync(join(server.dataDir, "masp.db")).toString("latin1")
     for (const value of Object.values(values)) expect(everything).not.toContain(value)
   }, 300_000)
