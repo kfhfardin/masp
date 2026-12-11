@@ -264,12 +264,13 @@ export class DispatchService {
       })
       return { row: r, created: true }
     })
+    // LLD 16 §7.1: the Port is told in the caller's own transaction, so the receipt the caller gets already knows the route,
+    // and a fan-out that rolls back takes the route with it.
+    if (row.created) { try { this.port?.created(row.row) } catch { /* a Port that cannot take it leaves the dispatch to the rules below */ } }
     if (row.created) queueMicrotask(() => {
+      if (this.waiters.size === 0) return
       // A subspace fan-out may be nested in an outer transaction which subsequently rolls back.
-      if (!this.port && this.waiters.size === 0) return
-      if (!this.repo.getDispatch(row.row.id)) return
-      try { this.port?.created(row.row) } catch { /* a Port that cannot take it leaves the dispatch to the rules below */ }
-      for (const w of [...this.waiters]) w(row.row)
+      if (this.repo.getDispatch(row.row.id)) for (const w of [...this.waiters]) w(row.row)
     })
     return { dispatch: this.toPublic(row.row), created: row.created }
   }

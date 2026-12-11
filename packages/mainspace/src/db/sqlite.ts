@@ -726,7 +726,7 @@ export class SqliteRepository implements Repository {
   }
   bumpPortItemStatus(id: string, seq: number): void { this.db.prepare(`UPDATE port_item SET status_seq = ? WHERE id = ?`).run(seq, id) }
   nextPortOrderNo(agentID: string): number {
-    return (this.db.prepare(`SELECT COALESCE(MAX(order_no), 0) + 1 AS n FROM port_wake WHERE agent_id = ?`).get(agentID) as { n: number }).n
+    return (this.db.prepare(`SELECT COALESCE(MAX(order_no), 0) + 1 AS n FROM port_item WHERE agent_id = ?`).get(agentID) as { n: number }).n
   }
   private wake = (r: PortWakeRow | undefined): PortWakeRow | undefined => r && { ...r, text: this.unseal(`pwk|${r.id}`, r.text) }
   insertPortWake(row: PortWakeRow): void {

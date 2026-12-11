@@ -51,12 +51,15 @@ export interface RouteFacts {
   // Addressed to this Agent by handle, or the only other Agent in the room.
   explicit: boolean
   severe: boolean
+  // The thread itself asked last in this room and its question went to the sender's Port: this message answers it, and
+  // an answer goes to whoever asked.
+  answering: boolean
 }
 export type Route = "direct" | "port" | "sweep"
 export function routeFor(f: RouteFacts): Route {
   if (!f.enabled || f.kind === "other" || f.continuous) return "direct"
   if (f.kind === "message" && f.messageKind !== "say") return "direct"
-  if (f.waiting || f.steerable) return "direct"
+  if (f.waiting || f.steerable || f.answering) return "direct"
   if (!f.workerAlive) return "direct"
   if (f.kind !== "message") return "port"
   if (f.explicit || f.severe) return "port"
@@ -201,6 +204,13 @@ export class PortService {
       waiting: row.subspace_id !== null && this.dispatch.waitingIn(row.subspace_id, agent.id),
       steerable: agent.platform === "opencode" && this.inTurn(agent, now),
       explicit: to ? to.includes(agent.id) : !board && members.length === 2,
+      answering: (() => {
+        if (!message || !row.subspace_id) return false
+        // The recipient's own latest message here, written by the thread itself within the hour, went to this sender's Port:
+        // what the sender (or its Port) says next is the answer.
+        const own = this.repo.latestMessages(row.subspace_id, "say", 40, message.seq - 1).reverse().find(m => m.sender === agent.id)
+        return own !== undefined && !own.via && now - own.created_at < HOUR && this.repo.findPortRoute(own.id, row.sender)?.route === "port"
+      })(),
       severe: (message?.text ?? "").split("\n", 1)[0]!.trim() === SEVERITY_MARK,
     }
   }
