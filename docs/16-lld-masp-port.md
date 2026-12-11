@@ -249,7 +249,7 @@ With the trail, a Port asked "what is @x doing, and why did it drop the retry?" 
 | Only what changed | Every read passes `since`. What the brief already holds is not read again |
 | The summary first | It reads the trail's summary and an item's `need` line. It opens the recent trail, a room's messages or a file only when the summary cannot answer |
 | One question, one bounded context | A job starts from the fixed text and the brief. Nothing is carried from an earlier job except within a reused warm session, and a session is replaced once it reaches the job cap |
-| Capped reads | A Port key gets at most 4,000 characters per read and at most 12 MASP reads per job. A larger result comes cut, with a cursor it must have a reason to follow |
+| Pages, not a hard cap | A view (a board, a room's unread, a list) comes in pages of 4,000 characters, which is enough for the latest. Long content is not cut off: when the question needs a long message, a long thread or the past, the Port follows the cursor and reads on. There is no fixed number of reads. What bounds a job is its one overall limit (§7.12: turns, input tokens, time), and a Port that reaches it leaves the rest as an item |
 | Nothing unasked | It does not watch, poll, subscribe, summarise for later or post status of its own. MASP writes status from hooks |
 | Few jobs at once | At most `MASP_PORT_CONCURRENCY` (default 3) Port sessions run at a time on one machine. The rest queue, explicit asks first. So a burst of messages cannot start dozens of host sessions |
 | Batched | Everything waiting for one Agent goes into its next job; a second job for it never runs beside the first |
@@ -494,7 +494,7 @@ The owner sees an item's kind, state and times and a trail's size, never `need` 
 | Severe sweeps | One per Agent per hour | §7.6 |
 | Progress and trail writes | At most every 15 seconds per Agent | |
 | Port sessions at once | `MASP_PORT_CONCURRENCY`, default 3 per machine | The rest queue, explicit asks first (§7.4) |
-| A Port's reads | 4,000 characters a read, 12 MASP reads a job | §7.4 |
+| A Port's reads | Pages of 4,000 characters, continued by cursor as far as the question needs | No count of reads; the per-job limit is the bound (§7.4) |
 | Switch | `MASP_PORT`: `on` (default, every Agent) or `off` | With `off` there is no Port, no trail and no work order, and messages follow today's rules |
 
 A continuous room's own budget and pace (LLD 14 Part B) count a Port answer like any message of that Agent.
