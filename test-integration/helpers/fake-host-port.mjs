@@ -5,8 +5,10 @@
 //   [[port:item KIND|NEED]]     the Port leaves an item for the thread (answer, decide, do or review)
 //   [[port:digest TEXT]]        the one line the thread is told
 //   [[port:fail]]               the Port ends with no result
-//   [[thread:call TOOL {json}]] a woken or resumed thread calls that MASP tool
-//   [[thread:step KIND TARGET]] a woken or resumed thread takes one step (read, edit, command …)
+//   [[port:item-if HANDLE KIND|NEED]]  the same, only in the Port of that Agent
+//   <<thread:call TOOL {json}>> a woken or resumed thread calls that MASP tool
+//   <<thread:step KIND TARGET>> a woken or resumed thread takes one step (read, edit, command …)
+// (a thread's directives use other brackets so one can stand inside an item's need)
 // The fake `claude -p` of the Claude Code harness runs these itself; the Codex and OpenCode harnesses turn the same plan
 // into the replies of their loopback models, so the real engines make the calls.
 import { execFileSync } from "node:child_process"
@@ -15,7 +17,7 @@ import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
-const DIRECTIVE = /\[\[(port|thread):(call|item|digest|fail|step)(?: ([^\]]*?))?\]\]/g
+const DIRECTIVE = /\[\[(port):(call|item-if|item|digest|fail)(?: ((?:[^\]]|\](?!\]))*?))?\]\]|<<(thread):(call|step)(?: ((?:[^>]|>(?!>))*?))?>>/g
 
 // The nearest room and message named before a position in the text (the brief names both with each question).
 function placeOf(text, at) {
@@ -28,13 +30,19 @@ function placeOf(text, at) {
 // What a text asks the stand-in to do. Pure.
 export function plan(text, who = "port") {
   // A brief shows a question twice, in its room and under its questions: only the questions are what was asked.
+  const me = /You are the port of (@[\w-]+)\./.exec(text)?.[1]
   const asked = text.lastIndexOf("## Questions")
   if (who === "port" && asked >= 0) text = text.slice(asked)
+  // A work order carries a need as JSON text: its quotes are escaped there.
+  if (who === "thread") text = text.replaceAll('\\"', '"')
   const calls = [], items = [], steps = []
   let digest, fail = false
-  for (const m of text.matchAll(DIRECTIVE)) {
+  for (const found of text.matchAll(DIRECTIVE)) {
+    const m = found[1] ? [found[0], found[1], found[2], found[3]] : [found[0], found[4], found[5], found[6]]
     if (m[1] !== who) continue
-    const place = placeOf(text, m.index), body = (m[3] ?? "").trim()
+    const place = placeOf(text, found.index)
+    let body = (m[3] ?? "").trim()
+    if (m[2] === "item-if") { const space = body.indexOf(" "); if (body.slice(0, space) !== me) continue; body = body.slice(space + 1); m[2] = "item" }
     if (m[2] === "fail") fail = true
     else if (m[2] === "digest") digest = body
     else if (m[2] === "step") { const [kind, ...target] = body.split(" "); steps.push({ kind, target: target.join(" ") }) }

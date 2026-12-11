@@ -54,7 +54,7 @@ export class NativeHost {
   private portOutput(input: Json): Json[] | undefined {
     const items = input.input as Json[]
     const text = items.filter(item => item.role === "user").flatMap(item => Array.isArray(item.content) ? (item.content as Json[]).map(c => typeof c.text === "string" ? c.text : "") : [typeof item.content === "string" ? item.content : ""]).join("\n")
-    const port = text.includes("You are a MASP Port"), order = !port && text.includes(WORK_ORDER_MARK) && text.includes("[[thread:")
+    const port = text.includes("You are a MASP Port"), order = !port && text.includes(WORK_ORDER_MARK) && text.includes("<<thread:")
     if (!port && !order) return undefined
     const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }
     const done = items.filter(item => item.type === "function_call_output").length

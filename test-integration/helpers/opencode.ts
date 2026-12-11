@@ -108,13 +108,13 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
   // final message.
   const portRuns: PortRun[] = []
   const portReply = (body: string): ModelReply | undefined => {
-    if (!body.includes("You are a MASP Port") && !(body.includes(WORK_ORDER_MARK) && body.includes("[[thread:"))) return undefined
+    if (!body.includes("You are a MASP Port") && !(body.includes(WORK_ORDER_MARK) && body.includes("<<thread:"))) return undefined
     let messages: { role?: string; content?: unknown }[]
     try { messages = (JSON.parse(body) as { messages?: { role?: string; content?: unknown }[] }).messages ?? [] } catch { return undefined }
     const textOf = (content: unknown): string => typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : "").join("\n") : ""
     const text = messages.filter((m) => m.role === "user" || m.role === "system").map((m) => textOf(m.content)).join("\n")
     const port = text.includes("You are a MASP Port")
-    if (!port && !(text.includes(WORK_ORDER_MARK) && text.includes("[[thread:"))) return undefined
+    if (!port && !(text.includes(WORK_ORDER_MARK) && text.includes("<<thread:"))) return undefined
     const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }
     const done = messages.filter((m) => m.role === "tool").length
     if (done === 0) portRuns.push({ kind: port ? "port" : "resume", prompt: text, calls: p.calls })

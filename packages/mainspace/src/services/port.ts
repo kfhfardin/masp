@@ -227,7 +227,8 @@ export class PortService {
   }
   private inTurn(agent: AgentRow, now: number): boolean {
     const turn = this.repo.getAgentTurn(agent.id)
-    if (turn?.started_at && (turn.ended_at === null || turn.ended_at < turn.started_at) && now - turn.updated_at < 30 * 60_000) return true
+    // A host that reports its turns says so itself. One that has not yet is taken to be in a turn while it was just seen.
+    if (turn?.started_at) return (turn.ended_at === null || turn.ended_at < turn.started_at) && now - turn.updated_at < 30 * 60_000
     return agent.platform === "opencode" ? false : now - agent.last_seen < IN_TURN_MS && !this.closed(agent)
   }
   private closed(agent: AgentRow): boolean {
