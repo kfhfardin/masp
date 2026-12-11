@@ -27,6 +27,6 @@ Unit tests in `test/`, listed in `TESTING.md`. Real I/O: I40 (onboarding), I41 (
 
 ## LLD 16
 
-- `steps.ts`: `turnFromRollout` (**core**, `test/turnFromRollout.test.ts`): the steps and the text of the last turn from the rollout's tail. Host limit: Codex has no hook for a tool call, so a turn's steps are known at its end.
+- `steps.ts`: `turnFromRollout` (**core**, `test/usageFromRollout.test.ts`): the steps and the text of the last turn from the rollout's tail. Host limit: Codex has no hook for a tool call, so a turn's steps are known at its end.
 - `adapter.ts`: `handle` reports the turn's start at `UserPromptSubmit` and, at `Stop`, what the rollout shows since the last report (`trail.json` in the thread's directory keeps the offset), with the turn's end unless the Stop is held open. `hook.ts`: in a Port session the hook answers `{}` and does nothing.
 - Host limit: an idle open Codex thread cannot be woken; its work order waits for its next prompt (`held: host_cannot_wake`). A closed thread is resumed by the worker. Codex itself refuses a second writer on a thread.
