@@ -1,3 +1,6 @@
+import { WORK_ORDER_MARK } from "@masp/shared"
+// @ts-expect-error a plain module shared with the fake `claude` of the Claude Code harness
+import { plan } from "../helpers/fake-host-port.mjs"
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { createServer } from "node:http"
 import { createInterface } from "node:readline"
@@ -44,6 +47,23 @@ export class NativeHost {
   // LLD 11: what the loopback model reports for each response (OpenAI Responses usage: cached tokens inside input_tokens).
   usage: Json = { input_tokens: 10, output_tokens: 5, total_tokens: 15 }
   responder: (input: Json) => Json[] = () => [{ type: "message", id: "msg_done", role: "assistant", status: "completed", content: [{ type: "output_text", text: "done", annotations: [] }] }]
+  // LLD 16: what each Port session (`codex exec`) and each thread resumed with a work order was given and did. The loopback
+  // model follows the plan the test wrote into the text (helpers/fake-host-port.mjs): one MASP tool call a request, then
+  // the final message.
+  readonly portRuns: { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] = []
+  private portOutput(input: Json): Json[] | undefined {
+    const items = input.input as Json[]
+    const text = items.filter(item => item.role === "user").flatMap(item => Array.isArray(item.content) ? (item.content as Json[]).map(c => typeof c.text === "string" ? c.text : "") : [typeof item.content === "string" ? item.content : ""]).join("\n")
+    const port = text.includes("You are a MASP Port"), order = !port && text.includes(WORK_ORDER_MARK) && text.includes("[[thread:")
+    if (!port && !order) return undefined
+    const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }
+    const done = items.filter(item => item.type === "function_call_output").length
+    if (done === 0) this.portRuns.push({ kind: port ? "port" : "resume", prompt: text, calls: p.calls })
+    const call = p.calls[done]
+    if (call) return [{ type: "function_call", id: `fc_port_${this.modelInputs.length}`, call_id: `call_port_${this.modelInputs.length}`, namespace: "mcp__masp", name: call.tool, arguments: JSON.stringify(call.args) }]
+    const final = port ? (p.fail ? "I have no result." : JSON.stringify(p.result)) : "Done with the work order."
+    return [{ type: "message", id: `msg_port_${this.modelInputs.length}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: final, annotations: [] }] }]
+  }
   private model = createServer(async (req, res) => {
     if (!req.url?.includes("responses")) { res.writeHead(404).end(); return }
     let text = ""
@@ -52,7 +72,7 @@ export class NativeHost {
     this.modelInputs.push(input)
     const lastUser = (input.input as Json[]).filter(item => item.role === "user").at(-1)
     const call = [...this.calls].find(([marker]) => JSON.stringify(lastUser).includes(marker))
-    const output = call ? (call[1].sent ? [] : [{ type: "function_call", id: "fc_" + call[0], call_id: call[0], namespace: "mcp__masp", name: call[1].name, arguments: JSON.stringify(call[1].args) }]) : this.responder(input)
+    const output = call ? (call[1].sent ? [] : [{ type: "function_call", id: "fc_" + call[0], call_id: call[0], namespace: "mcp__masp", name: call[1].name, arguments: JSON.stringify(call[1].args) }]) : this.portOutput(input) ?? this.responder(input)
     if (call) call[1].sent = true
     res.writeHead(200, { "content-type": "text/event-stream" })
     const emit = (type: string, data: Json) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -14,7 +14,7 @@ import { command, findExecutable } from "../install/process.js"
 // The thread's session and its hooks have no part in starting a Port, so a Port does not depend on its thread running.
 
 export interface Ran { code: number | null; stdout: string; stderr: string; timedOut: boolean }
-export interface Run { output: string; input_tokens: number; output_tokens: number; error?: string }
+export interface Run { output: string; input_tokens: number; output_tokens: number; error?: string; detail?: string }
 export interface Host {
   // One Port session: the fixed instructions, then the brief with its questions. Returns the session's final text.
   port(claim: PortJobClaim, prompt: string, ctx: Ctx): Promise<Run>
@@ -43,6 +43,9 @@ const cwdOf = (directory: string) => (existsSync(directory) ? directory : tmpdir
 const portEnv = (ctx: Ctx, claim: { agent_id: string }, key?: string): NodeJS.ProcessEnv => ({ ...ctx.env, [PORT_SESSION_ENV]: "1", [PORT_AGENT_ENV]: claim.agent_id, MASP_SERVER: ctx.server, MASP_DATA_DIR: ctx.data, ...(key ? { [PORT_KEY_ENV]: key } : {}) })
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
 const fail = (ran: Ran, what: string): string => (ran.timedOut ? "port_timeout" : ran.code === null ? `${what}_not_started` : `${what}_exit_${ran.code}`)
+const detail = (ran: Ran) => (ran.code === 0 && !ran.timedOut ? {} : { detail: `${ran.stderr.slice(-800)}
+--- stdout ---
+${ran.stdout.slice(-2400)}` })
 
 // ---- Claude Code: `claude -p`, the user's login, no user hooks, read-only tools and the MASP tools ----
 const claudeBin = (env: NodeJS.ProcessEnv) => findExecutable("claude", env.MASP_PORT_CLAUDE_BIN ?? env.CLAUDE_BIN) ?? findExecutable("claude", join(home(env), ".local", "bin", process.platform === "win32" ? "claude.exe" : "claude"))
@@ -54,7 +57,7 @@ function claudeRun(ran: Ran): Run {
   return {
     output: typeof body?.result === "string" ? body.result : ran.stdout,
     input_tokens: num(usage.input_tokens) + num(usage.cache_creation_input_tokens) + num(usage.cache_read_input_tokens), output_tokens: num(usage.output_tokens),
-    ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "claude") }),
+    ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "claude") }), ...detail(ran),
   }
 }
 const claude: Host = {
@@ -100,7 +103,7 @@ function codexRun(ran: Ran, last: string): Run {
   }
   let text = ""
   try { text = readFileSync(last, "utf8") } catch { text = ran.stdout }
-  return { output: text, input_tokens: input, output_tokens: output, ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "codex") }) }
+  return { output: text, input_tokens: input, output_tokens: output, ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "codex") }), ...detail(ran) }
 }
 const toml = (path: string) => JSON.stringify(path.replace(/\\/g, "/"))
 const codex: Host = {
@@ -146,7 +149,7 @@ function openCodeRun(ran: Ran): Run {
       if (part?.tokens) { input += num(part.tokens.input) + num(part.tokens.cache?.read) + num(part.tokens.cache?.write); output += num(part.tokens.output) }
     } catch { /* not an event line */ }
   }
-  return { output: text || ran.stdout, input_tokens: input, output_tokens: output, ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "opencode") }) }
+  return { output: text || ran.stdout, input_tokens: input, output_tokens: output, ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "opencode") }), ...detail(ran) }
 }
 const opencode: Host = {
   async port(claim, prompt, ctx) {
@@ -183,6 +186,11 @@ export function outcomeOf(run: Run): PortJobOutcome {
   return { result: result ?? null, input_tokens: run.input_tokens, output_tokens: run.output_tokens, ...(result ? {} : { error: (run.error ?? "no_result").slice(0, 200) }), ...(trail ? { trail_summary: trail } : {}) }
 }
 
+// Why a Port session or a resume did not end well, for `doctor` and for whoever looks: the host's own last words. Kept short.
+function note(scratch: string, entry: Record<string, unknown>): void {
+  try { appendFileSync(join(scratch, "errors.log"), JSON.stringify({ at: Date.now(), ...entry }) + String.fromCharCode(10)) } catch { /* nowhere to note it */ }
+}
+
 const active = new Set<Promise<void>>()
 export const portIdle = (): Promise<unknown> => Promise.all([...active])
 
@@ -201,6 +209,7 @@ export async function portRound(data: string, server: string, env: NodeJS.Proces
       track((async () => {
         let run: Run
         try { run = await hosts[platform].port(claim, renderBrief(claim.brief), ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
+        if (run.error) note(scratch, { job: claim.job_id, platform, error: run.error, detail: run.detail })
         await portJobResult(server, headers, claim.job_id, outcomeOf(run))
       })())
     }
@@ -208,6 +217,7 @@ export async function portRound(data: string, server: string, env: NodeJS.Proces
       track((async () => {
         let run: Run
         try { run = await hosts[platform].resume(wake, ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
+        if (run.error) note(scratch, { wake: wake.wake_id, platform, error: run.error, detail: run.detail })
         const outcome: PortWakeOutcome = { ok: !run.error, input_tokens: run.input_tokens, output_tokens: run.output_tokens, ...(run.error ? { reason: run.error } : {}) }
         await portWakeResult(server, headers, wake.wake_id, outcome)
       })())

@@ -29,13 +29,13 @@ for (const h of harnesses) it.skipIf(!h.available())(`I82 [${h.platform}]: a que
     const agentsBefore = ((await get(server.baseUrl, "/v1/agents?limit=200")).json.agents as Agent[]).length
 
     // The worker's first round finds nothing; from then MainSpace knows a Port can be started on this host.
-    expect(rig.portRound(server.baseUrl)).toMatchObject({ code: 0 })
+    expect(await rig.portRound(server.baseUrl)).toMatchObject({ code: 0 })
     const say = `[[port:call masp_subspace_say {"subspace_id":"$room","text":"I82: the fix is on fix/cb."}]] [[port:digest told ${A.handle} the fix is on fix/cb]]`
     const receipt = await rig.callTool(a, "masp_subspace_say", { subspace_id: room, text: `Which branch has the callback fix? ${say}` })
     expect((receipt.delivery as Delivery[])[0]).toMatchObject({ to: B.handle, state: "to_port" })
 
     // One round: the Port session runs on this host and answers as the thread.
-    const round = rig.portRound(server.baseUrl)
+    const round = await rig.portRound(server.baseUrl)
     expect(round.code, round.out).toBe(0)
     await waitFor(async () => {
       const read = await rig!.callTool(a, "masp_subspace_read", { subspace_id: room, since_seq: 0 })

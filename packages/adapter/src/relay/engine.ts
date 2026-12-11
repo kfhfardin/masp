@@ -179,7 +179,7 @@ export async function createEngine(opts: { origin: string }): Promise<RelayEngin
     },
     async call(request, ctx) {
       if (!names.has(request.name)) return failure("UNKNOWN_TOOL")
-      if (bind && state === "connecting") await connectionTask
+      if ((bind || PORT_KEY) && state === "connecting") await connectionTask
       if (ctx.signal.aborted) return failure("REQUEST_CANCELLED")
       if (state !== "ready" || !client) return failure(state === "auth_required" ? "AUTH_REQUIRED" : state === "incompatible" ? "INCOMPATIBLE_RELEASE" : "MAINSPACE_UNAVAILABLE")
       const sideCall = SIDE_CALLS.has(request.name)

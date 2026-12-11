@@ -15,7 +15,7 @@ import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sd
 import type { AdapterHarness, HostSession, Rewake, Rig, Seed } from "./harness.js"
 import { installCredentials, waitFor } from "../helpers/server.js"
 import { recordOutcome } from "../helpers/approval-outcome.js"
-import { configureHarnessAdapter, harnessCommand, runNode, runtime, versionExecutable } from "../helpers/universal.js"
+import { configureHarnessAdapter, harnessCommand, installedCli, runNode, runtime, versionExecutable } from "../helpers/universal.js"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
 const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse", "PostToolUse", "PreCompact"]
@@ -256,7 +256,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     }
   }
 
-  portRound(serverUrl: string): { code: number; out: string } { const r = harnessCommand(this.home, this.env, ["port", "--server", serverUrl]); return { code: r.code, out: r.out + r.err } }
+  async portRound(serverUrl: string): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], this.env, this.home); return { code: r.code, out: r.out + r.err } }
   portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] {
     const file = join(this.home, "bin", "port.log")
     return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }) : []

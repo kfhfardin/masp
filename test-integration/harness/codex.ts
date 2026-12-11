@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { NativeHost, codexBinary, type Json } from "../codex/native.js"
 import { waitFor } from "../helpers/server.js"
-import { runNode } from "../helpers/universal.js"
+import { installedCli, runNode } from "../helpers/universal.js"
 import { recordOutcome } from "../helpers/approval-outcome.js"
 import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
 
@@ -92,6 +92,24 @@ class CodexRig implements Rig {
   async callTool(s: HostSession, name: string, input: Json): Promise<Json> {
     await this.host.call("thread/resume", { threadId: this.native(s) })
     return this.host.tool(this.native(s), name, input)
+  }
+  async portRound(serverUrl: string): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], this.host.env, this.home); return { code: r.code, out: r.out + r.err } }
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] { return this.host.portRuns }
+  async endSession(s: HostSession): Promise<void> { await this.event(s, "SessionEnd") }
+  // Codex has no hook for each tool call: the step is a real shell call in a real turn, which the adapter reads from the
+  // rollout when the turn ends (finishTurn). The kind is always a command.
+  async toolStep(s: HostSession, _kind: "read" | "edit" | "command", target: string): Promise<void> {
+    let sent = false
+    const before = this.host.responder
+    this.host.responder = () => {
+      if (sent) return [{ type: "message", id: "msg_step", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Took the step.", annotations: [] }] }]
+      sent = true
+      return [{ type: "function_call", id: "fc_step", call_id: "call_step_" + Date.now(), name: "shell", arguments: JSON.stringify({ command: ["echo", target] }) }]
+    }
+    try {
+      const { turn } = await this.host.call("turn/start", { threadId: this.native(s), input: [{ type: "text", text: "step fixture", text_elements: [] }] }) as { turn: { id: string } }
+      await waitFor(async () => this.host.messages.some(m => m.method === "turn/completed" && ((m.params as Json)?.turn as Json)?.id === turn.id), 30000, "Codex turn with a step")
+    } finally { this.host.responder = before }
   }
   async pauseDelivery(): Promise<void> {}
   async allowAllTools(): Promise<void> {}

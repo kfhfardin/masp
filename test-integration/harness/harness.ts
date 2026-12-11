@@ -93,7 +93,7 @@ export interface Rig {
   // LLD 16. One round of the adapter worker's Port duty against this rig's HOME: the Port sessions and the resumes MainSpace
   // has for this host are started through the host's own command line and run to their end. What the model in them does
   // is written by the test into the text it sends (helpers/fake-host-port.mjs).
-  portRound(serverUrl: string): { code: number; out: string }
+  portRound(serverUrl: string): Promise<{ code: number; out: string }>
   // What each Port session and each resumed thread of this rig was given and did, oldest first.
   portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[]
   // The host reports that the session ended (the user closed it).
