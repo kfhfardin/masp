@@ -34,6 +34,8 @@ describe.skipIf(available.length < 2)(`[${available.map((h) => h.platform).join(
 
     // The worker's user closed its session before any of this.
     await rigs[worker]!.endSession(sessions[worker]!)
+    await rigs[asker]!.callTool(sessions[asker]!, "masp_whoami", {})
+    await round()
 
     // One room for all. Each invited thread's Port joins, on its own host, whether its thread is idle or closed.
     const purpose = `I92 shared work [[port:call masp_subspace_accept {"subspace_id":"$room"}]]`

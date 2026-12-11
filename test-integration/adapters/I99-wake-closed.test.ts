@@ -21,6 +21,10 @@ for (const h of harnesses) it.skipIf(!h.available())(`I99 [${h.platform}]: a clo
 
     // The user closes the session. A general sweep to it resumes nothing.
     await c.rig.endSession(c.sessions[1]!)
+    // Closing a session can take a host a while (the OpenCode rig stops its server and starts it again for the asker).
+    // MainSpace takes a worker that has not asked for 45 seconds to be gone, so the worker asks again first.
+    await c.rig.callTool(c.sessions[0]!, "masp_whoami", {})
+    await c.round()
     // Another Agent asks the closed thread for work. Its Port still runs (the thread's state does not matter) and leaves an item.
     expect(await c.say(0, pair, `please run the tests [[port:item do|do it ${thread("$room")}]]`)).toMatchObject([{ to: B.handle, state: "to_port" }])
     await c.round()
