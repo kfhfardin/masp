@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, PORT_AGENT_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
@@ -11,6 +11,7 @@ import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
 import { PluginStore } from "./store.js"
 import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./tools.js"
+import { StepSender } from "./steps.js"
 
 
 const log = consoleLogger("[masp]")
@@ -25,6 +26,23 @@ export default Plugin.define({
     // ctx is OpenCode's full Context; PluginHost is the slice this plugin uses (types.ts).
     const host = ctx as unknown as PluginHost
     const options = parseOptions(host.options, log.warn)
+    // LLD 16 §7.2: inside a Port session (`opencode run` started by the adapter worker) this plugin is the Port's hands and
+    // nothing else. The session is not a thread: it is not registered, gets no context and no dispatch, and reports nothing.
+    // Its MASP tools act as the thread the Port serves, under the Port's own key; anything that could change a file or run a
+    // command is refused, not asked about.
+    const portKey = process.env[PORT_KEY_ENV], portAgent = process.env[PORT_AGENT_ENV]
+    if (process.env[PORT_SESSION_ENV]) {
+      if (!portKey || !portAgent || !host.tool) { log.warn("port session without a key; no MASP tools"); return () => {} }
+      const portClient = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, () => ({ authorization: `Bearer ${portKey}` }))
+      const portStore = { getAgent: async () => ({ agentID: portAgent, registeredAt: 0 }) } as unknown as PluginStore
+      const portRegistrations: Registration[] = []
+      if (typeof host.permission?.hook === "function") portRegistrations.push(await host.permission.hook("evaluate", event => {
+        event.effect = /^(masp|read|grep|glob|list|ls|search|codesearch|webfetch|websearch|todo)/i.test(event.action) ? "allow" : "deny"
+      }))
+      portRegistrations.push(await host.tool.transform((editor) => registerTools(editor, discoveryTools({ client: portClient, store: portStore, log, host }))))
+      if (host.tool.reload) await host.tool.reload().catch(() => undefined)
+      return () => { for (const r of portRegistrations) void r.dispose().catch(() => {}) }
+    }
     const store = new PluginStore(host.storage)
     const authHeaders = adapterHeaders("opencode", options.dataDir ?? maspDataDir(), options.server)
     const client = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, authHeaders)
@@ -81,8 +99,11 @@ export default Plugin.define({
       : undefined
     // LLD 14 §13.4: sessions in a turn the deliverer started for a continuous room's message; its requests are `room`.
     const roomTurns = new Set<string>()
+    // LLD 16 §7.3: the turn's steps and text, for the session's trail. Out of band, in batches.
+    const steps = new StepSender({ server: options.server, headers: (agentID) => authHeaders(agentID), agentOf: (id) => store.getAgent(id).then(r => r?.agentID), log })
     watcher.start({
       onEvent: (sessionID, type, data) => {
+        steps.onEvent(sessionID, type, data as Record<string, unknown> | undefined)
         if (TURN_ENDS.has(type)) void (adding.get(sessionID) ?? Promise.resolve()).then(() => roomTurns.delete(sessionID))
         if (!idle) return
         // The plan reads the Agent's usage, so the turn that just ended is reported first, including a sample still waiting
@@ -230,6 +251,7 @@ export default Plugin.define({
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
     return () => {
       deliveryLifetime.abort()
+      steps.stop()
       idle?.stop()
       watcher.stop()
       void usage?.stop()

@@ -1,5 +1,8 @@
 // Starts an isolated OpenCode service (own HOME, config, and database) with an optional plugin config.
 // Test-only; nothing under src/ may import this. Skips cleanly when no OpenCode CLI is available.
+import { WORK_ORDER_MARK } from "@masp/shared"
+// @ts-expect-error a plain module shared with the fake claude of the Claude Code harness
+import { plan } from "./fake-host-port.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -72,6 +75,8 @@ export interface RunningOpenCode {
   stop(): Promise<void>
   logText(): string
   modelRequests(): readonly string[]
+  // LLD 16: what each Port session and each thread given a work order was given and did.
+  portRuns(): readonly PortRun[]
   // Holds every model request whose body contains all of `texts` until the returned function is called.
   holdModel(...texts: string[]): () => void
   // LLD 13: requests whose body contains all of `texts` get these replies in turn (the last one repeats): text, or tool calls.
@@ -83,6 +88,7 @@ export interface RunningOpenCode {
   setUsage(usage: ModelUsage | ((body: string) => ModelUsage | undefined) | undefined): void
 }
 
+export type PortRun = { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }
 export type ModelUsage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number }
 export type ModelReply =string | { tools: { name: string; args: Record<string, unknown> }[] }
 
@@ -97,6 +103,25 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
   const failures: string[][] = []
   const all = (body: string, texts: string[]) => texts.every(t => body.includes(t))
   let usageOf: ModelUsage | ((body: string) => ModelUsage | undefined) | undefined
+  // LLD 16: a Port session (`opencode run`, started by the adapter worker) and a thread given a work order. The loopback
+  // model follows the plan the test wrote into the text (fake-host-port.mjs): one Code Mode call a request, then the
+  // final message.
+  const portRuns: PortRun[] = []
+  const portReply = (body: string): ModelReply | undefined => {
+    if (!body.includes("You are a MASP Port") && !(body.includes(WORK_ORDER_MARK) && body.includes("[[thread:"))) return undefined
+    let messages: { role?: string; content?: unknown }[]
+    try { messages = (JSON.parse(body) as { messages?: { role?: string; content?: unknown }[] }).messages ?? [] } catch { return undefined }
+    const textOf = (content: unknown): string => typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : "").join("\n") : ""
+    const text = messages.filter((m) => m.role === "user" || m.role === "system").map((m) => textOf(m.content)).join("\n")
+    const port = text.includes("You are a MASP Port")
+    if (!port && !(text.includes(WORK_ORDER_MARK) && text.includes("[[thread:"))) return undefined
+    const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }
+    const done = messages.filter((m) => m.role === "tool").length
+    if (done === 0) portRuns.push({ kind: port ? "port" : "resume", prompt: text, calls: p.calls })
+    const call = p.calls[done]
+    if (call) return { tools: [{ name: "execute", args: { code: `return await tools.masp.${call.tool}(${JSON.stringify(call.args)});` } }] }
+    return port ? (p.fail ? "I have no result." : JSON.stringify(p.result)) : "Done with the work order."
+  }
   const model = httpServer(async (req, res) => {
     const parts: Buffer[] = []
     for await (const part of req) parts.push(Buffer.from(part))
@@ -113,9 +138,10 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     // A compaction request asks for OpenCode's summary template; answer with one of its headings so the real
     // compaction completes (I45). Every other request gets the plain deterministic reply.
     const compaction = body.includes("<template>") && body.includes("## Objective")
-    const script = compaction ? undefined : scripts.find(s => all(body, s.texts))
+    const planned = compaction ? undefined : portReply(body)
+    const script = compaction || planned !== undefined ? undefined : scripts.find(s => all(body, s.texts))
     const reply: ModelReply = compaction ? ["## Objective", "Continue the fixture task.", "## Work State", "Compacted by the test."].join("\n")
-      : script ? script.replies[Math.min(script.next++, script.replies.length - 1)]! : "OK"
+      : planned !== undefined ? planned : script ? script.replies[Math.min(script.next++, script.replies.length - 1)]! : "OK"
     const usage = typeof usageOf === "function" ? usageOf(body) : usageOf
     const tail = usage ? `data: ${JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test", choices: [], usage: { prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens, total_tokens: usage.prompt_tokens + usage.completion_tokens, prompt_tokens_details: { cached_tokens: usage.cached_tokens } } })}\n\n` : ""
     const head = typeof reply === "string"
@@ -166,6 +192,7 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     baseUrl,
     headers,
     modelRequests: () => requests,
+    portRuns: () => portRuns,
     setUsage(next) { usageOf = next },
     holdModel(...texts) {
       let release!: () => void

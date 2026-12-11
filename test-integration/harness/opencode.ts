@@ -7,7 +7,7 @@ import { findOpenCode, makeHome, removeHome, startOpenCode, type OpenCodeHome, t
 import type { AdapterHarness, HostSession, Rig, Seed } from "./harness.js"
 import { installCredentials, waitFor } from "../helpers/server.js"
 import { recordOutcome } from "../helpers/approval-outcome.js"
-import { configureHarnessAdapter, harnessCommand, runtime, versionExecutable } from "../helpers/universal.js"
+import { configureHarnessAdapter, harnessCommand, installedCli, runNode, runtime, versionExecutable } from "../helpers/universal.js"
 import { mkdirSync } from "node:fs"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
@@ -56,6 +56,7 @@ class OpenCodeRig implements Rig {
   }
 
   async install(serverUrl: string, opts?: { activate?: string[] }): Promise<void> {
+    this.serverUrl = serverUrl
     installCredentials(serverUrl, this.home, "opencode")
     configureHarnessAdapter(this.home, serverUrl, "opencode", join(this.h.configDir, "opencode.jsonc"))
     const oc = await this.restart()
@@ -252,6 +253,36 @@ class OpenCodeRig implements Rig {
   async close(): Promise<void> {
     await this.oc?.stop()
     removeHome(this.h)
+  }
+
+  // The worker starts `opencode run` with a private server of its own, so this rig's running OpenCode is not involved; both
+  // reach the same loopback model through the same configuration.
+  async portRound(serverUrl: string): Promise<{ code: number; out: string }> {
+    const env = { ...this.env, XDG_DATA_HOME: join(this.home, ".local", "share"), XDG_CACHE_HOME: join(this.home, ".cache"), XDG_STATE_HOME: join(this.home, ".local", "state"), MASP_PORT_OPENCODE_BIN: findOpenCode() }
+    const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], env, this.home)
+    return { code: r.code, out: r.out + r.err }
+  }
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] { return [...(this.oc?.portRuns() ?? [])] }
+  // OpenCode reports no end of a session to a plugin; the host's own end is the session going idle for good. The adapter's
+  // activity report says so, as its hooks would on a host that has the event.
+  async endSession(s: HostSession): Promise<void> {
+    const agents = (await (await fetch(`${this.serverUrl}/v1/agents?limit=200`, { headers: this.adapterHeaders() })).json() as { agents: { agent_id: string; host_session_id: string }[] }).agents
+    const agent = agents.find((a) => a.host_session_id === s.id)
+    if (agent) await fetch(`${this.serverUrl}/v1/agents/${agent.agent_id}/activity`, { method: "POST", headers: { ...this.adapterHeaders(), "x-masp-agent": agent.agent_id }, body: JSON.stringify({ at: Date.now(), ended: true }) })
+  }
+  // One real tool call in a real turn: the loopback model asks for it, OpenCode runs it, and the plugin sees its events.
+  async toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void> {
+    const oc = await this.running()
+    const marker = `step fixture ${Date.now()}`
+    oc.script([marker], [{ tools: [kind === "command" ? { name: "bash", args: { command: `echo ${target}`, description: "step fixture" } } : { name: "read", args: { filePath: target } }] }, "Took the step."])
+    const before = oc.modelRequests().length
+    await this.prompt(s, marker)
+    await waitFor(async () => oc.modelRequests().slice(before).filter((b) => b.includes(marker)).length >= 2, 30000, "OpenCode turn with a step")
+  }
+  private serverUrl = ""
+  private adapterHeaders(): Record<string, string> {
+    const auth = JSON.parse(readFileSync(join(this.home, ".masp", "opencode", "auth.json"), "utf8")) as { token: string }
+    return { "content-type": "application/json", authorization: `Bearer ${auth.token}` }
   }
 
   async pauseDelivery(): Promise<void> {
