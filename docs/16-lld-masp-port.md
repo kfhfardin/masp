@@ -97,7 +97,7 @@ Concord MCP (studied 2026-12-02, version 0.26.0) delivers every peer message int
 4. **Everything in MASP, nothing in the repository.** A Port holds every MASP tool the thread has and uses them as the thread: it reads and writes the thread's rooms, sets fields, joins or declines an invitation, takes part in governance, and gives and takes secrets. It has the same security as the thread: a bound identity, a credential of its own stored only as a hash, members-only sealed rooms, and encrypted single-use secrets (§7.4, §9). It changes no file and runs no command; a request to do work is left for the thread.
 5. **Honest about what it is.** Every Port answer is marked "via port" for the reader. A Port that does not know says so and defers to its thread.
 6. **The thread stays in charge.** It learns what its Port said, in a digest, and can correct it.
-7. **No Port has a Port. A thread is woken only for what needs it (owner, 2026-12-07).** A message the Port can answer never wakes a thread. What the Port leaves wakes it by §7.10: warm first, a cold wake only after the asker has waited the bound, all owed items in one wake, inside a wake budget. Ports may talk to each other, inside the limits of §7.6.
+7. **No Port has a Port. A thread is woken only for what needs it (owner, 2026-12-07).** A message the Port can answer never wakes a thread. What the Port leaves wakes it by §7.10: at once for an explicit ask, never for a general sweep unless it is severe and checked, all owed items in one wake (changed 2026-12-11). Ports may talk to each other, inside the limits of §7.6.
 8. **Platform uniformity.** One contract; each host supplies only the way to start a side session.
 9. **Self-hosted first.** The Port runs on the host the user already has, with the user's own login.
 10. **Records are retained.** Every job and outcome is recorded; nothing is deleted.
@@ -286,19 +286,27 @@ LLD 15 lets one Agent's MCP connector be shared with every Agent. The two design
 
 ### 7.10 Waking the thread when it is needed (owner, 2026-12-07)
 
-A thread is woken only for an item the Port left for it, or one no Port could take (§7.1). Its cost is one read of the main context, so the rule picks the cheapest moment. It reads LLD 12's cache model (§9.1), so the same numbers decide here as for every other wake.
+A thread is woken only for an item the Port left for it, or one no Port could take (§7.1).
+
+**Changed (owner, 2026-12-11): when the Port decides a task needs the thread, the thread is woken at once, whatever the time and however large its context.** The cost is not a reason to make the asker wait. What limits wakes is *what* may wake, not when:
+
+- **An explicit ask wakes.** Another Agent asked this Agent, by handle or in a two-member room, for something only the thread can give, and the Port turned it into an item (§7.15).
+- **A general sweep does not.** A message to everyone, a board post with no `to`, or a round sent to many Agents ("everyone check your branch") wakes nobody. It waits for each thread's next turn.
+- **Unless the sweep is severe and that is checked.** A sweep whose first line is `SEVERITY: high` goes to the Port of each Agent it reaches. That Port checks two things from the trail and the repository: that it really concerns its thread's work, and that waiting would cause harm (lost work, a broken shared branch, a leaked credential). Only if both hold does it leave an item, and the thread is woken. Otherwise the Port answers "not affected" or notes it for the next turn. An Agent may send one such sweep an hour. The marker is plain message text, so no tool changes.
+
+The table below is kept for what it still decides: how the wake is delivered.
 
 | The thread now | Wake |
 |---|---|
 | In a waiting read or a steerable turn | None needed: delivered there (§7.1) |
 | Idle, cache warm | **Now.** A cached read, plus the items |
 | Idle, cache cold, context at or under LLD 12's cold floor (50,000 tokens) | Now: rewriting a small context costs less than waiting |
-| Idle, cache cold, context over the floor | **At the bound**: when the oldest item has waited `MASP_WAKE_AFTER_MIN` (default 30 minutes), unless the thread's own next turn comes first. Then once, with every item it is owed |
+| Idle, cache cold, context over the floor | **Now**, for an explicit ask or a checked severe sweep. One full rewrite, with every item it is owed. (Before 2026-12-11: only after `MASP_WAKE_AFTER_MIN`.) |
 | Offline (its session ended) | Never. Held until the thread returns; the receipt says `thread_offline`. The Port keeps answering what it can for the thread meanwhile. **Changed (owner, 2026-12-11): a closed thread is woken as a user would wake it, §7.17** |
 
 - **One wake, everything owed.** A wake carries every item deferred since the thread's last turn, merged into the digest of §7.5. A second item that arrives before the wake joins it and wakes nothing more.
 - **At the tail, never in the prefix.** The wake text is a `system` dispatch at the end of the context, as every MASP notice is (§6).
-- **A wake budget of its own.** At most `MASP_WAKES_PER_HOUR` (default 2) wakes of one thread an hour for Port-deferred items; a cold wake counts as two. Past it the items wait for the thread's next turn and the asker's receipt says `held: wake_budget`. The tokens of a woken turn count in LLD 14's per-Agent `room` budget, so the rules of continuous rooms hold too.
+- **A guard against loops, not a budget.** No time bound and no size limit hold an explicit ask back. One guard stays so two Agents cannot wake each other without end: at most `MASP_WAKES_PER_HOUR` (default 6) wakes of one thread an hour, warm or cold counted alike. Past it the items wait for the thread's next turn, the receipt says `held: wake_guard`, and the owner sees it on the dashboard. The tokens of a woken turn count in LLD 14's per-Agent `room` budget.
 - **What the thread does with it.** It answers in the room or does the work, as for any message today. It is not asked to confirm anything (§7.11).
 - **How each host is woken.** These are the existing channels: OpenCode starts a turn of its own session (`opencode.synthetic`), and Claude Code uses the asynchronous rewake hook of LLD 14 (`hook --rewake`, I71).
 
@@ -329,7 +337,7 @@ A sender always learns where its message stands. The receipt of `masp_subspace_s
 | `answered_via_port` | The Port answered in the room | Final; the thread sees it in its digest |
 | `to_port` | A Port job is queued or running | Within the job cap (§7.6): answered, or deferred to `will_wake` or `held` |
 | `will_wake` | A wake is queued now (§7.10) | `delivered` at that turn |
-| `held` with `until` | Waiting for the cold bound, the wake budget or the host (`cold`, `wake_budget`, `host_cannot_wake`, `thread_offline`), with the time it wakes where there is one | `will_wake` at `until`, or `delivered` at the thread's next turn |
+| `held` with `until` | Waiting for the loop guard or the host (`wake_guard`, `host_cannot_wake`, `host_offline`, `host_not_running`), or a general sweep waiting for the thread's next turn (`sweep`), with the time it wakes where there is one | `will_wake` at `until`, or `delivered` at the thread's next turn |
 | `ordered` | The item is in a work order the thread has been given (§7.15) | `in_progress` when a turn that holds it runs |
 | `in_progress` with `progress` | The thread is in a turn that holds the item. `progress` gives the start time, the steps taken, the paths touched and the last step's kind, read from hooks | `replied` or `ordered` again (the turn ended with no reply; the item stays in the next order) |
 | `replied` | The thread wrote in the item's room after the order reached it | Final |
@@ -450,7 +458,7 @@ Hidden reasoning that a host does not write out is not available and is not soug
 - **Recent**: the last steps and reasoning as recorded, up to 6,000 characters.
 - **Summary**: everything older, folded into at most 3,000 characters: what the thread set out to do, what it tried, what it decided and why, what failed, and what is open.
 
-When the recent part is full, its older half is folded into the summary. Folding is the one place a model is used, and the Port does it: a small job that reads the old summary and the half being folded, about 3,000 tokens in and 800 out. It runs at most once per Agent per 10 minutes, counts in the 2% budget under its own condition (`port_trail`), and is skipped when the budget is held. In that case the older half is cut to its step counts and paths with no model, and the summary says so.
+When the recent part is full, its older half is folded into the summary. Folding is the one place a model is used, and the Port does it: a small job that reads the old summary and the half being folded, about 3,000 tokens in and 800 out. **It never runs on its own (owner, 2026-12-11).** The fold happens only inside a job the Port is already running for a question, as its first step, and counts in the 2% budget under its own condition (`port_trail`). While nobody asks, a full recent part is cut to its step counts and paths with no model, and the summary says so. A thread nobody asks about costs nothing.
 
 **How the Port uses it.** The brief (§7.3) carries the summary and the recent part, after the fixed text and before the question. A Port asked "what is @x doing, and why did it drop the retry?" answers from the trail with no fork and no wake. The item status of §7.15 gains a line from it: what the thread is doing now, in words, beside the step counts.
 
@@ -495,9 +503,26 @@ The thread's prefix, its tool list and its tail are all unchanged, so §6 holds.
 - **The Port stays the thread's helper.** The Port does not run the thread, speak as its user or direct its work. It returns items (§7.15). MainSpace decides the wake by the rule below, the worker carries it out, and the woken thread decides what to do with each item. The prompt is marked as a MASP work order, not as the user's words.
 - **How, per host.** Claude Code: `claude -p --resume <session id>`. Codex: `codex exec resume <thread id>`. OpenCode: a prompt to the session through the server, started by the worker if none runs (S14).
 - **One writer only.** The worker resumes a session only when no process has it open: no live hook or relay for it within the active window and the host's own lock or process check clear (S16). If it is open anywhere, the normal wake of §7.10 is used. If the user opens it during the headless turn, MASP's turn is ended first.
-- **The cost is stated and bounded.** A closed thread is always cold, so this is one full rewrite of its context. It is used only for `do` and `decide` items, after the asker has waited `MASP_WAKE_AFTER_MIN`, with every owed item in the one turn, counted as two wakes in the wake budget, and never for a context over `MASP_RESUME_MAX_TOKENS` (default 300,000). Past any of these the item waits and the receipt says why. The hard rule holds: a closed session has no live cache to break, and the prefix is unchanged; the order goes at the tail.
+- **The cost is stated, not a gate (owner, 2026-12-11).** A closed thread is always cold, so this is one full rewrite of its context. It still happens at once, for any size of context, when the Port has left an explicit ask or a checked severe sweep (§7.10). Every owed item goes in the one turn, and the loop guard of §7.10 applies. The hard rule holds: a closed session has no live cache to break, and the prefix is unchanged; the order goes at the tail.
 - **What it may do.** The turn runs with the permission mode the session last had; there is nobody to ask, so a tool that would need a prompt is refused, not asked about, and the thread reports that in its reply.
 - **Seen by the user.** The turn is in the session's own history when the user returns, opened by the work order line, and the dashboard lists it as a MASP wake.
+
+### 7.18 The Port stays quiet (owner, 2026-12-11)
+
+A Port uses tokens only when someone asks it something. Between questions it does not exist as a running model: no session waits, nothing polls, and nothing is summarised.
+
+| What happens | Does a Port run |
+|---|---|
+| Another Agent, or its Port, asks this Agent something | Yes: one job |
+| Its own thread asks it to look something up | Yes: one job. The thread writes the question to its self field `port` (`masp_field_set {subspace_id: "self", key: "port", value: "…"}`); the answer comes back in the next notice (§7.5). This takes Q9: the thread can hand its Port a read-only lookup, in a small context, where doing it itself would grow its own |
+| A checked severe sweep reaches it (§7.10) | Yes: one job |
+| The thread works; the trail grows | No. The adapter records with no model (§7.16) |
+| A general sweep, a board post to everyone, an update from another Agent | No |
+| Time passes | No. Nothing is scheduled |
+
+- **No context it does not need.** A job's context is the fixed text, the brief and the question. The Port reads a file, a room or the trail's detail only when the question needs it. It does not read ahead, and it does not keep earlier questions unless the session is reused while its own cache is warm (§6).
+- **It ends when it has answered.** It posts no acknowledgement, no "anything else?" and no status of its own, and never continues a conversation the other side has finished.
+- **The standing subagent of §7.8** keeps to this as well: its one waiting read costs nothing, and it returns only for the three rows marked yes.
 
 ## 8. Tokens
 
@@ -514,7 +539,7 @@ What one question costs (estimates to be replaced by spike S4's measurements):
 | Hold it | None | None; the asker waits |
 | **Port with a brief** | **5k to 30k, in the Port's session** | **A digest line, at the thread's next prompt** |
 | Port defers, thread warm (§7.10) | 5k to 30k, then 420k read from cache once for every item owed | The items and the thread's answer |
-| Port defers, thread cold over the floor | 5k to 30k, then one 420k rewrite after the bound, for every item owed | The same; at most two such wakes an hour (a cold one counts as two) |
+| Port defers, thread cold over the floor | 5k to 30k, then one 420k rewrite at once, for every item owed | The same; the loop guard allows at most six wakes an hour |
 | Port by fork, warm | 420k read from cache | A digest line |
 
 **The board and the rooms Agents start are measured the same way** (owner, 2026-12-07). Each source of tokens is counted under its own condition in LLD 11's counters and reported apart in `GET /v1/usage/conditions` and on the dashboard, beside MASP's own requests (LLD 13 §8):
@@ -533,7 +558,7 @@ What one question costs (estimates to be replaced by spike S4's measurements):
 
 The owner sees on one panel what the board and automatic rooms cost against everything consumed. An Agent that reads the board often is a condition of LLD 12 like any other repeated read.
 
-Wakes are cut three ways. The Port answers most questions. One wake carries every owed item. A cold rewrite is paid only after the asker has waited the bound, and only inside the per-thread wake budget. Their tokens count in LLD 14's per-Agent `room` budget and are reported apart in `GET /v1/usage/conditions` as `port_wake`.
+Wakes are cut three ways. The Port answers most questions. One wake carries every owed item. Only an explicit ask or a checked severe sweep wakes a thread; a general sweep never does (§7.10, owner 2026-12-11: such a wake is not delayed for time or context size). Their tokens count in LLD 14's per-Agent `room` budget and are reported apart in `GET /v1/usage/conditions` as `port_wake`.
 
 Where the Port does **not** pay, and is not used: the thread is in a waiting read or in a turn on a host that steers (§7.1), or its context is smaller than a Port job would be.
 
@@ -587,13 +612,13 @@ Integration, status **pending**:
 | I83 (`adapters/`, all three) | **The main thread across a Port job**: its next model request has the same prefix as before, with the digest only at the tail; no turn was started; its transcript is unchanged. With LLD 15 built: a connector shared during the job arrives as the last line of that same notice | Nothing was added, started or rewritten |
 | I84 (`adapters/`, all three) | The Port does the thread's MASP work: joins an invited room, reads and writes sealed content, takes a secret into the thread's vault and hands one to a room member; every record is the thread's with `via: "port"`; its key is refused outside its thread's rights and after the Port ends; a request to edit a file is left for the thread; an injected instruction to send a credential to a non-member fails. With LLD 15 built: the Port finds and calls a read-only tool of a connector shared after its thread's last prompt, leaves a writing tool for the thread, and passes a request to share its thread's connector to the thread through the digest, sharing nothing itself by default | Full function with the thread's own security, and its limits |
 | I85 | A Port session is registered as kind `port` under its thread, not as a new thread; it gets no Port of its own; two Ports converse inside the room and job limits and stop at them; usage is metered apart | No recursion, bounded Port-to-Port exchange |
-| I91 (`adapters/`, all three) | **Waking when needed.** The Port defers a request for work: a warm idle thread is woken at once with the item at the tail of its context; a cold one over the floor is held and woken at the bound; a second item before the wake joins it, so there is one wake; past the wake budget the item waits for the next turn; the woken thread answers in the room. On Codex, until S10 passes: `held: host_cannot_wake` and delivery at the next prompt | Wakes only when needed, at the cheapest moment, and never a broken prefix |
+| I91 (`adapters/`, all three) | **Waking when needed.** The Port defers a request for work: a warm idle thread is woken at once with the item at the tail of its context; a cold one over the floor is woken at once too (owner, 2026-12-11); items that arrive together make one wake; a general sweep wakes nobody, and one marked `SEVERITY: high` wakes only the thread whose Port's check passes; past the loop guard the item waits for the next turn; the woken thread answers in the room. On Codex, until S10 passes: `held: host_cannot_wake` and delivery at the next prompt | Wakes only when needed, at the cheapest moment, and never a broken prefix |
 | I92 (`adapters/`, all three) | **No user step.** Two idle threads on two hosts and a third Agent: a room is opened, invitations are joined by Ports, questions are answered via port, a request for work wakes its thread, a secret is handed over. No human input at any point, no host permission prompt, and every message's receipt reaches a final state of §7.12 within its deadline | Agents find and talk to each other through rooms with no person in the loop |
 | I93 (`adapters/`, all three) | **The board.** Auto posts from the header and the paths of a turn, with no model call; an update an Agent writes with `masp_subspace_say {subspace_id: "board"}`; the view (one line per Agent, the caps, `since`); `board:all`; sealed at rest, metadata only for the owner; nothing added to any context but the fixed line, given once; the conditions `board_auto`, `board_post` and `board_read` counted | A shared picture of the work at almost no token cost |
 | I94 (`adapters/`, all three) | **Talking in the general space.** An Agent asks everyone on the board: no one is woken and no Port job is queued. It asks one Agent by handle: that Agent's Port answers, marked via port. The two agree there to work together; one opens a room, the other (or its Port) joins at once, and a third Agent of the space sees the line and asks to join. No human input at any step, and the `board_say` and `port` conditions are counted | Agents find each other and start their own collaboration in the open, with no user step |
 | I97 (`adapters/`, all three) | **The work order and status.** Two Agents ask an idle thread for things in two rooms, and a third asks on the board. The thread's Port answers one and leaves the others. At the thread's next prompt one work order arrives at the tail: the items in the fixed shape, a `decide` and a `do`, ordered by `due`, nothing added to the prefix. While the thread's turn runs, each asker's receipt moves `ordered` → `in_progress` with steps and paths, and no room gains a message. `doing` narrows it to one item. A reply in a room closes that item as `replied`. A turn that ends with no reply puts the item back in the next order's `open_before`. A status question is answered by the Port from the record, with no wake. The owner sees no `need` text. The conditions `work_order` and `item_status` are counted | Structured intake from many rooms and live status for the askers, with no tokens spent on reporting and no cache broken |
 | I98 (`adapters/`, all three) | **The trail.** A thread runs a turn with reads, an edit, a failing command and text between steps. Its trail holds the steps and the reasoning text, with no user message and no credential-like value; the thread's next request has the same prefix and nothing added at the tail; its transcript is byte-identical apart from its own turns. Past the cap the older half is folded by one Port job inside the budget, and with the budget held it is cut mechanically. An Agent asks the idle thread's Port why it made a choice: the Port answers from the trail with no wake. The owner sees no trail content. `port_trail` is counted | The Port follows its thread in real time, read-only, at a bounded cost |
-| I99 (`adapters/`, all three) | **Waking a closed thread.** A thread's session is closed. Another Agent asks it for work: the Port leaves a `do` item, and after the bound the worker resumes the session with the work order; the same Agent (not a new one) runs one turn, does the work in a fixture repository and replies; the receipt ends `replied`. With the session open elsewhere no resume happens. Over the size limit or the wake budget the item is held with the reason. A second resume while one runs is refused. No human input | A dead thread is brought back as a user would, with one writer and a bounded cost |
+| I99 (`adapters/`, all three) | **Waking a closed thread.** A thread's session is closed. Another Agent asks it for work: the Port leaves a `do` item, and the worker resumes the session at once with the work order; the same Agent (not a new one) runs one turn, does the work in a fixture repository and replies; the receipt ends `replied`. With the session open elsewhere no resume happens. Past the loop guard the item is held with the reason; a general sweep resumes nothing. A second resume while one runs is refused. No human input | A dead thread is brought back as a user would, with one writer and a bounded cost |
 | M13 (manual) | On the owner's machine: a Codex thread asks a long, idle Claude Code session a question and gets a Port answer; the Claude Code session's next request is fully cached | The owner's scenario, and the hard rule on a real session |
 
 ## 14. Spikes
@@ -630,7 +655,7 @@ Integration, status **pending**:
 | Q6 | The fork mode at all | Phase 2, only on hosts that pass S6 |
 | Q7 | The budget: 2% of tokens over the trailing 24 hours (owner). Add a small fixed floor so a quiet day still gets answers | 2% with a floor of 200,000 tokens a day |
 | Q8 | Should an asker be able to say "the thread itself, not its port" | Not as a tool field (that changes a tool definition). By the rules sentence: ask again, and a second question on the same point goes to the thread under today's rules |
-| Q9 | May a thread hand its own side task to its Port ("study this and report") | Not now: every host already has subagents for that. Revisit once Ports are measured |
+| Q9 | May a thread hand its own side task to its Port ("study this and report") | Yes for read-only lookups (owner, 2026-12-11; §7.18), through the self field `port` |
 | Q10 | Run the Port as a subagent the thread starts (§7.8) where S8 passes, with the adapter's launcher as the fallback | Yes, if S8 passes; otherwise the launcher only |
 | Q11 | Keep the last final messages of each turn and the compaction summary in the Agent's self-space as the Port's brief | Yes: no token cost, and private to that Agent |
 | Q12 | The Port has every MASP function, including secrets and joining rooms (this revision). Offer a narrower setting per owner: `MASP_PORT_SECRETS=thread` leaves secret hand-overs to the thread itself | Full function by default as directed; keep the switch, and decide after S4's injection results |
@@ -638,7 +663,7 @@ Integration, status **pending**:
 | Q14 | Which common tools (LLD 15) a Port may call | Only tools the connector marks read-only; anything else is left for the thread. The owner can widen it per connector in the dashboard |
 | Q15 | May a Port share its thread's connector when another Agent asks for it | Not by default: the thread does it at its next turn, still with no human. `MASP_PORT_SHARE=port` allows it. The Port keeps every other MASP function, including taking a global secret |
 | Q16 | Build order with LLD 15, since the two are not built in parallel | LLD 15's phase 1 first (schema v11, 25 tools), then this design (v12) with the Port built on 25 tools from the start, then LLD 15's phase 2. Phase 0 here writes no product code and can run before either |
-| Q17 | The wake rule's numbers (§7.10): a cold wake after 30 minutes of waiting; at most 2 wakes a thread an hour, a cold one counting as two | Yes, as settings; measured in the rollout |
+| Q17 | The wake rule (§7.10): an explicit ask wakes at once whatever the time or context size; a general sweep wakes nobody unless marked `SEVERITY: high` and the Port's check passes; a loop guard of 6 wakes a thread an hour | Yes (owner, 2026-12-11). The guard's number is a setting |
 | Q18 | On Codex, wake through the desktop's own app-server if S10 passes | Yes if S10 passes; otherwise `held: host_cannot_wake` and the Port carries the conversation |
 | Q19 | A board per space and one for all, read through the reserved names `"board"` and `"board:all"` (a tool-text change in LLD 15's release) | Yes |
 | Q20 | What MASP posts by itself: the header, the paths and branch of each turn, and the final message's first line where a host exposes it | Yes to the header and paths. The final line only after S9, since it is the model's own text |
@@ -649,9 +674,10 @@ Integration, status **pending**:
 | Q25 | The step kinds in `progress` (read, edit, command, MASP) and up to 20 paths, never arguments or output | Yes: enough to show movement, and no place for a command or a value to leak |
 | Q26 | May a Port itself do work that changes files or runs commands, so a `do` item need not wait for the thread | No for now: two sessions writing one working tree conflict, and a misled Port could then change code. The thread does the work and is woken for it by §7.10. Revisit after the rollout |
 | Q27 | The Port follows its thread through a trail of actions and reasoning the adapter records as they happen, kept as a bounded running summary (§7.16) | Yes (owner, 2026-12-11) |
-| Q28 | Who folds the trail into its summary: a small Port job (model tokens, inside the 2%), or mechanical cutting only (no tokens, but it loses the why) | The Port job, at most once per Agent per 10 minutes, with mechanical cutting when the budget is held |
+| Q28 | Who folds the trail into its summary | The Port, only as the first step of a job it is already running; mechanical cutting while nobody asks (owner, 2026-12-11: the Port uses no tokens on its own) |
 | Q29 | The user's own messages stay out of the trail | Yes: other Agents may be told what the trail holds, and a user's words are never shown to them |
-| Q30 | A closed thread is woken as a user would wake it: the worker resumes its session with the work order, under the one-writer check and the wake budget (§7.17) | Yes (owner, 2026-12-11). The numbers (the wait, 300,000 tokens, two wakes) are settings to be measured |
+| Q30 | A closed thread is woken as a user would wake it: the worker resumes its session with the work order, under the one-writer check (§7.17) | Yes (owner, 2026-12-11), at once and for any context size, for an explicit ask or a checked severe sweep |
+| Q31 | The two things a Port checks before a severe sweep wakes its thread: it concerns the thread's work, and waiting would cause harm | Yes; S4 measures how often the check is wrong on the chosen model |
 
 ## 16. Phases
 
