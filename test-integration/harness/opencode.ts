@@ -269,11 +269,13 @@ class OpenCodeRig implements Rig {
   async endSession(s: HostSession): Promise<void> {
     const agents = (await (await fetch(`${this.serverUrl}/v1/agents?limit=200`, { headers: this.adapterHeaders() })).json() as { agents: { agent_id: string; host_session_id: string }[] }).agents
     const agent = agents.find((a) => a.host_session_id === s.id)
-    // Closed means no OpenCode has the session: this rig's server is stopped first (it comes back when the rig next needs it).
+    // Closed means no OpenCode has the session: this rig's server is stopped (it comes back when the rig next needs it, for
+    // its other sessions). When it comes back its plugin reports the sessions it finds as seen; the end is therefore reported
+    // with a time two minutes ahead, so those reports, which carry the present time, do not make the session look open again.
     await this.oc?.stop()
     this.closedRuns.push(...(this.oc?.portRuns() ?? []))
     this.oc = undefined
-    if (agent) await fetch(`${this.serverUrl}/v1/agents/${agent.agent_id}/activity`, { method: "POST", headers: { ...this.adapterHeaders(), "x-masp-agent": agent.agent_id }, body: JSON.stringify({ at: Date.now() + 1000, ended: true }) })
+    if (agent) await fetch(`${this.serverUrl}/v1/agents/${agent.agent_id}/activity`, { method: "POST", headers: { ...this.adapterHeaders(), "x-masp-agent": agent.agent_id }, body: JSON.stringify({ at: Date.now() + 120_000, ended: true }) })
   }
   // One real tool call in a real turn: the loopback model asks for it, OpenCode runs it, and the plugin sees its events.
   async toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void> {
