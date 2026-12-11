@@ -74,3 +74,9 @@ Observed on `@opencode/plugin`/CLI 2.2.0 and the desktop-bundled 2.0.28 CLI. Nat
 - Inject unframed peer content or treat approval-result notices as fresh user instructions. Supported model-facing surfaces are roster context, the 22 tools and provenance-framed dispatches.
 - Re-implement anything `@masp/adapter-core` provides.
 - Add a core function without adding it here and to `TESTING.md`.
+
+## LLD 16
+
+- `index.ts`: inside a Port session (`MASP_PORT_SESSION`, started by the worker with `opencode run --standalone`) the plugin is in Port mode: no registration, no context, no dispatch, no reports; the MASP tools act as the thread named in `MASP_PORT_AGENT` under the key in `MASP_PORT_KEY`; the permission hook allows only MASP and read actions. A session titled `MASP port` is never registered. At the start of a turn the dispatch poller is asked at once, so a notice that starts no turn reaches the session at its own next prompt.
+- `steps.ts`: `stepFrom` (**core**, `test/stepFrom.test.ts`) and `StepSender`: each tool call, the text the model writes, the turn's start and end, from the host's events, sent in batches. Under Code Mode every tool call is one `execute`: the step's target is the start of its code.
+- `deliver.ts`: a dispatch its Agent's Port has (`port: true`) is held, also an invitation.

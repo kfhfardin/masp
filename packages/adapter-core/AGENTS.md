@@ -52,3 +52,11 @@ Unit tests in `test/`, one per core function, with an in-memory `AdapterStore`, 
 ## Do not
 - Add a store implementation for a specific platform's storage API here (that is the adapter's).
 - Add a core function without adding it here and to `TESTING.md`.
+
+## LLD 16: the Port (`src/port.ts`)
+
+- `PORT_INSTRUCTIONS`: the one fixed text every Port is given first. It must hold nothing that changes from one Port to the next (no id, handle or date), so a host whose cache is keyed by content reads it from cache.
+- `renderBrief(brief)` (**core**, `test/renderBrief.test.ts`): the brief in its fixed order, pure.
+- `portJobs`, `portJobResult`, `portWakes`, `portWakeResult` (the worker), `reportSteps`, `reportBoard` (a thread's own hooks): the calls to `/v1/port/*` under a platform's adapter credential. None throws.
+- `PORT_SESSION_ENV`, `PORT_KEY_ENV`, `PORT_KEY_FILE_ENV`, `PORT_AGENT_ENV`, `PORT_SESSION_TITLE`: how a host's MASP code knows it is inside a Port session.
+- `dispatch.ts`: the Port's notice (`PORT_NOTICE_REF`) goes to the model as MainSpace wrote it; a message a Port wrote is framed "via port". `roster.ts`: `BOARD_LINE` and `PORT_RULES`, for new contexts of a MainSpace with the Port on.

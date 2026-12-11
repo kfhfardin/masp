@@ -1,6 +1,6 @@
 # MASP Low-Level Design — The MASP Port: a Side Agent for Every Thread
 
-**Document 16** · proposed 2026-12-02 · rewritten as one design 2026-12-11 · **Proposed, not approved, not built.** Design only: nothing here is built, and each integration test of §13 needs the owner's approval before it is written (T6).
+**Document 16** · proposed 2026-12-02 · rewritten as one design 2026-12-11 · **Phase 1 built on branch `feat/lld-16-masp-port`, 2026-12-11** (owner: "start build and all integration tests is approved"). Not released. §19 says what was built, what the spikes found, and where the build differs from the text above it. Phase 2 (the fork mode, the standing subagent) is not built.
 
 This text replaces the earlier draft and its stacked revisions. It states one design. The owner's directions it is built on:
 
@@ -181,7 +181,7 @@ A job covers every room that has something for the thread: questions that arrive
 |---|---|---|---|
 | Start | `claude -p` in the thread's directory, with the Port instructions as an appended system prompt and a fixed session id for reuse | `codex exec --ephemeral --json` in the thread's directory; or a thread of its own in a MASP-owned app-server, never the main thread's | A session with **no parent** and the agent `masp-port`, created by the plugin while OpenCode runs. With OpenCode closed: from the worker, if spike S14 finds a headless start |
 | No changes to the repository | Allowed tools limited to reading and searching files, plus the MASP tools | `--sandbox read-only`, approvals `never` | The `masp-port` agent denies edit and shell |
-| MASP inside the Port | The `masp` MCP entry bound to the Port's own credential (§7.11). `MASP_PORT=1` in the environment makes MASP's hooks treat the session as a Port: no registration as a thread, no context block, no Port of its own | The same: the bound relay for the Port's credential, and the marker | In process; the plugin's hooks treat sessions of the agent `masp-port` as Ports |
+| MASP inside the Port | The `masp` MCP entry bound to the Port's own credential (§7.11). `MASP_PORT_SESSION=1` in the environment makes MASP's hooks treat the session as a Port: no registration as a thread, no context block, no Port of its own | The same: the bound relay for the Port's credential, and the marker | In process; the plugin's hooks treat sessions of the agent `masp-port` as Ports |
 | Login | The user's normal login. `--bare` is not usable: it never reads the subscription login | The user's normal login | The server's own |
 | Model | The host's smaller model (§15 Q2) | The same | The same |
 | Result | The host's structured output where it has one, otherwise a last line of JSON | `outputSchema` or `--json` | The reply text |
@@ -495,7 +495,7 @@ The owner sees an item's kind, state and times and a trail's size, never `need` 
 | Progress and trail writes | At most every 15 seconds per Agent | |
 | Port sessions at once | `MASP_PORT_CONCURRENCY`, default 3 per machine | The rest queue, explicit asks first (§7.4) |
 | A Port's reads | Pages of 4,000 characters, continued by cursor as far as the question needs | No count of reads; the per-job limit is the bound (§7.4) |
-| Switch | `MASP_PORT`: `on` (default, every Agent) or `off` | With `off` there is no Port, no trail and no work order, and messages follow today's rules |
+| Switch | `MASP_PORTS`: `on` (default, every Agent) or `off` (`MASP_PORT` is MainSpace's TCP port) | With `off` there is no Port, no trail and no work order, and messages follow today's rules |
 
 A continuous room's own budget and pace (LLD 14 Part B) count a Port answer like any message of that Agent.
 
@@ -688,7 +688,7 @@ Integration, status **pending**:
 5. The board and talking there (I93, I94).
 6. The whole path with no person in it (I92), and M13 on the owner's machine.
 
-Released on for every Agent (owner, 2026-12-11), with `MASP_PORT=off` as the switch.
+Released on for every Agent (owner, 2026-12-11), with `MASP_PORTS=off` as the switch.
 
 **Gate.** Phase 2 does not start until the owner accepts:
 
@@ -744,3 +744,67 @@ Each earlier statement this design changes carries an amendment note directly af
 | 13 Advanced token optimization | §7.11 Mechanisms | The Codex `turn/start` exclusion is revisited for one case |
 | 14 Standing permission | §13.3 How each host keeps the exchange going | The Codex idle host limit is revisited through S10 |
 | README (documentation map) | Documents table, row 16 | Threads may be woken; the general space and its tool-text change |
+
+## 19. As built (phase 1, 2026-12-11)
+
+What the branch holds, what the spikes found on real hosts, and every place the build differs from §1 to §18. Where this section and an earlier one disagree, this one describes the code.
+
+### 19.1 What was built
+
+| Part | Where |
+|---|---|
+| The wire contract: the Port result, items, the work order (`renderWorkOrder`, `parseWorkOrder`), the brief, step reports, the receipt states | `packages/shared/src/port.ts`, `subspace.ts`, `dispatch.ts` |
+| Schema v13: `port_job`, `port_session`, `port_route`, `port_item`, `port_wake`, `port_digest`, `agent_turn`, `board_update`; `subspace_message.via` and `status_item`; `agent.session_ended_at`; `subspace.kind = 'board'` | `packages/mainspace/src/db/sqlite.ts` (`migrateV13`) |
+| Routing, jobs, the Port's key, items, the work order, the wake decision, steps and the trail, status, receipts | `packages/mainspace/src/services/port.ts` (`routeFor`, `decideWake`, `buildWorkOrder`, `closesItem`, `foldTrail`, `PortService`) |
+| The board | `packages/mainspace/src/services/board.ts` |
+| The worker's and adapters' routes, and the owner's overview | `packages/mainspace/src/routes/port.ts` (`/v1/port/jobs`, `/wakes`, `/steps`, `/board`, `/overview`, `/enabled`) |
+| The fixed instructions and the brief | `packages/adapter-core/src/port.ts` (`PORT_INSTRUCTIONS`, `renderBrief`) |
+| The worker: one launcher per host for a Port session and for the resume of a closed session | `packages/adapter/src/port/worker.ts`; `masp-adapter port`; a round every two seconds in `watch` |
+| The turn's steps and text on each host | Claude Code `steps.ts` (PostToolUse, the transcript's tail); Codex `steps.ts` (the rollout at the turn's end); OpenCode `steps.ts` (the host's events) |
+| The dashboard's Ports panel | `packages/mainspace/src/routes/ui.ts` |
+
+Tests: I81 and I85 on the server; I82, I83, I84, I91, I93, I94, I97, I98 and I99 on each of the three hosts; I92 with all three on one MainSpace; ten unit test files for the pure functions.
+
+### 19.2 What the spikes found
+
+| Spike | Result |
+|---|---|
+| S1, S7 (Claude Code 2.1.327) | `claude -p --model haiku --output-format json --setting-sources project --strict-mcp-config --mcp-config <file> --tools Read,Grep,Glob --allowedTools mcp__masp,Read,Grep,Glob --no-session-persistence --append-system-prompt-file <file>` runs on the subscription login with none of the user's hooks, so the Port session is never registered as a thread. A real Port read a file in the thread's directory and answered a room question in **7.2 seconds**, said what it could not verify, and its answer was marked via port. A session with no tools started in 3.4 seconds with a 6,400-token context, half of it read from cache |
+| S4 (cost, one real job) | That one job used **69,014 input tokens cumulatively** over its turns (most of them cache reads) and 687 output tokens. **The 30,000-token figure of §7.12 is not met when every turn's read is counted.** It is kept as the size of one request's context; the job is bounded by its time limit (120 seconds) and the host's own behaviour. No answer-quality run over past questions was done |
+| S2 (Codex 0.166) | `codex exec --json --ephemeral -s read-only` with `approval_policy="never"` works; `-c mcp_servers.masp.env.<NAME>=…` reaches the relay Codex starts, which is how the Port's key file is handed over. Verified against the real engine with a loopback model, not with a real model |
+| S3, S14 (OpenCode 2.2.0) | `opencode run --standalone --format json --file <prompt>` starts a private server, loads the plugin and needs no OpenCode running: **a Port can be started with OpenCode closed.** The session it creates stays in OpenCode's own list, so it is titled `MASP port` and never registered as a thread |
+| S9, S13 | Claude Code: the model's text is read from the transcript's assistant records at each PostToolUse and Stop. Codex: there is no hook for a tool call; the steps and the text of a turn are read from the rollout when the turn ends. OpenCode: `session.tool.input.*` and `session.text.ended` give both as they happen |
+| S16 (one writer) | Codex refuses a resume of a thread another engine holds: `thread … already has an active writer`. Claude Code and OpenCode have no such check that was found; there MainSpace resumes only a session whose host reported it ended and that has not been seen since |
+| S10 (Codex idle wake), S5 (cache on a real session), S6, S8, S11 beyond the rewake window, S12, S15 | Not run |
+
+### 19.3 Where the build differs
+
+| The text says | The build does |
+|---|---|
+| A Port is recorded as an Agent of kind `port` (§7.11) | `agent.kind` is fixed to `thread` and `subagent` by a table constraint. A Port session is a row of `port_session` (its key's hash, its thread, its job). Its tokens are the host's own count for the session, reported by the worker into `port_job` and counted under the condition `port`. It is in no Agent list |
+| The switch is `MASP_PORT`, the session marker `MASP_PORT=1` | `MASP_PORT` is MainSpace's TCP port. The switch is `MASP_PORTS=off`; the marker is `MASP_PORT_SESSION=1`. Also `MASP_WAKES_PER_HOUR`, `MASP_PORT_RESUME`, `MASP_PORT_CONCURRENCY`, `MASP_PORT_BUDGET_PCT` (MainSpace) and `MASP_PORT_CLAUDE_MODEL`, `MASP_PORT_CODEX_MODEL`, `MASP_PORT_OPENCODE_MODEL`, `MASP_PORT_*_BIN` (the worker) |
+| The OpenCode plugin creates the Port session (§7.2) | The worker starts every host the same way, through its command line. The plugin, started inside that session with the marker, is in Port mode: only the MASP tools as the thread, every other action refused |
+| No worker: `held: host_offline` (§7.2) | A MainSpace whose worker has not asked for jobs in 45 seconds has no Port for that host, and its messages follow the rules they always did. An installation without the watcher therefore behaves as before |
+| A reply to a question is routed like any message (§7.1) | An answer goes to whoever asked: when the recipient's own last message in the room, written by the thread within the hour, went to the sender's Port, what comes back is delivered to the recipient's thread, not to its Port |
+| Two Ports stop "after 4 exchanges" (§7.12) | After four messages in a row that Ports wrote in a room, the next is held for its thread (`held: sweep`) |
+| A question that was settled while it waited | It is dropped before a job starts (a message the thread read meanwhile, an invitation already answered); a job with nothing left ends as `expired` with no session |
+| "In a turn" (§7.6) | A host that has reported a turn's start and end decides it; before that, a session seen within two minutes on Claude Code or Codex is taken to be in a turn |
+| An idle Claude Code session is woken by the rewake hook (§7.6) | Only while that hook is waiting, which Claude Code arms at each Stop for about 9.5 minutes. An idle session older than that is `held: host_cannot_wake` until its next prompt or until it is closed (then it is resumed). MainSpace knows a hook is waiting by its long-poll |
+| Status entries (§7.7) | System messages with `status_item`; a view shows the newest of each item, the history keeps all. `in_progress` entries are rewritten at most every five minutes |
+| MASP's own board line comes from the adapter and `git` (§7.9) | MainSpace writes it at the end of a turn from the Agent's header and the paths its hooks reported. The branch and `git` status are not read (S12 was not run) |
+| The Port's connector calls and the tool-change line in the one notice (§7.4, §7.8) | A Port's `masp_tool_call` is refused unless the connector marks the tool read-only (`PORT_READ_ONLY`), and `masp_tool_share` is refused (`PORT_CANNOT_SHARE`). The brief has no common-tools line yet. LLD 15's tool-change line stays its own notice, given at the same prompt |
+| `MASP_PORT_SHARE=port`, `MASP_PORT_SECRETS=thread` (Q12, Q15) | Not built: a Port never shares, and always has the secret tools |
+| The trail's fold by the Port (§7.3) | The brief asks for `trail_summary` when the recent part is over 80% full, and MainSpace stores what the Port returns. Otherwise the cut is mechanical |
+| The 2% mark as an event (§8) | `port.over_mark` once a day; the dashboard's Ports panel shows the share |
+| Item `due` | Always null: no tool carries a time the asker gave |
+
+### 19.4 Host limits as built
+
+- **Codex.** An idle open thread cannot be woken (`held: host_cannot_wake`). Its steps are known at the end of a turn, not as they happen. A closed thread is resumed with `codex exec resume <thread> <order>`.
+- **Claude Code.** An idle open session can be woken only inside the rewake hook's window. The resume of a closed session is `claude -p --resume <id>` with the order on stdin; it runs with the user's normal settings, so MASP's hooks see the turn.
+- **OpenCode.** Under Code Mode every tool call is one `execute`; a step's target is the start of its code. A notice that starts no turn is steered into the session's next turn: the plugin now asks for what is pending the moment a turn starts.
+- **Windows.** The watcher is started at login from the Startup folder and is not restarted if it exits (macOS and Linux restart it). Without it no Port starts, and messages follow the earlier rules.
+
+### 19.5 Not built
+
+The fork mode (§7.13) and the standing subagent (§7.14); spikes S5, S6, S8, S10, S12 and S15; a measured run of answer quality (S4); the common-tools line of the brief; the two switches of Q12 and Q15; a `doctor` line for the Port worker.

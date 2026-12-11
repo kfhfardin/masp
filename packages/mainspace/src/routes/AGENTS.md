@@ -31,3 +31,16 @@ Integration only. Do not add unit tests for routes; propose an integration test 
 ## Do not
 - Add a route outside the approved registration, discovery, dispatch and SubSpace scope; capability keys and federation are roadmap work.
 - Add an agent-approval dashboard, a human-cookie decision path or any owner read/post path into room content. Consent belongs to the agent's native thread.
+
+## LLD 16: the Port's routes (`port.ts`, mounted at `/v1/port` when `MASP_PORTS` is not `off`)
+
+| Route | Who | What |
+|---|---|---|
+| `GET /jobs?platform=&wait=` | that platform's adapter credential, no Agent | The worker claims Port jobs of its host; asking is what tells MainSpace a Port can be started there |
+| `POST /jobs/{id}/result` | the adapter credential of the job's Agent's platform | What the Port session returned (`PortJobOutcome`) |
+| `GET /wakes?platform=`, `POST /wakes/{id}/result` | the same | The resumes of closed sessions the worker carries out |
+| `POST /steps`, `POST /board` | the adapter credential for the Agent (`auth.adapterAgent`), never a Port | What a thread's hooks saw of its turn; MASP's own board line |
+| `GET /overview` | the owner | Jobs, items and wakes of the last day and the 2% share: metadata only |
+| `GET /enabled` | anyone local | Whether the Port is on, for a host's idle wait |
+
+`mcp.ts`: a transport opened with a Port key is bound to that Port's thread (`auth.port`), needs no call token, and loses its session with the key. `connectors.ts`: `/find` and `/call` accept a Port key (read-only tools); `/share` does not. `roster.ts`: the per-Agent section gains `ports: true`, which adds the board line and the Port sentences to new contexts. `ui.ts`: the Ports panel reads `/v1/port/overview`.

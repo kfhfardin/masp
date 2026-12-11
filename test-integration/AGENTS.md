@@ -42,3 +42,10 @@ Shared behaviour is tested once. If a test for platform B asserts what an `adapt
 - Hit the network beyond `127.0.0.1`.
 - Fold a new path or operation into an existing test to avoid an approval. Each unique path or operation is covered by exactly one approved test, as recorded in the coverage matrix.
 - Put platform knowledge anywhere but `harness/<platform>.ts` and that platform's own directory.
+
+## LLD 16: the Port in the harnesses
+
+- `Rig` gained `portRound(serverUrl)` (one round of the worker's Port duty through this rig's installed CLI; asynchronous, because the Codex and OpenCode loopback models live in the test process), `portRuns()`, `endSession(s)` and `toolStep(s, kind, target)`.
+- No test depends on what a real model would say. `helpers/fake-host-port.mjs` reads what the model is to do from the text a test sends (`[[port:call TOOL {json}]]`, `[[port:item KIND|NEED]]`, `[[port:item-if HANDLE KIND|NEED]]`, `[[port:digest TEXT]]`, `[[port:fail]]`, and for a woken or resumed thread `<<thread:call TOOL {json}>>`, `<<thread:step KIND TARGET>>`). The fake `claude` of the Claude Code harness runs the plan itself; the Codex and OpenCode harnesses turn the same plan into their loopback models' replies, so the real engines make the calls.
+- `helpers/port.ts` stands in for the worker and a Port over HTTP (server tests); `helpers/port-rig.ts` `openCase` gives an adapter test a MainSpace with the Port on, a rig, sessions and rooms.
+- `helpers/server.ts` starts MainSpace with `MASP_PORTS=off`; a Port test passes `PORT_ENV`.

@@ -25,3 +25,9 @@ Use `:memory:` through service unit tests, or directly for `linkWaitingChildren`
 ## Do not
 - Add columns or tables for roadmap features.
 - Put SQL in services.
+
+## Schema v13 (LLD 16, the MASP Port)
+
+Additive (`migrateV13`): `port_job` (questions sealed), `port_session` (a Port key's hash), `port_route` (where a dispatch went), `port_item` (`need` and `port_gave` sealed), `port_wake` (text sealed), `port_digest` (line sealed), `agent_turn` (what the hooks report of the current turn), `board_update` (body sealed); `subspace_message.via` and `status_item`; `agent.session_ended_at`; a unique index for `subspace.kind = 'board'` by `space_key`.
+
+Allowed UPDATEs: the one-time job claim and outcome (`claimPortJob`, `finishPortJob`, `requeuePortJob` for the one retry) with additive token counters; `setPortJobQuestions` while a job is queued; `endPortSessions` once; `movePortItem` (forward, except `in_progress` back to `ordered`) and `bumpPortItemStatus`; `movePortWake`; `markPortDigestsDelivered` once; `putAgentTurn` (additive within a turn, reset at its start); `setSessionEnded`; `upsertBoardUpdate` (one line per Agent and source, in place); the self fields MASP writes through `upsertField` (`trail_recent`, `trail_summary`, `work_order`). No row is deleted.

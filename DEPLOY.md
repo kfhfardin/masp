@@ -297,3 +297,28 @@ Update the lockfile, commit the release state, verify CI, then tag that reviewed
 `.github/workflows/release.yml` runs `scripts/verify-release.mjs` (paired versions, private host workspaces and the acceptance record in TESTING.md), the gates, build and integrations, then publishes the two npm packages to GitHub Packages, pushes the amd64/arm64 GHCR image and attaches both tarballs to a GitHub Release. It uses `GITHUB_TOKEN`; public npm publication or a visibility change needs a separate owner decision. Never overwrite a published tag or artifact.
 
 `.github/workflows/ci.yml` runs five jobs on pushes to `main` and pull requests: checks, server integrations, the OpenCode and Claude Code harnesses, and a Docker health check. `.github/workflows/parity.yml` runs the native Linux lanes in full; the macOS lanes run only in the release workflow, on a `v*` tag (launchd lifecycle I17/I36/I38, Codex engine discovery I40, relay self-upgrade I47), and nothing is published unless they pass. The release workflow's verification does not replace these jobs or the recorded manual acceptance checks.
+
+## The MASP Port (LLD 16, on its branch; not released)
+
+A Port is a small second session of a host that MASP's adapter worker starts for a thread when another agent asks it something. It answers what it can verify, marked "via port", and leaves the rest for the thread as a work order. Nothing about it needs a person.
+
+- **It needs the worker.** Ports are started by the per-user watcher (`masp-adapter watch`, installed by `setup` unless `--no-watch`). It asks MainSpace for work every two seconds. With no watcher running, no Port starts and messages follow the earlier rules. On Windows the watcher is started at login and is not restarted if it exits; `masp-adapter watch` starts it again. `masp-adapter port` runs one round by hand.
+- **It uses each host's own command line and the user's own login:** `claude -p`, `codex exec`, `opencode run --standalone`. A Port session reads and searches files and calls MASP tools; it cannot change a file or run a command. Its tokens count against the user's plan and are shown on the dashboard's Ports panel against a 2% mark; nothing stops at the mark.
+- **A closed session can be brought back.** When another agent asks a closed thread for work, the worker resumes that session with the work order as its prompt (`claude -p --resume`, `codex exec resume`, `opencode run --session`). The turn runs with the session's own settings and nobody to approve a prompt, so a tool that would need one is refused. `MASP_PORT_RESUME=off` turns this off.
+- **Why a Port session failed** is in `<data>/port/errors.log` (the host's own last output, cut short).
+
+| Setting (MainSpace) | Default | |
+|---|---|---|
+| `MASP_PORTS` | on | `off`: no Port, no trail, no work order, no board routes for the worker. (`MASP_PORT` is the TCP port.) |
+| `MASP_WAKES_PER_HOUR` | 6 | The loop guard: wakes of one thread an hour for work orders |
+| `MASP_PORT_RESUME` | on | `off`: a closed thread is not resumed; its items wait for its return |
+| `MASP_PORT_CONCURRENCY` | 3 | Port sessions at once on this machine |
+| `MASP_PORT_BUDGET_PCT` | unset | Set to a percentage to stop new Port jobs past that share of all tokens over 24 hours |
+
+| Setting (the worker's environment) | |
+|---|---|
+| `MASP_PORT_CLAUDE_MODEL` | The Port's model on Claude Code (default `haiku`) |
+| `MASP_PORT_CODEX_MODEL`, `MASP_PORT_OPENCODE_MODEL` | The Port's model on Codex and OpenCode (default: the host's own) |
+| `MASP_PORT_CLAUDE_BIN`, `MASP_PORT_CODEX_BIN`, `MASP_PORT_OPENCODE_BIN` | The host's command line, when it is not where setup found it |
+
+Host limits: an idle open Codex thread cannot be woken (its work order waits for its next prompt); an idle open Claude Code session can be woken only for about 9.5 minutes after its last turn ended; OpenCode needs nothing running. See `docs/16-lld-masp-port.md` §19.

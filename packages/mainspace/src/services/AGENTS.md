@@ -97,3 +97,18 @@ Business rules plus local identity, key, content-encryption and file-reference h
 ## Do not
 - Add test helpers or fixtures here.
 - Add a core function without adding it to this list and to `TESTING.md`.
+
+## LLD 16: the MASP Port
+
+- `port.ts`
+  - `routeFor(facts)` (**core**, `test/routeFor.test.ts`): where a new dispatch goes: `direct` (the rules without a Port), `port` (a job for the recipient's Port) or `sweep` (held for the thread's next turn).
+  - `decideWake(facts)` (**core**, `test/decideWake.test.ts`): whether and how a thread is woken for what its Port left: `idle`, `resume` or `none` with the reason.
+  - `buildWorkOrder(items, orderNo)` (**core**, `test/buildWorkOrder.test.ts`) and `closesItem` (same file): the order's fixed shape and caps, and the rule that closes an item.
+  - `foldTrail(trail, lines)` (**core**, `test/foldTrail.test.ts`): the trail's fixed size and the cut with no model.
+  - `PortService`: `created` (called by the dispatch service in the caller's transaction), `handles`, `claim`/`finish` (the worker's jobs), `identify` (a Port key as its thread), `notify`/`noticeText`/`delivered` (the one notice and the order), `claimWakes`/`finishWake` (the resume of a closed session), `steps` (what a host's hooks report of a turn: the trail, the item progress), `threadSaid` (closing items), `receipt`/`asksOf` (where a request stands), `overview` (the owner's metadata).
+- `board.ts`: `BoardService` (`resolve`, `update`, `say`, `view`): one board per space and one for all; one line per Agent and source; a message with no `to` creates no dispatch.
+- `dispatch.ts`: `usePort` (the Port is told of each new dispatch, says which it has, writes its notice's text when read, decides whether the notice wakes), `listening`/`onListener` (a host waiting on MainSpace for an Agent).
+- `approval.ts`: `usePort` (the reserved rooms `board` and `board:all`, receipts with the Port's states, `asks` on a room read, the self fields `port` and `doing`, the `port.act` event for each tool a Port calls).
+- `auth.ts`: `usePort`/`port(req)`: a Port key is an Agent identity with `via: "port"`; `server.ts` limits such an identity to rooms, the directory and the two read-only connector routes.
+- `calls.ts`: `call(agent, req, via)`: with `via: "port"` only a tool the connector marks read-only.
+- Boundaries: nothing here names a host mechanism. Text of a question, an answer, a `need` or a trail is sealed at rest and is in no ledger event and no owner route.
