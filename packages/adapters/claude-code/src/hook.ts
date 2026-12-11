@@ -94,7 +94,8 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       mkdirSync(join(dir, "rewake"), { recursive: true })
       writeFileSync(lock, token)
       const current = () => { try { return readFileSync(lock, "utf8") === token } catch { return false } }
-      const text = await rewakeWait(client, rec.agentID, { deadline: Date.now() + REWAKE_WAIT_MS, now: Date.now, current })
+      const port = async () => (await fetch(`${server}/v1/port/enabled`, { signal: AbortSignal.timeout(2_000) })).ok
+      const text = await rewakeWait(client, rec.agentID, { deadline: Date.now() + REWAKE_WAIT_MS, now: Date.now, current, port })
       if (text) { process.stderr.write(text + "\n"); process.exitCode = 2 }
       return
     }

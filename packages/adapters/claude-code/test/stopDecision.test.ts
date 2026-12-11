@@ -53,12 +53,16 @@ const opts = (over: Partial<Parameters<typeof rewakeWait>[2]> = {}) => {
 }
 
 // LLD 14 §13.3, LLD 16 §7.6: the rewake hook's wait, for every idle session.
-it("waits for every idle session, and returns the messages that may wake (a continuous room's, or its Port's notice), claimed through the rewake channel", async () => {
+it("waits for every idle session when the Port is on, and returns the messages that may wake (a continuous room's, or its Port's notice), claimed through the rewake channel", async () => {
   // LLD 16 §7.6: a session in no continuous room waits too, because a work order its Port left may wake it. An ordinary
   // room message never does; the Port's notice does, when MainSpace marked it to wake.
   const idle = client([{ mode: undefined }], [[message("a", { continuous: undefined })], [message("held", { kind: "system", subspace_id: null, ref: "port_1", wake: false })], [message("order", { kind: "system", subspace_id: null, ref: "port_2", continuous: undefined })]])
-  expect(await rewakeWait(idle.c, "agt_me", opts())).toBe("hello order")
+  expect(await rewakeWait(idle.c, "agt_me", opts({ port: async () => true }))).toBe("hello order")
   expect(idle.claimed).toEqual(["order:claude-code.rewake"])
+  // Without the Port, a session in no continuous room does not wait at all.
+  const none = client([{ mode: undefined }], [[message("a")]])
+  expect(await rewakeWait(none.c, "agt_me", opts())).toBeUndefined()
+  expect(none.rounds()).toBe(0)
   const one = client([{}, { mode: "continuous" }], [[], [message("x", { wake: false }), message("y", { continuous: undefined })], [message("a"), message("b")]])
   const text = await rewakeWait(one.c, "agt_me", opts())
   expect(text).toContain("hello a")

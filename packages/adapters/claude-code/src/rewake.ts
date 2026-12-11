@@ -14,11 +14,18 @@ export interface RewakeOptions {
   current: () => boolean    // false once a newer Stop armed another waiter for this session: this one ends
   pollS?: number
   sleep?: (ms: number) => Promise<void>
+  // LLD 16 §7.6: whether this MainSpace has the Port on. Then every idle session waits, because a work order may wake it.
+  port?: () => Promise<boolean>
 }
 
 export async function rewakeWait(client: RewakeClient, agentID: string, opts: RewakeOptions): Promise<string | undefined> {
-  // LLD 16 §7.6: every idle session waits, because a work order its Port left may wake it. The wait is one long-poll and
-  // costs no tokens; it is also what tells MainSpace this session can be woken.
+  // LLD 16 §7.6: with the Port on, every idle session waits, because a work order its Port left may wake it. The wait is one
+  // long-poll and costs no tokens; it is also what tells MainSpace this session can be woken. Without the Port, only an
+  // Agent in a continuous room waits.
+  if (!(await opts.port?.().catch(() => false))) {
+    const rooms = await client.subspaceCall("masp_subspaces", { scope: "mine", state: "open" }, agentID) as { subspaces?: { mode?: string }[] } | undefined
+    if (!rooms?.subspaces?.some((s) => s.mode === "continuous")) return undefined
+  }
   while (opts.now() < opts.deadline && opts.current()) {
     const left = Math.floor((opts.deadline - opts.now()) / 1000)
     const pending = await client.pending({ agentID, wait: Math.max(1, Math.min(opts.pollS ?? 25, left)) })

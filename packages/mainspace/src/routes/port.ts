@@ -22,6 +22,8 @@ export function portRoutes(port: PortService, auth: AuthService, platformOf: (ag
     return actor
   }
 
+  // Whether this MainSpace has the Port on: a host's idle wait asks before it holds a long-poll for a work order. No secret.
+  r.get("/enabled", (c) => c.json({ enabled: true }))
   // The worker asks for jobs, waiting up to `wait` seconds. Asking is also what tells MainSpace the worker is there.
   r.get("/jobs", async (c) => {
     const platform = worker(c.req.raw, c.req.query("platform"))

@@ -54,7 +54,11 @@ export interface RouteFacts {
   // The thread itself asked last in this room and its question went to the sender's Port: this message answers it, and
   // an answer goes to whoever asked.
   answering: boolean
+  // How many messages in a row, this one included, Ports wrote in this room with no thread taking part (§7.12).
+  portRun: number
 }
+// §7.12: after this many messages between Ports alone, both stop; the next one waits for its thread.
+export const PORT_EXCHANGE_MAX = 4
 export type Route = "direct" | "port" | "sweep"
 export function routeFor(f: RouteFacts): Route {
   if (!f.enabled || f.kind === "other" || f.continuous) return "direct"
@@ -62,6 +66,7 @@ export function routeFor(f: RouteFacts): Route {
   if (f.waiting || f.steerable || f.answering) return "direct"
   if (!f.workerAlive) return "direct"
   if (f.kind !== "message") return "port"
+  if (f.via === "port" && f.portRun > PORT_EXCHANGE_MAX) return "sweep"
   if (f.explicit || f.severe) return "port"
   // A message a Port wrote goes to the recipient's Port, never straight to a thread; a sweep from a thread waits for a turn.
   return f.via === "port" ? "port" : "sweep"
@@ -204,6 +209,12 @@ export class PortService {
       waiting: row.subspace_id !== null && this.dispatch.waitingIn(row.subspace_id, agent.id),
       steerable: agent.platform === "opencode" && this.inTurn(agent, now),
       explicit: to ? to.includes(agent.id) : !board && members.length === 2,
+      portRun: (() => {
+        if (!message || message.via !== "port" || !row.subspace_id) return 0
+        let run = 0
+        for (const m of this.repo.latestMessages(row.subspace_id, "say", PORT_EXCHANGE_MAX + 2, message.seq).reverse()) { if (m.via !== "port") break; run++ }
+        return run
+      })(),
       answering: (() => {
         if (!message || !row.subspace_id) return false
         // The recipient's own latest message here, written by the thread itself within the hour, went to this sender's Port:
@@ -308,6 +319,16 @@ export class PortService {
       if (this.repo.countPortJobs(job.agent_id, now - JOB_RATE.ms) > JOB_RATE.n && now - job.created_at < JOB_RATE.ms) continue
       const agent = this.repo.getAgent(job.agent_id)
       if (!agent) continue
+      // What was settled while the job waited is not asked any more: a message the thread has read since, an invitation
+      // already answered. A job with nothing left to ask ends without a session.
+      const asked = JSON.parse(job.questions) as StoredQuestion[]
+      const open = asked.filter(q => {
+        if (q.dispatch_id && this.repo.getDispatch(q.dispatch_id)?.delivered_at != null) return false
+        if (q.what === "invitation" && q.subspace_id && this.repo.getMember(q.subspace_id, agent.id)?.ended_at === null) return false
+        return true
+      })
+      if (open.length === 0) { this.repo.finishPortJob(job.id, "queued", "expired", "settled", 0, 0, now); continue }
+      if (open.length < asked.length) { this.repo.setPortJobQuestions(job.id, JSON.stringify([...new Set(open.map(q => q.subspace_id).filter((x): x is string => x !== null))]), JSON.stringify(open)); job.questions = JSON.stringify(open) }
       const key = PORT_KEY_PREFIX + randomBytes(32).toString("base64url")
       const claimed = this.repo.transaction(() => {
         if (!this.repo.claimPortJob(job.id, now)) return false

@@ -33,7 +33,7 @@ it("I28: upgrades schema v3 without losing agents or dispatches, and restart is 
       await upgraded.stop(); upgraded = undefined
     }
     const check = new Database(join(dir, "masp.db"), { readonly: true })
-    try { expect(check.prepare("SELECT version FROM schema_version").get()).toEqual({ version: 12 }) } finally { check.close() }
+    try { expect(check.prepare("SELECT version FROM schema_version").get()).toEqual({ version: 13 }) } finally { check.close() }
   } finally { await upgraded?.stop(); rmSync(dir, { recursive: true, force: true }) }
 })
 

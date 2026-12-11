@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 import { routeFor, type RouteFacts } from "../src/services/port.js"
 
 // LLD 16 §7.1: where a new dispatch for an Agent goes. Pure.
-const idle: RouteFacts = { enabled: true, workerAlive: true, kind: "message", messageKind: "say", via: null, continuous: false, waiting: false, steerable: false, explicit: true, severe: false, answering: false }
+const idle: RouteFacts = { enabled: true, workerAlive: true, kind: "message", messageKind: "say", via: null, continuous: false, waiting: false, steerable: false, explicit: true, severe: false, answering: false, portRun: 0 }
 
 it("sends an explicit ask to an idle thread to its Port, and leaves a thread that is reading or steerable alone", () => {
   expect(routeFor(idle)).toBe("port")
@@ -19,6 +19,9 @@ it("holds a general sweep for the next turn unless it is severe, and keeps a Por
   expect(routeFor({ ...idle, explicit: false })).toBe("sweep")
   expect(routeFor({ ...idle, explicit: false, severe: true })).toBe("port")
   expect(routeFor({ ...idle, explicit: false, via: "port" })).toBe("port")
+  // Two Ports alone stop after four messages in a row: the fifth waits for its thread.
+  expect(routeFor({ ...idle, via: "port", portRun: 4 })).toBe("port")
+  expect(routeFor({ ...idle, via: "port", portRun: 5 })).toBe("sweep")
 })
 
 it("follows the rules without a Port when it is off, when no worker is there, in a continuous room, and for what is not a said message", () => {
