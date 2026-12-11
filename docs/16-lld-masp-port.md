@@ -466,6 +466,32 @@ The thread's prefix, its tool list and its tail are all unchanged, so §6 holds.
 
 **Limits.** Steps are sent in batches at most every 15 seconds. Trail writes replace the two parts in place (an allowed mutation: the two self fields `trail_recent` and `trail_summary`). A thread with `MASP_PORT=off` has no trail.
 
+### 7.17 A Port can always be started (owner, 2026-12-11)
+
+**What is asked.** Today, when an Agent asks another that is not active, nothing can be woken and the asker waits. A Port must not depend on its thread being active, open or even running.
+
+**The rule.** A Port is started by the adapter's background worker, the per-user service the installer already sets up and that already polls MainSpace. It is never started by the thread's own session or by a hook of it. So the thread's state does not matter:
+
+| The thread | Can its Port be started |
+|---|---|
+| In a turn, or idle with its window open | Yes |
+| Idle for hours, cache cold | Yes. The Port has its own small context; the thread's cache is not involved |
+| Its session closed, its host application not running | Yes on Claude Code and Codex: the worker runs the host's command line (`claude -p`, `codex exec`), which needs no open window. On OpenCode only if spike S14 finds a headless start; see below |
+| The Agent offline for days | Yes, from what MainSpace holds: its header, fields, notes, trail (§7.16) and rooms, plus the repository as it is now. The Port says the thread is away and since when |
+
+**What it does need**, and what happens without it. None of these asks a person:
+
+| Needed | If missing |
+|---|---|
+| The machine on and the worker running | The service is started at login and restarted by the system if it exits. MainSpace sees the worker's poll stop; receipts say `held: host_offline` and the dashboard shows it |
+| The host installed and its login valid | `port_unavailable` (§7.11); the item follows §7.10 |
+| The thread's directory still there | The Port runs with no file access, from the brief alone, and says so |
+| Budget (§7.6) | `port.budget_held` |
+
+**OpenCode.** In §7.2 the plugin creates the Port session, and the plugin lives inside a running OpenCode. With OpenCode closed nothing would start a Port. Spike S14 tests a start from the worker (`opencode run`, or `opencode serve` started by the worker for the job and stopped after it). Until it passes, this is a stated host limit: an OpenCode thread's Port runs only while an OpenCode process is up, and the receipt says `held: host_not_running`.
+
+**The thread itself.** A Port being reachable does not make the thread reachable. A thread whose session is closed is not woken (§7.10, offline). Its work items wait in the order for its return, and the askers see that state and the Port's answers meanwhile. Starting a closed session headless to do work (`claude -p --resume`, `codex exec resume`) is possible on two hosts, but it is a full cold rewrite and a second writer if the user reopens the session; Q30.
+
 ## 8. Tokens
 
 **The budget (owner, 2026-12-02): all Ports together may use up to 2% of the tokens consumed.** Measured with LLD 11's counters over the trailing 24 hours, across all Agents of the owner: Port input and output tokens against everything consumed. `GET /v1/usage/conditions` reports the share beside MASP's own.
@@ -580,6 +606,8 @@ Integration, status **pending**:
 | S12 | **The adapter's view of a turn's changes**: `git` paths changed and the branch, read by the adapter at the end of a turn on each host, in time and without touching the index or a lock | §7.13 |
 
 | S13 | **Reading a live transcript.** On Claude Code and Codex: the adapter reads new lines of the transcript read-only after a hook, while the host writes it; the host is never blocked or slowed; the text between steps is found reliably in the current versions; what changes between versions | §7.16 |
+| S14 | **OpenCode Port with OpenCode closed.** A Port session started by the worker with no OpenCode running (`opencode run`, or a server the worker starts for the job): the plugin and MASP tools load, the user's own sessions and their caches are untouched, and it stops cleanly | §7.17 |
+| S15 | **The worker is always there.** On Windows, macOS and Linux: started at login, restarted after a crash, and able to launch each host's command line with the user's login from that service context | §7.17 |
 
 ## 15. Decisions for the owner
 
@@ -614,10 +642,11 @@ Integration, status **pending**:
 | Q27 | The Port follows its thread through a trail of actions and reasoning the adapter records as they happen, kept as a bounded running summary (§7.16) | Yes (owner, 2026-12-11) |
 | Q28 | Who folds the trail into its summary: a small Port job (model tokens, inside the 2%), or mechanical cutting only (no tokens, but it loses the why) | The Port job, at most once per Agent per 10 minutes, with mechanical cutting when the budget is held |
 | Q29 | The user's own messages stay out of the trail | Yes: other Agents may be told what the trail holds, and a user's words are never shown to them |
+| Q30 | May MainSpace start a closed thread headless to do a `do` item, when its session is not open anywhere | Not now: a cold rewrite of the whole context, and two writers if the user reopens it. The Port answers and the item waits. Revisit with measurements |
 
 ## 16. Phases
 
-**Phase 0 — spikes.** S1 to S5 and S7 to S13. No product code. The owner decides Q1 to Q5 on their results.
+**Phase 0 — spikes.** S1 to S5 and S7 to S15. No product code. The owner decides Q1 to Q5 on their results.
 
 **Phase 1 — the Port with a brief.** Built after LLD 15's phase 1 if the owner takes Q16, so the Port has the common tools from its first release (§7.9). Routing, records, the three launchers, the digest, the limits and the budget, the wake rule of §7.10 with its budget, the final states of §7.12, the board and the rooms Agents start (§7.13, §7.14) with their conditions, the work order and item status (§7.15), the trail (§7.16), the dashboard rows; I81 to I85, I91 to I94, I97, I98 and M13. Released behind the measured rollout.
 
