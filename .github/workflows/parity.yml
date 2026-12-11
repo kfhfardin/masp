@@ -66,18 +66,18 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           MASP_HARNESSES: opencode
-        run: npx vitest run --project integration test-integration/adapters test-integration/opencode --exclude '**/I36-*' --exclude '**/I76-*' --exclude '**/I80-*' --exclude '**/I86-*' --exclude '**/I87-*' --exclude '**/I90-*' --exclude '**/I95-*' --exclude '**/I88-*' --reporter=default --reporter=json --outputFile=parity-results/opencode.json --maxWorkers=2
+        run: npx vitest run --project integration test-integration/adapters test-integration/opencode --exclude '**/I36-*' --exclude '**/I76-*' --exclude '**/I80-*' --exclude '**/I86-*' --exclude '**/I87-*' --exclude '**/I90-*' --exclude '**/I95-*' --exclude '**/I88-*' --exclude '**/I92-*' --reporter=default --reporter=json --outputFile=parity-results/opencode.json --maxWorkers=2
       - name: Claude hook and relay contract
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           MASP_HARNESSES: claude-code
-        run: npx vitest run --project integration test-integration/adapters test-integration/claude-code --exclude '**/I36-*' --exclude '**/I76-*' --exclude '**/I80-*' --exclude '**/I86-*' --exclude '**/I87-*' --exclude '**/I90-*' --exclude '**/I95-*' --exclude '**/I88-*' --reporter=default --reporter=json --outputFile=parity-results/claude.json --maxWorkers=2
+        run: npx vitest run --project integration test-integration/adapters test-integration/claude-code --exclude '**/I36-*' --exclude '**/I76-*' --exclude '**/I80-*' --exclude '**/I86-*' --exclude '**/I87-*' --exclude '**/I90-*' --exclude '**/I95-*' --exclude '**/I88-*' --exclude '**/I92-*' --reporter=default --reporter=json --outputFile=parity-results/claude.json --maxWorkers=2
       - name: Codex native protocol and shared contract
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CODEX_BIN != '' }}
         env:
           MASP_HARNESSES: codex
           MASP_PARITY_EVIDENCE: parity-results
-        run: npx vitest run --project integration test-integration/adapters test-integration/codex --exclude '**/I16-*' --exclude '**/I36-*' --exclude '**/I76-*' --exclude '**/I80-*' --exclude '**/I86-*' --exclude '**/I87-*' --exclude '**/I90-*' --exclude '**/I95-*' --exclude '**/I88-*' --reporter=default --reporter=json --outputFile=parity-results/codex.json --maxWorkers=1
+        run: npx vitest run --project integration test-integration/adapters test-integration/codex --exclude '**/I16-*' --exclude '**/I36-*' --exclude '**/I76-*' --exclude '**/I80-*' --exclude '**/I86-*' --exclude '**/I87-*' --exclude '**/I90-*' --exclude '**/I95-*' --exclude '**/I88-*' --exclude '**/I92-*' --reporter=default --reporter=json --outputFile=parity-results/codex.json --maxWorkers=1
       # LLD 15: these seven prove that a tool or a key shared on one host works from another, so each needs two different hosts at
       # once. A one-host lane above has no second host; here all three are installed and each test pairs every host with
       # the next (OpenCode shares and Claude Code uses, Claude Code and Codex, Codex and OpenCode).
@@ -85,7 +85,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CODEX_BIN != '' }}
         env:
           MASP_HARNESSES: opencode,claude-code,codex
-        run: npx vitest run --project integration test-integration/adapters/I76-scope-tree.test.ts test-integration/adapters/I80-updates.test.ts test-integration/adapters/I86-tool-notice.test.ts test-integration/adapters/I87-sign-in.test.ts test-integration/adapters/I90-owner-and-upstream.test.ts test-integration/adapters/I95-auto-share.test.ts test-integration/adapters/I88-global-secrets.test.ts --reporter=default --reporter=json --outputFile=parity-results/cross.json --maxWorkers=1 --no-file-parallelism
+        run: npx vitest run --project integration test-integration/adapters/I76-scope-tree.test.ts test-integration/adapters/I80-updates.test.ts test-integration/adapters/I86-tool-notice.test.ts test-integration/adapters/I87-sign-in.test.ts test-integration/adapters/I90-owner-and-upstream.test.ts test-integration/adapters/I95-auto-share.test.ts test-integration/adapters/I88-global-secrets.test.ts test-integration/adapters/I92-no-user-step.test.ts --reporter=default --reporter=json --outputFile=parity-results/cross.json --maxWorkers=1 --no-file-parallelism
       - name: Prepare disposable Linux user manager
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
