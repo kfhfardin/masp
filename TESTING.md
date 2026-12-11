@@ -10,6 +10,22 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
+### LLD 16 phase 1 (the MASP Port), branch `feat/lld-16-masp-port`, 2026-12-11. Not released
+
+Built on the LLD 15 branch. Owner, 2026-12-11: "start build and all integration tests is approved". Schema v13.
+
+| What was run, on Windows 11 | Result |
+|---|---|
+| `npm run check` | Typecheck clean; 116 unit test files, 366 tests pass; registry ok |
+| I81, I85 (server) | Pass |
+| I82, I83, I84, I91, I93, I94, I97, I98, I99, each with `MASP_HARNESSES=claude-code`, then `codex` (real Codex 0.166.0 engine, loopback model), then `opencode` (real OpenCode 2.2.0, loopback model) | Pass on all three hosts, each run on its own |
+| I92 with `MASP_HARNESSES=opencode,claude-code,codex` on one MainSpace | Pass |
+| The existing suites, as whole lanes | **Not completed locally.** One full run of `server/` and of the Claude Code lane, made before the last third of the work, found only tests that had to follow the change (schema 13 in I28, I44 and I52; I71) and those were fixed and pass. A second full run of all lanes was stopped by the machine running out of memory during the Claude Code lane; what failed in it before that (I33, I91 on Claude Code) passes when run alone. I36 and I38 (the installer's lifecycle, which run `npm install`) failed locally in both runs and were not investigated; they run in CI's lifecycle lane. The OpenCode and Codex lanes of the existing suites were not run whole. CI is the evidence for the lanes |
+| A real Claude Code 2.1.327 Port against a spare MainSpace (not the live one) | A room question was answered from a file in the thread's directory in 7.2 seconds, marked via port, with the digest for the thread; 69,014 input tokens cumulatively, 687 output |
+
+What stands in for a model: `test-integration/helpers/fake-host-port.mjs`. No test asserts what a real model would say. Changes to existing tests: the schema version in three upgrade tests; `stopDecision.test.ts` (the rewake hook waits for every idle session when the Port is on); the harness contract gained four methods on all three rigs.
+
+
 Checked 2026-11-17 for release **0.12.1** (prepared), on branch `feat/dashboard-link` from main at fef051e.
 
 | check | result |
