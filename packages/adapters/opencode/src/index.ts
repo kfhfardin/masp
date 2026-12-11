@@ -101,7 +101,7 @@ export default Plugin.define({
     const roomTurns = new Set<string>()
     // A notice that starts no turn is steered into the session's next turn. The poller would only see that turn by chance, so
     // the start of a turn asks for what is pending at once: what waits for a thread reaches it at its own next prompt.
-    let pollNow: (() => void) | undefined
+    let pollNow: ((sessionID: string) => void) | undefined
     // LLD 16 §7.3: the turn's steps and text, for the session's trail. Out of band, in batches.
     const steps = new StepSender({ server: options.server, headers: (agentID) => authHeaders(agentID), agentOf: (id) => store.getAgent(id).then(r => r?.agentID), log })
     watcher.start({
@@ -129,7 +129,7 @@ export default Plugin.define({
       onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),
       onActivity: (sessionID, type) => {
         statuses.note(sessionID, type)
-        if (type === "session.execution.started") pollNow?.()
+        if (type === "session.execution.started") pollNow?.(sessionID)
         if (type === "session.idle") void usage?.flush(sessionID)
         void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e))
       },
@@ -250,8 +250,16 @@ export default Plugin.define({
         deliverBatch: makeBatchDeliverer(delivery),
       })
       poller.start()
-      const started = poller
-      pollNow = () => { void started.once().catch(() => undefined) }
+      // Only what starts no turn, for this session, and never through the poller's own round: a message that may wake keeps
+      // its grouping and its long-poll untouched.
+      const steer = makeDeliverer(delivery)
+      pollNow = (sessionID) => {
+        void (async () => {
+          const rec = await store.getAgent(sessionID)
+          if (!rec) return
+          for (const d of await client.pending({ agentID: rec.agentID }) ?? []) if (d.wake === false) await steer(d)
+        })().catch(() => undefined)
+      }
     }
 
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
