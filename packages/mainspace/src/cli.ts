@@ -233,6 +233,7 @@ function serveForever(): number {
   const countCondition = (agentID: string, condition: UsageCondition, tokens: number) => { try { repo.addUsageCondition({ agent_id: agentID, bucket: Math.floor(Date.now() / USAGE_BUCKET_MS) * USAGE_BUCKET_MS, condition, requests: 1, tokens }) } catch { /* a counter is never worth failing the work it counts */ } }
   port.useCounter(countCondition)
   board.useCounter(countCondition)
+  port.useBoard((agentID, line) => board.update(agentID, line, "auto"))
   dispatch.usePort(port)
   dispatch.onListener((id) => port.listenerArrived(id))
   auth.usePort((bearer) => port.identify(bearer))

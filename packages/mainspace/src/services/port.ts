@@ -177,6 +177,9 @@ export class PortService {
   useContinuous(check: (room: string) => boolean): void { this.isContinuous = check }
   useToolsLine(line: (agent: AgentRow) => string | null): void { this.toolsLine = line }
   useCounter(count: NonNullable<PortService["count"]>): void { this.count = count }
+  // §7.9: MASP's own line for a thread on the board of its space, from what its host recorded. No model writes it.
+  private boardLine: ((agentID: string, line: { doing?: string; touches?: string[] }) => void) | undefined
+  useBoard(post: NonNullable<PortService["boardLine"]>): void { this.boardLine = post }
 
   // The worker of a host polled: a Port can be started there.
   workerSeen(platform: Platform): void { this.workers.set(platform, this.clock()) }
@@ -647,6 +650,12 @@ export class PortService {
       }
     })
     for (const item of changed) this.status(this.repo.getPortItem(item.id)!, now, report.turn === "end" ? "ended" : undefined)
+    if (report.turn === "end") {
+      const agent = this.repo.getAgent(agentID)
+      const header = agent ? [agent.agent_title ?? agent.title, agent.summary].filter(Boolean).join(": ") : ""
+      const paths = JSON.parse(turn.paths) as string[]
+      try { if (header || paths.length) this.boardLine?.(agentID, { ...(header ? { doing: header } : {}), ...(paths.length ? { touches: paths } : {}) }) } catch { /* the board line is never worth failing a report */ }
+    }
     if (!changed.length && report.turn !== "end") this.refreshStatus(agentID, now)
     if (lines.length) this.count?.(agentID, "item_status", 0)
     // What a turn that ended left open is owed again at the next prompt; nothing wakes for it.
