@@ -215,6 +215,7 @@ const PAGE = `<!doctype html>
 <a href="#subspaces" data-view="subspaces">Subspaces <span class="n" id="nav-subspaces"></span></a>
 <a href="#connectors" data-view="connectors">Connectors <span class="n" id="nav-connectors"></span></a>
 <a href="#secrets" data-view="secrets">Secrets <span class="n" id="nav-secrets"></span></a>
+<a href="#ports" data-view="ports">Ports <span class="n" id="nav-ports"></span></a>
 <a href="#owner" data-view="owner">Owner</a>
   <a href="#ledger" data-view="ledger">Ledger <span class="n" id="nav-events"></span></a>
   <div class="group">Later boxes</div>
@@ -414,6 +415,20 @@ const PAGE = `<!doctype html>
     </div>
   </section>
 
+  <section class="view" id="view-ports">
+    <div class="section">
+      <h2>Ports <span class="muted">a small side session per thread that takes what other agents ask of it (LLD 16); no question, answer or need is ever shown here</span></h2>
+      <div class="muted" id="port-share"></div>
+      <h3>Items left for threads</h3>
+      <div class="tbl"><table><thead><tr><th>Item</th><th>Thread</th><th>Asked by</th><th>Kind</th><th>State</th><th>When</th></tr></thead><tbody id="port-items"></tbody></table></div>
+      <h3>Jobs, last 24 hours</h3>
+      <div class="tbl"><table><thead><tr><th>Thread</th><th>Asked by</th><th>State</th><th>Tokens in</th><th>Tokens out</th><th>When</th></tr></thead><tbody id="port-jobs"></tbody></table></div>
+      <h3>Wakes, last 24 hours</h3>
+      <div class="tbl"><table><thead><tr><th>Thread</th><th>How</th><th>Cache</th><th>State</th><th>Reason</th><th>When</th></tr></thead><tbody id="port-wakes"></tbody></table></div>
+      <div class="empty" id="port-empty">No Port has run yet. A Port starts when another agent asks an idle thread something and this machine's adapter worker is running.</div>
+    </div>
+  </section>
+
   <section class="view" id="view-owner">
     <div class="section"><div class="owner" id="owner"></div></div>
     <div class="section">
@@ -472,6 +487,25 @@ function showView() {
   if (page === "usage" || page === "usage-agent") loadUsage(true);
   if (page === "connectors") loadConnectors();
   if (page === "secrets") loadSecrets();
+  if (page === "ports") loadPorts();
+}
+
+// LLD 16 §7.11: the Ports for the owner. Who was asked, by whom, what kind of thing and where it stands, with the tokens
+// a Port used. Never a question, an answer, a need or a trail: this page does not fetch them and MainSpace does not serve them.
+async function loadPorts() {
+  try {
+    const r = await fetch("/v1/port/overview");
+    if (!r.ok) { $("port-empty").hidden = false; $("port-empty").textContent = r.status === 404 ? "Ports are off in this MainSpace (MASP_PORTS=off)." : "Owner sign-in required."; return; }
+    const o = await r.json();
+    const row = (cells) => "<tr>" + cells.map(c => "<td>" + esc(c ?? "") + "</td>").join("") + "</tr>";
+    $("port-items").innerHTML = o.items.map(i => row([i.id, i.agent, i.from, i.kind, i.state, full(i.created_at)])).join("");
+    $("port-jobs").innerHTML = o.jobs.slice().reverse().map(j => row([j.agent, j.asked_by, j.state, j.input_tokens, j.output_tokens, full(j.created_at)])).join("");
+    $("port-wakes").innerHTML = o.wakes.slice().reverse().map(w => row([w.agent, w.how, w.cache, w.state, w.reason, full(w.created_at)])).join("");
+    const pct = o.share.all_tokens > 0 ? (100 * o.share.port_tokens / o.share.all_tokens).toFixed(2) + "%" : "no usage reported yet";
+    $("port-share").textContent = "Port tokens, last 24 hours: " + o.share.port_tokens + " of " + o.share.all_tokens + " (" + pct + "; the mark is " + o.share.mark_pct + "%" + (o.share.over_mark ? ", passed" : "") + "). Nothing stops at the mark.";
+    $("nav-ports").textContent = o.items.filter(i => i.state !== "replied" && i.state !== "expired").length || "";
+    $("port-empty").hidden = o.jobs.length + o.items.length + o.wakes.length > 0;
+  } catch { $("port-empty").hidden = false; $("port-empty").textContent = "MainSpace unavailable"; }
 }
 
 // LLD 15 §9.3: the global secrets for the owner. Names, who put each and who took it; Retire acts at once. No value is

@@ -179,7 +179,7 @@ function registerConnectorTools(server: McpServer, auth: AuthService, trusted: P
   server.registerTool("masp_tool_call", { ...extras("masp_tool_call"), description: CONNECTOR_TOOLS.masp_tool_call.description, inputSchema: { ...CONNECTOR_TOOLS.masp_tool_call.input.shape, agent_token: token } }, async input => {
     let actor: ReturnType<typeof agentOf>
     try { actor = agentOf(input) } catch (e) { return result({ error: e instanceof AuthError ? e.code : "VALIDATION" }, true) }
-    const outcome = await c.calls.call(actor.agent, { connector: input.connector, tool: input.tool, arguments: input.arguments })
+    const outcome = await c.calls.call(actor.agent, { connector: input.connector, tool: input.tool, arguments: input.arguments }, port ? "port" : undefined)
     if (outcome.status === "ok") return { content: outcome.result.content, ...(outcome.result.is_error ? { isError: true } : {}) }
     return result({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.issues ? { issues: outcome.issues } : {}) }, true)
   })
