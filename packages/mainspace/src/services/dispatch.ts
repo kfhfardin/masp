@@ -560,6 +560,7 @@ export class DispatchService {
       acknowledged_at: r.acknowledged_at,
       ack_note: r.ack_note,
       ...(this.wakes(r, message) ? {} : { wake: false }),
+      ...(r.delivered_at === null && this.port?.handles(r) ? { port: true } : {}),
       ...(room && r.kind === "message" && this.isContinuous(room.id) ? { continuous: true } : {}),
       ...(r.kind === "message" && r.subspace_id && this.cacheOf ? cacheMark(this.cacheOf(r.agent_id)) : {}),
     }

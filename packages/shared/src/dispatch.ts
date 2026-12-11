@@ -82,6 +82,8 @@ export const Dispatch = z.object({
   // false: deliver with the Agent's next turn, never start or continue a turn for it (room notices, field changes, messages
   // past the room's wake limit). Absent means it may wake.
   wake: z.boolean().optional(),
+  // LLD 16 §7.1: the recipient's Port has this dispatch. A host leaves it alone, also where it would otherwise deliver at once.
+  port: z.boolean().optional(),
   // LLD 14 §13: a message of a continuous room. MainSpace has already applied that room's rules to `wake`, so a host's own
   // fixed wake budget does not apply to it.
   continuous: z.boolean().optional(),

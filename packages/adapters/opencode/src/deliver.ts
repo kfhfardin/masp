@@ -69,7 +69,7 @@ export class Coalescer {
 
 // What decideDelivery needs to know about one dispatch beyond its mode. `cache` is MainSpace's cache model (LLD 12 §9.2):
 // when present it has already decided `wake`, and the fixed idle hold is only the fallback for a recipient with no usage.
-export interface DeliveryContext { wake?: boolean | undefined; kind?: string | undefined; continuous?: boolean | undefined; budgetLeft?: boolean | undefined; idleMs?: number | undefined; cache?: "warm" | "cold" | undefined; coalescing?: boolean | undefined }
+export interface DeliveryContext { port?: boolean | undefined; wake?: boolean | undefined; kind?: string | undefined; continuous?: boolean | undefined; budgetLeft?: boolean | undefined; idleMs?: number | undefined; cache?: "warm" | "cold" | undefined; coalescing?: boolean | undefined }
 
 // Pure (LLD 06 §7.2): which synthetic delivery, or hold. `gone` means the host no longer has the session.
 // A session that is not running is only started for a dispatch that may wake it (`wake` not false) and while the wake
@@ -82,7 +82,8 @@ export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: 
   if (status === "running") return mode === "steer" || d.wake === false ? { channel: "opencode.steer", delivery: "steer" } : { channel: "opencode.synthetic", delivery: "queue" }
   // LLD 14 §4.1, §4.8: MainSpace marks an invitation `wake: false`, but it is delivered anyway, also to an idle session (one
   // turn), because the Agent itself joins or declines it and joining needs no confirmation.
-  if (d.wake === false && d.kind !== "invitation") return "hold"
+  // LLD 16 §7.1: an invitation the Agent's Port has is the Port's to answer.
+  if (d.wake === false && (d.kind !== "invitation" || d.port === true)) return "hold"
   // LLD 14 §13.4: a continuous room's message is bounded by that room's budget and pause (applied by MainSpace), not by this one.
   if (d.kind !== "invitation" && !d.continuous && d.budgetLeft === false) return "hold"
   if ((d.kind === "message" || d.kind === "system") && d.cache === undefined && d.idleMs !== undefined && d.idleMs > IDLE_HOLD_MS) return "hold"
@@ -125,7 +126,7 @@ export function makeDeliverer(deps: DelivererDeps): (d: Dispatch) => Promise<Del
     }
     const status = deps.statuses.get(sessionID)
     const coalescing = status !== "running" && d.kind === "message" && d.wake !== false && deps.coalescer !== undefined && !deps.coalescer.ready(sessionID)
-    const decision = decideDelivery(status, d.mode, gone, { wake: d.wake, kind: d.kind, continuous: d.continuous, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: d.cache, coalescing })
+    const decision = decideDelivery(status, d.mode, gone, { port: d.port, wake: d.wake, kind: d.kind, continuous: d.continuous, budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: d.cache, coalescing })
     if (decision === "hold") return undefined
     if (status !== "running") deps.budget?.spend(sessionID)
     if (status !== "running" && d.continuous) deps.onRoomTurn?.(sessionID)
