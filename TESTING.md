@@ -700,8 +700,6 @@ The original registration duties share one scenario across harnesses; later duty
 | Linux/macOS strict automated platform enrollment | scope extensions above | passing on all four native runner tuples |
 | Linux/macOS persistence across a real user-session or VM restart | I42 | deferred; disposable guest and external controller needed |
 | Linux/macOS native human UX | M8 | deferred by the owner |
-
-No roadmap capability (idle Claude Code/Codex wake-up, multi-user keys/OAuth, artifacts, more hosts, A2A, alternative storage) is implied by these passes.
 | `GET /v1/port/jobs`, `POST /v1/port/jobs/{id}/result`: the worker claims a Port job of its host and reports what the session returned (that platform's adapter credential; the retry, the failure and the fallback item) | I81, I85; I82 (every host, through the real worker) | passing |
 | `GET /v1/port/wakes`, `POST /v1/port/wakes/{id}/result`: the resume of a closed session, carried out by the worker | I99 (every host), I92 | passing |
 | `POST /v1/port/steps`: what a thread's hooks saw of its turn (the adapter credential for that Agent) | I81; I98 (every host) | passing |
@@ -713,6 +711,8 @@ No roadmap capability (idle Claude Code/Codex wake-up, multi-user keys/OAuth, ar
 | Waking: the idle wake per host, `held: host_cannot_wake`, `wake_guard` | I91 (every host) | passing |
 | The board: `subspace_id` `board` and `board:all` on `masp_subspace_read` and `masp_subspace_say`; MASP's own line; status entries | I93, I94, I97 (every host) | passing |
 | `POST /v1/port/board`: MASP's own board line sent by an adapter | deferred: MainSpace writes the line itself at a turn's end (I93); no adapter sends one yet | deferred |
+
+No roadmap capability (idle Claude Code/Codex wake-up, multi-user keys/OAuth, artifacts, more hosts, A2A, alternative storage) is implied by these passes.
 
 ## Release history
 
