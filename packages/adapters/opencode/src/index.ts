@@ -99,6 +99,9 @@ export default Plugin.define({
       : undefined
     // LLD 14 §13.4: sessions in a turn the deliverer started for a continuous room's message; its requests are `room`.
     const roomTurns = new Set<string>()
+    // A notice that starts no turn is steered into the session's next turn. The poller would only see that turn by chance, so
+    // the start of a turn asks for what is pending at once: what waits for a thread reaches it at its own next prompt.
+    let pollNow: (() => void) | undefined
     // LLD 16 §7.3: the turn's steps and text, for the session's trail. Out of band, in batches.
     const steps = new StepSender({ server: options.server, headers: (agentID) => authHeaders(agentID), agentOf: (id) => store.getAgent(id).then(r => r?.agentID), log })
     watcher.start({
@@ -126,6 +129,7 @@ export default Plugin.define({
       onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),
       onActivity: (sessionID, type) => {
         statuses.note(sessionID, type)
+        if (type === "session.execution.started") pollNow?.()
         if (type === "session.idle") void usage?.flush(sessionID)
         void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e))
       },
@@ -246,6 +250,8 @@ export default Plugin.define({
         deliverBatch: makeBatchDeliverer(delivery),
       })
       poller.start()
+      const started = poller
+      pollNow = () => { void started.once().catch(() => undefined) }
     }
 
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
