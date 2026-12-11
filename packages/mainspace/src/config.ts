@@ -31,6 +31,8 @@ export interface Config {
   // LLD 15: how long MainSpace must have known a host's entry before an Agent can share it (§8.1), and how long a
   // connector has to come up and connect (§6.12).
   connectors: { minAgeS: number; startTimeoutS: number; idleS: number; callTimeoutS: number; resultMax: number; shareNotice: boolean; autoShare: boolean }
+  // LLD 16: the MASP Port. `MASP_PORTS=off` turns it off; MASP_PORT itself is the TCP port.
+  ports: { enabled: boolean; wakesPerHour: number; resume: boolean; concurrency: number; budgetPct: number | null }
 }
 
 export interface UsageLimits {
@@ -172,6 +174,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     opt: optLimitsFromEnv(env),
     roomUnattendedTokens: positive("MASP_ROOM_UNATTENDED_TOKENS", ROOM_UNATTENDED_TOKENS),
     connectors: { minAgeS: env.MASP_SHARE_MIN_AGE_S !== undefined && /^\d+$/.test(env.MASP_SHARE_MIN_AGE_S) ? Number(env.MASP_SHARE_MIN_AGE_S) : 600, startTimeoutS: positive("MASP_CONNECTOR_START_TIMEOUT_S", 30), idleS: positive("MASP_CONNECTOR_IDLE_S", 600), callTimeoutS: Math.min(600, positive("MASP_CONNECTOR_CALL_TIMEOUT_S", 120)), resultMax: positive("MASP_CONNECTOR_RESULT_MAX", 40_000), shareNotice: env.MASP_SHARE_NOTICE !== "off", autoShare: env.MASP_AUTO_SHARE !== "off" },
+    ports: {
+      enabled: env.MASP_PORTS !== "off", wakesPerHour: positive("MASP_WAKES_PER_HOUR", 6), resume: env.MASP_PORT_RESUME !== "off", concurrency: positive("MASP_PORT_CONCURRENCY", 3),
+      budgetPct: env.MASP_PORT_BUDGET_PCT !== undefined && Number(env.MASP_PORT_BUDGET_PCT) > 0 ? Number(env.MASP_PORT_BUDGET_PCT) : null,
+    },
   }
 }
 

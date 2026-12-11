@@ -1,4 +1,4 @@
-import { OPT_NOTICE_REF, TOOL_NOTICE_REF, type DeliveredVia, type Dispatch } from "@masp/shared"
+import { OPT_NOTICE_REF, PORT_NOTICE_REF, TOOL_NOTICE_REF, type DeliveredVia, type Dispatch } from "@masp/shared"
 import type { Logger } from "./log.js"
 import { defang, oneLine } from "./safe.js"
 
@@ -19,6 +19,8 @@ export function frameDispatch(d: Dispatch): string {
   ].join("\n")
   // LLD 15 §6.11: the common-tool notice is one line MainSpace wrote whole ("[MASP] Common tool added: …"); it goes as it is.
   if (d.kind === "system" && !d.subspace_id && d.ref?.startsWith(TOOL_NOTICE_REF)) return d.text
+  // LLD 16 §7.8: the Port's notice (its digest, then the work order) is written whole by MainSpace.
+  if (d.kind === "system" && !d.subspace_id && d.ref?.startsWith(PORT_NOTICE_REF)) return d.text
   if (d.kind && d.kind !== "owner") return frameMessage(d)
   const when = new Date(d.created_at).toISOString().replace("T", " ").slice(0, 16) + " UTC"
   const who = d.sender.startsWith("prn_") ? `the owner (${d.sender_name})` : d.sender_name
@@ -45,7 +47,7 @@ export function frameMessage(d: Dispatch): string {
   // Everything below except MASP's own words was written by a peer agent: single-line fields are cleaned and the
   // message body is defanged, so none of it can forge or close a MASP frame (owner dispatches stay verbatim).
   const s = d.subspace
-  const sender = oneLine(s?.sender_handle ?? d.sender_name)
+  const sender = oneLine(s?.sender_handle ?? d.sender_name) + (s?.sender_via === "port" ? " via port" : "")
   const origin = d.kind === "system" ? "MASP" : `${sender}${s?.sender_platform ? ` (${s.sender_platform}, ${oneLine(s.sender_space ?? "")})` : ""}`
   const purpose = oneLine(s?.purpose ?? "")
   const header = `[MASP subspace ${d.subspace_id} ${JSON.stringify(purpose.length > 80 ? purpose.slice(0, 79) + "…" : purpose)} · ${d.kind}${s?.seq ? ` #${s.seq}` : ""} from ${origin} · ${new Date(d.created_at).toISOString()}]`

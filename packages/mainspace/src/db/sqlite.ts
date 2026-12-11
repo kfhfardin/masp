@@ -35,7 +35,7 @@ import {
   type UsageRow,
   type UsageStateRow,
   type UsageWarningRow,
-  type ConnectorHealthRow, type ConnectorSignInRow, type GlobalSecretRow, type GlobalSecretTakeRow, type PortSessionRow, type PortJobRow, type PortJobState, type PortItemRow, type PortItemStateRow, type PortWakeRow, type PortDigestRow, type AgentTurnRow, type BoardUpdateRow,
+  type ConnectorHealthRow, type ConnectorSignInRow, type GlobalSecretRow, type GlobalSecretTakeRow, type PortSessionRow, type PortRouteRow, type PortJobRow, type PortJobState, type PortItemRow, type PortItemStateRow, type PortWakeRow, type PortDigestRow, type AgentTurnRow, type BoardUpdateRow,
   type ConnectorOwnerBlock,
   type ConnectorRevisionRow,
   type ConnectorRow,
@@ -613,6 +613,10 @@ export class SqliteRepository implements Repository {
         attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER);
       CREATE INDEX IF NOT EXISTS port_job_agent_idx ON port_job(agent_id, created_at);
       CREATE INDEX IF NOT EXISTS port_job_state_idx ON port_job(state, created_at);
+      CREATE TABLE IF NOT EXISTS port_route (
+        dispatch_id TEXT PRIMARY KEY REFERENCES dispatch(id), agent_id TEXT NOT NULL REFERENCES agent(id), job_id TEXT REFERENCES port_job(id),
+        route TEXT NOT NULL CHECK (route IN ('port', 'sweep')), message_id TEXT, explicit INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS port_route_message_idx ON port_route(message_id, agent_id);
       CREATE TABLE IF NOT EXISTS port_session (
         id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agent(id), job_id TEXT NOT NULL REFERENCES port_job(id),
         key_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, ended_at INTEGER);
@@ -647,6 +651,13 @@ export class SqliteRepository implements Repository {
       UPDATE schema_version SET version = 13 WHERE version < 13;`)
   }
 
+  insertPortRoute(row: PortRouteRow): void {
+    this.db.prepare(`INSERT OR IGNORE INTO port_route (dispatch_id, agent_id, job_id, route, message_id, explicit, created_at) VALUES (@dispatch_id, @agent_id, @job_id, @route, @message_id, @explicit, @created_at)`).run(row)
+  }
+  getPortRoute(dispatchID: string): PortRouteRow | undefined { return this.db.prepare(`SELECT * FROM port_route WHERE dispatch_id = ?`).get(dispatchID) as PortRouteRow | undefined }
+  findPortRoute(messageID: string, agentID: string): PortRouteRow | undefined {
+    return this.db.prepare(`SELECT * FROM port_route WHERE message_id = ? AND agent_id = ?`).get(messageID, agentID) as PortRouteRow | undefined
+  }
   insertPortSession(row: PortSessionRow): void {
     this.db.prepare(`INSERT INTO port_session (id, agent_id, job_id, key_hash, created_at, ended_at) VALUES (@id, @agent_id, @job_id, @key_hash, @created_at, @ended_at)`).run(row)
   }

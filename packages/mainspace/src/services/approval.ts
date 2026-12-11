@@ -7,6 +7,8 @@ import type { SecretKey } from "./secret.js"
 import type { Ledger } from "./ledger.js"
 import type { DispatchService } from "./dispatch.js"
 import type { GlobalSecretService } from "./globalSecrets.js"
+import type { PortService } from "./port.js"
+import { isBoardName, type BoardService } from "./board.js"
 import { AuthError, type AuthService, type Identity } from "./auth.js"
 
 type Agent = Extract<Identity, { kind: "agent" }>
@@ -78,6 +80,38 @@ export class ApprovalService {
   private roomWait: RoomWait | undefined
   waitWith(wait: RoomWait): void { this.roomWait = wait }
 
+  // LLD 16: the Port and the board, when this MainSpace has them.
+  private port: PortService | undefined
+  private board: BoardService | undefined
+  usePort(port: PortService, board: BoardService): void { this.port = port; this.board = board }
+  // §7.11: every act a Port makes for its thread is on record as the Port's.
+  private mark(actor: Agent, name: string, room: string | undefined): void {
+    if (actor.via === "port") this.ledger.append({ type: "port.act", actor: actor.agentID, subject_kind: "agent", subject_id: actor.agentID, now: this.now(), payload: { tool: name, ...(room ? { subspace_id: room } : {}), via: "port" } })
+  }
+  private boardCommand(actor: Agent, name: SubspaceToolName, input: Payload): unknown {
+    const board = this.board
+    if (!board || !isBoardName(input.subspace_id)) throw new SubspaceError("NOT_ENABLED", 404, { hint: "The work board is not turned on in this MainSpace." })
+    if (name !== "masp_subspace_read" && name !== "masp_subspace_say") throw new SubspaceError("VALIDATION", 400, { hint: "A board is read and written; it has no members, fields or secrets." })
+    const which = input.subspace_id
+    const id = board.resolve(actor.agentID, which).id
+    const payload = this.normalize(name, { ...input, subspace_id: id }, actor)
+    this.mark(actor, name, id)
+    if (name === "masp_subspace_read") {
+      const view = board.view(actor.agentID, which, payload.since_seq as number | undefined)
+      return {
+        subspace_id: view.subspace_id, purpose: view.purpose, state: "open", relation: "member", message_count: view.messages.length,
+        messages: [...view.status.map((s) => ({ seq: s.seq, from: "MASP", kind: "system" as const, text: s.text })), ...view.messages.map((m) => ({ seq: m.seq, from: m.from, kind: "say" as const, text: m.text, ...(m.to ? { to: m.to } : {}), ...(m.via ? { via: m.via } : {}) }))].sort((a, b) => a.seq - b.seq),
+        next_seq: view.next_seq, board: view.lines, more: view.more ?? "One line per agent, the status of open items, and the talk. `since_seq` returns what came after.",
+      }
+    }
+    const to = Array.isArray(payload.to) ? payload.to as string[] : undefined
+    const m = board.say(actor.agentID, which, payload.text as string, to, actor.via ?? null, payload.idempotency_key as string | undefined)
+    const receipt = { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
+    if (!to?.length) return receipt
+    const base = this.dispatch.deliveryFor(id, m.message_id, to, this.activeWindowMs)
+    return { ...receipt, delivery: to.map((r, i) => this.port?.receipt(m.message_id, r) ?? base[i]).filter(Boolean) }
+  }
+
   // LLD 15 §9: the global secrets, when this MainSpace has them.
   private globals: GlobalSecretService | undefined
   useGlobalSecrets(globals: GlobalSecretService): void { this.globals = globals }
@@ -101,10 +135,13 @@ export class ApprovalService {
       if (!take.success) throw new SubspaceError("VALIDATION", 400, { issues: take.error.issues })
       return this.globals.take(agent, take.data.name)
     }
+    // LLD 16 §7.9: "board" and "board:all" are the general space of the caller's space and the one for all.
+    if (isBoardName(input.subspace_id)) return this.boardCommand(actor, name, input)
     if (input.subspace_id === "self") input = { ...input, subspace_id: this.rooms.resolveSelf(actor.agentID).id }
     const payload = this.normalize(name, input, actor)
     const room = payload.subspace_id as string | undefined
     const self = room ? this.rooms.isSelf(room) : undefined
+    this.mark(actor, name, room)
     if (self) {
       if (self.self_agent_id !== actor.agentID) throw new SubspaceError("NOT_FOUND", 404)
       if (!["masp_subspace_read", "masp_subspace_say", "masp_field_set", "masp_secret_put", "masp_secret_take"].includes(name)) throw new SubspaceError("SELF_SPACE_PRIVATE", 403)
@@ -116,7 +153,12 @@ export class ApprovalService {
     if (name === "masp_subspace_read") {
       const member = room && this.repo.getMember(room, actor.agentID)
       if (member && member.ended_at === null && !this.hasConsent(room!, actor.agentID)) this.join(actor, room!)
-      const read = (via: "tool.read" | "tool.wait") => this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true, via)
+      const read = (via: "tool.read" | "tool.wait") => {
+        const view = this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true, via)
+        // LLD 16 §7.7: every room read says where the caller's own requests stand.
+        const asks = self || !this.port ? [] : this.port.asksOf(actor.agentID, room!)
+        return asks.length && !("fields" in view) ? { ...view, asks } : view
+      }
       if (typeof payload.wait_s === "number" && this.roomWait && !self && member && member.ended_at === null) return this.roomWait.wait(room!, actor.agentID, payload.wait_s, read, signal)
       return read("tool.read")
     }
@@ -134,15 +176,27 @@ export class ApprovalService {
     }
     // Participation consent authorizes ordinary conversation in this room; no per-message approval records are created.
     if (name === "masp_subspace_say") {
-      const m = this.rooms.say(room!, payload as unknown as SayRequest)
+      const m = this.rooms.say(room!, payload as unknown as SayRequest, actor.via ?? null)
+      // LLD 16 §7.5: the thread's own reply in a room closes its items there.
+      if (!self) this.port?.threadSaid(actor.agentID, room!, m.message_id, actor.via ?? null)
       const receipt = { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
       if (self) return receipt
       // LLD 12 §9.5: where the message is now for each member it was sent to.
       const to = Array.isArray(payload.to) ? payload.to as string[] : undefined
       const recipients = this.repo.listMembers(room!).filter(x => x.ended_at === null && x.member !== actor.agentID && x.member !== LOCAL_PRINCIPAL_ID && (!to || to.includes(x.member)) && this.hasConsent(room!, x.member)).map(x => x.member)
-      return { ...receipt, delivery: this.dispatch.deliveryFor(room!, m.message_id, recipients, this.activeWindowMs) }
+      const base = this.dispatch.deliveryFor(room!, m.message_id, recipients, this.activeWindowMs)
+      // LLD 16 §7.7: where a Port has the message, the receipt says so.
+      return { ...receipt, delivery: this.port ? base.map((d, i) => this.port!.receipt(m.message_id, recipients[i]!) ?? d) : base }
     }
-    if (name === "masp_field_set") return this.rooms.fieldSet(room!, payload.name as string, payload as unknown as FieldSetRequest)
+    if (name === "masp_field_set") {
+      const field = this.rooms.fieldSet(room!, payload.name as string, payload as unknown as FieldSetRequest)
+      // LLD 16 §7.4, §7.5: the thread asks its own Port by its self field `port`, and names the item it is on in `doing`.
+      if (self && this.port && actor.via !== "port" && typeof payload.value === "string") {
+        if (payload.name === "port") this.port.threadAsks(actor.agentID, payload.value)
+        if (payload.name === "doing") this.port.setDoing(actor.agentID, payload.value)
+      }
+      return field
+    }
     if (DIRECT.has(name)) {
       const space = this.repo.getSubspace(room!)
       if (space?.closed_at !== null && space?.closed_at !== undefined) throw new SubspaceError("CLOSED", 409)

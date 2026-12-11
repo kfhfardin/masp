@@ -4,7 +4,8 @@ import { join } from "node:path"
 import { LOCAL_PRINCIPAL_ID, PLATFORMS, type Platform } from "@masp/shared"
 import type { Repository } from "../db/repository.js"
 
-export type Identity = { kind: "human"; principalID: string } | { kind: "agent"; principalID: string; agentID: string; sessionID: string } | { kind: "adapter"; platform: Platform }
+// LLD 16 §7.11: `via: "port"` marks an Agent identity that came from its Port's own key.
+export type Identity = { kind: "human"; principalID: string } | { kind: "agent"; principalID: string; agentID: string; sessionID: string; via?: "port" } | { kind: "adapter"; platform: Platform }
 export class AuthError extends Error {
   constructor(readonly code = "AUTHENTICATION_REQUIRED", readonly status = 401) { super(code) }
 }
@@ -56,9 +57,18 @@ export class AuthService {
       }
     } catch { return }
   }
+  private portOf: ((bearer: string) => Extract<Identity, { kind: "agent" }> | undefined) | undefined
+  usePort(identify: NonNullable<AuthService["portOf"]>): void { this.portOf = identify }
+  // The Port whose key opened this request, when one did.
+  port(req: Request): Extract<Identity, { kind: "agent" }> | undefined {
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "")
+    return bearer ? this.portOf?.(bearer) : undefined
+  }
   identify(req: Request): Identity | undefined {
     const bearer = req.headers.get("authorization")?.replace(/^Bearer /i, "")
     if (bearer) {
+      const port = this.portOf?.(bearer)
+      if (port) return port
       if (equal(bearer, this.ownerKey)) return { kind: "human", principalID: LOCAL_PRINCIPAL_ID }
       for (const platform of PLATFORMS) if (equal(bearer, this.adapterKeys[platform])) {
         const id = req.headers.get("x-masp-agent")
@@ -108,7 +118,9 @@ export class AuthService {
     if (!platform || !req.headers.get("x-masp-agent")) throw new AuthError("FORBIDDEN", 403)
     return { actor: this.agent(req), platform }
   }
-  mcp(input: { agent_id?: string | undefined; agent_token?: string | undefined }): Extract<Identity, { kind: "agent" }> {
+  mcp(input: { agent_id?: string | undefined; agent_token?: string | undefined }, port?: Extract<Identity, { kind: "agent" }>): Extract<Identity, { kind: "agent" }> {
+    // LLD 16: a Port's transport is bound to its thread by the Port key; no call token is needed or accepted in its place.
+    if (port) return port
     // MCP session IDs route elicitation responses; they do not authenticate an Agent. Bind every
     // call with the short-lived credential injected by the trusted PreToolUse hook.
     const identity = input.agent_token ? this.decode(input.agent_token, "bearer") : undefined

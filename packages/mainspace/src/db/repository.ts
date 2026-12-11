@@ -32,6 +32,8 @@ export interface AgentRow {
   // Box 2 (schema v2). The schema-v2 working_on columns remain, cleared and never written (LLD 09 §16).
   summary: string | null
   described_at: number | null
+  // Schema v13 (LLD 16): when the host last reported the session ended; cleared when a turn starts.
+  session_ended_at?: number | null
   // Schema v7: the Agent's own title (masp_describe). It replaces the host's `title` wherever a title is shown.
   agent_title: string | null
   // LLD 15 §6.11 (schema v11): what the Agent was last told of, and the tool contract its adapter gave the session.
@@ -257,6 +259,8 @@ export interface ConnectorSignInRow {
 
 /** LLD 15 §9.5: one revision of a global secret. Its value is the `sealed_value` row of its fingerprint. */
 // LLD 16 §7.11: the Port's records.
+// Where a dispatch went when a Port could take it: to a job, or held as a sweep for the thread's next turn.
+export interface PortRouteRow { dispatch_id: string; agent_id: string; job_id: string | null; route: "port" | "sweep"; message_id: string | null; explicit: number; created_at: number }
 export interface PortSessionRow { id: string; agent_id: string; job_id: string; key_hash: string; created_at: number; ended_at: number | null }
 export type PortJobState = "queued" | "running" | "answered" | "deferred" | "noted" | "failed" | "expired"
 export interface PortJobRow {
@@ -382,6 +386,9 @@ export interface Repository {
   // LLD 16 §7.11: Port records. UPDATEs: the one-time job claim and outcome, additive token counters, the one-time
   // digest delivery mark, the item state (forward, except in_progress back to ordered), the turn counters with their
   // reset at a turn's start, the board line in place, the one-time Port session end, the wake's state.
+  insertPortRoute(row: PortRouteRow): void
+  getPortRoute(dispatchID: string): PortRouteRow | undefined
+  findPortRoute(messageID: string, agentID: string): PortRouteRow | undefined
   insertPortSession(row: PortSessionRow): void
   findPortSession(keyHash: string): PortSessionRow | undefined
   endPortSessions(jobID: string, at: number): void

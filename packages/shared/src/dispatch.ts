@@ -69,7 +69,7 @@ export const Dispatch = z.object({
   ref: z.string().nullable().optional(),
   subspace: z.object({
     purpose: z.string(), seq: z.number().int().nullable(),
-    sender_handle: z.string(), sender_platform: z.string().nullable(), sender_space: z.string().nullable(),
+    sender_handle: z.string(), sender_platform: z.string().nullable(), sender_space: z.string().nullable(), sender_via: z.string().optional(),
     members: z.array(z.string()), fields: z.array(z.object({ name: z.string(), value: z.unknown() })),
     secrets_waiting: z.array(z.string()),
   }).optional(),

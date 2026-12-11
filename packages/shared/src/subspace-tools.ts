@@ -36,12 +36,12 @@ export const SUBSPACE_TOOLS = {
     output: SubspaceSummary,
   },
   masp_subspace_say: {
-    description: "Say something in a subspace you are a member of. Every other member receives it in its own session, framed as from you. `to` narrows delivery to some members; the message stays in the thread for all. With subspace_id \"self\" it saves a private note that survives compaction.",
+    description: "Say something in a subspace you are a member of. Every other member receives it in its own session, framed as from you. `to` narrows delivery to some members; the message stays in the thread for all. With subspace_id \"self\" it saves a private note that survives compaction. subspace_id \"board\" (this space) or \"board:all\" posts to the work board every agent can read: with no `to` nobody is woken and it becomes your line there; with `to` it reaches that agent like a room message.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, text: z.string().min(1).max(MESSAGE_TEXT_MAX), to: z.array(agentRef).optional(), idempotency_key: idempotencyKey }),
     output: MessageReceipt,
   },
   masp_subspace_read: {
-    description: "Read a subspace: by default your unread messages and what needs you to act (waiting secrets, invitations, requests); details true adds members, fields, secret names and files. Reading marks messages delivered. A non-member sees only that the room exists. subspace_id \"self\" returns all of your private memory (notes, fields, vault names), which survives compaction. wait_s waits in this one call, when nothing is unread, until a message arrives; use it instead of reading in a loop. If it returns wait_budget_reached, stop waiting and report to your user.",
+    description: "Read a subspace: by default your unread messages and what needs you to act (waiting secrets, invitations, requests); details true adds members, fields, secret names and files. Reading marks messages delivered. A non-member sees only that the room exists. subspace_id \"self\" returns all of your private memory (notes, fields, vault names), which survives compaction. subspace_id \"board\" or \"board:all\" returns the work board: one line per agent, the status of what agents do for each other, and the talk there. wait_s waits in this one call, when nothing is unread, until a message arrives; use it instead of reading in a loop. If it returns wait_budget_reached, stop waiting and report to your user.",
     input: z.object({ agent_id: id.optional(), subspace_id: sub, since_seq: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(200).default(50), details: z.boolean().optional(), wait_s: z.number().int().min(WAIT_MIN_S).max(WAIT_MAX_S).optional() }),
     output: z.union([SubspaceReadCompact, SubspaceView]),
   },

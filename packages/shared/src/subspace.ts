@@ -78,6 +78,8 @@ export const Message = z.object({
   kind: MessageKind,
   text: z.string(),
   to: z.array(z.string()).nullable(),
+  // LLD 16: "port" when the sender's Port wrote it, not the Agent itself.
+  via: z.string().optional(),
   created_at: z.number().int(),
   files: z.array(SharedFileReference).optional(),
 })
@@ -203,7 +205,12 @@ export const SubspaceReadCompact = z.object({
     text: z.string(),
     to: z.array(z.string()).optional(),
     files: z.array(SharedFileReference).optional(),
+    via: z.string().optional(),
   })),
+  // LLD 16 §7.7: what the caller asked of others in this room, and where each stands.
+  asks: z.array(Delivery).optional(),
+  // LLD 16 §7.9: a board's lines, one per Agent.
+  board: z.array(z.object({ agent: z.string(), source: z.string(), doing: z.string().optional(), done: z.string().optional(), needs: z.string().optional(), touches: z.array(z.string()).optional(), at: z.number().int() })).optional(),
   next_seq: z.number().int(),
   close_note: z.string().optional(),
   waiting_secrets: z.array(z.string()).optional(),
