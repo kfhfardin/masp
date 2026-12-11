@@ -37,6 +37,10 @@ export const OPT_NOTICE_REF = "opt_"
 // and its text, written whole by MainSpace, reaches the model as it is.
 export const TOOL_NOTICE_REF = "tools_"
 
+// LLD 16 §7.8: the one notice a thread gets about its Port (digest, work order, an answer to its own question): a `system`
+// dispatch with no room whose ref starts with this. Whether it wakes is the wake rule's decision (§7.6).
+export const PORT_NOTICE_REF = "port_"
+
 export const DispatchMode = z.enum(["queue", "steer"])
 export type DispatchMode = z.infer<typeof DispatchMode>
 
@@ -49,7 +53,7 @@ export type DispatchState = z.infer<typeof DispatchState>
 export const DispatchKind = z.enum(["owner", "message", "invitation", "request", "system"])
 export type DispatchKind = z.infer<typeof DispatchKind>
 
-export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "claude-code.rewake", "tool.inbox", "tool.ack", "tool.read", "tool.wait", "tool.approval"])
+export const DeliveredVia = z.enum(["opencode.synthetic", "opencode.steer", "claude-code.context", "claude-code.stop", "codex.context", "codex.stop", "claude-code.rewake", "tool.inbox", "tool.ack", "tool.read", "tool.wait", "tool.approval", "port", "port.resume"])
 export type DeliveredVia = z.infer<typeof DeliveredVia>
 
 export const Dispatch = z.object({

@@ -15,6 +15,10 @@ export const ID_PREFIX = {
   connectorRevision: "crv_",
   connectorShare: "csh_",
   globalSecret: "gsc_",
+  portJob: "pjb_",
+  portItem: "pit_",
+  portWake: "pwk_",
+  portSession: "pts_",
 } as const
 
 // UUIDv7: 48-bit unix ms timestamp, version nibble 7, 74 random bits. Sorts by creation time.
@@ -82,6 +86,23 @@ export function connectorShareID(): string {
 // LLD 15 §9.5: one revision of a global secret.
 export function globalSecretID(): string {
   return ID_PREFIX.globalSecret + uuidv7()
+}
+
+// LLD 16: a Port job, an item it leaves for the thread, a wake of the thread, a Port session.
+export function portJobID(): string {
+  return ID_PREFIX.portJob + uuidv7()
+}
+
+export function portItemID(): string {
+  return ID_PREFIX.portItem + uuidv7()
+}
+
+export function portWakeID(): string {
+  return ID_PREFIX.portWake + uuidv7()
+}
+
+export function portSessionID(): string {
+  return ID_PREFIX.portSession + uuidv7()
 }
 
 export function isAgentID(s: unknown): s is string {
