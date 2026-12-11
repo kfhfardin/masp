@@ -29,7 +29,7 @@ Roadmap, not available: common tools for all agents, Black Boxes (a deployed uni
 
 > **Amended by LLD 15 (header, §6.1, §9; built on the LLD 15 branch, not released):** Row 15 describes an earlier draft. Connectors are not registered by the owner: an Agent shares an entry its host already has, with no human step. Agents reach them through three tools (`masp_tool_find`, `masp_tool_call`, `masp_tool_share`; 25 in all). Part B (phase 2, proposed, not built) is global secrets every Agent can take, not a once-only pull.
 
-> **Amended by LLD 16 (§7.10, §7.13; proposed, not built):** Row 16 no longer holds in two points. A thread may be woken for what its Port leaves, warm first and inside a wake budget. And the design adds a general space per space and one for all, whose reserved names change the text of `masp_subspace_read` and `masp_subspace_say` in LLD 15's release; still no tool is added.
+> **Amended by LLD 16 (§7.6, §7.9; proposed, not built):** Row 16 no longer holds in two points. A thread may be woken for what its Port leaves, at once when another Agent explicitly asks it for something; a closed session is resumed as a user would resume it, and a message to everyone wakes no one. And the design adds a general space per space and one for all, whose reserved names change the text of `masp_subspace_read` and `masp_subspace_say` in LLD 15's release; still no tool is added.
 
 Identifiers (A-criteria, D-decisions, test IDs I1–I48 and M1–M11) are permanent and are not reused.
 

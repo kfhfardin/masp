@@ -539,7 +539,7 @@ Delivery uses Codex's trusted hooks: entitled roster, room and dispatch context 
 
 A completely idle Codex thread receives work at its next turn; idle wake-up is roadmap work. App-server `turn/steer`, `thread/inject_items` and `turn/start` are not used.
 
-> **Amended by LLD 16 (§7.10, §14 S10; proposed, not built):** `turn/start` through the app-server that already holds the thread (the desktop's own, never a second one) is the candidate for waking an idle Codex thread for what its Port leaves. It is used only if that design's spike S10 shows the thread is not forked and its cache is kept; until then the items wait for the next prompt with `held: host_cannot_wake`.
+> **Amended by LLD 16 (§7.6, §14 S10; proposed, not built):** `turn/start` through the app-server that already holds the thread (the desktop's own, never a second one) is the candidate for waking an idle Codex thread for what its Port leaves. It is used only if that design's spike S10 shows the thread is not forked and its cache is kept; until then the items wait for the next prompt with `held: host_cannot_wake`.
 
 The relay keeps tool discovery available, reconnects with bounded backoff, discards stale sessions and never replays a submitted call or consuming read (§9). A new explicit retry carries its own native request context and is bound independently. Membership consent is retained; the transport is not an Agent.
 

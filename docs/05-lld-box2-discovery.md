@@ -121,7 +121,7 @@ OpenCode resolves `sessionID` through its private Agent mapping. Claude's PreToo
 
 > **Amended by LLD 15 (§6.5; built on the LLD 15 branch, not released):** For a session registered with the three common-tool tools, the block gains a common-tools line (at most ten connector names, fixed for the life of the context, omitted when there are none) and one rules sentence telling the Agent to use its own host's connector first and the common tools otherwise. A later catalog change reaches it as one line at its next prompt, through a `system` dispatch with `wake: false`.
 
-> **Amended by LLD 16 (§7.13, §12; proposed, not built):** The block of a session that has the general space gains one fixed line, `Work board: masp_subspace_read {subspace_id: "board"} shows what every agent here is doing.`, and the rules gain one sentence explaining that a reply marked via port came from that agent's side helper.
+> **Amended by LLD 16 (§7.9, §12; proposed, not built):** The block of a session that has the general space gains one fixed line, `Work board: masp_subspace_read {subspace_id: "board"} shows what every agent here is doing.`, and the rules gain one sentence explaining that a reply marked via port came from that agent's side helper.
 
 ### 6.3a Work excerpts
 
@@ -177,4 +177,4 @@ Owner dispatch is in LLD 06, SubSpaces and native consent in LLD 07, self-spaces
 
 OpenCode synthetic context can start an idle turn and can queue/steer running work. Claude Code and Codex SessionStart/UserPromptSubmit can inject context, and Stop can continue a finishing turn within a budget. A fully idle Claude Code or Codex session is not awakened by those hooks; idle wake-up is roadmap work.
 
-> **Amended by LLD 16 (§7.10; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port leaves for it: Claude Code through LLD 14's rewake hook, Codex only once that design's spike S10 passes.
+> **Amended by LLD 16 (§7.6; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port leaves for it: Claude Code through LLD 14's rewake hook, Codex only once that design's spike S10 passes.

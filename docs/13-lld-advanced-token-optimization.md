@@ -229,7 +229,7 @@ Editing a host's settings is something the installer already does for hooks and 
 | `asyncRewake` keep-alive or checkpoint turn, either host | No, if timed while warm | Yes: a full cached read per turn; it could fit the budget in a long session, but on Claude Code it also holds a hook process for up to an hour | No | **Excluded, as redundant rather than over budget**: the keep-instructions, the `Stop` checkpoint and the host's own compactions reach the same outcomes for fewer tokens (Q9) |
 | Codex `queue --resume`, app-server `turn/start`, `thread/compact/start` | **Yes, risk**: the TUI and the desktop app each run their own app-server; loading the same thread in a second one would fork the conversation and its cache | Yes | Yes | **Excluded** |
 
-> **Amended by LLD 16 (§7.10, §14 S10; proposed, not built):** The exclusion is revisited for one case: `turn/start` through the app-server that already holds the thread (the desktop's own, never a second one), to wake an idle Codex thread for what its Port leaves. It is used only if that design's spike S10 shows the thread is not forked and its cache is kept. `queue --resume` and a second app-server stay excluded.
+> **Amended by LLD 16 (§7.6, §14 S10; proposed, not built):** The exclusion is revisited for one case: `turn/start` through the app-server that already holds the thread (the desktop's own, never a second one), to wake an idle Codex thread for what its Port leaves. It is used only if that design's spike S10 shows the thread is not forked and its cache is kept. `queue --resume` and a second app-server stay excluded.
 
 ## 8. Measuring it
 

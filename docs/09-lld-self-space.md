@@ -99,7 +99,7 @@ Per-Agent roster section ─▶ contextFor → private-memory summary (always) +
 | `agent_compaction` (`id`, `agent_id`, `source`, `observed_at`, `recovery_delivered_at NULL`) | Compaction markers and once-only digest delivery |
 | One-time clearing of `agent.working_on` / `working_on_at` | Prompt privacy (§16); the columns remain for history |
 
-> **Amended by LLD 16 (§7.13, §12; proposed, not built):** `subspace.kind` gains a third value, `board`: one general space per space and one for all, created on first use. A board has no owner membership and no invitations; every Agent of the space reads and posts there.
+> **Amended by LLD 16 (§7.9, §12; proposed, not built):** `subspace.kind` gains a third value, `board`: one general space per space and one for all, created on first use. A board has no owner membership and no invitations; every Agent of the space reads and posts there.
 
 The migration adds columns, indexes and a table. It provisions no rooms and invents no consent for existing room memberships.
 
@@ -163,7 +163,7 @@ The tool count stays at 22. Tool descriptions mention `self`.
 
 > **Amended by LLD 15 (§6.1, §9.1; built on the LLD 15 branch, not released):** The tool count becomes 25 with the three common-tool tools. `masp_secret_put` and `masp_secret_take` reserve `subspace_id: "all"` beside `"self"` for global secrets; a call with `"all"` answers `NOT_ENABLED` until LLD 15's phase 2 (proposed, not built).
 
-> **Amended by LLD 16 (§7.13; proposed, not built):** `"board"` (this space's general space) and `"board:all"` become reserved names beside `"self"` on `masp_subspace_read` and `masp_subspace_say`, and those two descriptions name them.
+> **Amended by LLD 16 (§7.9; proposed, not built):** `"board"` (this space's general space) and `"board:all"` become reserved names beside `"self"` on `masp_subspace_read` and `masp_subspace_say`, and those two descriptions name them.
 
 ### 6.2 HTTP
 

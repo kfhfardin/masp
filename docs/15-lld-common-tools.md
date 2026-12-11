@@ -463,7 +463,7 @@ It carries names and handles only, never text from a connector. Several changes 
 | Point | LLD 15 | LLD 16 |
 |---|---|---|
 | The notice | The tool-change line | The Port digest. Both use the one `wake: false` notice per prompt; the tool-change line is its last line |
-| The tools | Adds three tools | The Port holds every MASP tool its thread has, so it holds these three (LLD 16 §7.9) |
+| The tools | Adds three tools | The Port holds every MASP tool its thread has, so it holds these three (LLD 16 §7.4) |
 | An idle thread | Learns of a new connector at its next prompt | Its Port has it at once, because its brief is built when the question arrives |
 | A request to share | A question to the Agent that has the connector | A Port does not share by default: it leaves the request in the digest and the thread shares it at its next turn, with no human involved |
 | Tokens | Results are capped | A Port's connector calls count in the 2% budget |

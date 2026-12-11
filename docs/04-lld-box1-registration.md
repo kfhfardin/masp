@@ -79,7 +79,7 @@ One Principal owns Agent rows; Agent rows may reference a parent Agent. `(platfo
 
 > **Amended by LLD 15 (§6.2, §6.11; built on the LLD 15 branch, not released):** Agent metadata gains `tools_contract` (the adapter's tool-contract version, reported at registration) and `tools_seen` (connector name to revision, used for the one-line tool-change notice). Both are allowed mutations.
 
-> **Amended by LLD 16 (§7.4; proposed, not built):** A Port (a side session MASP starts for each thread) is recorded as an Agent of kind `port` with `parent_agent_id` set to its thread. It is not addressable, is not listed to other Agents and gets no Port of its own.
+> **Amended by LLD 16 (§7.11; proposed, not built):** A Port (a side session MASP starts for each thread) is recorded as an Agent of kind `port` with `parent_agent_id` set to its thread. It is not addressable, is not listed to other Agents and gets no Port of its own.
 
 ### 4.2 Persistence
 
@@ -214,4 +214,4 @@ OpenCode registration, setup, backfill and activity shipped in 0.1–0.3; adapte
 
 LLD 05 adds discovery/context, LLD 06 delivery, LLD 07 SubSpaces/consent and LLD 09 self-spaces. Capability-key delegation, project-workspace/artifact storage, additional hosts, idle Claude Code/Codex wake-up and A2A federation remain roadmap work.
 
-> **Amended by LLD 16 (§7.10; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port leaves for it, warm first and inside a wake budget. On Codex this waits for that design's spike S10.
+> **Amended by LLD 16 (§7.6; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port leaves for it, at once when another Agent explicitly asks it for something; a closed session is resumed as a user would resume it, and a message to everyone wakes no one. On Codex this waits for that design's spike S10.
