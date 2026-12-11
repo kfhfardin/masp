@@ -29,25 +29,33 @@ for (const h of harnesses) it.skipIf(!h.available())(`I99 [${h.platform}]: a clo
     expect(await c.say(0, pair, `please run the tests [[port:item do|do it ${thread("$room")}]]`)).toMatchObject([{ to: B.handle, state: "to_port" }])
     await c.round()
     expect(c.rig.portRuns().filter((r) => r.kind === "port")).toHaveLength(1)
-    expect((await wakes())[0]).toMatchObject({ how: "resume", cache: "closed" })
+    // Claude Code and Codex report a session's end, so MainSpace knows it is closed and the worker resumes it. OpenCode
+    // reports none: its server holds every session, and when the rig's server is up again MainSpace may see the session as
+    // idle and wake it through that server instead. Either way the thread is brought back with nobody prompting it.
+    const how = (await wakes())[0]!.how
+    if (h.platform === "opencode") expect(["resume", "idle"]).toContain(how)
+    else expect((await wakes())[0]).toMatchObject({ how: "resume", cache: "closed" })
 
     // The worker's next round resumes the thread's own session with the order as the prompt.
     await c.round()
+    const read = async () => await c.rig.callTool(c.sessions[0]!, "masp_subspace_read", { subspace_id: pair, since_seq: 0 })
+    const { waitFor } = await import("../helpers/server.js")
+    await waitFor(async () => ((await read()).messages as { text: string }[]).some((m) => m.text === "I99 done"), 60_000, "the thread's own reply")
     const resumed = c.rig.portRuns().filter((r) => r.kind === "resume")
     expect(resumed).toHaveLength(1)
     expect(resumed[0]!.prompt).toContain(WORK_ORDER_MARK)
     expect(resumed[0]!.calls.map((x) => x.tool)).toEqual(["masp_field_set", "masp_subspace_say"])
 
     // The same Agent ran the turn and replied in the room: the item is closed, and the reply is the thread's own.
-    const read = await c.rig.callTool(c.sessions[0]!, "masp_subspace_read", { subspace_id: pair, since_seq: 0 })
-    const reply = (read.messages as { from: string; text: string; via?: string }[]).find((m) => m.text === "I99 done")
+    const after = await read()
+    const reply = (after.messages as { from: string; text: string; via?: string }[]).find((m) => m.text === "I99 done")
     expect(reply).toMatchObject({ from: B.handle })
     expect(reply!.via).toBeUndefined()
-    expect(((read.asks ?? []) as { item: string; state: string }[]).find((d) => d.item === "w1")).toMatchObject({ state: "replied" })
-    expect((await wakes())[0]).toMatchObject({ how: "resume", state: "done" })
+    expect(((after.asks ?? []) as { item: string; state: string }[]).find((d) => d.item === "w1")).toMatchObject({ state: "replied" })
+    expect((await wakes())[0]).toMatchObject({ how, state: "done" })
     expect(((await get(c.base, "/v1/agents?limit=200")).json.agents as unknown[]).length).toBe(2)
     const events = ((await asOwner(c.base, "/v1/events?limit=500")).body as { events: { type: string; payload: Record<string, unknown> }[] }).events
-    expect(events.filter((e) => e.type === "port.wake").map((e) => e.payload.how)).toEqual(["resume"])
-    expect(events.some((e) => e.type === "port.wake_done")).toBe(true)
+    expect(events.filter((e) => e.type === "port.wake").map((e) => e.payload.how)).toEqual([how])
+    if (how === "resume") expect(events.some((e) => e.type === "port.wake_done")).toBe(true)
   } finally { await c.close() }
 }, 300_000)
