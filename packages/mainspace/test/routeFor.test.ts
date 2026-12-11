@@ -1,0 +1,31 @@
+import { expect, it } from "vitest"
+import { routeFor, type RouteFacts } from "../src/services/port.js"
+
+// LLD 16 §7.1: where a new dispatch for an Agent goes. Pure.
+const idle: RouteFacts = { enabled: true, workerAlive: true, kind: "message", messageKind: "say", via: null, continuous: false, waiting: false, steerable: false, explicit: true, severe: false, answering: false }
+
+it("sends an explicit ask to an idle thread to its Port, and leaves a thread that is reading or steerable alone", () => {
+  expect(routeFor(idle)).toBe("port")
+  expect(routeFor({ ...idle, waiting: true })).toBe("direct")
+  expect(routeFor({ ...idle, steerable: true })).toBe("direct")
+  // An answer to what the thread itself asked goes to the thread.
+  expect(routeFor({ ...idle, answering: true })).toBe("direct")
+  // Invitations and requests to join go to the Port whoever they name.
+  expect(routeFor({ ...idle, kind: "invitation", messageKind: null, explicit: false })).toBe("port")
+  expect(routeFor({ ...idle, kind: "request", messageKind: null, explicit: false })).toBe("port")
+})
+
+it("holds a general sweep for the next turn unless it is severe, and keeps a Port's message away from threads", () => {
+  expect(routeFor({ ...idle, explicit: false })).toBe("sweep")
+  expect(routeFor({ ...idle, explicit: false, severe: true })).toBe("port")
+  expect(routeFor({ ...idle, explicit: false, via: "port" })).toBe("port")
+})
+
+it("follows the rules without a Port when it is off, when no worker is there, in a continuous room, and for what is not a said message", () => {
+  expect(routeFor({ ...idle, enabled: false })).toBe("direct")
+  expect(routeFor({ ...idle, workerAlive: false })).toBe("direct")
+  expect(routeFor({ ...idle, continuous: true })).toBe("direct")
+  expect(routeFor({ ...idle, messageKind: "field" })).toBe("direct")
+  expect(routeFor({ ...idle, messageKind: "system" })).toBe("direct")
+  expect(routeFor({ ...idle, kind: "other" })).toBe("direct")
+})
