@@ -3,7 +3,7 @@
 // print nothing (LLD §8.3). A MASP problem must never block Claude, so every path ends in exit 0.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome } from "@masp/adapter-core"
+import { ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome } from "@masp/adapter-core"
 import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { rewakeWait } from "./rewake.js"
@@ -51,6 +51,8 @@ async function readStdin(timeoutMs: number): Promise<string> {
 }
 
 async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
+  // LLD 16 §7.2: a Port session is not a thread. It is not registered, gets no context and no dispatch, and reports nothing.
+  if (env[PORT_SESSION_ENV]) return
   const dir = adapterDir(env)
   mkdirSync(dir, { recursive: true })
   const log = fileLogger(join(dir, "hook.log"))

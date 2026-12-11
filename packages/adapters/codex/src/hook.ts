@@ -1,4 +1,4 @@
-import { CHECKPOINT_TEXT } from "@masp/adapter-core"
+import { CHECKPOINT_TEXT, PORT_SESSION_ENV } from "@masp/adapter-core"
 import { CodexAdapter } from "./adapter.js"
 import { enrollment } from "./state.js"
 import { writeJson, dataDir } from "./state.js"
@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { meterEvent, sweepUsage } from "./usage.js"
 
 async function main(): Promise<void> {
+  // LLD 16 §7.2: a Port session is not a thread. It is not registered, gets no context and no dispatch, and reports nothing.
+  if (process.env[PORT_SESSION_ENV]) { if (!process.argv.includes("--usage-sweep") && !process.argv.includes("--backfill")) process.stdout.write("{}\n"); return }
   const store = enrollment(), adapter = new CodexAdapter(store)
   // LLD 11 §6.2: the watcher's pass over rollouts written during long turns. No hook event, nothing printed.
   if (process.argv.includes("--usage-sweep")) { await sweepUsage(store); return }

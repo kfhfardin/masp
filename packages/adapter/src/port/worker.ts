@@ -1,0 +1,217 @@
+import { spawn } from "node:child_process"
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  PORT_AGENT_ENV, PORT_INSTRUCTIONS, PORT_KEY_ENV, PORT_KEY_FILE_ENV, PORT_SESSION_ENV, adapterHeaders, home, portJobResult, portJobs, portWakeResult, portWakes, renderBrief,
+} from "@masp/adapter-core"
+import { Platform, TRAIL_SUMMARY_CHARS, parsePortResult, type PortJobClaim, type PortJobOutcome, type PortWakeClaim, type PortWakeOutcome } from "@masp/shared"
+import { command, findExecutable } from "../install/process.js"
+
+// LLD 16 §7.2, §7.6: the worker's part of the Port. It asks MainSpace for the jobs of each host it has a credential for,
+// starts one small session of that host for each (the host's own command line, with the user's own login), and reports what
+// the session returned. For a closed thread it resumes the thread's own session with the work order, as a user would.
+// The thread's session and its hooks have no part in starting a Port, so a Port does not depend on its thread running.
+
+export interface Ran { code: number | null; stdout: string; stderr: string; timedOut: boolean }
+export interface Run { output: string; input_tokens: number; output_tokens: number; error?: string }
+export interface Host {
+  // One Port session: the fixed instructions, then the brief with its questions. Returns the session's final text.
+  port(claim: PortJobClaim, prompt: string, ctx: Ctx): Promise<Run>
+  // The thread's own closed session, resumed with `text` as the prompt.
+  resume(wake: PortWakeClaim, ctx: Ctx): Promise<Run>
+}
+export interface Ctx { data: string; server: string; env: NodeJS.ProcessEnv; scratch: string }
+
+export function exec(file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input?: string; timeoutMs: number }): Promise<Ran> {
+  return new Promise((resolve) => {
+    let cmd: ReturnType<typeof command>
+    try { cmd = command(file, args) } catch { resolve({ code: null, stdout: "", stderr: "unsafe argument", timedOut: false }); return }
+    const child = spawn(cmd.file, cmd.args, { cwd: opts.cwd, env: opts.env, windowsHide: true, windowsVerbatimArguments: cmd.verbatim ?? false, stdio: ["pipe", "pipe", "pipe"] })
+    let stdout = "", stderr = "", timedOut = false
+    const timer = setTimeout(() => { timedOut = true; child.kill() }, opts.timeoutMs)
+    child.stdout.on("data", (d) => { if (stdout.length < 4_000_000) stdout += String(d) })
+    child.stderr.on("data", (d) => { if (stderr.length < 200_000) stderr += String(d) })
+    child.on("error", () => { clearTimeout(timer); resolve({ code: null, stdout, stderr, timedOut }) })
+    child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr, timedOut }) })
+    child.stdin.on("error", () => undefined)
+    child.stdin.end(opts.input ?? "")
+  })
+}
+
+const cwdOf = (directory: string) => (existsSync(directory) ? directory : tmpdir())
+const portEnv = (ctx: Ctx, claim: { agent_id: string }, key?: string): NodeJS.ProcessEnv => ({ ...ctx.env, [PORT_SESSION_ENV]: "1", [PORT_AGENT_ENV]: claim.agent_id, MASP_SERVER: ctx.server, MASP_DATA_DIR: ctx.data, ...(key ? { [PORT_KEY_ENV]: key } : {}) })
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+const fail = (ran: Ran, what: string): string => (ran.timedOut ? "port_timeout" : ran.code === null ? `${what}_not_started` : `${what}_exit_${ran.code}`)
+
+// ---- Claude Code: `claude -p`, the user's login, no user hooks, read-only tools and the MASP tools ----
+const claudeBin = (env: NodeJS.ProcessEnv) => findExecutable("claude", env.MASP_PORT_CLAUDE_BIN ?? env.CLAUDE_BIN) ?? findExecutable("claude", join(home(env), ".local", "bin", process.platform === "win32" ? "claude.exe" : "claude"))
+function claudeRun(ran: Ran): Run {
+  // `--output-format json` prints one object: the final text in `result`, the tokens in `usage`.
+  let body: { result?: unknown; usage?: Record<string, unknown>; is_error?: unknown } | undefined
+  try { body = JSON.parse(ran.stdout.slice(ran.stdout.indexOf("{"))) as typeof body } catch { body = undefined }
+  const usage = body?.usage ?? {}
+  return {
+    output: typeof body?.result === "string" ? body.result : ran.stdout,
+    input_tokens: num(usage.input_tokens) + num(usage.cache_creation_input_tokens) + num(usage.cache_read_input_tokens), output_tokens: num(usage.output_tokens),
+    ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "claude") }),
+  }
+}
+const claude: Host = {
+  async port(claim, prompt, ctx) {
+    const bin = claudeBin(ctx.env)
+    if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "claude_not_found" }
+    const mcp = join(ctx.scratch, `${claim.job_id}.mcp.json`), system = join(ctx.scratch, `${claim.job_id}.system.txt`)
+    writeFileSync(mcp, JSON.stringify({ mcpServers: { masp: { type: "http", url: `${ctx.server}/mcp`, headers: { Authorization: `Bearer ${claim.port_key}` } } } }), { mode: 0o600 })
+    writeFileSync(system, PORT_INSTRUCTIONS, { mode: 0o600 })
+    try {
+      const args = ["-p", "--output-format", "json", "--model", ctx.env.MASP_PORT_CLAUDE_MODEL ?? "haiku", "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", mcp,
+        "--tools", "Read,Grep,Glob", "--allowedTools", "mcp__masp,Read,Grep,Glob", "--no-session-persistence", "--append-system-prompt-file", system]
+      return claudeRun(await exec(bin, args, { cwd: cwdOf(claim.directory), env: portEnv(ctx, claim), input: prompt, timeoutMs: (claim.limits.seconds + 20) * 1000 }))
+    } finally { rmSync(mcp, { force: true }); rmSync(system, { force: true }) }
+  },
+  async resume(wake, ctx) {
+    const bin = claudeBin(ctx.env)
+    if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "claude_not_found" }
+    return claudeRun(await exec(bin, ["-p", "--resume", wake.host_session_id, "--output-format", "json"], { cwd: cwdOf(wake.directory), env: { ...ctx.env }, input: wake.text, timeoutMs: 30 * 60_000 }))
+  },
+}
+
+// ---- Codex: `codex exec`, read-only sandbox, the MASP relay bound to the Port's key ----
+interface CodexStore { id: string; home: string; sqlite: string; binary: string }
+function codexStore(data: string, id?: string): CodexStore | undefined {
+  const dir = join(data, "codex", "stores")
+  try {
+    for (const name of readdirSync(dir)) {
+      const store = JSON.parse(readFileSync(join(dir, name), "utf8")) as CodexStore
+      if (!id || store.id === id) return store
+    }
+  } catch { /* no Codex enrolled */ }
+  return undefined
+}
+function codexRun(ran: Ran, last: string): Run {
+  let input = 0, output = 0
+  for (const line of ran.stdout.split("\n")) {
+    if (!line.includes("input_tokens")) continue
+    try {
+      const usage = (JSON.parse(line) as { usage?: Record<string, unknown> }).usage
+      if (usage) { input += num(usage.input_tokens); output += num(usage.output_tokens) }
+    } catch { /* not an event line */ }
+  }
+  let text = ""
+  try { text = readFileSync(last, "utf8") } catch { text = ran.stdout }
+  return { output: text, input_tokens: input, output_tokens: output, ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "codex") }) }
+}
+const toml = (path: string) => JSON.stringify(path.replace(/\\/g, "/"))
+const codex: Host = {
+  async port(claim, prompt, ctx) {
+    const store = codexStore(ctx.data, /^cx:([^:]+):/.exec(claim.host_session_id)?.[1])
+    const bin = ctx.env.MASP_PORT_CODEX_BIN ?? ctx.env.CODEX_BIN ?? store?.binary
+    if (!bin || !store) return { output: "", input_tokens: 0, output_tokens: 0, error: "codex_not_found" }
+    const key = join(ctx.scratch, `${claim.job_id}.key`), last = join(ctx.scratch, `${claim.job_id}.last.txt`)
+    writeFileSync(key, claim.port_key, { mode: 0o600 })
+    try {
+      // The relay Codex starts for `masp` reads the Port's key from this file and binds every call to it.
+      const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-C", cwdOf(claim.directory), "-c", `approval_policy="never"`,
+        "-c", `mcp_servers.masp.env.${PORT_KEY_FILE_ENV}=${toml(key)}`, "-c", `mcp_servers.masp.env.${PORT_SESSION_ENV}="1"`,
+        ...(ctx.env.MASP_PORT_CODEX_MODEL ? ["-m", ctx.env.MASP_PORT_CODEX_MODEL] : []), "-o", last, "-"]
+      const env = { ...portEnv(ctx, claim), CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }
+      return codexRun(await exec(bin, args, { cwd: cwdOf(claim.directory), env, input: `${PORT_INSTRUCTIONS}\n\n${prompt}`, timeoutMs: (claim.limits.seconds + 20) * 1000 }), last)
+    } finally { rmSync(key, { force: true }); rmSync(last, { force: true }) }
+  },
+  async resume(wake, ctx) {
+    const [, storeID, thread] = /^cx:([^:]+):(.+)$/.exec(wake.host_session_id) ?? []
+    const store = codexStore(ctx.data, storeID)
+    const bin = ctx.env.MASP_PORT_CODEX_BIN ?? ctx.env.CODEX_BIN ?? store?.binary
+    if (!bin || !store || !thread) return { output: "", input_tokens: 0, output_tokens: 0, error: "codex_not_found" }
+    const last = join(ctx.scratch, `${wake.wake_id}.last.txt`)
+    try {
+      const env = { ...ctx.env, CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }
+      return codexRun(await exec(bin, ["exec", "resume", thread, "--json", "--skip-git-repo-check", "-o", last, "-"], { cwd: cwdOf(wake.directory), env, input: wake.text, timeoutMs: 30 * 60_000 }), last)
+    } finally { rmSync(last, { force: true }) }
+  },
+}
+
+// ---- OpenCode: `opencode run` with a private server, so it needs no OpenCode running; the plugin is in Port mode ----
+const openCodeBin = (env: NodeJS.ProcessEnv) => findExecutable("opencode", env.MASP_PORT_OPENCODE_BIN ?? env.OPENCODE_BIN)
+function openCodeRun(ran: Ran): Run {
+  // `--format json` prints events, one a line; the text parts of the last assistant message are the answer.
+  let text = "", input = 0, output = 0
+  for (const line of ran.stdout.split("\n")) {
+    if (!line.trim().startsWith("{")) continue
+    try {
+      const event = JSON.parse(line) as { type?: string; text?: unknown; part?: { type?: string; text?: unknown; tokens?: { input?: unknown; output?: unknown; cache?: { read?: unknown; write?: unknown } } } }
+      const part = event.part
+      if ((event.type === "text" || part?.type === "text") && typeof (part?.text ?? event.text) === "string") text = String(part?.text ?? event.text)
+      if (part?.tokens) { input += num(part.tokens.input) + num(part.tokens.cache?.read) + num(part.tokens.cache?.write); output += num(part.tokens.output) }
+    } catch { /* not an event line */ }
+  }
+  return { output: text || ran.stdout, input_tokens: input, output_tokens: output, ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "opencode") }) }
+}
+const opencode: Host = {
+  async port(claim, prompt, ctx) {
+    const bin = openCodeBin(ctx.env)
+    if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "opencode_not_found" }
+    const file = join(ctx.scratch, `${claim.job_id}.port.md`)
+    writeFileSync(file, `${PORT_INSTRUCTIONS}\n\n${prompt}`, { mode: 0o600 })
+    try {
+      const args = ["run", "--standalone", "--format", "json", "--title", "MASP port", ...(ctx.env.MASP_PORT_OPENCODE_MODEL ? ["--model", ctx.env.MASP_PORT_OPENCODE_MODEL] : []), "--file", file, "Follow the attached MASP port instructions and brief. Reply with the one JSON object they ask for."]
+      return openCodeRun(await exec(bin, args, { cwd: cwdOf(claim.directory), env: portEnv(ctx, claim, claim.port_key), timeoutMs: (claim.limits.seconds + 40) * 1000 }))
+    } finally { rmSync(file, { force: true }) }
+  },
+  async resume(wake, ctx) {
+    const bin = openCodeBin(ctx.env)
+    if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "opencode_not_found" }
+    const file = join(ctx.scratch, `${wake.wake_id}.order.md`)
+    writeFileSync(file, wake.text, { mode: 0o600 })
+    try {
+      return openCodeRun(await exec(bin, ["run", "--session", wake.host_session_id, "--format", "json", "--file", file, "A MASP work order is attached. Do what it asks."], { cwd: cwdOf(wake.directory), env: { ...ctx.env }, timeoutMs: 30 * 60_000 }))
+    } finally { rmSync(file, { force: true }) }
+  },
+}
+
+export const HOSTS: Record<Platform, Host> = { "claude-code": claude, codex, opencode }
+
+// What the worker reports for one finished Port session. Pure.
+export function outcomeOf(run: Run): PortJobOutcome {
+  const result = parsePortResult(run.output)
+  let trail: string | undefined
+  if (result) {
+    const at = run.output.lastIndexOf('"trail_summary"')
+    if (at >= 0) { try { const m = /"trail_summary"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(run.output.slice(at)); if (m) trail = (JSON.parse(m[1]!) as string).slice(0, TRAIL_SUMMARY_CHARS) } catch { trail = undefined } }
+  }
+  return { result: result ?? null, input_tokens: run.input_tokens, output_tokens: run.output_tokens, ...(result ? {} : { error: (run.error ?? "no_result").slice(0, 200) }), ...(trail ? { trail_summary: trail } : {}) }
+}
+
+const active = new Set<Promise<void>>()
+export const portIdle = (): Promise<unknown> => Promise.all([...active])
+
+// One round: every host with an installed credential is asked for jobs and wakes, and each is started without waiting for
+// the others. MainSpace bounds how many run at once. Returns how many were started.
+export async function portRound(data: string, server: string, env: NodeJS.ProcessEnv = process.env, hosts: Record<Platform, Host> = HOSTS, waitS = 0): Promise<number> {
+  const scratch = join(data, "port")
+  mkdirSync(scratch, { recursive: true, mode: 0o700 })
+  const ctx: Ctx = { data, server, env, scratch }
+  let started = 0
+  const track = (work: Promise<void>) => { const p = work.catch(() => undefined).finally(() => { active.delete(p) }); active.add(p); started++ }
+  await Promise.all(Platform.options.map(async (platform) => {
+    const headers = adapterHeaders(platform, data, server)()
+    if (!headers.authorization) return
+    for (const claim of await portJobs(server, platform, headers, waitS)) {
+      track((async () => {
+        let run: Run
+        try { run = await hosts[platform].port(claim, renderBrief(claim.brief), ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
+        await portJobResult(server, headers, claim.job_id, outcomeOf(run))
+      })())
+    }
+    for (const wake of await portWakes(server, platform, headers)) {
+      track((async () => {
+        let run: Run
+        try { run = await hosts[platform].resume(wake, ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
+        const outcome: PortWakeOutcome = { ok: !run.error, input_tokens: run.input_tokens, output_tokens: run.output_tokens, ...(run.error ? { reason: run.error } : {}) }
+        await portWakeResult(server, headers, wake.wake_id, outcome)
+      })())
+    }
+  }))
+  return started
+}

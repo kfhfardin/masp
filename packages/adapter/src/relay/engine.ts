@@ -58,7 +58,15 @@ const failure = (error: string): ToolResult => ({ isError: true, content: [{ typ
 
 // The adapter credential installed for this origin. It authenticates the relay's transport so MainSpace can tell this
 // host's relay from any other MCP client; it never appears in a tool input or result.
+// LLD 16 §7.2: in a Port session the worker hands the relay the Port's own key in a file. Read once: the worker removes
+// the file when the session ends. MainSpace then takes every call as the Port's thread, marked `via: "port"`.
+const PORT_KEY: string | undefined = (() => {
+  const file = process.env.MASP_PORT_KEY_FILE
+  if (!file) return undefined
+  try { return readFileSync(file, "utf8").trim() || undefined } catch { return undefined }
+})()
 function adapterAuthorization(platform: "claude-code" | "codex", origin: string): string | undefined {
+  if (PORT_KEY) return `Bearer ${PORT_KEY}`
   try {
     const config = JSON.parse(readFileSync(join(dataDir(), platform, "auth.json"), "utf8")) as { server?: string; token?: string }
     return config.token && config.server && new URL(config.server).origin === new URL(origin).origin ? `Bearer ${config.token}` : undefined
@@ -70,7 +78,7 @@ type Bind = (meta: unknown, input: Record<string, unknown>) => Promise<Record<st
 export async function createEngine(opts: { origin: string }): Promise<RelayEngine> {
   const { origin } = opts
   const version = loadCatalog().version
-  const bind: Bind | undefined = process.env.MASP_RELAY_PLATFORM === "codex"
+  const bind: Bind | undefined = !PORT_KEY && process.env.MASP_RELAY_PLATFORM === "codex"
     ? (await import(pathToFileURL(join(dist, "adapters/codex/binding.js")).href) as { bindCall: Bind }).bindCall
     : undefined
   const platform = bind ? "codex" : "claude-code"
