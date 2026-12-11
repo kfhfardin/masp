@@ -263,6 +263,9 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
   }
   async endSession(s: HostSession): Promise<void> { this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "SessionEnd", reason: "other" }) }
   async toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void> {
+    // What the model wrote around the step is in the transcript, as Claude Code records it.
+    mkdirSync(dirname(this.transcriptPath(s)), { recursive: true })
+    appendFileSync(this.transcriptPath(s), JSON.stringify({ type: "assistant", uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: s.id, message: { role: "assistant", content: [{ type: "text", text: "Took the step." }] } }) + String.fromCharCode(10))
     this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "PostToolUse", tool_name: kind === "edit" ? "Edit" : kind === "command" ? "Bash" : "Read", tool_input: kind === "command" ? { command: target } : { file_path: target }, tool_response: {} })
   }
 

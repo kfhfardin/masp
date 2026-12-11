@@ -115,6 +115,8 @@ class CodexRig implements Rig {
       const { turn } = await this.host.call("turn/start", { threadId: this.native(s), input: [{ type: "text", text: "step fixture", text_elements: [] }] }) as { turn: { id: string } }
       await waitFor(async () => this.host.messages.some(m => m.method === "turn/completed" && ((m.params as Json)?.turn as Json)?.id === turn.id), 30000, "Codex turn with a step")
     } finally { this.host.responder = before }
+    // The real engine ends each turn with its Stop hook; the rig drives the hooks itself.
+    await this.event(s, "Stop")
   }
   async pauseDelivery(): Promise<void> {}
   async allowAllTools(): Promise<void> {}

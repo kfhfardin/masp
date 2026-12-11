@@ -80,7 +80,8 @@ export interface RunningOpenCode {
   // Holds every model request whose body contains all of `texts` until the returned function is called.
   holdModel(...texts: string[]): () => void
   // LLD 13: requests whose body contains all of `texts` get these replies in turn (the last one repeats): text, or tool calls.
-  script(texts: string[], replies: ModelReply[]): void
+  // `first` puts it before earlier scripts: a later prompt in the same session still carries the earlier prompts in its history.
+  script(texts: string[], replies: ModelReply[], first?: boolean): void
   // LLD 13: requests whose body contains all of `texts` fail with HTTP 400, which the host does not retry.
   failModel(...texts: string[]): void
   // LLD 11: the usage the loopback model reports from now on (OpenAI chat completions: cached tokens inside prompt_tokens).
@@ -204,7 +205,7 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
       holds.set(key, { texts, wait, release })
       return () => { holds.delete(key); release() }
     },
-    script(texts, replies) { scripts.push({ texts, replies, next: 0 }) },
+    script(texts, replies, first) { if (first) scripts.unshift({ texts, replies, next: 0 }); else scripts.push({ texts, replies, next: 0 }) },
     failModel(...texts) { failures.push(texts) },
     proc,
     async createSession(title, parentID, directory = homeDir.project) {

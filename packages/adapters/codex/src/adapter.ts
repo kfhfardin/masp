@@ -74,7 +74,13 @@ export class CodexAdapter {
     let created = Date.now()
     try { created = Thread.parse(JSON.parse(readFileSync(join(threadDir(this.store, id), "native.json"), "utf8"))).createdAt * 1000 } catch { /* look near today */ }
     const path = findRollout(this.store.home, id, created)
-    const turn = path ? turnFromRollout(readTail(path, 256 * 1024)) : { steps: [], texts: [] }
+    // Only what was written since the last report: a Stop that is held open and then ends reports each part once.
+    const mark = join(threadDir(this.store, id), "trail.json")
+    let after = -1
+    try { after = Number((JSON.parse(readFileSync(mark, "utf8")) as { offset?: unknown }).offset ?? -1) } catch { after = -1 }
+    const tail = path ? readTail(path, 256 * 1024) : []
+    const turn = turnFromRollout(tail.filter(line => line.offset > after))
+    if (tail.length) writeJson(mark, { offset: tail.at(-1)!.offset })
     await reportSteps(this.store.server, headers, record.agentID, { ...(turn.steps.length ? { steps: turn.steps } : {}), ...(turn.texts.length ? { texts: turn.texts } : {}), ...(out.decision === "block" ? {} : { turn: "end" as const }) }, 1_500)
   }
   private async handleEvent(value: unknown): Promise<Record<string, unknown>> {

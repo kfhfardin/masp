@@ -279,7 +279,12 @@ class OpenCodeRig implements Rig {
   async toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void> {
     const oc = await this.running()
     const marker = `step fixture ${Date.now()}`
-    oc.script([marker], [{ tools: [kind === "command" ? { name: "bash", args: { command: `echo ${target}`, description: "step fixture" } } : { name: "read", args: { filePath: target } }] }, "Took the step."])
+    // On OpenCode 2.2 the model makes every tool call through Code Mode's one `execute` tool: the step is that call, and its
+    // target is the start of its code.
+    await this.allowAllTools(s)
+    void kind
+    oc.script([marker], [{ tools: [{ name: "execute", args: { code: `// ${target}
+return await tools.masp.masp_whoami({});` } }] }, "Took the step."], true)
     const before = oc.modelRequests().length
     await this.prompt(s, marker)
     await waitFor(async () => oc.modelRequests().slice(before).filter((b) => b.includes(marker)).length >= 2, 30000, "OpenCode turn with a step")
