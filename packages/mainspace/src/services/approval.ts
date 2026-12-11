@@ -102,11 +102,14 @@ export class ApprovalService {
         subspace_id: view.subspace_id, purpose: view.purpose, state: "open", relation: "member", message_count: view.messages.length,
         messages: [...view.status.map((s) => ({ seq: s.seq, from: "MASP", kind: "system" as const, text: s.text })), ...view.messages.map((m) => ({ seq: m.seq, from: m.from, kind: "say" as const, text: m.text, ...(m.to ? { to: m.to } : {}), ...(m.via ? { via: m.via } : {}) }))].sort((a, b) => a.seq - b.seq),
         next_seq: view.next_seq, board: view.lines, more: view.more ?? "One line per agent, the status of open items, and the talk. `since_seq` returns what came after.",
+        ...(this.port?.asksOf(actor.agentID, id).length ? { asks: this.port.asksOf(actor.agentID, id) } : {}),
       }
     }
     const to = Array.isArray(payload.to) ? payload.to as string[] : undefined
     const m = board.say(actor.agentID, which, payload.text as string, to, actor.via ?? null, payload.idempotency_key as string | undefined)
     const receipt = { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
+    // A thread's own word on the board closes its items there, as in a room.
+    this.port?.threadSaid(actor.agentID, id, m.message_id, actor.via ?? null)
     if (!to?.length) return receipt
     const base = this.dispatch.deliveryFor(id, m.message_id, to, this.activeWindowMs)
     return { ...receipt, delivery: to.map((r, i) => this.port?.receipt(m.message_id, r) ?? base[i]).filter(Boolean) }
