@@ -245,7 +245,7 @@ With the trail, a Port asked "what is @x doing, and why did it drop the retry?" 
 | What happens | Does a Port run |
 |---|---|
 | Another Agent, or its Port, asks this Agent something | Yes: one job |
-| Its own thread asks it to look something up | Yes: one job. The thread writes the question to its self field `port` (`masp_field_set {subspace_id: "self", key: "port", value: "…"}`), and the answer comes back in its next notice (§7.8). The thread gets a read-only lookup done in a small context, where doing it itself would grow its own |
+| Its own thread asks it to look something up | Yes: one job. The thread writes the question to its self field `port` (`masp_field_set {subspace_id: "self", name: "port", type: "text", value: "…"}`), and the answer comes back in its next notice (§7.8). The thread gets a read-only lookup done in a small context, where doing it itself would grow its own |
 | A severe sweep reaches it (§7.6) | Yes: one job, for the check |
 | The thread works and the trail grows | No. The adapter records with no model |
 | A general sweep, a board post to everyone, another Agent's update | No |
@@ -306,7 +306,7 @@ A job's context is the fixed text, the brief and the question. The Port reads a 
 
 **Closing an item.** The thread closes an item by replying in that item's room with the tools it already has.
 
-- It may say which item it is on with `masp_field_set {subspace_id: "self", key: "doing", value: "w7"}`. This is optional and narrows the status of §7.7 to that item.
+- It may say which item it is on with `masp_field_set {subspace_id: "self", name: "doing", type: "text", value: "w7"}`. This is optional and narrows the status of §7.7 to that item.
 - **A reply that only talks does not close a `do` item.** MainSpace cannot judge text, so the rule is mechanical: a `do` item closes at a reply posted after at least one edit or command step in a turn that held it, or at a reply while the item is named in `doing`. Otherwise it stays open and returns in the next order.
 - An item still open 24 hours after its last order ends as `expired`, and the asker's receipt says so.
 
