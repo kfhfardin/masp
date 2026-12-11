@@ -44,13 +44,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I83 [${h.platform}]: a Por
     const block = await c.rig.prompt(b, "continue")
     const given = async () => (block ?? "") + (await c.rig.modelInputs(b)).join("\n") + ((await c.rig.modelContext(b, B.agent_id)) ?? "")
     const { waitFor } = await import("../helpers/server.js")
-    // OpenCode steers a notice that starts no turn into a running turn; the loopback model's turns are over in milliseconds,
-    // so the thread is prompted again until one is still running when the adapter looks.
-    await waitFor(async () => {
-      if ((await given()).includes("answered about the fix")) return true
-      if (!h.activeHookDelivery) await c.rig.prompt(b, "continue")
-      return false
-    }, 90_000, "the digest at the thread's next prompt")
+    await waitFor(async () => (await given()).includes("answered about the fix"), 30_000, "the digest at the thread's next prompt")
     expect(await given()).not.toContain("i83-question-text")
     expect(await given()).not.toContain("i83-answer-text")
     expect(await pendingOf(c.base, B.agent_id, h.platform)).toEqual([])

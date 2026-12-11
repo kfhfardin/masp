@@ -802,7 +802,7 @@ Tests: I81 and I85 on the server; I82, I83, I84, I91, I93, I94, I97, I98 and I99
 
 - **Codex.** An idle open thread cannot be woken (`held: host_cannot_wake`). Its steps are known at the end of a turn, not as they happen. A closed thread is resumed with `codex exec resume <thread> <order>`.
 - **Claude Code.** An idle open session can be woken only inside the rewake hook's window. The resume of a closed session is `claude -p --resume <id>` with the order on stdin; it runs with the user's normal settings, so MASP's hooks see the turn.
-- **OpenCode.** Under Code Mode every tool call is one `execute`; a step's target is the start of its code. A notice that starts no turn is steered into the session's next turn: the plugin now asks for what is pending the moment a turn starts.
+- **OpenCode.** Under Code Mode every tool call is one `execute`; a step's target is the start of its code. The Port's notice that starts no turn is appended to the user's next prompt by the plugin's prompt hook (it becomes part of that message), since steering it into a turn depended on the poll landing while the turn ran.
 - **Windows.** The watcher is started at login from the Startup folder and is not restarted if it exits (macOS and Linux restart it). Without it no Port starts, and messages follow the earlier rules.
 
 ### 19.5 Not built

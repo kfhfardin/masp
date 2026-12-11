@@ -55,8 +55,8 @@ for (const h of harnesses) it.skipIf(!h.available())(`I82 [${h.platform}]: a que
 
     // The thread took no turn for it. It is told once, at its own next prompt, with nothing of the exchange itself.
     const block = await rig.prompt(b, "what happened while I was away?")
-    await waitFor(async () => ((block ?? "") + (await rig!.modelInputs(b)).join("\n")).includes(PORT_DIGEST_MARK), 30_000, "the digest at the thread's next prompt")
-    const given = (block ?? "") + (await rig.modelInputs(b)).join("\n")
+    await waitFor(async () => ((block ?? "") + (await rig!.modelInputs(b)).join(" ") + ((await rig!.modelContext(b, B.agent_id)) ?? "")).includes(PORT_DIGEST_MARK), 30_000, "the digest at the thread's next prompt")
+    const given = (block ?? "") + (await rig.modelInputs(b)).join(" ") + ((await rig.modelContext(b, B.agent_id)) ?? "")
     expect(given).toContain(`told ${A.handle} the fix is on fix/cb`)
     expect(given).not.toContain("Which branch has the callback fix?")
   } finally { await rig?.close(); await server.stop() }

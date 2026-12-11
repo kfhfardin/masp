@@ -59,8 +59,11 @@ for (const h of harnesses) it.skipIf(!h.available())(`I93 [${h.platform}]: the b
 
     // A new context is told of the board by one fixed line.
     const fresh = await c.rig.openSession("I93 new context")
+    const { agentOf } = await import("../helpers/port-rig.js")
+    await waitFor(async () => Boolean(await agentOf(c.base, fresh)), 30_000, "the new session registered")
+    const freshID = (await agentOf(c.base, fresh))!.agent_id
     const block = await c.rig.prompt(fresh, "hello")
-    await waitFor(async () => ((block ?? "") + ((await c.rig.modelContext(fresh, "agt_")) ?? "") + (await c.rig.modelInputs(fresh)).join("\n")).includes("Work board: masp_subspace_read"), 30_000, "the board line in a new context")
+    await waitFor(async () => ((block ?? "") + ((await c.rig.modelContext(fresh, freshID)) ?? "") + (await c.rig.modelInputs(fresh)).join("\n")).includes("Work board: masp_subspace_read"), 30_000, "the board line in a new context")
 
     // Sealed at rest, and counted apart.
     const db = readFileSync(join(c.server.dataDir, "masp.db")).toString("latin1")

@@ -79,11 +79,12 @@ export interface DeliveryContext { port?: boolean | undefined; wake?: boolean | 
 // user asked for those.
 export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: boolean, d: DeliveryContext = {}): Decision {
   if (gone) return "hold"
+  // LLD 16 §7.1: what the Agent's Port has is the Port's: not steered into a running turn either.
+  if (d.port === true) return "hold"
   if (status === "running") return mode === "steer" || d.wake === false ? { channel: "opencode.steer", delivery: "steer" } : { channel: "opencode.synthetic", delivery: "queue" }
   // LLD 14 §4.1, §4.8: MainSpace marks an invitation `wake: false`, but it is delivered anyway, also to an idle session (one
   // turn), because the Agent itself joins or declines it and joining needs no confirmation.
-  // LLD 16 §7.1: an invitation the Agent's Port has is the Port's to answer.
-  if (d.wake === false && (d.kind !== "invitation" || d.port === true)) return "hold"
+  if (d.wake === false && d.kind !== "invitation") return "hold"
   // LLD 14 §13.4: a continuous room's message is bounded by that room's budget and pause (applied by MainSpace), not by this one.
   if (d.kind !== "invitation" && !d.continuous && d.budgetLeft === false) return "hold"
   if ((d.kind === "message" || d.kind === "system") && d.cache === undefined && d.idleMs !== undefined && d.idleMs > IDLE_HOLD_MS) return "hold"
@@ -160,7 +161,7 @@ export function makeBatchDeliverer(deps: DelivererDeps): (list: Dispatch[]) => P
         // One turn for the group: it wakes the session if any of its messages may.
         const wake = group.some((d) => d.wake !== false)
         const coalescing = status !== "running" && first.kind === "message" && wake && deps.coalescer !== undefined && !deps.coalescer.ready(sessionID)
-        const decision = decideDelivery(status, first.mode, false, { wake, kind: first.kind, continuous: group.every((d) => d.continuous === true), budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: first.cache, coalescing })
+        const decision = decideDelivery(status, first.mode, false, { port: group.some((d) => d.port === true), wake, kind: first.kind, continuous: group.every((d) => d.continuous === true), budgetLeft: deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: first.cache, coalescing })
         if (decision === "hold") continue
         if (status !== "running") deps.budget?.spend(sessionID)
         if (status !== "running" && group.some((d) => d.continuous && d.wake !== false)) deps.onRoomTurn?.(sessionID)

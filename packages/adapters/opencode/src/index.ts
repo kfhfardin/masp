@@ -1,5 +1,6 @@
+import { PORT_NOTICE_REF } from "@masp/shared"
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, PORT_AGENT_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, PORT_SESSION_TITLE, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, claimAndDeliver, PORT_AGENT_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, PORT_SESSION_TITLE, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
@@ -99,9 +100,6 @@ export default Plugin.define({
       : undefined
     // LLD 14 §13.4: sessions in a turn the deliverer started for a continuous room's message; its requests are `room`.
     const roomTurns = new Set<string>()
-    // A notice that starts no turn is steered into the session's next turn. The poller would only see that turn by chance, so
-    // the start of a turn asks for what is pending at once: what waits for a thread reaches it at its own next prompt.
-    let pollNow: ((sessionID: string) => void) | undefined
     // LLD 16 §7.3: the turn's steps and text, for the session's trail. Out of band, in batches.
     const steps = new StepSender({ server: options.server, headers: (agentID) => authHeaders(agentID), agentOf: (id) => store.getAgent(id).then(r => r?.agentID), log })
     watcher.start({
@@ -129,7 +127,6 @@ export default Plugin.define({
       onRenamed: (sessionID, title) => void activity.report(sessionID, title).catch((e) => log.debug(`title for ${sessionID} failed`, e)),
       onActivity: (sessionID, type) => {
         statuses.note(sessionID, type)
-        if (type === "session.execution.started") pollNow?.(sessionID)
         if (type === "session.idle") void usage?.flush(sessionID)
         void activity.report(sessionID).catch((e) => log.debug(`activity for ${sessionID} failed`, e))
       },
@@ -158,7 +155,17 @@ export default Plugin.define({
             return
           }
           const typed = parseTypedConfirmation(p.prompt?.text)
-          if (!typed) return
+          if (!typed) {
+            // LLD 16 §7.8: what its Port owes this thread and that starts no turn (the digest, a held work order) is given at
+            // the thread's own next prompt, after the user's words, as on Claude Code and Codex. It becomes part of that
+            // message, so every later request repeats it and nothing already in the context changes.
+            const rec = await store.getAgent(p.sessionID)
+            const owed = rec ? (await client.pending({ agentID: rec.agentID }) ?? []).filter((d) => d.kind === "system" && !d.subspace_id && d.wake === false && d.ref?.startsWith(PORT_NOTICE_REF) === true) : []
+            const parts: string[] = []
+            for (const d of owed) await claimAndDeliver(client, d, "opencode.steer", async (text) => { parts.push(text) }, log)
+            if (parts.length) p.prompt.text = [p.prompt.text, ...parts].join(String.fromCharCode(10, 10))
+            return
+          }
           const rec = await store.getAgent(p.sessionID)
           const result = rec ? await client.typedAnswer(rec.agentID, typed.code, typed.decision) : { status: "unknown_code" }
           p.prompt.text = `[MASP] Your user answered a MASP confirmation by typing a code. ${typedOutcome(result)} No reply is needed beyond acknowledging it in one line.`
@@ -250,16 +257,6 @@ export default Plugin.define({
         deliverBatch: makeBatchDeliverer(delivery),
       })
       poller.start()
-      // Only what starts no turn, for this session, and never through the poller's own round: a message that may wake keeps
-      // its grouping and its long-poll untouched.
-      const steer = makeDeliverer(delivery)
-      pollNow = (sessionID) => {
-        void (async () => {
-          const rec = await store.getAgent(sessionID)
-          if (!rec) return
-          for (const d of await client.pending({ agentID: rec.agentID }) ?? []) if (d.wake === false) await steer(d)
-        })().catch(() => undefined)
-      }
     }
 
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
