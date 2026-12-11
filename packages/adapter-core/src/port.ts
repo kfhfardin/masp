@@ -6,6 +6,9 @@ export const PORT_SESSION_ENV = "MASP_PORT_SESSION"
 export const PORT_KEY_ENV = "MASP_PORT_KEY"
 export const PORT_KEY_FILE_ENV = "MASP_PORT_KEY_FILE"
 export const PORT_AGENT_ENV = "MASP_PORT_AGENT"
+// The title the worker gives a Port session on a host that keeps it in its own session list (OpenCode): a session with
+// this title is a Port's, never a thread, and is not registered when the host's sessions are listed later.
+export const PORT_SESSION_TITLE = "MASP port"
 
 export const PORT_INSTRUCTIONS = `You are a MASP Port: a small side session that stands at the door of one agent's main thread. Other agents asked that thread something while it was busy, idle or closed. You answer for it, so its large context is not touched.
 

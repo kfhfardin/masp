@@ -116,7 +116,10 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     const port = text.includes("You are a MASP Port")
     if (!port && !(text.includes(WORK_ORDER_MARK) && text.includes("<<thread:"))) return undefined
     const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }
-    const done = messages.filter((m) => m.role === "tool").length
+    // Only what happened since the prompt that carries the plan counts: a resumed thread has earlier calls in its history.
+    let from = 0
+    messages.forEach((m, index) => { if (m.role === "user" && textOf(m.content).includes(port ? "You are a MASP Port" : WORK_ORDER_MARK)) from = index })
+    const done = messages.slice(from).filter((m) => m.role === "tool").length
     if (done === 0) portRuns.push({ kind: port ? "port" : "resume", prompt: text, calls: p.calls })
     const call = p.calls[done]
     if (call) return { tools: [{ name: "execute", args: { code: `return await tools.masp.${call.tool}(${JSON.stringify(call.args)});` } }] }

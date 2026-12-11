@@ -57,7 +57,11 @@ export class NativeHost {
     const port = text.includes("You are a MASP Port"), order = !port && text.includes(WORK_ORDER_MARK) && text.includes("<<thread:")
     if (!port && !order) return undefined
     const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }
-    const done = items.filter(item => item.type === "function_call_output").length
+    // Only what happened since the prompt that carries the plan counts: a resumed thread has earlier calls in its history.
+    const marked = (item: Json) => item.role === "user" && JSON.stringify(item.content ?? "").includes(port ? "You are a MASP Port" : "MASP work order")
+    let from = 0
+    items.forEach((item, index) => { if (marked(item)) from = index })
+    const done = items.slice(from).filter(item => item.type === "function_call_output").length
     if (done === 0) this.portRuns.push({ kind: port ? "port" : "resume", prompt: text, calls: p.calls })
     const call = p.calls[done]
     if (call) return [{ type: "function_call", id: `fc_port_${this.modelInputs.length}`, call_id: `call_port_${this.modelInputs.length}`, namespace: "mcp__masp", name: call.tool, arguments: JSON.stringify(call.args) }]

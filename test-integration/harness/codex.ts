@@ -90,12 +90,17 @@ class CodexRig implements Rig {
   async prompt(s: HostSession, text: string): Promise<string | undefined> { await this.event(s, "UserPromptSubmit", { prompt: text }); return this.printed }
   async compact(s: HostSession): Promise<string | undefined> { this.contexts.delete(s.id); await this.event(s, "SessionStart", { source: "compact" }); return this.contexts.get(s.id) }
   async callTool(s: HostSession, name: string, input: Json): Promise<Json> {
+    await this.up()
     await this.host.call("thread/resume", { threadId: this.native(s) })
     return this.host.tool(this.native(s), name, input)
   }
   async portRound(serverUrl: string): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], this.host.env, this.home); return { code: r.code, out: r.out + r.err } }
   portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] { return this.host.portRuns }
-  async endSession(s: HostSession): Promise<void> { await this.event(s, "SessionEnd") }
+  // Closed means no engine holds the thread: Codex itself refuses a second writer ("already has an active writer"), so the
+  // rig's app-server is stopped; it comes back when the rig next needs it, and then holds only the threads it resumes.
+  private stopped = false
+  async endSession(s: HostSession): Promise<void> { await this.event(s, "SessionEnd"); await this.host.stop(); this.stopped = true }
+  private async up(): Promise<void> { if (this.stopped) { await this.host.start(); this.stopped = false } }
   // Codex has no hook for each tool call: the step is a real shell call in a real turn, which the adapter reads from the
   // rollout when the turn ends (finishTurn). The kind is always a command.
   async toolStep(s: HostSession, _kind: "read" | "edit" | "command", target: string): Promise<void> {

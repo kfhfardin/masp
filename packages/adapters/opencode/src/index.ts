@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, PORT_AGENT_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, PORT_AGENT_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, PORT_SESSION_TITLE, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
@@ -54,7 +54,7 @@ export default Plugin.define({
       if (await store.getAgent(sessionID)) return
       if (await store.getPending(sessionID)) return
       const session = await host.session.get({ sessionID })
-      if (!filter.acceptsLive(session)) return
+      if (!filter.acceptsLive(session) || session.title === PORT_SESSION_TITLE) return
       await queue.enqueue(builder.build(session, "live"))
     }
 

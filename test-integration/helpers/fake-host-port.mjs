@@ -90,8 +90,8 @@ export async function runResume(sessionID, prompt, env, serverOrigin, log) {
   for (const step of p.steps) hook({ hook_event_name: "PostToolUse", tool_name: step.kind === "edit" ? "Edit" : step.kind === "command" ? "Bash" : "Read", tool_input: step.kind === "command" ? { command: step.target } : { file_path: step.target }, tool_response: {} })
   const answers = []
   if (p.calls.length) {
-    const adapterKey = JSON.parse(readFileSync(join(env.MASP_DATA_DIR, "claude-code", "auth.json"), "utf8")).token
-    const client = await mcp(serverOrigin + "/mcp", { authorization: `Bearer ${adapterKey}` })
+    const auth = JSON.parse(readFileSync(join(env.MASP_DATA_DIR, "claude-code", "auth.json"), "utf8"))
+    const client = await mcp((serverOrigin || auth.server) + "/mcp", { authorization: `Bearer ${auth.token}` })
     try {
       for (const call of p.calls) {
         const out = hook({ hook_event_name: "PreToolUse", tool_name: "mcp__masp__" + call.tool, tool_input: call.args, permission_mode: "default" })

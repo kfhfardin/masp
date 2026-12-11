@@ -1,3 +1,4 @@
+import { PORT_SESSION_TITLE } from "@masp/adapter-core"
 import type { RegistrationBuilder } from "./builder.js"
 import type { SessionLister } from "./lister.js"
 import type { Logger, RegistrationQueue } from "@masp/adapter-core"
@@ -46,6 +47,8 @@ export class Backfill {
     for (const s of sessions) {
       if (await this.deps.store.getAgent(s.id)) continue
       if (await this.deps.store.getPending(s.id)) continue
+      // LLD 16 §7.2: a Port's own session is not a thread.
+      if (s.title === PORT_SESSION_TITLE) continue
       await this.deps.queue.enqueue(this.deps.builder.build(s, "backfill"))
       enqueued++
     }

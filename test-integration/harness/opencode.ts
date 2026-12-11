@@ -262,13 +262,18 @@ class OpenCodeRig implements Rig {
     const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], env, this.home)
     return { code: r.code, out: r.out + r.err }
   }
-  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] { return [...(this.oc?.portRuns() ?? [])] }
+  private readonly closedRuns: { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] = []
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] { return [...this.closedRuns, ...(this.oc?.portRuns() ?? [])] }
   // OpenCode reports no end of a session to a plugin; the host's own end is the session going idle for good. The adapter's
   // activity report says so, as its hooks would on a host that has the event.
   async endSession(s: HostSession): Promise<void> {
     const agents = (await (await fetch(`${this.serverUrl}/v1/agents?limit=200`, { headers: this.adapterHeaders() })).json() as { agents: { agent_id: string; host_session_id: string }[] }).agents
     const agent = agents.find((a) => a.host_session_id === s.id)
-    if (agent) await fetch(`${this.serverUrl}/v1/agents/${agent.agent_id}/activity`, { method: "POST", headers: { ...this.adapterHeaders(), "x-masp-agent": agent.agent_id }, body: JSON.stringify({ at: Date.now(), ended: true }) })
+    // Closed means no OpenCode has the session: this rig's server is stopped first (it comes back when the rig next needs it).
+    await this.oc?.stop()
+    this.closedRuns.push(...(this.oc?.portRuns() ?? []))
+    this.oc = undefined
+    if (agent) await fetch(`${this.serverUrl}/v1/agents/${agent.agent_id}/activity`, { method: "POST", headers: { ...this.adapterHeaders(), "x-masp-agent": agent.agent_id }, body: JSON.stringify({ at: Date.now() + 1000, ended: true }) })
   }
   // One real tool call in a real turn: the loopback model asks for it, OpenCode runs it, and the plugin sees its events.
   async toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void> {
