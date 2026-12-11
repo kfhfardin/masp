@@ -121,7 +121,11 @@ export class DispatchService {
   }
   // An Agent whose host is waiting on MainSpace for it right now (a long-poll by its id): it can be handed a notice at once.
   private readonly listeners = new Map<string, number>()
-  listening(agentID: string): boolean { return (this.listeners.get(agentID) ?? 0) > 0 }
+  private readonly heard = new Map<string, number>()
+  // A waiter that just answered and is about to ask again still counts for a few seconds.
+  listening(agentID: string): boolean { return (this.listeners.get(agentID) ?? 0) > 0 || this.clock() - (this.heard.get(agentID) ?? -Infinity) < 20_000 }
+  private arrived: ((agentID: string) => void) | undefined
+  onListener(cb: (agentID: string) => void): void { this.arrived = cb }
 
 
   // LLD 14 Part B: the continuous-room rules. SubspaceService moves the room's pace when a delivery starts a turn.
@@ -310,6 +314,12 @@ export class DispatchService {
 
   // Long-poll: whatever is pending now, or the first matching dispatch created within `waitMs`, or [].
   async waitForPending(f: PendingFilter, waitMs: number, signal?: AbortSignal): Promise<Dispatch[]> {
+    if (f.agent_id && waitMs >= 5_000) {
+      const first = !this.listening(f.agent_id)
+      this.heard.set(f.agent_id, this.clock())
+      if (this.heard.size > 5000) this.heard.delete(this.heard.keys().next().value!)
+      if (first) { try { this.arrived?.(f.agent_id) } catch { /* never worth failing a poll */ } }
+    }
     const now = this.pending(f)
     if (now.length > 0 || waitMs <= 0) return now
     return new Promise<Dispatch[]>((resolve) => {

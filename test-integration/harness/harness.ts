@@ -90,6 +90,17 @@ export interface Rig {
   // idle session with a continuous room's message (`hook --rewake`, async + asyncRewake). Exit 2 wakes it with `stderr`.
   armRewake?(s: HostSession): Rewake
 
+  // LLD 16. One round of the adapter worker's Port duty against this rig's HOME: the Port sessions and the resumes MainSpace
+  // has for this host are started through the host's own command line and run to their end. What the model in them does
+  // is written by the test into the text it sends (helpers/fake-host-port.mjs).
+  portRound(serverUrl: string): { code: number; out: string }
+  // What each Port session and each resumed thread of this rig was given and did, oldest first.
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[]
+  // The host reports that the session ended (the user closed it).
+  endSession(s: HostSession): Promise<void>
+  // The thread takes one step of its own work in its turn (a read, an edit, a command), as the host's hooks see it.
+  toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void>
+
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup
   configText(): string                                                     // the platform's config file as it is now

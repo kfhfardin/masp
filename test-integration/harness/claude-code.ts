@@ -5,6 +5,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { randomBytes, randomUUID } from "node:crypto"
 import { parse } from "jsonc-parser"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -17,7 +18,7 @@ import { recordOutcome } from "../helpers/approval-outcome.js"
 import { configureHarnessAdapter, harnessCommand, runNode, runtime, versionExecutable } from "../helpers/universal.js"
 
 const CLI = join(process.cwd(), "packages", "mainspace", "dist", "cli.js")
-const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse", "PreCompact"]
+const HOOK_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse", "PostToolUse", "PreCompact"]
 const FAKE_VERSION = "2.1.316"
 
 // Claude Code's project directory name: every non-alphanumeric character of the cwd becomes "-".
@@ -51,6 +52,21 @@ class ClaudeCodeRig implements Rig {
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 const file = ${JSON.stringify(join(bin, "mcp.json"))}
 const read = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {})
+const argv = process.argv.slice(2)
+if (argv.includes("-p")) {
+  // LLD 16: a Port session (-p with an MCP config) or the thread's own session resumed with a work order (-p --resume).
+  const { runPort, runResume } = await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "test-integration", "helpers", "fake-host-port.mjs")).href)})
+  const { appendFileSync } = await import("node:fs")
+  let prompt = ""
+  for await (const chunk of process.stdin) prompt += String(chunk)
+  const log = (entry) => appendFileSync(${JSON.stringify(join(bin, "port.log"))}, JSON.stringify({ argv, port_session: process.env.MASP_PORT_SESSION ?? null, ...entry }) + "\\n")
+  const value = (flag) => argv[argv.indexOf(flag) + 1]
+  const resumed = argv.includes("--resume")
+  const text = resumed ? await runResume(value("--resume"), prompt, process.env, "", log) : await runPort(prompt, value("--mcp-config"), log)
+  if (text === undefined) process.exit(3)
+  console.log(JSON.stringify({ type: "result", result: text, session_id: resumed ? value("--resume") : "port", usage: { input_tokens: 900, cache_creation_input_tokens: 0, cache_read_input_tokens: 4100, output_tokens: 60 } }))
+  process.exit(0)
+}
 const [cmd, sub, ...rest] = process.argv.slice(2)
 if (cmd === "--version") { console.log("${FAKE_VERSION} (Claude Code)"); process.exit(0) }
 if (cmd === "mcp" && sub === "get") { const s = read()[rest[0]]; if (!s) { console.error("No MCP server found with name: " + rest[0]); process.exit(1) } console.log(rest[0] + ":\\n  Scope: User\\n  Type: http\\n  URL: " + s.url); process.exit(0) }
@@ -238,6 +254,16 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     } finally {
       await client.close()
     }
+  }
+
+  portRound(serverUrl: string): { code: number; out: string } { const r = harnessCommand(this.home, this.env, ["port", "--server", serverUrl]); return { code: r.code, out: r.out + r.err } }
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] {
+    const file = join(this.home, "bin", "port.log")
+    return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }) : []
+  }
+  async endSession(s: HostSession): Promise<void> { this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "SessionEnd", reason: "other" }) }
+  async toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void> {
+    this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "PostToolUse", tool_name: kind === "edit" ? "Edit" : kind === "command" ? "Bash" : "Read", tool_input: kind === "command" ? { command: target } : { file_path: target }, tool_response: {} })
   }
 
   async allowAllTools(): Promise<void> { /* PreToolUse uses the host's bypass mode; elicitation is still required. */ }

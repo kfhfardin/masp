@@ -1,9 +1,11 @@
 // Entry point. Claude Code spawns `node hook.js` once per hook event with the event as JSON on stdin; `masp setup`
 // runs `node hook.js --backfill` once with no stdin. Either way: drain what is pending, do the one thing, exit 0,
 // print nothing (LLD §8.3). A MASP problem must never block Claude, so every path ends in exit 0.
+import type { StepReport } from "@masp/shared"
+import { newTexts, stepOf, type ToolEvent } from "./steps.js"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome } from "@masp/adapter-core"
+import { ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, reportSteps, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome } from "@masp/adapter-core"
 import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { rewakeWait } from "./rewake.js"
@@ -114,6 +116,19 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     await queue.drain(2_000)
     if (!input) return
     if (typeof input.cwd !== "string") input.cwd = process.cwd()
+    // LLD 16 §7.3, §7.7: the turn's steps, for the thread's trail and the status of what it does for others. Sent out of band;
+    // nothing of it is printed, so the model never sees it. A subagent's steps are its own Agent's.
+    const stepsOf = async (report: StepReport) => {
+      const rec = await store.getAgent((input as { agent_id?: string }).agent_id ?? input!.session_id)
+      if (rec) await reportSteps(server, authHeaders(rec.agentID), rec.agentID, report, 2_000)
+    }
+    if ((input.hook_event_name as string) === "PostToolUse") {
+      const step = stepOf(input as unknown as ToolEvent)
+      const texts = newTexts(dir, input.session_id, input.transcript_path)
+      if (step || texts.length) await stepsOf({ ...(step ? { steps: [step] } : {}), ...(texts.length ? { texts } : {}) })
+      return
+    }
+    if (input.hook_event_name === "UserPromptSubmit") await stepsOf({ turn: "start" })
     const rosterOn = meta.roster?.enabled !== false
     const dispatcher = new HookDispatcher({
       store, queue, reporter, builder, log,
@@ -176,6 +191,13 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       process.stdout.write(out.compactInstructions + "\n")
     } else if (out?.decision === "block" && input.hook_event_name === "Stop") {
       process.stdout.write(JSON.stringify({ decision: "block", reason: out.reason }) + "\n")
+    }
+    // LLD 16: what the model wrote last, and the end of the turn unless this Stop was held open for something pending.
+    if (input.hook_event_name === "Stop") {
+      const fresh = newTexts(dir, input.session_id, input.transcript_path)
+      const last = (input as { last_assistant_message?: unknown }).last_assistant_message
+      const texts = fresh.length ? fresh : typeof last === "string" && last.trim() ? [last] : []
+      await stepsOf({ ...(texts.length ? { texts } : {}), ...(out?.decision === "block" ? {} : { turn: "end" as const }) })
     }
     // LLD 11: the turn's token counts, read from the transcript after the answer above is written. Prints nothing; a failure
     // here only leaves usage to be read next time (LLD 11 §7 A3, A5).

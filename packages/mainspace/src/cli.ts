@@ -234,6 +234,7 @@ function serveForever(): number {
   port.useCounter(countCondition)
   board.useCounter(countCondition)
   dispatch.usePort(port)
+  dispatch.onListener((id) => port.listenerArrived(id))
   auth.usePort((bearer) => port.identify(bearer))
   approvals.usePort(port, board)
   // LLD 15: the connector catalog. MainSpace keeps its own inventory of what each host has: at start, every five minutes

@@ -596,6 +596,11 @@ export class PortService {
         this.repo.setSessionEnded(agentID, null)
         for (const item of this.repo.listPortItems({ agent_id: agentID, states: ["ordered"] }, PORT_OPEN_ITEMS_MAX)) if (this.repo.movePortItem(item.id, ["ordered"], "in_progress", {}, now)) changed.push(item)
       }
+      // Steps with no turn open (a session woken with no prompt of its user's): they open one.
+      if (report.turn === undefined && (report.steps?.length ?? 0) > 0 && (turn.started_at === null || (turn.ended_at !== null && turn.ended_at >= turn.started_at))) {
+        turn = { ...turn, started_at: now, ended_at: null, steps: 0, work_steps: 0, paths: "[]", last_kind: null }
+        for (const item of this.repo.listPortItems({ agent_id: agentID, states: ["ordered"] }, PORT_OPEN_ITEMS_MAX)) if (this.repo.movePortItem(item.id, ["ordered"], "in_progress", {}, now)) changed.push(item)
+      }
       const paths = new Set(JSON.parse(turn.paths) as string[])
       for (const step of report.steps ?? []) {
         const target = step.target ? scrub(step.target).slice(0, TRAIL_TARGET_CHARS) : ""
@@ -623,6 +628,12 @@ export class PortService {
     if (!changed.length && report.turn !== "end") this.refreshStatus(agentID, now)
     if (lines.length) this.count?.(agentID, "item_status", 0)
     // What a turn that ended left open is owed again at the next prompt; nothing wakes for it.
+  }
+  // A host began waiting on MainSpace for this Agent: a work order held because the host could not be woken can go now.
+  listenerArrived(agentID: string): void {
+    if (!this.config.enabled) return
+    const last = this.repo.listPortWakes({ agent_id: agentID }, 200).at(-1)
+    if (last?.state === "held" && last.reason === "host_cannot_wake" && this.repo.listPortItems({ agent_id: agentID, states: ["open"] }, 1).length > 0) this.notify(agentID)
   }
   // The host ended the session.
   sessionEnded(agentID: string, at: number): void {
