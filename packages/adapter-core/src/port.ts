@@ -116,9 +116,14 @@ export async function portWakes(server: string, platform: string, headers: Heade
   } catch { return [] }
 }
 export async function portWakeResult(server: string, headers: Headers, wakeID: string, outcome: PortWakeOutcome): Promise<boolean> {
-  try {
-    return (await fetch(`${server}/v1/port/wakes/${encodeURIComponent(wakeID)}/result`, { method: "POST", headers: json(headers), body: JSON.stringify(outcome), signal: AbortSignal.timeout(10_000) })).ok
-  } catch { return false }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(`${server}/v1/port/wakes/${encodeURIComponent(wakeID)}/result`, { method: "POST", headers: json(headers), body: JSON.stringify(outcome), signal: AbortSignal.timeout(10_000) })
+      if (res.status < 500) return res.ok
+    } catch { /* tried again */ }
+    await new Promise((r) => setTimeout(r, 500 * (attempt + 1)))
+  }
+  return false
 }
 // What a thread's host hooks saw of its turn. `headers` carry the adapter credential and the Agent. Never throws.
 export async function reportSteps(server: string, headers: Headers, agentID: string, report: StepReport, timeoutMs = 3000): Promise<boolean> {

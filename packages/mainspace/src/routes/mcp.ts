@@ -70,6 +70,13 @@ const result = (value: unknown, isError = false) => ({ content: [{ type: "text" 
 const extras = (name: string) => { const meta = toolMeta(name); return { annotations: toolAnnotations(name), ...(meta ? { _meta: meta } : {}) } }
 const token = z.string().optional().describe("Injected by the host hook. Leave unset; it cannot approve user decisions.")
 
+// LLD 16 §7.11: a Port acts in rooms as its thread, but takes none of the thread's dispatches and does not rewrite who
+// the thread is: the inbox, acknowledging and describing are the thread's own.
+function portRefused(port: unknown): never | undefined {
+  if (port) throw new AuthError("PORT_NOT_ALLOWED", 403)
+  return undefined
+}
+
 export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, trusted?: Platform, connectors?: ConnectorTools, port?: ReturnType<AuthService["mcp"]>): McpServer {
   const server = new McpServer({ name: "masp", version })
   const guarded = async (run: () => unknown | Promise<unknown>) => {
@@ -126,9 +133,10 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     return discovery.directory(claimed ? { ...asked, agent_id: auth.mcp(input, port).agentID } : asked, claimed || trusted ? "agent" : "owner")
   }))
   server.registerTool("masp_whoami", { ...extras("masp_whoami"), description: DISCOVERY_TOOLS.masp_whoami.description, inputSchema: { agent_id: z.string().optional(), agent_token: token } }, input => guarded(() => discovery.whoami(auth.mcp(input, port).agentID)))
-  server.registerTool("masp_describe", { ...extras("masp_describe"), description: DISCOVERY_TOOLS.masp_describe.description, inputSchema: { ...DISCOVERY_TOOLS.masp_describe.input.shape, agent_token: token } }, input => guarded(() => discovery.describe(auth.mcp(input, port).agentID, input)))
-  server.registerTool("masp_inbox", { ...extras("masp_inbox"), description: DISCOVERY_TOOLS.masp_inbox.description, inputSchema: { ...DISCOVERY_TOOLS.masp_inbox.input.shape, agent_token: token } }, input => guarded(() => dispatch.inbox(auth.mcp(input, port).agentID, input.state, input.limit)))
+  server.registerTool("masp_describe", { ...extras("masp_describe"), description: DISCOVERY_TOOLS.masp_describe.description, inputSchema: { ...DISCOVERY_TOOLS.masp_describe.input.shape, agent_token: token } }, input => guarded(() => portRefused(port) ?? discovery.describe(auth.mcp(input, port).agentID, input)))
+  server.registerTool("masp_inbox", { ...extras("masp_inbox"), description: DISCOVERY_TOOLS.masp_inbox.description, inputSchema: { ...DISCOVERY_TOOLS.masp_inbox.input.shape, agent_token: token } }, input => guarded(() => portRefused(port) ?? dispatch.inbox(auth.mcp(input, port).agentID, input.state, input.limit)))
   server.registerTool("masp_ack", { ...extras("masp_ack"), description: DISCOVERY_TOOLS.masp_ack.description, inputSchema: { ...DISCOVERY_TOOLS.masp_ack.input.shape, agent_token: token } }, input => guarded(() => {
+    portRefused(port)
     const actor = auth.mcp(input, port)
     return dispatch.acknowledge(input.dispatch_id, actor.agentID, input.note)
   }))

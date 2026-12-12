@@ -217,7 +217,9 @@ export class DispatchService {
     queueMicrotask(() => {
       if (this.waiters.size === 0) return
       for (const id of agentIDs) {
-        const row = this.repo.listDispatches({ limit: 1, agent_id: id, state: "pending", order: "asc" })[0]
+        // The Agent's Port notice when it has one (a wake is for it), otherwise its oldest pending dispatch.
+        const pending = this.repo.listDispatches({ limit: 50, agent_id: id, state: "pending", order: "asc" })
+        const row = pending.find((r) => r.kind === "system" && r.subspace_id === null && r.ref?.startsWith(PORT_NOTICE_REF)) ?? pending[0]
         if (row) for (const w of [...this.waiters]) w(row)
       }
     })

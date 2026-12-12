@@ -712,13 +712,13 @@ export class SqliteRepository implements Repository {
   nextPortItemNo(agentID: string): number {
     return (this.db.prepare(`SELECT COALESCE(MAX(no), 0) + 1 AS n FROM port_item WHERE agent_id = ?`).get(agentID) as { n: number }).n
   }
-  listPortItems(where: { agent_id?: string; from_agent?: string; states?: PortItemStateRow[]; subspace_id?: string }, limit: number): PortItemRow[] {
+  listPortItems(where: { agent_id?: string; from_agent?: string; states?: PortItemStateRow[]; subspace_id?: string }, limit: number, newest = false): PortItemRow[] {
     const cond: string[] = [], args: unknown[] = []
     if (where.agent_id) { cond.push(`agent_id = ?`); args.push(where.agent_id) }
     if (where.from_agent) { cond.push(`from_agent = ?`); args.push(where.from_agent) }
     if (where.subspace_id) { cond.push(`subspace_id = ?`); args.push(where.subspace_id) }
     if (where.states?.length) { cond.push(`state IN (${where.states.map(() => "?").join(", ")})`); args.push(...where.states) }
-    return (this.db.prepare(`SELECT * FROM port_item${cond.length ? " WHERE " + cond.join(" AND ") : ""} ORDER BY created_at, no LIMIT ?`).all(...args, limit) as PortItemRow[]).map(r => this.item(r)!)
+    return (this.db.prepare(`SELECT * FROM port_item${cond.length ? " WHERE " + cond.join(" AND ") : ""} ORDER BY created_at ${newest ? "DESC" : "ASC"}, no ${newest ? "DESC" : "ASC"} LIMIT ?`).all(...args, limit) as PortItemRow[]).map(r => this.item(r)!)
   }
   movePortItem(id: string, from: PortItemStateRow[], to: PortItemStateRow, patch: { order_no?: number; reply_message_id?: string; ordered_at?: number }, at: number): boolean {
     return this.db.prepare(`UPDATE port_item SET state = ?, order_no = COALESCE(?, order_no), reply_message_id = COALESCE(?, reply_message_id), ordered_at = COALESCE(?, ordered_at), updated_at = ? WHERE id = ? AND state IN (${from.map(() => "?").join(", ")})`)
@@ -733,13 +733,13 @@ export class SqliteRepository implements Repository {
     this.db.prepare(`INSERT INTO port_wake (id, agent_id, order_no, how, cache, state, reason, text, created_at, started_at, finished_at) VALUES (@id, @agent_id, @order_no, @how, @cache, @state, @reason, @text, @created_at, @started_at, @finished_at)`).run({ ...row, text: this.seal(`pwk|${row.id}`, row.text) })
   }
   getPortWake(id: string): PortWakeRow | undefined { return this.wake(this.db.prepare(`SELECT * FROM port_wake WHERE id = ?`).get(id) as PortWakeRow | undefined) }
-  listPortWakes(where: { state?: PortWakeRow["state"]; platform?: string; agent_id?: string; how?: PortWakeRow["how"] }, limit: number): PortWakeRow[] {
+  listPortWakes(where: { state?: PortWakeRow["state"]; platform?: string; agent_id?: string; how?: PortWakeRow["how"] }, limit: number, newest = false): PortWakeRow[] {
     const cond: string[] = [], args: unknown[] = []
     if (where.state) { cond.push(`w.state = ?`); args.push(where.state) }
     if (where.platform) { cond.push(`a.platform = ?`); args.push(where.platform) }
     if (where.agent_id) { cond.push(`w.agent_id = ?`); args.push(where.agent_id) }
     if (where.how) { cond.push(`w.how = ?`); args.push(where.how) }
-    return (this.db.prepare(`SELECT w.* FROM port_wake w JOIN agent a ON a.id = w.agent_id${cond.length ? " WHERE " + cond.join(" AND ") : ""} ORDER BY w.created_at, w.id LIMIT ?`).all(...args, limit) as PortWakeRow[]).map(r => this.wake(r)!)
+    return (this.db.prepare(`SELECT w.* FROM port_wake w JOIN agent a ON a.id = w.agent_id${cond.length ? " WHERE " + cond.join(" AND ") : ""} ORDER BY w.created_at ${newest ? "DESC" : "ASC"}, w.id ${newest ? "DESC" : "ASC"} LIMIT ?`).all(...args, limit) as PortWakeRow[]).map(r => this.wake(r)!)
   }
   movePortWake(id: string, from: PortWakeRow["state"][], to: PortWakeRow["state"], reason: string | null, at: number): boolean {
     const stamp = to === "running" ? "started_at" : "finished_at"
@@ -754,8 +754,12 @@ export class SqliteRepository implements Repository {
   pendingPortDigests(agentID: string): PortDigestRow[] {
     return (this.db.prepare(`SELECT * FROM port_digest WHERE agent_id = ? AND delivered_at IS NULL ORDER BY created_at, id`).all(agentID) as PortDigestRow[]).map(r => ({ ...r, line: this.unseal(`pdg|${r.id}`, r.line) }))
   }
-  markPortDigestsDelivered(agentID: string, at: number): number {
+  markPortDigestsDelivered(agentID: string, at: number, ids?: string[]): number {
+    if (ids) return ids.length === 0 ? 0 : this.db.prepare(`UPDATE port_digest SET delivered_at = ? WHERE agent_id = ? AND delivered_at IS NULL AND id IN (${ids.map(() => "?").join(", ")})`).run(at, agentID, ...ids).changes
     return this.db.prepare(`UPDATE port_digest SET delivered_at = ? WHERE agent_id = ? AND delivered_at IS NULL`).run(at, agentID).changes
+  }
+  reopenPortDigests(agentID: string, at: number): number {
+    return this.db.prepare(`UPDATE port_digest SET delivered_at = NULL WHERE agent_id = ? AND delivered_at = ?`).run(agentID, at).changes
   }
   getAgentTurn(agentID: string): AgentTurnRow | undefined { return this.db.prepare(`SELECT * FROM agent_turn WHERE agent_id = ?`).get(agentID) as AgentTurnRow | undefined }
   putAgentTurn(row: AgentTurnRow): void {

@@ -93,8 +93,8 @@ export function decideDelivery(status: SessionStatus, mode: DispatchMode, gone: 
   return { channel: "opencode.synthetic", delivery: "queue" }
 }
 
-// LLD 16 §7.6: a wake for a Port's work order is decided by MainSpace alone, under its loop guard; the bound on turns this
-// plugin starts by itself is for everything else.
+// LLD 16 §7.6: a wake for a Port's work order is decided by MainSpace alone, under its loop guard: neither the bound on
+// turns this plugin starts by itself, nor the idle hold, nor coalescing applies to it, and it spends nothing of the bound.
 const portWake = (d: Dispatch): boolean => d.wake !== false && d.ref?.startsWith(PORT_NOTICE_REF) === true
 
 export interface DelivererDeps {
@@ -131,9 +131,9 @@ export function makeDeliverer(deps: DelivererDeps): (d: Dispatch) => Promise<Del
     }
     const status = deps.statuses.get(sessionID)
     const coalescing = status !== "running" && d.kind === "message" && d.wake !== false && deps.coalescer !== undefined && !deps.coalescer.ready(sessionID)
-    const decision = decideDelivery(status, d.mode, gone, { port: d.port, wake: d.wake, kind: d.kind, continuous: d.continuous, budgetLeft: portWake(d) || deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: d.cache, coalescing })
+    const decision = decideDelivery(status, d.mode, gone, { port: d.port, wake: d.wake, kind: d.kind, continuous: d.continuous, budgetLeft: portWake(d) || deps.budget?.left(sessionID), idleMs: portWake(d) ? undefined : deps.statuses.idleMs(sessionID), cache: d.cache, coalescing: coalescing && !portWake(d) })
     if (decision === "hold") return undefined
-    if (status !== "running") deps.budget?.spend(sessionID)
+    if (status !== "running" && !portWake(d)) deps.budget?.spend(sessionID)
     if (status !== "running" && d.continuous) deps.onRoomTurn?.(sessionID)
     deps.coalescer?.done(sessionID)
     return claimAndDeliver(deps.client, d, decision.channel, async (text) => {
@@ -165,9 +165,9 @@ export function makeBatchDeliverer(deps: DelivererDeps): (list: Dispatch[]) => P
         // One turn for the group: it wakes the session if any of its messages may.
         const wake = group.some((d) => d.wake !== false)
         const coalescing = status !== "running" && first.kind === "message" && wake && deps.coalescer !== undefined && !deps.coalescer.ready(sessionID)
-        const decision = decideDelivery(status, first.mode, false, { port: group.some((d) => d.port === true), wake, kind: first.kind, continuous: group.every((d) => d.continuous === true), budgetLeft: group.some(portWake) || deps.budget?.left(sessionID), idleMs: deps.statuses.idleMs(sessionID), cache: first.cache, coalescing })
+        const decision = decideDelivery(status, first.mode, false, { port: group.some((d) => d.port === true), wake, kind: first.kind, continuous: group.every((d) => d.continuous === true), budgetLeft: group.some(portWake) || deps.budget?.left(sessionID), idleMs: group.some(portWake) ? undefined : deps.statuses.idleMs(sessionID), cache: first.cache, coalescing: coalescing && !group.some(portWake) })
         if (decision === "hold") continue
-        if (status !== "running") deps.budget?.spend(sessionID)
+        if (status !== "running" && !group.some(portWake)) deps.budget?.spend(sessionID)
         if (status !== "running" && group.some((d) => d.continuous && d.wake !== false)) deps.onRoomTurn?.(sessionID)
         deps.coalescer?.done(sessionID)
         const claimed: Dispatch[] = []

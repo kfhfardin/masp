@@ -1,4 +1,5 @@
-import { BOARD, BOARD_ALL, BOARD_TEXT_MAX, BOARD_VIEW_LINES, LOCAL_PRINCIPAL_ID, PORT_PAGE_CHARS, messageID, subspaceID, type BoardUpdate, type Message } from "@masp/shared"
+import { BOARD, BOARD_ALL, BOARD_TEXT_MAX, BOARD_VIEW_LINES, LOCAL_PRINCIPAL_ID, PORT_PAGE_CHARS, SUBSPACE_MAX_MEMBERS, messageID, subspaceID, type BoardUpdate, type Message } from "@masp/shared"
+import { RATE_LIMIT_PER_WINDOW, RATE_WINDOW_MS, SubspaceError } from "./subspace.js"
 import type { AgentRow, BoardUpdateRow, MessageRow, Repository, SubspaceRow } from "../db/repository.js"
 import type { DispatchService } from "./dispatch.js"
 import type { Ledger } from "./ledger.js"
@@ -69,6 +70,10 @@ export class BoardService {
   say(agentID: string, name: typeof BOARD | typeof BOARD_ALL, text: string, to: string[] | undefined, via: string | null, idempotencyKey?: string): Message {
     const board = this.resolve(agentID, name)
     const now = this.clock()
+    // The bounds of a room message: the rate per sender, at most a room's members named, and only Agents who read this board.
+    if (this.repo.countRecentMessages(board.id, agentID, now - RATE_WINDOW_MS) >= RATE_LIMIT_PER_WINDOW) throw new SubspaceError("RATE", 429, { per: RATE_LIMIT_PER_WINDOW, window_min: RATE_WINDOW_MS / 60_000 })
+    if (to && to.length > SUBSPACE_MAX_MEMBERS) throw new SubspaceError("VALIDATION", 400, { hint: `At most ${SUBSPACE_MAX_MEMBERS} agents in to.` })
+    for (const r of to ?? []) if (r !== LOCAL_PRINCIPAL_ID && !this.reads(r, board)) throw new SubspaceError("NOT_MEMBER", 400, { member: r, hint: "That agent does not read this board." })
     if (idempotencyKey) {
       const existing = this.repo.findMessageByIdempotency(agentID, idempotencyKey)
       if (existing) return this.message(existing)
@@ -94,7 +99,7 @@ export class BoardService {
     for (const u of this.repo.listBoardUpdates(board.id)) if (!newest.has(u.agent_id)) newest.set(u.agent_id, u)
     const lines = [...newest.values()].slice(0, BOARD_VIEW_LINES).map(u => ({ agent: handle(u.agent_id), source: u.source, ...(JSON.parse(u.body) as BoardUpdate), at: u.updated_at }))
     const latest = this.repo.latestStatusSeqs(board.id)
-    const all = this.repo.listMessages(board.id, 0, 5000)
+    const all = this.repo.listMessages(board.id, Math.max(0, this.repo.nextMessageSeq(board.id) - 5000), 5000)
     const status = all.filter(m => m.status_item && latest.has(m.seq)).slice(-BOARD_VIEW_LINES).map(m => ({ seq: m.seq, text: m.text, at: m.created_at }))
     const from = sinceSeq ?? Math.max(0, (all.at(-1)?.seq ?? 0) - 200)
     let size = JSON.stringify(lines).length + JSON.stringify(status).length

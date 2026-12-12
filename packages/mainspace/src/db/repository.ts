@@ -406,18 +406,20 @@ export interface Repository {
   insertPortItem(row: PortItemRow): void
   getPortItem(id: string): PortItemRow | undefined
   nextPortItemNo(agentID: string): number
-  listPortItems(where: { agent_id?: string; from_agent?: string; states?: PortItemStateRow[]; subspace_id?: string }, limit: number): PortItemRow[]
+  listPortItems(where: { agent_id?: string; from_agent?: string; states?: PortItemStateRow[]; subspace_id?: string }, limit: number, newest?: boolean): PortItemRow[]
   movePortItem(id: string, from: PortItemStateRow[], to: PortItemStateRow, patch: { order_no?: number; reply_message_id?: string; ordered_at?: number }, at: number): boolean
   bumpPortItemStatus(id: string, seq: number): void
   nextPortOrderNo(agentID: string): number
   insertPortWake(row: PortWakeRow): void
   getPortWake(id: string): PortWakeRow | undefined
-  listPortWakes(where: { state?: PortWakeRow["state"]; platform?: string; agent_id?: string; how?: PortWakeRow["how"] }, limit: number): PortWakeRow[]
+  listPortWakes(where: { state?: PortWakeRow["state"]; platform?: string; agent_id?: string; how?: PortWakeRow["how"] }, limit: number, newest?: boolean): PortWakeRow[]
   movePortWake(id: string, from: PortWakeRow["state"][], to: PortWakeRow["state"], reason: string | null, at: number): boolean
   countPortWakes(agentID: string, since: number): number
   insertPortDigest(row: PortDigestRow): void
   pendingPortDigests(agentID: string): PortDigestRow[]
-  markPortDigestsDelivered(agentID: string, at: number): number
+  markPortDigestsDelivered(agentID: string, at: number, ids?: string[]): number
+  // A wake that failed gives back the digest lines it carried: delivered at `at`, pending again.
+  reopenPortDigests(agentID: string, at: number): number
   getAgentTurn(agentID: string): AgentTurnRow | undefined
   putAgentTurn(row: AgentTurnRow): void
   setSessionEnded(agentID: string, at: number | null): void

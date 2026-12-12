@@ -50,6 +50,6 @@ export function newTexts(dir: string, sessionID: string, transcript: string | un
     const at = last ? texts.findIndex((t) => t.id === last) : -1
     const fresh = texts.slice(at + 1).slice(-8)
     if (fresh.length) writeFileSync(mark, JSON.stringify({ last: fresh.at(-1)!.id }))
-    return fresh.map((t) => t.text)
+    return fresh.map((t) => t.text.slice(0, 4000))
   } catch { return [] }
 }

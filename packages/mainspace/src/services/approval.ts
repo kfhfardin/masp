@@ -126,6 +126,7 @@ export class ApprovalService {
     // LLD 15 §9: "all" is the global secrets every Agent can take; nothing else may take that name. They run at once.
     if (input.subspace_id === "all") {
       if (name !== "masp_secret_put" && name !== "masp_secret_take") throw new SubspaceError("NOT_FOUND", 404)
+      this.mark(actor, name, undefined)
       if (!this.globals) throw new SubspaceError("NOT_ENABLED", 404, { hint: "Global secrets are not turned on in this MainSpace." })
       const agent = this.repo.getAgent(actor.agentID)
       if (!agent) throw new SubspaceError("NOT_FOUND", 404)
@@ -156,13 +157,15 @@ export class ApprovalService {
     if (name === "masp_subspace_read") {
       const member = room && this.repo.getMember(room, actor.agentID)
       if (member && member.ended_at === null && !this.hasConsent(room!, actor.agentID)) this.join(actor, room!)
+      const port = actor.via === "port"
       const read = (via: "tool.read" | "tool.wait") => {
-        const view = this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true, via)
+        const view = this.rooms.readForAgent(room!, actor.agentID, payload.since_seq as number | undefined, payload.limit as number, payload.details === true, via, port)
         // LLD 16 §7.7: every room read says where the caller's own requests stand.
         const asks = self || !this.port ? [] : this.port.asksOf(actor.agentID, room!)
         return asks.length && !("fields" in view) ? { ...view, asks } : view
       }
-      if (typeof payload.wait_s === "number" && this.roomWait && !self && member && member.ended_at === null) return this.roomWait.wait(room!, actor.agentID, payload.wait_s, read, signal)
+      // A Port does not wait in a room: that is the thread's own turn, and its own bound.
+      if (typeof payload.wait_s === "number" && !port && this.roomWait && !self && member && member.ended_at === null) return this.roomWait.wait(room!, actor.agentID, payload.wait_s, read, signal)
       return read("tool.read")
     }
     if (name === "masp_subspace_open") return this.repo.transaction(() => this.execute(actor, name, payload, "creator"))

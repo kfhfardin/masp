@@ -46,6 +46,9 @@ for (const [i, sharer] of available.entries()) {
     const call = (s: HostSession, tool: string) => other.callTool(s, "masp_tool_call", { connector: name, tool, arguments: {} })
 
     it("I90: the owner's off holds, restrictions exist only where set, the host's denials travel, upstream changes flow through", async () => {
+      // MainSpace first saw these entries at its start; Codex keeps a thread's creation time in whole seconds, so the sessions
+      // start a second later, or the same second could count as before the entries were seen (TOO_NEW), as in I80.
+      await new Promise((r) => setTimeout(r, 1_100))
       const a = await session(own, "Sharer")
       const b = await session(other, "Caller")
       expect(await own.callTool(a, "masp_tool_share", { name })).toMatchObject({ result: "shared" })

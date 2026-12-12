@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
   PORT_AGENT_ENV, PORT_INSTRUCTIONS, PORT_SESSION_TITLE, PORT_KEY_ENV, PORT_KEY_FILE_ENV, PORT_SESSION_ENV, adapterHeaders, home, portJobResult, portJobs, portWakeResult, portWakes, renderBrief,
@@ -26,29 +25,55 @@ export interface Host {
 }
 export interface Ctx { data: string; server: string; env: NodeJS.ProcessEnv; scratch: string }
 
+// The host and everything it started: on Windows a `.cmd` shim's `cmd.exe` is only the top of it.
+function killTree(child: ReturnType<typeof spawn>): void {
+  if (!child.pid) return
+  if (process.platform === "win32") {
+    try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill()) } catch { child.kill() }
+    return
+  }
+  child.kill("SIGTERM")
+  setTimeout(() => { try { child.kill("SIGKILL") } catch { /* gone */ } }, 5_000).unref()
+}
+
 export function exec(file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input?: string; timeoutMs: number }): Promise<Ran> {
   return new Promise((resolve) => {
     let cmd: ReturnType<typeof command>
     try { cmd = command(file, args) } catch { resolve({ code: null, stdout: "", stderr: "unsafe argument", timedOut: false }); return }
     const child = spawn(cmd.file, cmd.args, { cwd: opts.cwd, env: opts.env, windowsHide: true, windowsVerbatimArguments: cmd.verbatim ?? false, stdio: ["pipe", "pipe", "pipe"] })
-    let stdout = "", stderr = "", timedOut = false
-    const timer = setTimeout(() => { timedOut = true; child.kill() }, opts.timeoutMs)
+    let stdout = "", stderr = "", timedOut = false, settled = false
+    const settle = (code: number | null) => { if (settled) return; settled = true; clearTimeout(timer); clearTimeout(hard); resolve({ code, stdout, stderr, timedOut }) }
+    const timer = setTimeout(() => { timedOut = true; killTree(child) }, opts.timeoutMs)
+    // A process left holding the pipes (a host's own child on Windows) does not keep the job open past this.
+    const hard = setTimeout(() => settle(null), opts.timeoutMs + 15_000)
     child.stdout.on("data", (d) => { if (stdout.length < 4_000_000) stdout += String(d) })
     child.stderr.on("data", (d) => { if (stderr.length < 200_000) stderr += String(d) })
-    child.on("error", () => { clearTimeout(timer); resolve({ code: null, stdout, stderr, timedOut }) })
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr, timedOut }) })
+    child.on("error", () => settle(null))
+    child.on("close", (code) => settle(code))
     child.stdin.on("error", () => undefined)
     child.stdin.end(opts.input ?? "")
   })
 }
 
-const cwdOf = (directory: string) => (existsSync(directory) ? directory : tmpdir())
+// A thread whose directory is gone gets an empty private one, never the shared temporary directory, where another user
+// could have left settings or a plugin that the host would load.
+function cwdOf(directory: string, scratch: string): string {
+  if (existsSync(directory)) return directory
+  const empty = join(scratch, "nowhere")
+  mkdirSync(empty, { recursive: true, mode: 0o700 })
+  return empty
+}
+// Paths a Port never reads, wherever the thread's directory is: MASP's own keys and data, and the usual places of logins.
+function secretPaths(env: NodeJS.ProcessEnv, data: string, extra: string[] = []): string[] {
+  const h = home(env)
+  return [data, ...extra, ...[".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".claude", ".config", ".local/share/opencode", ".netrc", ".npmrc", ".pypirc", ".git-credentials"].map((p) => join(h, p))]
+}
+const slash = (p: string) => p.replace(/\\/g, "/")
 const portEnv = (ctx: Ctx, claim: { agent_id: string }, key?: string): NodeJS.ProcessEnv => ({ ...ctx.env, [PORT_SESSION_ENV]: "1", [PORT_AGENT_ENV]: claim.agent_id, MASP_SERVER: ctx.server, MASP_DATA_DIR: ctx.data, ...(key ? { [PORT_KEY_ENV]: key } : {}) })
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
 const fail = (ran: Ran, what: string): string => (ran.timedOut ? "port_timeout" : ran.code === null ? `${what}_not_started` : `${what}_exit_${ran.code}`)
-const detail = (ran: Ran) => (ran.code === 0 && !ran.timedOut ? {} : { detail: `${ran.stderr.slice(-800)}
---- stdout ---
-${ran.stdout.slice(-2400)}` })
+// Why a session did not end well: the host's own error output only. Its standard output can hold what a room said.
+const detail = (ran: Ran) => (ran.code === 0 && !ran.timedOut ? {} : { detail: ran.stderr.slice(-800) })
 
 // ---- Claude Code: `claude -p`, the user's login, no user hooks, read-only tools and the MASP tools ----
 const claudeBin = (env: NodeJS.ProcessEnv) => findExecutable("claude", env.MASP_PORT_CLAUDE_BIN ?? env.CLAUDE_BIN) ?? findExecutable("claude", join(home(env), ".local", "bin", process.platform === "win32" ? "claude.exe" : "claude"))
@@ -80,21 +105,27 @@ export function claudeChannel(env: NodeJS.ProcessEnv, sessionID: string): string
   }
   return undefined
 }
-// Whether the one SendMessage call of a sender session went through, from its `stream-json` output. Pure.
-export function claudeSent(stdout: string): { sent: boolean; input_tokens: number; output_tokens: number } {
-  let sent = false, input = 0, output = 0
+// Whether the sender session delivered the order, from its `stream-json` output: exactly one SendMessage call, to `to`,
+// with `text` unchanged, whose result is not an error. Anything else (another recipient, an edited text, a second
+// call, no call) is not delivered, whatever the session wrote. Pure.
+export function claudeSent(stdout: string, to: string, text: string): { sent: boolean; input_tokens: number; output_tokens: number } {
+  let input = 0, output = 0
+  const calls: { id: string; to: unknown; message: unknown }[] = []
+  const failed = new Set<string>(), answered = new Set<string>()
   for (const line of stdout.split("\n")) {
     if (!line.trim().startsWith("{")) continue
     try {
       const e = JSON.parse(line) as { type?: string; usage?: Record<string, unknown>; message?: { content?: unknown } }
       if (e.type === "result" && e.usage) { input = num(e.usage.input_tokens) + num(e.usage.cache_creation_input_tokens) + num(e.usage.cache_read_input_tokens); output = num(e.usage.output_tokens) }
-      if (e.type !== "user" || !Array.isArray(e.message?.content)) continue
-      for (const part of e.message.content as { type?: string; is_error?: unknown; content?: unknown }[]) {
-        if (part.type !== "tool_result") continue
-        sent = part.is_error !== true && !/not reachable|no agent named|failed/i.test(JSON.stringify(part.content ?? ""))
+      if (!Array.isArray(e.message?.content)) continue
+      for (const part of e.message.content as { type?: string; id?: string; name?: string; input?: { to?: unknown; message?: unknown }; tool_use_id?: string; is_error?: unknown }[]) {
+        if (e.type === "assistant" && part.type === "tool_use") calls.push({ id: part.id ?? "", to: part.name === "SendMessage" ? part.input?.to : undefined, message: part.input?.message })
+        if (e.type === "user" && part.type === "tool_result" && part.tool_use_id) { answered.add(part.tool_use_id); if (part.is_error === true) failed.add(part.tool_use_id) }
       }
     } catch { /* not an event line */ }
   }
+  const call = calls.length === 1 ? calls[0]! : undefined
+  const sent = call !== undefined && call.to === to && typeof call.message === "string" && call.message.trim() === text.trim() && answered.has(call.id) && !failed.has(call.id)
   return { sent, input_tokens: input, output_tokens: output }
 }
 const CLAUDE_SENDER = "You deliver one message. Call SendMessage once, to the given recipient, with the given text exactly as written. Then stop. Write nothing else."
@@ -108,9 +139,9 @@ const claude: Host = {
     if (!to) return { output: "", input_tokens: 0, output_tokens: 0, error: "session_not_open" }
     const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", ctx.env.MASP_PORT_CLAUDE_MODEL ?? "haiku", "--setting-sources", "project", "--strict-mcp-config",
       "--tools", "SendMessage", "--allowedTools", "SendMessage", "--disable-slash-commands", "--no-session-persistence", "--system-prompt", CLAUDE_SENDER]
-    const ran = await exec(bin, args, { cwd: cwdOf(wake.directory), env: portEnv(ctx, wake), input: `Recipient: ${to}\nText:\n${wake.text}`, timeoutMs: 120_000 })
-    const got = claudeSent(ran.stdout)
-    return { output: "", input_tokens: got.input_tokens, output_tokens: got.output_tokens, ...(got.sent ? {} : { error: ran.code === 0 && !ran.timedOut ? "live_not_delivered" : fail(ran, "claude") }), ...(got.sent ? {} : { detail: `${ran.stderr.slice(-800)}\n--- stdout ---\n${ran.stdout.slice(-2400)}` }) }
+    const ran = await exec(bin, args, { cwd: cwdOf(wake.directory, ctx.scratch), env: portEnv(ctx, wake), input: `Recipient: ${to}\nText:\n${wake.text}`, timeoutMs: 120_000 })
+    const got = claudeSent(ran.stdout, to, wake.text)
+    return { output: "", input_tokens: got.input_tokens, output_tokens: got.output_tokens, ...(got.sent ? {} : { error: ran.code === 0 && !ran.timedOut ? "live_not_delivered" : fail(ran, "claude"), detail: ran.stderr.slice(-800) }) }
   },
   async port(claim, prompt, ctx) {
     const bin = claudeBin(ctx.env)
@@ -119,15 +150,18 @@ const claude: Host = {
     writeFileSync(mcp, JSON.stringify({ mcpServers: { masp: { type: "http", url: `${ctx.server}/mcp`, headers: { Authorization: `Bearer ${claim.port_key}` } } } }), { mode: 0o600 })
     writeFileSync(system, PORT_INSTRUCTIONS, { mode: 0o600 })
     try {
+      // Read, Grep and Glob are allowed inside the thread's directory only; anything else is refused, not asked about.
+      const cwd = cwdOf(claim.directory, ctx.scratch), within = `//${slash(cwd).replace(/^\/+/, "")}/**`
       const args = ["-p", "--output-format", "json", "--model", ctx.env.MASP_PORT_CLAUDE_MODEL ?? "haiku", "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", mcp,
-        "--tools", "Read,Grep,Glob", "--allowedTools", "mcp__masp,Read,Grep,Glob", "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", system]
-      return claudeRun(await exec(bin, args, { cwd: cwdOf(claim.directory), env: portEnv(ctx, claim), input: prompt, timeoutMs: (claim.limits.seconds + 20) * 1000 }))
+        "--tools", "Read,Grep,Glob", "--allowedTools", "mcp__masp", `Read(${within})`, `Grep(${within})`, `Glob(${within})`, "--disallowedTools", "Read(**/.env)", "Read(**/.env.*)",
+        "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", system]
+      return claudeRun(await exec(bin, args, { cwd, env: portEnv(ctx, claim), input: prompt, timeoutMs: (claim.limits.seconds + 20) * 1000 }))
     } finally { rmSync(mcp, { force: true }); rmSync(system, { force: true }) }
   },
   async resume(wake, ctx) {
     const bin = claudeBin(ctx.env)
     if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "claude_not_found" }
-    return claudeRun(await exec(bin, ["-p", "--resume", wake.host_session_id, "--output-format", "json"], { cwd: cwdOf(wake.directory), env: { ...ctx.env }, input: wake.text, timeoutMs: 30 * 60_000 }))
+    return claudeRun(await exec(bin, ["-p", "--resume", wake.host_session_id, "--output-format", "json"], { cwd: cwdOf(wake.directory, ctx.scratch), env: { ...ctx.env }, input: wake.text, timeoutMs: 30 * 60_000 }))
   },
 }
 
@@ -135,12 +169,14 @@ const claude: Host = {
 interface CodexStore { id: string; home: string; sqlite: string; binary: string }
 function codexStore(data: string, id?: string): CodexStore | undefined {
   const dir = join(data, "codex", "stores")
-  try {
-    for (const name of readdirSync(dir)) {
+  let names: string[]
+  try { names = readdirSync(dir) } catch { return undefined }
+  for (const name of names) {
+    try {
       const store = JSON.parse(readFileSync(join(dir, name), "utf8")) as CodexStore
-      if (!id || store.id === id) return store
-    }
-  } catch { /* no Codex enrolled */ }
+      if (store.home && (!id || store.id === id)) return store
+    } catch { /* not a store record */ }
+  }
   return undefined
 }
 function codexRun(ran: Ran, last: string): Run {
@@ -157,6 +193,22 @@ function codexRun(ran: Ran, last: string): Run {
   return { output: text, input_tokens: input, output_tokens: output, ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "codex") }), ...detail(ran) }
 }
 const toml = (path: string) => JSON.stringify(path.replace(/\\/g, "/"))
+// The user's own MCP servers and plugins are turned off for a Port: it has the `masp` server and its read-only shell only.
+function codexOthersOff(home: string): string[] {
+  let text = ""
+  try { text = readFileSync(join(home, "config.toml"), "utf8") } catch { return [] }
+  const off: string[] = []
+  for (const m of text.matchAll(/^\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*$/gm)) { const name = m[1] ?? m[2]!; if (name !== "masp") off.push("-c", `mcp_servers.${JSON.stringify(name)}.enabled=false`) }
+  for (const m of text.matchAll(/^\[plugins\."([^"]+)"\]\s*$/gm)) off.push("-c", `plugins.${JSON.stringify(m[1]!)}.enabled=false`)
+  return off
+}
+// A permissions profile for the Port's shell (Codex's own sandbox): it reads, never writes, never reaches the network, and
+// never reads MASP's data, the usual login folders or a `.env` file. Windows' sandbox needs read access at the root, so the
+// rule there is "everything but these" rather than "only the thread's directory".
+function codexPortProfile(paths: string[]): string[] {
+  const deny = paths.map((p) => `${toml(p)}="deny"`).join(", ")
+  return ["-c", `default_permissions="masp_port"`, "-c", `permissions.masp_port={filesystem={":root"="read", ${deny}, ":workspace_roots"={"."="read", "**/.env"="deny", "**/.env.*"="deny"}}, network={enabled=false}}`]
+}
 // One engine of the same Codex store, spoken to over its standard streams (`codex app-server`), for the calls a wake needs.
 async function codexEngine<T>(bin: string, env: NodeJS.ProcessEnv, cwd: string, work: (call: (method: string, params: unknown) => Promise<unknown>) => Promise<T>): Promise<T> {
   const cmd = command(bin, ["app-server"])
@@ -172,8 +224,8 @@ async function codexEngine<T>(bin: string, env: NodeJS.ProcessEnv, cwd: string, 
     for (let at = buf.indexOf("\n"); at >= 0; at = buf.indexOf("\n")) {
       const line = buf.slice(0, at); buf = buf.slice(at + 1)
       try {
-        const m = JSON.parse(line) as { id?: number; result?: unknown; error?: { message?: string } }
-        const p = m.id === undefined ? undefined : pending.get(m.id)
+        const m = JSON.parse(line) as { id?: number; method?: string; result?: unknown; error?: { message?: string } }
+        const p = m.id === undefined || m.method !== undefined ? undefined : pending.get(m.id)
         if (!p) continue
         pending.delete(m.id!)
         if (m.error) p.reject(new Error(m.error.message ?? "codex_error")); else p.resolve(m.result)
@@ -204,19 +256,34 @@ const codex: Host = {
     const bin = ctx.env.MASP_PORT_CODEX_BIN ?? ctx.env.CODEX_BIN ?? store?.binary
     if (!bin || !store || !thread) return { output: "", input_tokens: 0, output_tokens: 0, error: "codex_not_found" }
     const none = { output: "", input_tokens: 0, output_tokens: 0 }
+    const env = { ...ctx.env, CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }, cwd = cwdOf(wake.directory, ctx.scratch)
+    let queuedID: string | undefined
     try {
-      return await codexEngine(bin, { ...ctx.env, CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }, cwdOf(wake.directory), async (call) => {
+      return await codexEngine(bin, env, cwd, async (call) => {
         const added = await call("thread/queue/add", { threadId: thread, clientUserMessageId: wake.wake_id, input: [{ type: "text", text: wake.text, text_elements: [] }] }) as { queuedSubmission: { id: string } }
-        const queued = async () => ((await call("thread/queue/list", { threadId: thread })) as { data: { id: string }[] }).data.some(q => q.id === added.queuedSubmission.id)
+        queuedID = added.queuedSubmission.id
+        const queued = async () => ((await call("thread/queue/list", { threadId: thread })) as { data: { id: string }[] }).data.some(q => q.id === queuedID)
         for (const end = Date.now() + CODEX_QUEUE_WAIT_MS; Date.now() < end;) {
           await new Promise(r => setTimeout(r, 500))
           if (!await queued()) return none
         }
-        const gone = await call("thread/queue/delete", { threadId: thread, queuedSubmissionId: added.queuedSubmission.id }) as { deleted: boolean }
+        const gone = await call("thread/queue/delete", { threadId: thread, queuedSubmissionId: queuedID }) as { deleted: boolean }
+        queuedID = undefined
         // Taken in the last moment: the delete found nothing.
         return gone.deleted ? { ...none, error: "live_not_taken" } : none
       })
-    } catch (e) { return { ...none, error: "live_failed", detail: String((e as Error).message).slice(0, 400) } }
+    } catch (e) {
+      // Whatever failed, an order left in the queue would run later with nobody expecting it: it is withdrawn first, and the
+      // wake counts as failed only when it is gone.
+      if (queuedID) {
+        const id = queuedID
+        try {
+          const gone = await codexEngine(bin, env, cwd, async (call) => await call("thread/queue/delete", { threadId: thread, queuedSubmissionId: id }) as { deleted: boolean })
+          if (!gone.deleted) return none
+        } catch { return { ...none, error: "live_unknown", detail: "the order could not be withdrawn" } }
+      }
+      return { ...none, error: "live_failed", detail: String((e as Error).message).slice(0, 400) }
+    }
   },
   async port(claim, prompt, ctx) {
     const store = codexStore(ctx.data, /^cx:([^:]+):/.exec(claim.host_session_id)?.[1])
@@ -226,11 +293,14 @@ const codex: Host = {
     writeFileSync(key, claim.port_key, { mode: 0o600 })
     try {
       // The relay Codex starts for `masp` reads the Port's key from this file and binds every call to it.
-      const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-C", cwdOf(claim.directory), "-c", `approval_policy="never"`,
+      const cwd = cwdOf(claim.directory, ctx.scratch)
+      const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-C", cwd, "-c", `approval_policy="never"`,
+        ...codexPortProfile(secretPaths(ctx.env, ctx.data, [join(store.home, "auth.json")])), ...codexOthersOff(store.home),
+        "--disable", "apps", "--disable", "browser_use", "--disable", "computer_use", "--disable", "image_generation",
         "-c", `mcp_servers.masp.env.${PORT_KEY_FILE_ENV}=${toml(key)}`, "-c", `mcp_servers.masp.env.${PORT_SESSION_ENV}="1"`,
         ...(ctx.env.MASP_PORT_CODEX_MODEL ? ["-m", ctx.env.MASP_PORT_CODEX_MODEL] : []), "-o", last, "-"]
       const env = { ...portEnv(ctx, claim), CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }
-      return codexRun(await exec(bin, args, { cwd: cwdOf(claim.directory), env, input: `${PORT_INSTRUCTIONS}\n\n${prompt}`, timeoutMs: (claim.limits.seconds + 20) * 1000 }), last)
+      return codexRun(await exec(bin, args, { cwd, env, input: `${PORT_INSTRUCTIONS}\n\n${prompt}`, timeoutMs: (claim.limits.seconds + 20) * 1000 }), last)
     } finally { rmSync(key, { force: true }); rmSync(last, { force: true }) }
   },
   async resume(wake, ctx) {
@@ -243,7 +313,7 @@ const codex: Host = {
       // `exec resume` takes its prompt as an argument (it does not read `-` from stdin as `exec` does). Codex's engine is a
       // program, not a shell script, so the text is passed as one argument and never parsed by a shell.
       const env = { ...ctx.env, CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }
-      return codexRun(await exec(bin, ["exec", "resume", thread, "--json", "--skip-git-repo-check", "-o", last, wake.text], { cwd: cwdOf(wake.directory), env, timeoutMs: 30 * 60_000 }), last)
+      return codexRun(await exec(bin, ["exec", "resume", "--json", "--skip-git-repo-check", "-o", last, "--", thread, wake.text], { cwd: cwdOf(wake.directory, ctx.scratch), env, timeoutMs: 30 * 60_000 }), last)
     } finally { rmSync(last, { force: true }) }
   },
 }
@@ -281,7 +351,7 @@ const opencode: Host = {
     writeFileSync(file, `${PORT_INSTRUCTIONS}\n\n${prompt}`, { mode: 0o600 })
     try {
       const args = ["run", "--standalone", "--format", "json", "--title", PORT_SESSION_TITLE, ...(ctx.env.MASP_PORT_OPENCODE_MODEL ? ["--model", ctx.env.MASP_PORT_OPENCODE_MODEL] : []), "--file", file, "Follow the attached MASP port instructions and brief. Reply with the one JSON object they ask for."]
-      return openCodeRun(await exec(bin, args, { cwd: cwdOf(claim.directory), env: portEnv(ctx, claim, claim.port_key), timeoutMs: (claim.limits.seconds + 40) * 1000 }))
+      return openCodeRun(await exec(bin, args, { cwd: cwdOf(claim.directory, ctx.scratch), env: portEnv(ctx, claim, claim.port_key), timeoutMs: (claim.limits.seconds + 40) * 1000 }))
     } finally { rmSync(file, { force: true }) }
   },
   async resume(wake, ctx) {
@@ -290,7 +360,7 @@ const opencode: Host = {
     const file = join(ctx.scratch, `${wake.wake_id}.order.md`)
     writeFileSync(file, wake.text, { mode: 0o600 })
     try {
-      return openCodeRun(await exec(bin, ["run", ...(await openCodeServiceAlive(ctx.env) ? [] : ["--standalone"]), "--session", wake.host_session_id, "--format", "json", "--file", file, "A MASP work order is attached. Do what it asks."], { cwd: cwdOf(wake.directory), env: { ...ctx.env }, timeoutMs: 30 * 60_000 }))
+      return openCodeRun(await exec(bin, ["run", ...(await openCodeServiceAlive(ctx.env) ? [] : ["--standalone"]), "--session", wake.host_session_id, "--format", "json", "--file", file, "A MASP work order is attached. Do what it asks."], { cwd: cwdOf(wake.directory, ctx.scratch), env: { ...ctx.env }, timeoutMs: 30 * 60_000 }))
     } finally { rmSync(file, { force: true }) }
   },
 }
@@ -309,8 +379,13 @@ export function outcomeOf(run: Run): PortJobOutcome {
 }
 
 // Why a Port session or a resume did not end well, for `doctor` and for whoever looks: the host's own last words. Kept short.
+const NOTES_MAX = 1_000_000
 function note(scratch: string, entry: Record<string, unknown>): void {
-  try { appendFileSync(join(scratch, "errors.log"), JSON.stringify({ at: Date.now(), ...entry }) + String.fromCharCode(10)) } catch { /* nowhere to note it */ }
+  const file = join(scratch, "errors.log")
+  try {
+    if (existsSync(file) && statSync(file).size > NOTES_MAX) renameSync(file, `${file}.1`)
+    appendFileSync(file, JSON.stringify({ at: Date.now(), ...entry }) + String.fromCharCode(10), { mode: 0o600 })
+  } catch { /* nowhere to note it */ }
 }
 
 const active = new Set<Promise<void>>()
@@ -341,7 +416,6 @@ export async function portRound(data: string, server: string, env: NodeJS.Proces
         const host = hosts[platform]
         try { run = wake.how === "live" ? await (host.live?.(wake, ctx) ?? Promise.resolve({ output: "", input_tokens: 0, output_tokens: 0, error: "live_not_supported" })) : await host.resume(wake, ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
         if (run.error) note(scratch, { wake: wake.wake_id, platform, error: run.error, detail: run.detail })
-        else if (env.MASP_PORT_DEBUG) note(scratch, { wake: wake.wake_id, platform, output: run.output.slice(-1500) })
         const outcome: PortWakeOutcome = { ok: !run.error, input_tokens: run.input_tokens, output_tokens: run.output_tokens, ...(run.error ? { reason: run.error } : {}) }
         await portWakeResult(server, headers, wake.wake_id, outcome)
       })())

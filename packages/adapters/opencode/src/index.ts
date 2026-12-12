@@ -13,6 +13,7 @@ import { parseOptions } from "./options.js"
 import { PluginStore } from "./store.js"
 import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./tools.js"
 import { StepSender } from "./steps.js"
+import { portAllows } from "./port.js"
 
 
 const log = consoleLogger("[masp]")
@@ -33,13 +34,12 @@ export default Plugin.define({
     // command is refused, not asked about.
     const portKey = process.env[PORT_KEY_ENV], portAgent = process.env[PORT_AGENT_ENV]
     if (process.env[PORT_SESSION_ENV]) {
-      if (!portKey || !portAgent || !host.tool) { log.warn("port session without a key; no MASP tools"); return () => {} }
+      // A Port session that cannot be held to reading and the MASP tools does not run at all.
+      if (!portKey || !portAgent || !host.tool || typeof host.permission?.hook !== "function") { log.warn("port session cannot be confined; ending it"); process.exit(3) }
       const portClient = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, () => ({ authorization: `Bearer ${portKey}` }))
       const portStore = { getAgent: async () => ({ agentID: portAgent, registeredAt: 0 }) } as unknown as PluginStore
       const portRegistrations: Registration[] = []
-      if (typeof host.permission?.hook === "function") portRegistrations.push(await host.permission.hook("evaluate", event => {
-        event.effect = /^(masp|read|grep|glob|list|ls|search|codesearch|webfetch|websearch|todo)/i.test(event.action) ? "allow" : "deny"
-      }))
+      portRegistrations.push(await host.permission.hook("evaluate", event => { event.effect = portAllows(event.action, event.resources ?? [], host.location.directory) ? "allow" : "deny" }))
       portRegistrations.push(await host.tool.transform((editor) => registerTools(editor, discoveryTools({ client: portClient, store: portStore, log, host }))))
       if (host.tool.reload) await host.tool.reload().catch(() => undefined)
       return () => { for (const r of portRegistrations) void r.dispose().catch(() => {}) }
