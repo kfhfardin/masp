@@ -1,4 +1,5 @@
-import { DISCOVERY_TOOLS, DISCOVERY_TOOL_JSON_SCHEMAS as J, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, SUBSPACE_TOOL_JSON_SCHEMAS, type AgentsInput } from "@masp/shared"
+import { CONNECTOR_TOOLS, CONNECTOR_TOOL_JSON_SCHEMAS, CONNECTOR_TOOL_NAMES, DISCOVERY_TOOLS, DISCOVERY_TOOL_JSON_SCHEMAS as J, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, SUBSPACE_TOOL_JSON_SCHEMAS, type AgentsInput } from "@masp/shared"
+import type { z } from "zod"
 import type { AdapterStore, Logger, MainSpaceClient } from "@masp/adapter-core"
 import type { ToolEditorLike, ToolInfoLike } from "./types.js"
 import type { PluginHost } from "./types.js"
@@ -109,7 +110,19 @@ export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterSt
       return { content: JSON.stringify(await confirmParticipation(deps.host, deps.client, ctx.sessionID, id, { ...out, status: "approval_required" })) }
     },
   }
-  return [whoami, agents, describe, inbox, ack, ...subspaceTools, approval]
+  // LLD 15 §6.1: the common tools. The plugin runs in OpenCode's own process, so a share reads the named variables here.
+  const connectorTools: ToolInfoLike[] = CONNECTOR_TOOL_NAMES.map((name) => ({
+    name, description: CONNECTOR_TOOLS[name].description, input: CONNECTOR_TOOL_JSON_SCHEMAS[name],
+    execute: async (input, ctx) => {
+      const id = await self(ctx.sessionID)
+      if (!id) return { content: JSON.stringify(notRegistered) }
+      const parsed = (CONNECTOR_TOOLS[name].input as z.ZodObject<z.ZodRawShape>).omit({ agent_id: true }).strict().safeParse(input ?? {})
+      if (!parsed.success) return { content: JSON.stringify({ error: "VALIDATION", issues: parsed.error.issues }) }
+      const out = await deps.client.connectorTool(name, parsed.data, id, process.env, ctx.abort)
+      return { content: "text" in out && Array.isArray(out.text) ? out.text.join("\n\n") : JSON.stringify(out) }
+    },
+  }))
+  return [whoami, agents, describe, inbox, ack, ...subspaceTools, approval, ...connectorTools]
 }
 
 export const TOOL_NAMESPACE = { name: "masp", description: "MASP: who you are, which other agents are active and what they are doing, your own handle and summary, dispatches sent to you and their acknowledgement." }
@@ -140,7 +153,9 @@ export function rpcHandlers(tools: ToolInfoLike[]): Record<string, (input: unkno
       const tool = tools.find((t) => t.name === call.name)
       if (!tool || !call.sessionID) return { error: "UNKNOWN_TOOL", tools: tools.map((t) => t.name) }
       const r = await tool.execute(call.input ?? {}, { sessionID: call.sessionID })
-      return r.content ? (JSON.parse(r.content) as unknown) : {}
+      if (!r.content) return {}
+      // A common tool's result is the connector's own text, not JSON (LLD 15 §6.4).
+      try { return JSON.parse(r.content) as unknown } catch { return { text: r.content } }
     },
   }
 }

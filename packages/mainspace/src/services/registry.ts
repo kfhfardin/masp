@@ -51,6 +51,13 @@ export class RegistryService {
   }
 
   register(req: RegisterRequest): RegisterResult {
+    const result = this.registerOnce(req)
+    // LLD 15 §6.1: a live session that was given the common-tool tools; a backfill says nothing about the tools a session has.
+    if (req.origin === "live" && req.tools_contract !== undefined) this.repo.setToolsContract(result.body.agent_id, req.tools_contract)
+    return result
+  }
+
+  private registerOnce(req: RegisterRequest): RegisterResult {
     const existing = this.repo.findAgentByHostSession(req.platform, req.host_session_id)
     if (existing) return { created: false, body: toExisting(existing) }
 

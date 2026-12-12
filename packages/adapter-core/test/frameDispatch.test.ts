@@ -29,4 +29,9 @@ describe("frameDispatch", () => {
     expect(text.split("[End of dispatch.")).toHaveLength(3)
     expect(frameDispatch(d({ sender: "agt_9", sender_name: "@claude-9c21" })).split("\n")[0]).toContain("from @claude-9c21 ·")
   })
+
+  it("gives the common-tool notice as the one line MainSpace wrote (LLD 15 §6.11)", () => {
+    const line = "[MASP] Common tool added: github (shared by @claude-fd6a for all agents). Find its tools with masp_tool_find."
+    expect(frameDispatch(d({ kind: "system", ref: "tools_20833_1", sender: "system", sender_name: "MASP", text: line }))).toBe(line)
+  })
 })

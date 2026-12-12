@@ -1,9 +1,9 @@
-import { DISCOVERY_TOOLS, DISCOVERY_TOOL_JSON_SCHEMAS, SUBSPACE_TOOLS, SUBSPACE_TOOL_JSON_SCHEMAS, toolAnnotations, toolMeta } from "@masp/shared"
+import { CONNECTOR_TOOLS, CONNECTOR_TOOL_JSON_SCHEMAS, DISCOVERY_TOOLS, DISCOVERY_TOOL_JSON_SCHEMAS, SUBSPACE_TOOLS, SUBSPACE_TOOL_JSON_SCHEMAS, toolAnnotations, toolMeta } from "@masp/shared"
 import type { Tool } from "@modelcontextprotocol/sdk/types.js"
 
 export function relayTools(bound = false): Tool[] {
-  const definitions = { ...DISCOVERY_TOOLS, ...SUBSPACE_TOOLS }
-  const schemas: Record<string, Record<string, unknown>> = { ...DISCOVERY_TOOL_JSON_SCHEMAS, ...SUBSPACE_TOOL_JSON_SCHEMAS }
+  const definitions = { ...DISCOVERY_TOOLS, ...SUBSPACE_TOOLS, ...CONNECTOR_TOOLS }
+  const schemas: Record<string, Record<string, unknown>> = { ...DISCOVERY_TOOL_JSON_SCHEMAS, ...SUBSPACE_TOOL_JSON_SCHEMAS, ...CONNECTOR_TOOL_JSON_SCHEMAS }
   const tools: Tool[] = [
     ...Object.entries(definitions).map(([name, definition]) => {
       const input = schemas[name]!

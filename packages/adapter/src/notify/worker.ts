@@ -2,11 +2,12 @@ import { spawn } from "node:child_process"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { MainSpaceClient, adapterHeaders, planInviteNotices, typedNotice, type InviteNotice } from "@masp/adapter-core"
-import { HeldMessages, PendingInvitationList, Platform, UsageWarningList } from "@masp/shared"
+import { HeldMessages, PendingInvitationList, Platform, ShareNoticeList, UsageWarningList } from "@masp/shared"
 import { atomicWrite } from "../install/state.js"
 import { showNotice } from "./desktop.js"
 import { planHeldNotices, type HeldNotice } from "./held.js"
 import { planUsageNotices, type UsageNotice } from "./usage.js"
+import { planShareNotices, type ShareNoticeText } from "./shares.js"
 
 // LLD 10 §10: the local worker that tells the user a subspace invitation reached one of this machine's sessions.
 // Invitations only; each once; it decides nothing. State and settings live under <data>/notify and never leave the machine.
@@ -38,6 +39,30 @@ export async function checkInvitations(data: string, server: string, show: (noti
     for (const notice of plan.notices) if (await show(notice)) shown++
   }
   atomicWrite(statePath(data), JSON.stringify({ seen }, null, 2) + "\n")
+  return shown
+}
+
+// LLD 15 §8.1: a local notice for each common tool one of this machine's Agents shared or changed, once. Returns how many.
+export async function checkShareNotices(data: string, server: string, show: (notice: ShareNoticeText) => Promise<boolean> = showNotice): Promise<number> {
+  if (!notifyEnabled(data)) return 0
+  const file = join(data, "notify", "shares.json")
+  const state = read<{ seen?: Partial<Record<Platform, string[]>> }>(file) ?? {}
+  const seen = { ...(state.seen ?? {}) }
+  let shown = 0
+  for (const platform of Platform.options) {
+    const headers = adapterHeaders(platform, data, server)()
+    if (!headers.authorization) continue
+    let list: ShareNoticeList
+    try {
+      const res = await fetch(`${server}/v1/connectors/notices?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(5_000) })
+      if (!res.ok) continue
+      list = ShareNoticeList.parse(await res.json())
+    } catch { continue }
+    const plan = planShareNotices(list.shares, seen[platform])
+    seen[platform] = plan.seen
+    for (const notice of plan.notices) if (await show(notice)) shown++
+  }
+  atomicWrite(file, JSON.stringify({ seen }, null, 2) + "\n")
   return shown
 }
 

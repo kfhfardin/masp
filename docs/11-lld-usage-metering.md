@@ -40,6 +40,8 @@ Consequences:
 | P5 | **Tokens, not money.** No price, currency or cost is stored, computed or shown. A cost the host reports itself (OpenCode) is ignored. |
 | P6 | **Uniform.** One wire shape, one store, one view and the same warnings for OpenCode, Claude Code and Codex, shipped together. |
 
+> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** P1's "the catalog stays at 22 tools" no longer holds: the catalog becomes 25 tools with `masp_tool_find`, `masp_tool_call` and `masp_tool_share`. Metering itself still adds nothing to any conversation.
+
 ## 4. Scope
 
 In scope: collection on all three hosts for threads and subagents, persistent storage, breakdowns per model and token class, a live Metrics panel (the ten highest consumers and the ten fastest growing, in 10-minute steps) and a usage page for every Agent in the MainSpace dashboard, three warnings delivered as local notices the same way an invitation is, an owner API and a CLI command.
@@ -233,6 +235,8 @@ Two views in the MainSpace dashboard. Both read the stored rows (§5.2), so the 
 - **Fastest growing** (line chart, one point every 10 minutes): the ten Agents whose consumption rose most over the period, one line each, with time on the horizontal axis in 10-minute steps. Growth is the tokens of the newest complete window minus the Agent's average per window over the rest of the period, so the chart ranks by how much an Agent sped up, not by how big it is. An Agent with a warning is drawn with a mark at the window that tripped it.
 - **Metrics table** under the charts: the same Agents, with requests, the four classes, cache-hit ratio, current context, tokens in the last 10 minutes and the change against the 10 minutes before. A row opens the Agent's usage page.
 - A measure switch applies to both charts: all tokens, uncached input (with cache writes), or output. Uncached is the default for the growth chart, because cache reads rise on their own in a healthy long thread.
+
+> **Amended by LLD 16 (§7.4, §8; proposed, not built):** A Port (a side session MASP starts for each thread) is metered as an Agent of kind `port` under its thread, shown under its thread and reported apart. Its tokens, the thread wakes it causes and the general-space reads and posts are counted under their own conditions (`port`, `port_wake`, `board_auto`, `board_post`, `board_read`, `board_say`).
 
 **Live updates.** The panel refreshes on the dashboard's existing auto-refresh (the page already polls every 2 seconds while "auto" is on); the metrics request is made every 10 seconds. The figures behind it move when a turn ends and every 30 seconds while one runs (§6.2), so a chart is at most about 40 seconds behind the host. The newest, still open 10-minute window is drawn as partial. The answer is computed from the 10-minute rows of the period with one indexed query, and the server caches it for 5 seconds so several open dashboards cost one query. The panel only reads what is already stored (§7 A12): nothing is pushed to any Agent, no host or session is asked for anything, and no figure is computed by counting tokens again.
 

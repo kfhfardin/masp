@@ -213,6 +213,8 @@ const PAGE = `<!doctype html>
   <a href="#usage" data-view="usage">Usage <span class="n" id="nav-usage"></span></a>
   <a href="#dispatches" data-view="dispatches">Dispatches <span class="n" id="nav-dispatches"></span></a>
 <a href="#subspaces" data-view="subspaces">Subspaces <span class="n" id="nav-subspaces"></span></a>
+<a href="#connectors" data-view="connectors">Connectors <span class="n" id="nav-connectors"></span></a>
+<a href="#secrets" data-view="secrets">Secrets <span class="n" id="nav-secrets"></span></a>
 <a href="#owner" data-view="owner">Owner</a>
   <a href="#ledger" data-view="ledger">Ledger <span class="n" id="nav-events"></span></a>
   <div class="group">Later boxes</div>
@@ -373,6 +375,45 @@ const PAGE = `<!doctype html>
     </div>
   </section>
 
+  <section class="view" id="view-connectors">
+    <div class="section">
+      <h2>Common tools <span class="muted">connectors agents shared for each other (LLD 15); credentials are sealed and never shown</span></h2>
+      <div class="controls"><input id="connector-search" type="search" aria-label="Search connectors" placeholder="Search connectors, categories or tools"><select id="connector-category" aria-label="Filter category"><option value="">All categories</option></select></div>
+      <div class="tbl"><table><thead><tr><th>Connector</th><th>Category</th><th>State</th><th>Set</th><th>Version</th><th>Tools</th><th>Agents, 30 days</th><th>Shared by</th><th></th></tr></thead><tbody id="connector-rows"></tbody></table></div>
+      <div class="empty" id="connector-empty">No connector is shared yet. An agent shares one its host has with masp_tool_share.</div>
+    </div>
+    <div class="section">
+      <h2>Recent shares and changes <span class="muted">every request, including refused ones, last 7 days</span></h2>
+      <div class="tbl"><table><thead><tr><th>When</th><th>Agent</th><th>Action</th><th>Connector</th><th>Set</th><th>Result</th></tr></thead><tbody id="connector-shares"></tbody></table></div>
+    </div>
+    <div class="section">
+      <h2>Restrictions <span class="muted">none by default; set them with masp connector restrict</span></h2>
+      <div id="connector-restrictions"></div>
+    </div>
+    <div class="section">
+      <h2>What each host has <span class="muted">MainSpace's own reading of the hosts' configuration files</span></h2>
+      <div class="tbl"><table><thead><tr><th>Host</th><th>Entry</th><th>Accepted by the host</th><th>First seen</th><th>File</th></tr></thead><tbody id="connector-inventory"></tbody></table></div>
+    </div>
+    <dialog id="credential-dialog" aria-labelledby="credential-title">
+      <form method="dialog" id="credential-form" class="controls" style="display:flex;flex-direction:column;gap:.6rem;min-width:22rem">
+        <h2 id="credential-title">Replace a key</h2>
+        <p class="muted">The connector must come up and connect with the new value; then every agent's next call uses it. The value is sealed and never shown again.</p>
+        <label>Slot <select id="credential-slot"></select></label>
+        <label>New value <input id="credential-value" type="password" autocomplete="off" spellcheck="false"></label>
+        <div id="credential-result" class="muted" role="status"></div>
+        <div style="display:flex;gap:.5rem;justify-content:flex-end"><button value="cancel" formnovalidate>Cancel</button><button id="credential-save" value="save">Replace</button></div>
+      </form>
+    </dialog>
+  </section>
+
+  <section class="view" id="view-secrets">
+    <div class="section">
+      <h2>Global secrets <span class="muted">keys an agent put for every agent (LLD 15 §9); values are sealed and never shown</span></h2>
+      <div class="tbl"><table><thead><tr><th>Name</th><th>Id</th><th>Revision</th><th>Put by</th><th>When</th><th>Taken by</th><th>State</th><th></th></tr></thead><tbody id="secret-rows"></tbody></table></div>
+      <div class="empty" id="secret-empty">No global secret yet. An agent puts one with masp_secret_put and subspace_id "all".</div>
+    </div>
+  </section>
+
   <section class="view" id="view-owner">
     <div class="section"><div class="owner" id="owner"></div></div>
     <div class="section">
@@ -429,7 +470,101 @@ function showView() {
   for (const el of document.querySelectorAll(".view")) el.classList.toggle("show", el.id === "view-" + page);
   for (const a of document.querySelectorAll("nav a[data-view]")) a.classList.toggle("active", a.dataset.view === (page === "usage-agent" ? "usage" : v));
   if (page === "usage" || page === "usage-agent") loadUsage(true);
+  if (page === "connectors") loadConnectors();
+  if (page === "secrets") loadSecrets();
 }
+
+// LLD 15 §9.3: the global secrets for the owner. Names, who put each and who took it; Retire acts at once. No value is
+// ever fetched by this page.
+async function loadSecrets() {
+  try {
+    const r = await fetch("/v1/secrets");
+    if (!r.ok) { $("secret-empty").hidden = false; $("secret-empty").textContent = "Owner sign-in required."; return; }
+    const list = (await r.json()).secrets.filter(s => s.superseded_at === null);
+    $("nav-secrets").textContent = list.filter(s => !s.retired_at).length || "";
+    $("secret-rows").innerHTML = list.map(s => '<tr><td><strong>' + esc(s.name) + '</strong></td><td class="muted">' + esc(s.short_id) + '</td><td>' + esc(s.revision) + '</td><td>' + esc(s.put_by) + '</td><td>' + esc(full(s.put_at)) + '</td><td>' + (s.taken_by.length ? s.taken_by.map(t => esc(t.handle) + ' <span class="muted">' + esc(t.count) + 'x, first ' + esc(full(t.first_at)) + '</span>').join("<br>") : '<span class="muted">nobody yet</span>') + '</td><td>' + (s.retired_at ? "retired" : "current") + '</td><td>' + (s.retired_at ? "" : '<button data-secret-retire="' + esc(s.name) + '">Retire</button>') + '</td></tr>').join("");
+    $("secret-empty").hidden = list.length > 0;
+  } catch { $("secret-empty").hidden = false; $("secret-empty").textContent = "MainSpace unavailable"; }
+}
+$("secret-rows").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-secret-retire]");
+  if (!b) return;
+  const name = b.dataset.secretRetire;
+  if (!confirm("Retire the global secret " + name + "? No agent can take it again.")) return;
+  b.disabled = true;
+  await fetch("/v1/secrets/" + encodeURIComponent(name) + "/retire", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  loadSecrets();
+});
+
+// LLD 15 §6.7, §6.13: the connector catalog for the owner. Grouped by category, listings of one identity together, first
+// listing first. Turn off, on and retire act at once; nothing here shows or takes a credential.
+let connectors = [];
+const STATE_LABEL = { idle: "ready", off: "off", withdrawn: "withdrawn", retired: "retired" };
+function renderConnectors() {
+  const query = $("connector-search").value.toLowerCase(), cat = $("connector-category").value;
+  const cats = [...new Set(connectors.map(c => c.category))].sort();
+  const sel = $("connector-category");
+  if (sel.options.length !== cats.length + 1) sel.innerHTML = '<option value="">All categories</option>' + cats.map(c => '<option value="' + esc(c) + '">' + esc(c) + '</option>').join("");
+  const shown = connectors.filter(c => (!cat || c.category === cat) && (c.name + " " + c.category + " " + (c.tools || []).join(" ")).toLowerCase().includes(query))
+    .sort((a, b) => a.category.localeCompare(b.category) || a.identity.localeCompare(b.identity) || a.created_at - b.created_at);
+  const live = connectors.filter(c => c.state !== "retired");
+  $("nav-connectors").textContent = live.length || "";
+  $("connector-rows").innerHTML = shown.map(c => {
+    const actions = c.state === "retired" ? "" : (c.owner_block === "off" ? '<button data-connector-act="on" data-name="' + esc(c.name) + '">Turn on</button>' : '<button data-connector-act="off" data-name="' + esc(c.name) + '">Turn off</button>') + ' <button data-connector-act="retire" data-name="' + esc(c.name) + '">Retire</button>' + ((c.slots || []).length ? ' <button data-connector-act="secret" data-name="' + esc(c.name) + '" data-slots="' + esc(c.slots.join(" ")) + '">Replace key</button>' : '');
+    const sets = esc(c.scope || "-") + (c.overrides || []).map(o => '<div class="muted">' + esc(o.state === "off" ? "hidden at " : "owner's definition at ") + esc(o.scope) + '</div>').join("") + (c.owner_ceiling ? '<div class="muted">limited to ' + esc(c.owner_ceiling) + '</div>' : "");
+    return '<tr><td><strong>' + esc(c.name) + '</strong><div class="muted">' + esc(c.identity) + (c.origin === "repository" ? ' · from a repository' : '') + '</div></td><td>' + esc(c.category) + '</td><td>' + esc(STATE_LABEL[c.state] || c.state) + '</td><td>' + sets + '</td><td>' + esc(c.version || "-") + (c.version === "unpinned" ? ' <span class="badge">unpinned</span>' : '') + '</td><td title="' + esc((c.tools || []).join(", ")) + '">' + (c.tools || []).length + '</td><td>' + num(c.use && c.use.agents) + '</td><td>' + esc(c.shared_by || "-") + '</td><td>' + actions + '</td></tr>';
+  }).join("");
+  $("connector-empty").hidden = connectors.length > 0;
+}
+async function loadConnectors() {
+  try {
+    const [list, shares, restrictions, inventory] = await Promise.all(["/v1/connectors", "/v1/connectors/shares?since=7d", "/v1/connectors/restrictions", "/v1/connectors/inventory"].map(p => fetch(p).then(r => r.ok ? r.json() : null)));
+    if (!list) { $("connector-empty").hidden = false; $("connector-empty").textContent = "Owner sign-in required."; return; }
+    connectors = list.connectors;
+    renderConnectors();
+    $("connector-shares").innerHTML = (shares ? shares.shares : []).map(s => '<tr><td>' + esc(full(s.created_at)) + '</td><td>' + esc(s.handle || "owner") + '</td><td>' + esc(s.action) + '</td><td>' + esc(s.name) + '</td><td>' + esc(s.scope_kind === "all" || !s.scope_kind ? (s.scope_kind || "-") : s.scope_kind + "/" + s.scope_value) + '</td><td>' + esc(s.result) + '</td></tr>').join("") || '<tr><td colspan="6" class="muted">No shares in the last 7 days.</td></tr>';
+    const rs = restrictions ? restrictions.restrictions : [];
+    $("connector-restrictions").innerHTML = rs.length ? rs.map(r => '<div>' + esc(r.id) + ' · connector ' + esc(r.connector || "any") + ' · tool ' + esc(r.tool || "any") + ' · host ' + esc(r.platform || "any") + ' · space ' + esc(r.space || "any") + '</div>').join("") : '<div class="muted">No restrictions: every agent the tree covers can call every tool of a connector.</div>';
+    $("connector-inventory").innerHTML = (inventory ? inventory.entries : []).map(e => '<tr><td>' + esc(platformLabel(e.platform)) + '</td><td>' + esc(e.name) + '</td><td>' + (e.accepted ? "yes" : "no") + '</td><td>' + esc(full(e.first_seen_at)) + '</td><td class="muted">' + esc(e.file) + '</td></tr>').join("");
+  } catch { $("connector-empty").hidden = false; $("connector-empty").textContent = "MainSpace unavailable"; }
+}
+$("connector-search").addEventListener("input", renderConnectors);
+$("connector-category").addEventListener("change", renderConnectors);
+$("connector-rows").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-connector-act]");
+  if (!b) return;
+  const act = b.dataset.connectorAct, name = b.dataset.name;
+  if (act === "secret") {
+    // Phase 2 step 2: replace one sealed value. The value goes to MainSpace once and is never shown back.
+    const dialog = $("credential-dialog");
+    $("credential-title").textContent = "Replace a key of " + name;
+    $("credential-slot").innerHTML = b.dataset.slots.split(" ").map(s => '<option value="' + esc(s) + '">' + esc(s) + '</option>').join("");
+    $("credential-value").value = "";
+    $("credential-result").textContent = "";
+    dialog.dataset.name = name;
+    dialog.showModal();
+    return;
+  }
+  if (act === "retire" && !confirm("Retire " + name + " for good? Its name stays bound and every agent loses it.")) return;
+  b.disabled = true;
+  await fetch("/v1/connectors/" + encodeURIComponent(name) + "/" + act, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  loadConnectors();
+});
+$("credential-save").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const dialog = $("credential-dialog"), value = $("credential-value").value;
+  if (!value) { $("credential-result").textContent = "Type the new value."; return; }
+  $("credential-save").disabled = true;
+  $("credential-result").textContent = "Starting the connector with the new value…";
+  try {
+    const r = await fetch("/v1/connectors/" + encodeURIComponent(dialog.dataset.name) + "/credentials/" + encodeURIComponent($("credential-slot").value), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value }) });
+    const body = await r.json().catch(() => ({}));
+    $("credential-value").value = "";
+    if (r.ok) { dialog.close(); loadConnectors(); }
+    else $("credential-result").textContent = body.error === "CONNECTOR_UNAVAILABLE" ? "The connector did not come up and connect with that value; nothing changed." : body.error === "UPDATE_WOULD_BREAK" ? "With that value a tool in use is gone; nothing changed." : "Refused: " + (body.error || r.status);
+  } finally { $("credential-save").disabled = false; }
+});
+$("credential-dialog").addEventListener("close", () => { $("credential-value").value = ""; });
 window.addEventListener("hashchange", showView);
 
 // LLD 11: token usage. Read-only: the dashboard only asks MainSpace for what the adapters already reported.

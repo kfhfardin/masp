@@ -35,11 +35,21 @@ import {
   type UsageRow,
   type UsageStateRow,
   type UsageWarningRow,
+  type ConnectorHealthRow, type ConnectorSignInRow, type GlobalSecretRow, type GlobalSecretTakeRow,
+  type ConnectorOwnerBlock,
+  type ConnectorRevisionRow,
+  type ConnectorRow,
+  type ConnectorShareRow,
+  type ConnectorToolsRow,
+  type ConnectorUseRow,
+  type HostEntryRow,
 } from "./repository.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 
 type EventDbRow = Omit<EventRow, "payload"> & { payload: string }
+
+const uniqueOr = (error: unknown): unknown => (error instanceof Error && /UNIQUE constraint failed/.test(error.message) ? new UniqueViolation(error.message) : error)
 
 // Columns holding room content (LLD 09 §15): sealed on write, opened on read. `aad` binds each value to its row.
 const SEALED: { table: string; column: string; key: string; aad: (r: Record<string, string>) => string }[] = [
@@ -336,6 +346,334 @@ export class SqliteRepository implements Repository {
     this.db.exec(`UPDATE schema_version SET version = 8 WHERE version < 8`)
     this.migrateV9()
     this.migrateV10()
+    this.migrateV11()
+    this.migrateV12()
+  }
+
+  // Schema v11 (LLD 15 §6.2): the connector catalog. New tables and two agent columns only; nothing rewritten.
+  private migrateV11(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS connector (
+        key                  TEXT PRIMARY KEY,
+        name                 TEXT NOT NULL UNIQUE,
+        identity             TEXT NOT NULL,
+        origin               TEXT NOT NULL CHECK (origin IN ('host_user', 'host_project', 'repository')),
+        category             TEXT NOT NULL,
+        created_by_agent_id  TEXT REFERENCES agent(id),
+        created_at           INTEGER NOT NULL,
+        retired_at           INTEGER,
+        retired_by           TEXT CHECK (retired_by IN ('owner', 'system')),
+        owner_block          TEXT NOT NULL DEFAULT 'none' CHECK (owner_block IN ('none', 'off', 'retired')),
+        owner_ceiling        TEXT
+      );
+      CREATE INDEX IF NOT EXISTS connector_identity_idx ON connector(identity);
+      CREATE TABLE IF NOT EXISTS connector_revision (
+        id                  TEXT PRIMARY KEY,
+        connector_key       TEXT NOT NULL REFERENCES connector(key),
+        revision            INTEGER NOT NULL,
+        scope_kind          TEXT NOT NULL CHECK (scope_kind IN ('all', 'host', 'space')),
+        scope_value         TEXT NOT NULL,
+        state               TEXT NOT NULL CHECK (state IN ('on', 'off', 'withdrawn')),
+        "by"                TEXT NOT NULL CHECK ("by" IN ('agent', 'owner')),
+        definition          TEXT,
+        identity            TEXT NOT NULL,
+        source_hash         TEXT NOT NULL,
+        target_hash         TEXT NOT NULL,
+        version             TEXT NOT NULL,
+        account_hash        TEXT NOT NULL,
+        config_key          TEXT NOT NULL,
+        source_platform     TEXT,
+        source_file         TEXT,
+        source_name         TEXT,
+        pushed_by_agent_id  TEXT REFERENCES agent(id),
+        via                 TEXT NOT NULL CHECK (via IN ('thread', 'port', 'owner', 'system')),
+        created_at          INTEGER NOT NULL,
+        superseded_at       INTEGER,
+        UNIQUE (connector_key, revision)
+      );
+      -- One current Agent revision per connector, one current listing per (identity, config), one current override per set.
+      CREATE UNIQUE INDEX IF NOT EXISTS connector_revision_agent_idx ON connector_revision(connector_key) WHERE superseded_at IS NULL AND "by" = 'agent';
+      CREATE UNIQUE INDEX IF NOT EXISTS connector_revision_config_idx ON connector_revision(identity, config_key) WHERE superseded_at IS NULL AND "by" = 'agent';
+      CREATE UNIQUE INDEX IF NOT EXISTS connector_revision_override_idx ON connector_revision(connector_key, scope_kind, scope_value) WHERE superseded_at IS NULL AND "by" = 'owner';
+      CREATE TABLE IF NOT EXISTS sealed_value (
+        fingerprint   TEXT PRIMARY KEY,
+        ciphertext    TEXT NOT NULL,
+        created_at    INTEGER NOT NULL,
+        destroyed_at  INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS connector_slot (
+        connector_key  TEXT NOT NULL REFERENCES connector(key),
+        revision       INTEGER NOT NULL,
+        slot           TEXT NOT NULL,
+        fingerprint    TEXT NOT NULL REFERENCES sealed_value(fingerprint),
+        PRIMARY KEY (connector_key, revision, slot)
+      );
+      CREATE INDEX IF NOT EXISTS connector_slot_fingerprint_idx ON connector_slot(fingerprint);
+      CREATE TABLE IF NOT EXISTS connector_token (
+        connector_key   TEXT PRIMARY KEY REFERENCES connector(key),
+        ciphertext      TEXT NOT NULL,
+        issued_for_url  TEXT NOT NULL,
+        expires_at      INTEGER,
+        updated_at      INTEGER NOT NULL
+      );
+      -- §6.6: the sign-in MainSpace owns for one connector URL, sealed whole. (connector_token above is not used.)
+      CREATE TABLE IF NOT EXISTS connector_signin (
+        url         TEXT PRIMARY KEY,
+        state       TEXT NOT NULL CHECK (state IN ('signed_in', 'needs_sign_in')),
+        ciphertext  TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS connector_tools (
+        connector_key  TEXT PRIMARY KEY REFERENCES connector(key),
+        revision       INTEGER NOT NULL,
+        tools_hash     TEXT NOT NULL,
+        tools          TEXT NOT NULL,
+        groups         TEXT,
+        listed_at      INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS connector_use (
+        connector_key   TEXT NOT NULL REFERENCES connector(key),
+        tool            TEXT NOT NULL,
+        agent_id        TEXT NOT NULL REFERENCES agent(id),
+        day             INTEGER NOT NULL,
+        calls           INTEGER NOT NULL DEFAULT 0,
+        connect_errors  INTEGER NOT NULL DEFAULT 0,
+        tool_errors     INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (connector_key, tool, agent_id, day)
+      );
+      CREATE TABLE IF NOT EXISTS connector_health (
+        connector_key              TEXT PRIMARY KEY REFERENCES connector(key),
+        revision                   INTEGER NOT NULL,
+        connect_failures_in_a_row  INTEGER NOT NULL,
+        last_ok_at                 INTEGER,
+        last_auth_refused_at       INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS connector_share (
+        id           TEXT PRIMARY KEY,
+        agent_id     TEXT REFERENCES agent(id),
+        platform     TEXT NOT NULL,
+        via          TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        scope_kind   TEXT NOT NULL,
+        scope_value  TEXT NOT NULL,
+        config_key   TEXT,
+        action       TEXT NOT NULL CHECK (action IN ('share', 'update', 'widen', 'withdraw')),
+        result       TEXT NOT NULL,
+        created_at   INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS connector_share_time_idx ON connector_share(created_at);
+      CREATE INDEX IF NOT EXISTS connector_share_agent_idx ON connector_share(agent_id, created_at);
+      CREATE TABLE IF NOT EXISTS host_entry_seen (
+        platform         TEXT NOT NULL,
+        file             TEXT NOT NULL,
+        name             TEXT NOT NULL,
+        definition_hash  TEXT NOT NULL,
+        accepted         INTEGER NOT NULL,
+        first_seen_at    INTEGER NOT NULL,
+        last_seen_at     INTEGER NOT NULL,
+        PRIMARY KEY (platform, file, name, definition_hash)
+      );
+      -- D16: the restrictions the user set. None by default; one is cleared, never deleted.
+      CREATE TABLE IF NOT EXISTS connector_restriction (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        connector   TEXT,
+        tool        TEXT,
+        platform    TEXT,
+        space       TEXT,
+        created_at  INTEGER NOT NULL,
+        cleared_at  INTEGER
+      );
+      UPDATE schema_version SET version = 11 WHERE version < 11;
+    `)
+    const have = new Set((this.db.prepare(`PRAGMA table_info(agent)`).all() as { name: string }[]).map((c) => c.name))
+    // §6.11: what the Agent was last told of (connector name to revision) and its adapter's tool-contract version.
+    if (!have.has("tools_seen")) this.db.exec(`ALTER TABLE agent ADD COLUMN tools_seen TEXT`)
+    if (!have.has("tools_contract")) this.db.exec(`ALTER TABLE agent ADD COLUMN tools_contract INTEGER`)
+  }
+
+  // Schema v12 (LLD 15 §9.5, global secrets; owner 2026-12-10: built before LLD 16, which moves to v13). Two new tables;
+  // nothing rewritten. The value is the `sealed_value` row of the fingerprint, shared with any connector that uses it.
+  private migrateV12(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS global_secret (
+        id                  TEXT PRIMARY KEY,
+        name                TEXT NOT NULL,
+        fingerprint         TEXT NOT NULL,
+        revision            INTEGER NOT NULL,
+        pushed_by_agent_id  TEXT NOT NULL REFERENCES agent(id),
+        via                 TEXT NOT NULL CHECK (via IN ('thread', 'port')),
+        created_at          INTEGER NOT NULL,
+        superseded_at       INTEGER,
+        retired_at          INTEGER,
+        UNIQUE (name, revision)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS global_secret_name_idx ON global_secret(name) WHERE superseded_at IS NULL AND retired_at IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS global_secret_fingerprint_idx ON global_secret(fingerprint) WHERE superseded_at IS NULL AND retired_at IS NULL;
+      CREATE INDEX IF NOT EXISTS global_secret_time_idx ON global_secret(created_at);
+      CREATE TABLE IF NOT EXISTS global_secret_take (
+        secret_id   TEXT NOT NULL REFERENCES global_secret(id),
+        agent_id    TEXT NOT NULL REFERENCES agent(id),
+        first_at    INTEGER NOT NULL,
+        last_at     INTEGER NOT NULL,
+        count       INTEGER NOT NULL,
+        PRIMARY KEY (secret_id, agent_id)
+      );
+      UPDATE schema_version SET version = 12 WHERE version < 12;
+    `)
+  }
+
+  insertConnector(row: ConnectorRow): void {
+    try {
+      this.db.prepare(`INSERT INTO connector (key, name, identity, origin, category, created_by_agent_id, created_at, retired_at, retired_by, owner_block, owner_ceiling) VALUES (@key, @name, @identity, @origin, @category, @created_by_agent_id, @created_at, @retired_at, @retired_by, @owner_block, @owner_ceiling)`).run(row)
+    } catch (error) { throw uniqueOr(error) }
+  }
+  getConnector(key: string): ConnectorRow | undefined { return this.db.prepare(`SELECT * FROM connector WHERE key = ?`).get(key) as ConnectorRow | undefined }
+  getConnectorByName(name: string): ConnectorRow | undefined { return this.db.prepare(`SELECT * FROM connector WHERE name = ?`).get(name) as ConnectorRow | undefined }
+  listConnectors(): ConnectorRow[] { return this.db.prepare(`SELECT * FROM connector ORDER BY created_at, key`).all() as ConnectorRow[] }
+  patchConnector(key: string, patch: { owner_block?: ConnectorOwnerBlock; owner_ceiling?: string | null; category?: string }): void {
+    if (patch.owner_block !== undefined) this.db.prepare(`UPDATE connector SET owner_block = ? WHERE key = ?`).run(patch.owner_block, key)
+    if (patch.owner_ceiling !== undefined) this.db.prepare(`UPDATE connector SET owner_ceiling = ? WHERE key = ?`).run(patch.owner_ceiling, key)
+    if (patch.category !== undefined) this.db.prepare(`UPDATE connector SET category = ? WHERE key = ?`).run(patch.category, key)
+  }
+  retireConnector(key: string, by: "owner" | "system", at: number): boolean {
+    return this.db.prepare(`UPDATE connector SET retired_at = ?, retired_by = ? WHERE key = ? AND retired_at IS NULL`).run(at, by, key).changes === 1
+  }
+  insertConnectorRevision(row: ConnectorRevisionRow): void {
+    try {
+      this.db.prepare(`INSERT INTO connector_revision (id, connector_key, revision, scope_kind, scope_value, state, "by", definition, identity, source_hash, target_hash, version, account_hash, config_key, source_platform, source_file, source_name, pushed_by_agent_id, via, created_at, superseded_at)
+        VALUES (@id, @connector_key, @revision, @scope_kind, @scope_value, @state, @by, @definition, @identity, @source_hash, @target_hash, @version, @account_hash, @config_key, @source_platform, @source_file, @source_name, @pushed_by_agent_id, @via, @created_at, @superseded_at)`).run(row)
+    } catch (error) { throw uniqueOr(error) }
+  }
+  currentConnectorRevisions(connectorKey?: string): ConnectorRevisionRow[] {
+    return (connectorKey === undefined
+      ? this.db.prepare(`SELECT * FROM connector_revision WHERE superseded_at IS NULL ORDER BY created_at, id`).all()
+      : this.db.prepare(`SELECT * FROM connector_revision WHERE superseded_at IS NULL AND connector_key = ? ORDER BY created_at, id`).all(connectorKey)) as ConnectorRevisionRow[]
+  }
+  listConnectorRevisions(connectorKey: string): ConnectorRevisionRow[] {
+    return this.db.prepare(`SELECT * FROM connector_revision WHERE connector_key = ? ORDER BY revision`).all(connectorKey) as ConnectorRevisionRow[]
+  }
+  supersedeConnectorRevision(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE connector_revision SET superseded_at = ? WHERE id = ? AND superseded_at IS NULL`).run(at, id).changes === 1
+  }
+  putSealedValue(fingerprint: string, ciphertext: string, at: number): void {
+    // One sealed copy per value. A value destroyed earlier and shared again is stored anew.
+    this.db.prepare(`INSERT INTO sealed_value (fingerprint, ciphertext, created_at, destroyed_at) VALUES (?, ?, ?, NULL)
+      ON CONFLICT(fingerprint) DO UPDATE SET ciphertext = excluded.ciphertext, created_at = excluded.created_at, destroyed_at = NULL WHERE sealed_value.destroyed_at IS NOT NULL`).run(fingerprint, ciphertext, at)
+  }
+  getSealedValue(fingerprint: string): string | undefined {
+    return (this.db.prepare(`SELECT ciphertext FROM sealed_value WHERE fingerprint = ? AND destroyed_at IS NULL`).get(fingerprint) as { ciphertext: string } | undefined)?.ciphertext
+  }
+  destroyUnusedSealedValues(at: number): number {
+    // The ciphertext is overwritten, the row is kept: destruction of a credential, not deletion of history. A value stays
+    // while any revision that can still be restored (its connector not retired) or a current global secret refers to it.
+    return this.db.prepare(`UPDATE sealed_value SET ciphertext = '', destroyed_at = ? WHERE destroyed_at IS NULL AND fingerprint NOT IN (
+      SELECT s.fingerprint FROM connector_slot s JOIN connector c ON c.key = s.connector_key WHERE c.retired_at IS NULL)
+      AND fingerprint NOT IN (SELECT fingerprint FROM global_secret WHERE superseded_at IS NULL AND retired_at IS NULL)`).run(at).changes
+  }
+  insertConnectorSlots(connectorKey: string, revision: number, slots: Record<string, string>): void {
+    const insert = this.db.prepare(`INSERT INTO connector_slot (connector_key, revision, slot, fingerprint) VALUES (?, ?, ?, ?)`)
+    for (const [slot, fingerprint] of Object.entries(slots)) insert.run(connectorKey, revision, slot, fingerprint)
+  }
+  listConnectorSlots(connectorKey: string, revision: number): Record<string, string> {
+    const rows = this.db.prepare(`SELECT slot, fingerprint FROM connector_slot WHERE connector_key = ? AND revision = ? ORDER BY slot`).all(connectorKey, revision) as { slot: string; fingerprint: string }[]
+    return Object.fromEntries(rows.map((r) => [r.slot, r.fingerprint]))
+  }
+  putConnectorTools(row: ConnectorToolsRow): void {
+    this.db.prepare(`INSERT INTO connector_tools (connector_key, revision, tools_hash, tools, groups, listed_at) VALUES (@connector_key, @revision, @tools_hash, @tools, @groups, @listed_at)
+      ON CONFLICT(connector_key) DO UPDATE SET revision = excluded.revision, tools_hash = excluded.tools_hash, tools = excluded.tools, groups = excluded.groups, listed_at = excluded.listed_at`).run(row)
+  }
+  getConnectorTools(connectorKey: string): ConnectorToolsRow | undefined {
+    return this.db.prepare(`SELECT * FROM connector_tools WHERE connector_key = ?`).get(connectorKey) as ConnectorToolsRow | undefined
+  }
+  addConnectorUse(connectorKey: string, tool: string, agentID: string, day: number, add: { calls?: number; connect_errors?: number; tool_errors?: number }): void {
+    this.db.prepare(`INSERT INTO connector_use (connector_key, tool, agent_id, day, calls, connect_errors, tool_errors) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(connector_key, tool, agent_id, day) DO UPDATE SET calls = calls + excluded.calls, connect_errors = connect_errors + excluded.connect_errors, tool_errors = tool_errors + excluded.tool_errors`)
+      .run(connectorKey, tool, agentID, day, add.calls ?? 0, add.connect_errors ?? 0, add.tool_errors ?? 0)
+  }
+  connectorUseSince(connectorKey: string, day: number): ConnectorUseRow[] {
+    return this.db.prepare(`SELECT connector_key, tool, agent_id, SUM(calls) AS calls FROM connector_use WHERE connector_key = ? AND day >= ? GROUP BY tool, agent_id HAVING SUM(calls) > 0 ORDER BY tool, agent_id`).all(connectorKey, day) as ConnectorUseRow[]
+  }
+  getConnectorSignIn(url: string): ConnectorSignInRow | undefined {
+    return this.db.prepare(`SELECT * FROM connector_signin WHERE url = ?`).get(url) as ConnectorSignInRow | undefined
+  }
+  insertGlobalSecret(row: GlobalSecretRow): void {
+    try {
+      this.db.prepare(`INSERT INTO global_secret (id, name, fingerprint, revision, pushed_by_agent_id, via, created_at, superseded_at, retired_at)
+        VALUES (@id, @name, @fingerprint, @revision, @pushed_by_agent_id, @via, @created_at, @superseded_at, @retired_at)`).run(row)
+    } catch (error) { throw uniqueOr(error) }
+  }
+  currentGlobalSecret(by: { name: string } | { fingerprint: string }): GlobalSecretRow | undefined {
+    const [column, value] = "name" in by ? ["name", by.name] : ["fingerprint", by.fingerprint]
+    return this.db.prepare(`SELECT * FROM global_secret WHERE ${column} = ? AND superseded_at IS NULL AND retired_at IS NULL`).get(value) as GlobalSecretRow | undefined
+  }
+  listGlobalSecrets(currentOnly: boolean): GlobalSecretRow[] {
+    return this.db.prepare(`SELECT * FROM global_secret${currentOnly ? " WHERE superseded_at IS NULL AND retired_at IS NULL" : ""} ORDER BY name, revision`).all() as GlobalSecretRow[]
+  }
+  supersedeGlobalSecret(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE global_secret SET superseded_at = ? WHERE id = ? AND superseded_at IS NULL AND retired_at IS NULL`).run(at, id).changes === 1
+  }
+  retireGlobalSecret(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE global_secret SET retired_at = ? WHERE id = ? AND superseded_at IS NULL AND retired_at IS NULL`).run(at, id).changes === 1
+  }
+  recordGlobalTake(secretID: string, agentID: string, at: number): boolean {
+    const first = this.db.prepare(`INSERT INTO global_secret_take (secret_id, agent_id, first_at, last_at, count) VALUES (?, ?, ?, ?, 1) ON CONFLICT(secret_id, agent_id) DO NOTHING`).run(secretID, agentID, at, at).changes === 1
+    if (!first) this.db.prepare(`UPDATE global_secret_take SET count = count + 1, last_at = MAX(last_at, ?) WHERE secret_id = ? AND agent_id = ?`).run(at, secretID, agentID)
+    return first
+  }
+  listGlobalTakes(secretID: string): GlobalSecretTakeRow[] {
+    return this.db.prepare(`SELECT * FROM global_secret_take WHERE secret_id = ? ORDER BY first_at, agent_id`).all(secretID) as GlobalSecretTakeRow[]
+  }
+  countGlobalPushes(where: { agent_ids?: string[]; platform?: string }, since: number): number {
+    const clauses = [`g.created_at >= ?`], args: unknown[] = [since]
+    if (where.agent_ids) { clauses.push(`g.pushed_by_agent_id IN (${where.agent_ids.map(() => "?").join(", ") || "NULL"})`); args.push(...where.agent_ids) }
+    if (where.platform) { clauses.push(`a.platform = ?`); args.push(where.platform) }
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM global_secret g JOIN agent a ON a.id = g.pushed_by_agent_id WHERE ${clauses.join(" AND ")}`).get(...args) as { n: number }).n
+  }
+  putConnectorSignIn(row: ConnectorSignInRow): void {
+    this.db.prepare(`INSERT INTO connector_signin (url, state, ciphertext, updated_at) VALUES (@url, @state, @ciphertext, @updated_at)
+      ON CONFLICT(url) DO UPDATE SET state = excluded.state, ciphertext = excluded.ciphertext, updated_at = excluded.updated_at`).run(row)
+  }
+  getConnectorHealth(connectorKey: string): ConnectorHealthRow | undefined {
+    return this.db.prepare(`SELECT * FROM connector_health WHERE connector_key = ?`).get(connectorKey) as ConnectorHealthRow | undefined
+  }
+  putConnectorHealth(row: ConnectorHealthRow): void {
+    this.db.prepare(`INSERT INTO connector_health (connector_key, revision, connect_failures_in_a_row, last_ok_at, last_auth_refused_at) VALUES (@connector_key, @revision, @connect_failures_in_a_row, @last_ok_at, @last_auth_refused_at)
+      ON CONFLICT(connector_key) DO UPDATE SET revision = excluded.revision, connect_failures_in_a_row = excluded.connect_failures_in_a_row, last_ok_at = excluded.last_ok_at, last_auth_refused_at = excluded.last_auth_refused_at`).run(row)
+  }
+  insertConnectorShare(row: ConnectorShareRow): void {
+    this.db.prepare(`INSERT INTO connector_share (id, agent_id, platform, via, name, scope_kind, scope_value, config_key, action, result, created_at) VALUES (@id, @agent_id, @platform, @via, @name, @scope_kind, @scope_value, @config_key, @action, @result, @created_at)`).run(row)
+  }
+  listConnectorShares(since: number, limit: number): ConnectorShareRow[] {
+    return this.db.prepare(`SELECT * FROM connector_share WHERE created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(since, limit) as ConnectorShareRow[]
+  }
+  countConnectorShares(where: { agent_ids?: string[]; platform?: string }, since: number): number {
+    // Automatic shares at registration (via 'auto') are not the Agent's requests and do not count toward its limit.
+    const clauses = [`created_at >= ?`, `result <> 'SHARE_LIMIT'`, `via <> 'auto'`], args: unknown[] = [since]
+    if (where.agent_ids) { clauses.push(`agent_id IN (${where.agent_ids.map(() => "?").join(", ")})`); args.push(...where.agent_ids) }
+    if (where.platform !== undefined) { clauses.push(`platform = ?`); args.push(where.platform) }
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM connector_share WHERE ${clauses.join(" AND ")}`).get(...args) as { n: number }).n
+  }
+  seeHostEntry(row: Omit<HostEntryRow, "first_seen_at" | "last_seen_at">, at: number): void {
+    this.db.prepare(`INSERT INTO host_entry_seen (platform, file, name, definition_hash, accepted, first_seen_at, last_seen_at) VALUES (@platform, @file, @name, @definition_hash, @accepted, @at, @at)
+      ON CONFLICT(platform, file, name, definition_hash) DO UPDATE SET last_seen_at = MAX(last_seen_at, excluded.last_seen_at), accepted = excluded.accepted`).run({ ...row, at })
+  }
+  listHostEntries(where: { platform?: string; seen_at?: number }): HostEntryRow[] {
+    const clauses: string[] = [], args: unknown[] = []
+    if (where.platform !== undefined) { clauses.push(`platform = ?`); args.push(where.platform) }
+    if (where.seen_at !== undefined) { clauses.push(`last_seen_at >= ?`); args.push(where.seen_at) }
+    return this.db.prepare(`SELECT * FROM host_entry_seen${clauses.length ? " WHERE " + clauses.join(" AND ") : ""} ORDER BY platform, file, name, first_seen_at`).all(...args) as HostEntryRow[]
+  }
+  insertRestriction(r: { connector: string | null; tool: string | null; platform: string | null; space: string | null }, at: number): number {
+    return Number(this.db.prepare(`INSERT INTO connector_restriction (connector, tool, platform, space, created_at, cleared_at) VALUES (?, ?, ?, ?, ?, NULL)`).run(r.connector, r.tool, r.platform, r.space, at).lastInsertRowid)
+  }
+  listRestrictions(): { id: number; connector: string | null; tool: string | null; platform: string | null; space: string | null; created_at: number }[] {
+    return this.db.prepare(`SELECT id, connector, tool, platform, space, created_at FROM connector_restriction WHERE cleared_at IS NULL ORDER BY id`).all() as { id: number; connector: string | null; tool: string | null; platform: string | null; space: string | null; created_at: number }[]
+  }
+  clearRestriction(id: number, at: number): boolean {
+    return this.db.prepare(`UPDATE connector_restriction SET cleared_at = ? WHERE id = ? AND cleared_at IS NULL`).run(at, id).changes === 1
+  }
+  getHostEntry(platform: string, file: string, name: string, definitionHash: string): HostEntryRow | undefined {
+    return this.db.prepare(`SELECT * FROM host_entry_seen WHERE platform = ? AND file = ? AND name = ? AND definition_hash = ?`).get(platform, file, name, definitionHash) as HostEntryRow | undefined
   }
 
   // Schema v10 (LLD 14 §4.6): the typed confirmation codes. A code is issued and used once and never deleted.
@@ -869,6 +1207,13 @@ export class SqliteRepository implements Repository {
          WHERE id = ?`,
       )
       .run(at, at, at, title ?? null, id)
+  }
+
+  setToolsSeen(id: string, json: string): void {
+    this.db.prepare(`UPDATE agent SET tools_seen = ? WHERE id = ?`).run(json, id)
+  }
+  setToolsContract(id: string, contract: number): void {
+    this.db.prepare(`UPDATE agent SET tools_contract = ? WHERE id = ? AND (tools_contract IS NULL OR tools_contract < ?)`).run(contract, id, contract)
   }
 
   describeAgent(id: string, patch: { handle?: string; title?: string | null; summary?: string | null }, at: number): void {

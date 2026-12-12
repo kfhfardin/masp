@@ -4,6 +4,7 @@ import {
   ROOM_WAKE_LIMIT,
   ROOM_WAKE_WINDOW_MS,
   OPT_NOTICE_REF,
+  TOOL_NOTICE_REF,
   ROOM_HOLD_FACTOR,
   ROOM_HOUR_SHARE,
   ROOM_MODE_FIELD,
@@ -405,7 +406,7 @@ export class DispatchService {
   // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT and LLD 12 §9.2).
   private wakes(r: DispatchRow, message: MessageRow | undefined): boolean {
     // MASP's own notices about an Agent's session (LLD 12 §7.2) never start a turn.
-    if (!r.subspace_id) return !(r.kind === "system" && r.ref?.startsWith(OPT_NOTICE_REF))
+    if (!r.subspace_id) return !(r.kind === "system" && (r.ref?.startsWith(OPT_NOTICE_REF) || r.ref?.startsWith(TOOL_NOTICE_REF)))
     if (r.kind === "system") return false
     // LLD 14 §4.1: an invitation or a request to join follows the hold like a room message, and wakes an Agent at most once
     // per ROOM_WAKE_WINDOW_MS; the others wait for its next turn. The desktop notice still tells the user at once.

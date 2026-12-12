@@ -10,6 +10,13 @@ import { invitationsRoutes, subspacesRoutes } from "./routes/subspaces.js"
 import { uiRoutes } from "./routes/ui.js"
 import { approvalsRoutes } from "./routes/approvals.js"
 import { usageRoutes } from "./routes/usage.js"
+import { connectorsRoutes } from "./routes/connectors.js"
+import { secretsRoutes } from "./routes/secrets.js"
+import type { GlobalSecretService } from "./services/globalSecrets.js"
+import type { ConnectorService } from "./services/catalog.js"
+import type { ConnectorCalls } from "./services/calls.js"
+import type { ConnectorFind } from "./services/find.js"
+import type { ToolNotices } from "./services/toolNotices.js"
 import { AuthError, type AuthService } from "./services/auth.js"
 import type { ApprovalService } from "./services/approval.js"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -28,6 +35,15 @@ export interface AppDeps {
   auth: AuthService
   // LLD 11: token usage per Agent; absent in callers that do not serve it.
   usage?: UsageService | undefined
+  // LLD 15: the connector catalog; absent in callers that do not serve it.
+  connectors?: ConnectorService | undefined
+  connectorCalls?: ConnectorCalls | undefined
+  connectorFind?: ConnectorFind | undefined
+  toolNotices?: ToolNotices | undefined
+  // LLD 15 §9: the global secrets; absent in callers that do not serve them.
+  globalSecrets?: GlobalSecretService | undefined
+  // LLD 15 §8.1: MASP_SHARE_NOTICE=off stops the user's local notice of shares.
+  shareNotices?: boolean | undefined
   version: string
   dispatchWaitMaxS?: number | undefined
   // MASP_ALLOW_REMOTE=1: the server is deliberately reachable under a non-loopback name, so the Host check is skipped.
@@ -47,7 +63,7 @@ const hostnameOf = (host: string | undefined): string => {
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
+export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
@@ -81,7 +97,14 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
   app.use("/v1/*", async (c, next) => {
     const path = c.req.path, method = c.req.method
     const who = auth.identify(c.req.raw)
-    if (path === "/v1/events") auth.human(c.req.raw)
+    if (path === "/v1/events" || path.startsWith("/v1/secrets")) auth.human(c.req.raw)
+    // LLD 15: the catalog is the owner's to read and control. The share route admits an Agent through its host's adapter
+    // credential, or the owner (routes/connectors.ts).
+    // The share notices: only a platform's own adapter credential, for that platform (as for invitations, LLD 10 §10).
+    if (path === "/v1/connectors/notices") {
+      if (who?.kind !== "adapter") throw new AuthError("FORBIDDEN", 403)
+      if (c.req.query("platform") !== who.platform) throw new AuthError("FORBIDDEN", 403)
+    } else if (path.startsWith("/v1/connectors") && !((path === "/v1/connectors/share" || path === "/v1/connectors/call" || path === "/v1/connectors/find") && method === "POST")) auth.human(c.req.raw)
     if (path === "/v1/agents" && method === "POST") {
       if (who?.kind !== "adapter") throw new AuthError()
       const input = await c.req.raw.clone().json() as { platform?: string }
@@ -166,13 +189,15 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     await next()
   })
 
-  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: usage ? (id, at) => usage.sessionEnded(id, at) : undefined, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id) } }))
+  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: usage ? (id, at) => usage.sessionEnded(id, at) : undefined, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id); try { toolNotices?.forAgent(id) } catch { /* a notice is never worth failing a prompt */ } } }))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
-  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined))
+  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined, connectorFind ? (id) => connectorFind.contextFor(id) : undefined))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))
   if (usage) app.route("/v1", usageRoutes(usage, auth))
+  if (connectors) app.route("/v1/connectors", connectorsRoutes(connectors, auth, connectorCalls, connectorFind, shareNotices ?? true, globalSecrets))
+  if (globalSecrets) app.route("/v1/secrets", secretsRoutes(globalSecrets))
   app.route("/v1/directory", directoryRoutes(discovery, auth))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))

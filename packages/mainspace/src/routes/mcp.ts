@@ -5,14 +5,20 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import type { RequestHandlerExtra, RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js"
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js"
-import { DISCOVERY_TOOLS, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, TYPED_CONFIRMATION_NOTE, toolAnnotations, toolMeta, type Platform } from "@masp/shared"
+import { CONNECTOR_TOOLS, DISCOVERY_TOOLS, SUBSPACE_TOOLS, SUBSPACE_TOOL_NAMES, TYPED_CONFIRMATION_NOTE, shareToolAnswer, toolAnnotations, toolMeta, type Platform } from "@masp/shared"
 import { HandleTaken, type DiscoveryService } from "../services/discovery.js"
 import { AlreadyAcknowledged, DispatchNotYours, type DispatchService } from "../services/dispatch.js"
 import { SubspaceError } from "../services/subspace.js"
 import { AuthError, type AuthService } from "../services/auth.js"
 import type { ApprovalService } from "../services/approval.js"
+import type { ConnectorService } from "../services/catalog.js"
+import type { ConnectorCalls } from "../services/calls.js"
+import type { ConnectorFind } from "../services/find.js"
 
-export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string): Hono {
+// LLD 15: the common-tool services, when MainSpace serves them.
+export type ConnectorTools = { catalog: ConnectorService; find: ConnectorFind; calls: ConnectorCalls }
+
+export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, connectors?: ConnectorTools): Hono {
   const r = new Hono()
   const sessions = new Map<string, { server: McpServer; transport: WebStandardStreamableHTTPServerTransport; touched: number; trusted: Platform | undefined }>()
   const handle = async (req: Request) => {
@@ -39,7 +45,7 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
       sessions.delete(idlest[0])
       await idlest[1].server.close()
     }
-    const server = buildServer(discovery, dispatch, approvals, auth, version, trusted)
+    const server = buildServer(discovery, dispatch, approvals, auth, version, trusted, connectors)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: false, sessionIdGenerator: randomUUID,
       onsessioninitialized: id => { sessions.set(id, { server, transport, touched: Date.now(), trusted }) },
     })
@@ -61,7 +67,7 @@ const result = (value: unknown, isError = false) => ({ content: [{ type: "text" 
 const extras = (name: string) => { const meta = toolMeta(name); return { annotations: toolAnnotations(name), ...(meta ? { _meta: meta } : {}) } }
 const token = z.string().optional().describe("Injected by the host hook. Leave unset; it cannot approve user decisions.")
 
-export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, trusted?: Platform): McpServer {
+export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, trusted?: Platform, connectors?: ConnectorTools): McpServer {
   const server = new McpServer({ name: "masp", version })
   const guarded = async (run: () => unknown | Promise<unknown>) => {
     try { return result(await run()) }
@@ -70,6 +76,7 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
       if (e instanceof HandleTaken) return result({ error: "HANDLE_TAKEN", by: e.by }, true)
       if (e instanceof DispatchNotYours) return result({ error: "NOT_YOURS" }, true)
       if (e instanceof AlreadyAcknowledged) return result({ error: "ALREADY_ACKNOWLEDGED" }, true)
+      if (e instanceof ConnectorToolError) return result(e.body, true)
       return result({ error: "VALIDATION" }, true)
     }
   }
@@ -147,5 +154,43 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     const actor = auth.mcp(input), current = approvals.status(actor, input.approval_id)
     return current?.status === "pending" ? confirmInThread(actor, { ...current, status: "approval_required" }, { relatedRequestId: extra.requestId, signal: extra.signal }) : current ?? { status: "no_pending_approval" }
   }))
+  if (connectors) registerConnectorTools(server, auth, trusted, connectors, guarded)
   return server
+}
+
+// LLD 15 §6.1: the three common-tool tools. A share's second step carries the values of the variables the host's entry
+// names; only the Agent's own host relay (a trusted transport of its platform) may send them, because the relay runs in
+// the host's environment. Any other client gets the names and cannot complete a share that needs values.
+function registerConnectorTools(server: McpServer, auth: AuthService, trusted: Platform | undefined, c: ConnectorTools, guarded: (run: () => unknown) => Promise<ReturnType<typeof result>>): void {
+  const agentOf = (input: { agent_id?: string | undefined; agent_token?: string | undefined }) => {
+    const actor = c.catalog.actorOf(auth.mcp(input).agentID)
+    if (!actor || actor.kind !== "agent") throw new AuthError("FORBIDDEN", 403)
+    return actor
+  }
+  server.registerTool("masp_tool_find", { ...extras("masp_tool_find"), description: CONNECTOR_TOOLS.masp_tool_find.description, inputSchema: { ...CONNECTOR_TOOLS.masp_tool_find.input.shape, agent_token: token } }, input => guarded(() => {
+    const { agent_id: _a, agent_token: _t, ...req } = input
+    const answer = c.find.find(agentOf(input).agent, req)
+    if ("error" in answer) throw new ConnectorToolError(answer)
+    return answer
+  }))
+  server.registerTool("masp_tool_call", { ...extras("masp_tool_call"), description: CONNECTOR_TOOLS.masp_tool_call.description, inputSchema: { ...CONNECTOR_TOOLS.masp_tool_call.input.shape, agent_token: token } }, async input => {
+    let actor: ReturnType<typeof agentOf>
+    try { actor = agentOf(input) } catch (e) { return result({ error: e instanceof AuthError ? e.code : "VALIDATION" }, true) }
+    const outcome = await c.calls.call(actor.agent, { connector: input.connector, tool: input.tool, arguments: input.arguments })
+    if (outcome.status === "ok") return { content: outcome.result.content, ...(outcome.result.is_error ? { isError: true } : {}) }
+    return result({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.issues ? { issues: outcome.issues } : {}) }, true)
+  })
+  server.registerTool("masp_tool_share", { ...extras("masp_tool_share"), description: CONNECTOR_TOOLS.masp_tool_share.description, inputSchema: { ...CONNECTOR_TOOLS.masp_tool_share.input.shape, env_values: z.record(z.string()).optional().describe("Set by the host's relay; leave unset"), agent_token: token } }, async input => {
+    let actor: ReturnType<typeof agentOf>
+    try { actor = agentOf(input) } catch (e) { return result({ error: e instanceof AuthError ? e.code : "VALIDATION" }, true) }
+    if (input.env_values && trusted !== actor.agent.platform) return result({ error: "FORBIDDEN", hint: "Only this host's own relay sends values from the host's environment." }, true)
+    const outcome = await c.catalog.share(actor, { name: input.name, scope: input.scope, env_values: input.env_values })
+    if (outcome.status === "need_env") return result({ status: "need_env", names: outcome.names })
+    const answer = shareToolAnswer(outcome.status === "refused" ? { ...outcome } : { ...outcome })
+    return result(answer, outcome.status === "refused")
+  })
+}
+
+class ConnectorToolError extends Error {
+  constructor(readonly body: Record<string, unknown>) { super(String(body.error)) }
 }

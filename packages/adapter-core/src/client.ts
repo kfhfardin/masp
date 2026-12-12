@@ -1,4 +1,4 @@
-import { AgentIdle, type IdleAction } from "@masp/shared"
+import { AgentIdle, TOOLS_CONTRACT, shareToolAnswer, type IdleAction } from "@masp/shared"
 import { AgentsOutput, Dispatch, DispatchListResponse, RegisterResponse, RosterEntry, UsageCursorConflict, UsageReportResponse, type AgentsInput, type DeliveredVia, type RegisterRequest, type UsageReport } from "@masp/shared"
 import type { DeliveredOutcome, DispatchClient } from "./dispatch.js"
 import type { UsageAnswer, UsageClient } from "./usage.js"
@@ -26,6 +26,33 @@ export type DescribeOutcome =
   | { kind: "error"; status: number; body: unknown }
 
 export class MainSpaceClient implements RegisterClient, ActivityClient, DescribeClient, DispatchClient, UsageClient {
+  /**
+   * LLD 15 §6.1: the three common-tool tools, under this host's adapter credential for the calling Agent. A share is two
+   * steps when the host's entry refers to variables: MainSpace names them, and their values are read here, in the host's
+   * own environment, and sent in a second request. Only the named variables leave this process. Returns the tool answer:
+   * for a call, the result text blocks; otherwise one object.
+   */
+  async connectorTool(name: "masp_tool_find" | "masp_tool_call" | "masp_tool_share", input: Record<string, unknown>, agentID: string, env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal): Promise<{ text: string[] } | Record<string, unknown>> {
+    const post = async (path: string, body: Record<string, unknown>, timeoutMs: number) => {
+      const timeout = AbortSignal.timeout(timeoutMs)
+      const response = await this.fetchImpl(this.base + "/v1/connectors/" + path, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+      return (await response.json().catch(() => ({ error: `HTTP_${response.status}` }))) as Record<string, unknown>
+    }
+    try {
+      if (name === "masp_tool_find") return await post("find", input, this.timeoutMs)
+      if (name === "masp_tool_call") {
+        const out = await post("call", { connector: input.connector, tool: input.tool, ...(input.arguments !== undefined ? { arguments: input.arguments } : {}) }, 610_000)
+        return Array.isArray(out.content) ? { text: (out.content as { text?: unknown }[]).map((b) => String(b.text ?? "")) } : out
+      }
+      const request = { name: input.name, ...(input.scope !== undefined ? { scope: input.scope } : {}) }
+      let out = await post("share", request, 120_000)
+      if (out.status === "need_env" && Array.isArray(out.names)) {
+        const names = out.names.filter((n): n is string => typeof n === "string")
+        out = await post("share", { ...request, env_values: Object.fromEntries(names.flatMap((n) => (env[n] ? [[n, env[n]!]] : []))) }, 120_000)
+      }
+      return shareToolAnswer(out)
+    } catch { return { error: "UNAVAILABLE" } }
+  }
   async subspaceCall(name: string, input: Record<string, unknown>, agentID: string, signal?: AbortSignal): Promise<unknown> {
     const { subspace_id, ...args } = input
     const base = `/v1/subspaces${typeof subspace_id === "string" ? "/" + encodeURIComponent(subspace_id) : ""}`
@@ -280,7 +307,8 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
       const res = await this.fetchImpl(`${this.base}/v1/agents`, {
         method: "POST",
         headers: { "content-type": "application/json", ...this.authHeaders() },
-        body: JSON.stringify(req),
+        // Every adapter of this release gives a live session the 25 tools (LLD 15 §6.1).
+        body: JSON.stringify(req.origin === "live" ? { ...req, tools_contract: TOOLS_CONTRACT } : req),
         signal: AbortSignal.timeout(this.timeoutMs),
       })
       if (res.status === 201 || res.status === 200) {

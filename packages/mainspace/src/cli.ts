@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server"
 import { unsafeWindowsArg } from "./setup/safe.js"
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -14,6 +14,18 @@ import { createApp } from "./server.js"
 import { DiscoveryService } from "./services/discovery.js"
 import { DispatchService } from "./services/dispatch.js"
 import { contentCipher, lazySecretKey } from "./services/secret.js"
+import { ConnectorService, DEFAULT_CATALOG_LIMITS } from "./services/catalog.js"
+import { HostConfigReader, localHostFiles } from "./services/hostConfig.js"
+import { ConnectorRuntime, connectorProbe } from "./services/runtime.js"
+import { ConnectorCalls } from "./services/calls.js"
+import { ConnectorSignIns } from "./services/signin.js"
+import { ConnectorFind } from "./services/find.js"
+import { ToolNotices } from "./services/toolNotices.js"
+import { lazyConnectorKeys } from "./services/seal.js"
+import { GlobalSecretService } from "./services/globalSecrets.js"
+import { connectorCommand } from "./connector-cli.js"
+import { exportKeys } from "./keys.js"
+import { secretsCommand } from "./secrets-cli.js"
 import { protectRooms } from "./protect.js"
 import { RoomWait, SubspaceService } from "./services/subspace.js"
 import { UsageService } from "./services/usage.js"
@@ -54,6 +66,23 @@ const USAGE = `masp ${VERSION}
       Tokens each agent consumed (uncached input, cache write, cache read, output), as their hosts recorded them.
   masp usage conditions [--since 1h|6h|24h|7d|all] [--by agent|condition|model|space] [--json] [--server URL]
       What each token condition counted (never added into one total), then requests, context and output per model.
+  masp connector list | shares [--since 7d] | inventory | tools <name>
+      The common tools agents shared (LLD 15): every listing with its set, version and tools, who shared or updated what,
+      and what MainSpace sees in each host's configuration. Never a credential value.
+  masp connector share --from <host> <name> [--scope all|host]
+      Your own share of an entry one host has; the same path as an agent's.
+  masp connector off <name> | on <name> | retire <name> | restore <name> <revision>
+      Block a connector everywhere, lift that, retire it for good, or put an earlier revision back.
+  masp connector override <name> --scope host/<platform>|space/<key> (--off | --remove)
+      Hide a connector at one narrower set, or remove that override.
+  masp connector limit <name> --ceiling all|host/<platform>|space/<key>|none
+      A set no agent can widen this connector past.
+  masp connector secret <name> <slot>
+      Replace one sealed value of a connector (a rotated key) without sharing again. Prompted for, never shown.
+  masp secrets list | retire <name>
+      The global secrets every agent can take (LLD 15 §9): names, who put and took each. Never a value.
+  masp keys export --to <new or empty directory>
+      The encryption keys as plain files, for moving MainSpace to another machine or user (the system key store holds them).
   masp --version
 `
 
@@ -102,6 +131,9 @@ async function main(argv: string[]): Promise<number> {
       return verifyState(argv[1], flag(argv, "--baseline"))
     case "protect-rooms":
       return protectRooms(configFromEnv().dataDir, flag(argv, "--backup-dir"), server)
+    case "keys":
+      if (argv[1] !== "export") { console.error(USAGE); return 2 }
+      return exportKeys(configFromEnv().dataDir, flag(argv, "--to"))
     case "doctor":
       return doctor({ server })
     case "service": {
@@ -131,6 +163,10 @@ async function main(argv: string[]): Promise<number> {
       if (!by.success) { console.error(USAGE); return 2 }
       return listUsage({ server, since: flag(argv, "--since") ?? "24h", by: by.data, agent: flag(argv, "--agent"), json: argv.includes("--json") })
     }
+    case "connector":
+      return connectorCommand(server, argv.slice(1))
+    case "secrets":
+      return secretsCommand(server, argv.slice(1))
     case "dispatches":
       return listDispatches({ server, pending: argv.includes("--pending"), agent: flag(argv, "--agent"), limit: Number(flag(argv, "--limit") ?? 50) || 50 })
     default:
@@ -169,7 +205,10 @@ function serveForever(): number {
   const discovery = new DiscoveryService(repo, ledger, registry, Date.now, config.activeWindowMin * 60_000, config.rosterMax)
   const dispatch = new DispatchService(repo, ledger, Date.now, () => safeUsername())
   const subspaces = new SubspaceService(repo, ledger, dispatch, cipher, Date.now, config.activeWindowMin * 60_000, () => safeUsername(), { members: config.subspaceMaxMembers, message: config.messageMax }, { max: config.selfDigestMax, notes: config.selfDigestNotes })
-  registry.onLiveRegistration((agentID, now) => { subspaces.provisionSelf(agentID, now) })
+  // LLD 15 §6.8: the inventory also reads an Agent's project folder as soon as the Agent registers, so a repository's entry is
+  // known from then on (a later session there may share it; the one that just started may not, by the rule against new entries).
+  let onRegistered: (agentID: string) => void = () => undefined
+  registry.onLiveRegistration((agentID, now) => { subspaces.provisionSelf(agentID, now); try { onRegistered(agentID) } catch { /* the inventory is never worth failing a registration */ } })
   const auth = AuthService.load(repo, config.dataDir, config.allowRemote)
   const approvals = new ApprovalService(repo, subspaces, ledger, cipher, auth, dispatch, Date.now, config.activeWindowMin * 60_000)
   dispatch.requireConsent((room, agent) => approvals.hasConsent(room, agent))
@@ -182,9 +221,55 @@ function serveForever(): number {
   usage.useRoomBudget(config.roomUnattendedTokens, (id) => dispatch.roomBudgetOf(id))
   const roomWait = new RoomWait(repo, dispatch, Date.now, { seconds: config.opt.waitBudgetS, reads: config.opt.waitBudgetReads }, (id) => usage.cacheOf(id).ttl_s)
   approvals.waitWith(roomWait)
+  // LLD 15: the connector catalog. MainSpace keeps its own inventory of what each host has: at start, every five minutes
+  // and at each share, for the user's entries and the projects of the Agents active now.
+  const hostFiles = localHostFiles()
+  const hostReader = new HostConfigReader(repo, hostFiles, Date.now)
+  // Owner decision 2026-12-08: a registering Agent's host entries are shared as it, after the registration commits.
+  onRegistered = (agentID) => {
+    const a = repo.getAgent(agentID)
+    if (!a) return
+    hostReader.scan([a.platform], [a.directory])
+    if (config.connectors.autoShare) setTimeout(() => { connectors.autoShare(agentID).catch((e: unknown) => log({ level: "warn", msg: "auto-share failed", error: e instanceof Error ? e.message : String(e) })) }, 0)
+  }
+  const connectorKeys = lazyConnectorKeys(config.dataDir)
+  const connectors = new ConnectorService(repo, ledger, hostReader, connectorKeys, connectorProbe(config.connectors.startTimeoutS * 1000), Date.now, config.activeWindowMin * 60_000, { ...DEFAULT_CATALOG_LIMITS, tooNewMs: config.connectors.minAgeS * 1000 })
+  const runtime = new ConnectorRuntime({ env: process.env, now: Date.now, idleMs: config.connectors.idleS * 1000, callTimeoutMs: config.connectors.callTimeoutS * 1000, startTimeoutMs: config.connectors.startTimeoutS * 1000, backoffMs: 1000 })
+  connectors.onStop((key) => { void runtime.stop(key) })
+  const connectorCalls = new ConnectorCalls(repo, connectors, runtime, connectorKeys, Date.now, config.connectors.resultMax)
+  // §6.6: MainSpace owns the sign-in of every shared connector that signs in, taken over from the host that signed in.
+  const signIns = new ConnectorSignIns(repo, ledger, hostReader, connectorKeys, Date.now)
+  connectors.useSignIns(signIns)
+  connectorCalls.useSignIns(signIns)
+  const connectorFind = new ConnectorFind(repo, connectors, hostFiles, Date.now)
+  // LLD 15 §9 (owner 2026-12-10, before LLD 16): global secrets, sealed under the connector key. The other Agents active in
+  // the last hour are told at their next request, as a queued system line that starts no turn.
+  const globalSecrets = new GlobalSecretService(repo, ledger, connectorKeys, Date.now)
+  globalSecrets.tellWith((agentIDs, text, ref) => { for (const id of agentIDs) dispatch.create(id, { text, mode: "queue" }, "system", { kind: "system", ref }) })
+  approvals.useGlobalSecrets(globalSecrets)
+  connectorCalls.onFirstUse(() => connectorFind.drop())
+  // LLD 15 §6.11: the notice goes the way of the other system notices: queued, at the tail of the Agent's next request.
+  const toolNotices = new ToolNotices(repo, connectors, (agentID, text, ref) => { dispatch.create(agentID, { text, mode: "queue" }, "system", { kind: "system", ref }) }, Date.now)
+  connectors.onChange(() => { try { toolNotices.afterChange() } catch (e) { log({ level: "warn", msg: "tool notices failed", error: e instanceof Error ? e.message : String(e) }) } })
+  const inventory = () => {
+    try {
+      const active = repo.listAgents({ limit: 1000, presence: "online", presence_cutoff: Date.now() - config.activeWindowMin * 60_000 })
+      hostReader.scan(PLATFORMS, [...new Set(active.map((a) => a.directory))])
+    } catch (e) { log({ level: "warn", msg: "host inventory failed", error: e instanceof Error ? e.message : String(e) }) }
+  }
+  inventory()
+  setInterval(inventory, 5 * 60_000).unref()
+  // §6.12: second listings nobody called for 60 days, once a day.
+  const retireSeconds = () => { try { connectors.retireUnusedSeconds() } catch (e) { log({ level: "warn", msg: "second-listing retirement failed", error: e instanceof Error ? e.message : String(e) }) } }
+  retireSeconds()
+  setInterval(retireSeconds, 24 * 3_600_000).unref()
   const sweep = setInterval(() => { try { usage.sweep() } catch (e) { log({ level: "warn", msg: "usage sweep failed", error: e instanceof Error ? e.message : String(e) }) } }, config.opt.sweepMs)
   sweep.unref()
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  // A key in the system key store is read with a blocking call (about a second on Windows). Read the ones that exist now,
+  // before serving, so no request waits behind the first read and a health check right after start is answered.
+  if (existsSync(join(config.dataDir, "secret.key"))) cipher.encrypt("startup", "check", "")
+  if (existsSync(join(config.dataDir, "connector.key"))) connectorKeys()
+  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)
@@ -192,9 +277,12 @@ function serveForever(): number {
 
   const shutdown = () => {
     httpServer.close()
-    repo.close()
-    rmSync(pidPath, { force: true })
-    process.exit(0)
+    // Connectors are stopped with their process trees before MainSpace exits; it does not wait long for them.
+    void Promise.race([runtime.stopAll(), new Promise((resolve) => setTimeout(resolve, 3000))]).finally(() => {
+      repo.close()
+      rmSync(pidPath, { force: true })
+      process.exit(0)
+    })
   }
   process.on("SIGINT", shutdown)
   process.on("SIGTERM", shutdown)

@@ -20,7 +20,15 @@ export function atomicWrite(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   const temp = `${file}.${randomUUID()}.tmp`
   writeFileSync(temp, text, { mode: 0o600 })
-  renameSync(temp, file)
+  // On Windows a rename over a file another process has open this instant fails (EPERM, EBUSY or EACCES). The relays and
+  // the watcher read these files every few seconds, so the rename is tried again for up to two seconds before it fails.
+  for (let attempt = 0; ; attempt++) {
+    try { renameSync(temp, file); return } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (attempt >= 20 || !(code === "EPERM" || code === "EBUSY" || code === "EACCES")) { rmSync(temp, { force: true }); throw error }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+    }
+  }
 }
 export function readState(data: string): InstallState | undefined {
   const text = readText(statePath(data))

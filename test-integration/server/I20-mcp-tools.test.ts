@@ -35,7 +35,7 @@ const call = async (name: string, args: Record<string, unknown>) => {
 it("I20a: the MCP server lists the three discovery tools and answers whoami and agents (all, and active only)", async () => {
   await touchActive(a, b)
   const tools = await client.listTools()
-  expect(tools.tools).toHaveLength(22)
+  expect(tools.tools).toHaveLength(25)
   expect(tools.tools.map((t) => t.name)).toEqual(expect.arrayContaining(["masp_ack", "masp_agents", "masp_describe", "masp_inbox", "masp_whoami"]))
 
   const me = await call("masp_whoami", { agent_id: a })

@@ -1,10 +1,12 @@
 import { randomInt, randomUUID } from "node:crypto"
-import { LOCAL_PRINCIPAL_ID, SUBSPACE_TOOLS, type SubspaceToolName, type ApprovalRequired, type ApprovalView, type OpenSubspaceRequest, type SayRequest, type FieldSetRequest, type SecretPutRequest } from "@masp/shared"
+import { z } from "zod"
+import { FIELD_NAME_PATTERN, SECRET_VALUE_MAX, LOCAL_PRINCIPAL_ID, SUBSPACE_TOOLS, type SubspaceToolName, type ApprovalRequired, type ApprovalView, type OpenSubspaceRequest, type SayRequest, type FieldSetRequest, type SecretPutRequest } from "@masp/shared"
 import type { ApprovalRow, ConsentBasis, Repository } from "../db/repository.js"
 import { SubspaceError, type RoomWait, type SubspaceService } from "./subspace.js"
 import type { SecretKey } from "./secret.js"
 import type { Ledger } from "./ledger.js"
 import type { DispatchService } from "./dispatch.js"
+import type { GlobalSecretService } from "./globalSecrets.js"
 import { AuthError, type AuthService, type Identity } from "./auth.js"
 
 type Agent = Extract<Identity, { kind: "agent" }>
@@ -13,6 +15,9 @@ type Agent = Extract<Identity, { kind: "agent" }>
 const DIRECT = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_leave", "masp_subspace_remove", "masp_subspace_close"])
 const OWNER_ONLY = new Set<SubspaceToolName>(["masp_subspace_invite", "masp_subspace_approve", "masp_subspace_deny", "masp_subspace_remove", "masp_subspace_close"])
 type Payload = Record<string, unknown>
+// LLD 15 §9: the global secrets' inputs; `for` and `keep` mean nothing there and are ignored.
+const GlobalPut = z.object({ name: z.string().regex(FIELD_NAME_PATTERN), value: z.string().min(1).max(SECRET_VALUE_MAX) })
+const GlobalTake = z.object({ name: z.string().regex(FIELD_NAME_PATTERN) })
 // LLD 14 §4.6 (owner Q16): the actions a typed confirmation may decide, and its code alphabet (no 0/O, 1/I/L).
 const TYPED_ACTIONS = new Set<string>(["masp_secret_put", "masp_secret_take"])
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -73,10 +78,29 @@ export class ApprovalService {
   private roomWait: RoomWait | undefined
   waitWith(wait: RoomWait): void { this.roomWait = wait }
 
+  // LLD 15 §9: the global secrets, when this MainSpace has them.
+  private globals: GlobalSecretService | undefined
+  useGlobalSecrets(globals: GlobalSecretService): void { this.globals = globals }
+
   // A tool call may return a Promise (a waited read); callers await what they get. `signal` is the host's call: an interrupted
   // call ends the wait and claims nothing.
   command(actor: Agent, name: SubspaceToolName, input: Payload, signal?: AbortSignal): unknown {
     // LLD 09: "self" is the caller's own self-space. Another Agent's self-space does not exist for this caller.
+    // LLD 15 §9: "all" is the global secrets every Agent can take; nothing else may take that name. They run at once.
+    if (input.subspace_id === "all") {
+      if (name !== "masp_secret_put" && name !== "masp_secret_take") throw new SubspaceError("NOT_FOUND", 404)
+      if (!this.globals) throw new SubspaceError("NOT_ENABLED", 404, { hint: "Global secrets are not turned on in this MainSpace." })
+      const agent = this.repo.getAgent(actor.agentID)
+      if (!agent) throw new SubspaceError("NOT_FOUND", 404)
+      if (name === "masp_secret_put") {
+        const put = GlobalPut.safeParse(input)
+        if (!put.success) throw new SubspaceError("VALIDATION", 400, { issues: put.error.issues })
+        return this.globals.put(agent, put.data.name, put.data.value)
+      }
+      const take = GlobalTake.safeParse(input)
+      if (!take.success) throw new SubspaceError("VALIDATION", 400, { issues: take.error.issues })
+      return this.globals.take(agent, take.data.name)
+    }
     if (input.subspace_id === "self") input = { ...input, subspace_id: this.rooms.resolveSelf(actor.agentID).id }
     const payload = this.normalize(name, input, actor)
     const room = payload.subspace_id as string | undefined

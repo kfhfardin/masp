@@ -6,7 +6,7 @@ import type { SubspaceService } from "../services/subspace.js"
 import { viewerOf } from "../services/viewer.js"
 
 // GET /v1/roster: the active table (LLD 05 §5.2). ETag so adapters poll cheaply. Titles go to agent-side callers only.
-export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceService, auth: AuthService, workingRules?: (agentID: string) => boolean): Hono {
+export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceService, auth: AuthService, workingRules?: (agentID: string) => boolean, commonTools?: (agentID: string) => { names: string[]; more: number; categories: number } | undefined): Hono {
   const r = new Hono()
   r.get("/", (c) => {
     const q = c.req.query()
@@ -18,7 +18,9 @@ export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceSer
     // Box 6 Part 2: a per-agent section (subspaces, invitations) when agent_id is given; it is part of the etag so
     // a change in the caller's rooms refreshes the block, while the shared table stays shared.
     // LLD 12 §7.1: whether this Agent's block carries the working rules. Fixed per Agent, so the block never changes for it.
-    const section = q.agent_id ? { ...subspaces.contextFor(q.agent_id), ...(workingRules ? { working_rules: workingRules(q.agent_id) } : {}) } : undefined
+    // LLD 15 §6.5: the common tools, for a session given the three tools.
+    const common = q.agent_id && commonTools ? commonTools(q.agent_id) : undefined
+    const section = q.agent_id ? { ...subspaces.contextFor(q.agent_id), ...(workingRules ? { working_rules: workingRules(q.agent_id) } : {}), ...(common ? { common_tools: common } : {}) } : undefined
     const etag = section ? view.etag.replace(/"$/, "-" + fingerprint(section) + '"') : view.etag
     c.header("ETag", etag)
     c.header("Cache-Control", "no-cache")

@@ -121,7 +121,7 @@ describe.skipIf(!codexBinary())("I41 native Codex caller metadata", () => {
       expect(prompts).toBe(0)
       const origin = server.baseUrl
       await server.stop()
-      expect((await client.listTools()).tools).toHaveLength(22)
+      expect((await client.listTools()).tools).toHaveLength(25)
       expect((await call()).error).toBeDefined()
       server = await startServer({ dataDir: join(host.home, "server"), port: Number(new URL(origin).port) })
       await waitFor(async () => !(await call()).error, 20000, "same relay reconnect")

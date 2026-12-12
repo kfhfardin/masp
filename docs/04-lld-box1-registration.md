@@ -77,6 +77,10 @@ OpenCode loads the installed plugin bundle from its `opencode.jsonc` entry. Clau
 
 One Principal owns Agent rows; Agent rows may reference a parent Agent. `(platform, host_session_id)` is unique. Agent metadata includes handle, title, directory/project, model, host version/timestamps, origin, last-seen and first-online timestamps, plus the discovery fields summary and described-at (LLD 05). The title is stored for Agents but returned only to agent-side callers; the owner and anonymous callers get `title: null` (privacy P1). No ledger event carries a title.
 
+> **Amended by LLD 15 (§6.2, §6.11; built on the LLD 15 branch, not released):** Agent metadata gains `tools_contract` (the adapter's tool-contract version, reported at registration) and `tools_seen` (connector name to revision, used for the one-line tool-change notice). Both are allowed mutations.
+
+> **Amended by LLD 16 (§7.4; proposed, not built):** A Port (a side session MASP starts for each thread) is recorded as an Agent of kind `port` with `parent_agent_id` set to its thread. It is not addressable, is not listed to other Agents and gets no Port of its own.
+
 ### 4.2 Persistence
 
 `schema.sql` contains the initial tables; `sqlite.ts` applies forward-only migrations through current **schema v7** (v7: the Agent’s own title, gent_title). The stored `presence` field is a historical write snapshot, not read-time truth. Domain records and events are not deleted. Allowed mutations across the system are listed in `packages/mainspace/src/db/AGENTS.md`; registration's own changes are insert, parent backfill and monotonic activity.
@@ -103,6 +107,8 @@ The shared registration/activity Zod schemas and route implementation are author
 | `GET /v1/principal` | Public local-owner metadata/counts, including per-platform counts |
 | `GET /healthz` | Public `{ok, version, db}` health response |
 | `GET /` | Dashboard shell; private data/actions require owner sign-in |
+
+> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** The registration body of `POST /v1/agents` gains an optional `tools_contract`. MainSpace owes the common-tools context line and notices only to sessions registered with the contract that has the three new tools.
 
 Authentication failures are `401`/`403` according to the guard; validation/domain errors use the route's JSON error mapping. Unexpected server failures use `INTERNAL` with a request ID. Responses carry `X-MASP-Version`.
 
@@ -207,3 +213,5 @@ OpenCode registration, setup, backfill and activity shipped in 0.1–0.3; adapte
 ## 15. Adjacent boxes
 
 LLD 05 adds discovery/context, LLD 06 delivery, LLD 07 SubSpaces/consent and LLD 09 self-spaces. Capability-key delegation, project-workspace/artifact storage, additional hosts, idle Claude Code/Codex wake-up and A2A federation remain roadmap work.
+
+> **Amended by LLD 16 (§7.10; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port leaves for it, warm first and inside a wake budget. On Codex this waits for that design's spike S10.

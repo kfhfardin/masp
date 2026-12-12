@@ -33,6 +33,9 @@ export const ROOM_COLLECT_GUARD_MS = 30_000
 
 // LLD 12 §7.2: an optimization notice is a `system` dispatch with no room whose ref starts with this; it never wakes.
 export const OPT_NOTICE_REF = "opt_"
+// LLD 15 §6.11: the one-line common-tool notice, a `system` dispatch with no room whose ref starts with this. It never wakes,
+// and its text, written whole by MainSpace, reaches the model as it is.
+export const TOOL_NOTICE_REF = "tools_"
 
 export const DispatchMode = z.enum(["queue", "steer"])
 export type DispatchMode = z.infer<typeof DispatchMode>

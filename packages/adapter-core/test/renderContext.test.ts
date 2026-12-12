@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { RosterEntry, RosterView } from "@masp/shared"
-import { MASP_RULES, ROSTER_LINES, ROSTER_LINES_MAX, WORKING_RULES, renderContext, RosterClient } from "../src/roster.js"
+import { COMMON_TOOLS_RULE, MASP_RULES, ROSTER_LINES, ROSTER_LINES_MAX, WORKING_RULES, commonToolsLine, renderContext, RosterClient } from "../src/roster.js"
 
 const entry = (over: Partial<RosterEntry>): RosterEntry => ({
   agent_id: "agt_x", handle: "@opencode-xxxx", platform: "opencode", kind: "thread", parent_handle: null,
@@ -170,4 +170,26 @@ it("shows ROSTER_LINES active agents by default and at most ROSTER_LINES_MAX on 
   expect(shown()).toBe(ROSTER_LINES)
   expect(shown(3)).toBe(3)
   expect(shown(200)).toBe(ROSTER_LINES_MAX)
+})
+
+// LLD 15 §6.5: one line naming the common tools, and the rules sentence, only for a session given the three tools.
+it("names at most what MainSpace chose, with the rest as a count", () => {
+  expect(commonToolsLine({ names: ["github", "linear", "postgres"], more: 41, categories: 6 })).toBe("Common tools (masp_tool_find to browse, masp_tool_call to use): github, linear, postgres, and 41 more in 6 categories")
+  expect(commonToolsLine({ names: ["github"], more: 0, categories: 1 })).toBe("Common tools (masp_tool_find to browse, masp_tool_call to use): github")
+  expect(commonToolsLine({ names: [], more: 0, categories: 0 })).toBeUndefined()
+})
+
+it("adds the line and the sentence to the block only for a session that has the tools", () => {
+  const view = { generated_at: 0, etag: '"x"', active: [], total_agents: 0, window_min: 10 } as unknown as Parameters<typeof renderContext>[0]
+  const without = renderContext({ ...view, subspaces: { total: 0, mine: [], invited: [] } } as typeof view, "agt_x")
+  expect(without).toContain(MASP_RULES)
+  expect(without).not.toContain(COMMON_TOOLS_RULE)
+  expect(without).not.toContain("Common tools")
+  const withTools = renderContext({ ...view, subspaces: { total: 0, mine: [], invited: [], common_tools: { names: ["github"], more: 0, categories: 1 } } } as typeof view, "agt_x")
+  expect(withTools).toContain("Common tools (masp_tool_find to browse, masp_tool_call to use): github")
+  expect(withTools).toContain(`${MASP_RULES} ${COMMON_TOOLS_RULE}`)
+  // Before any share: the sentence, no line.
+  const none = renderContext({ ...view, subspaces: { total: 0, mine: [], invited: [], common_tools: { names: [], more: 0, categories: 0 } } } as typeof view, "agt_x")
+  expect(none).toContain(COMMON_TOOLS_RULE)
+  expect(none).not.toContain("Common tools (")
 })

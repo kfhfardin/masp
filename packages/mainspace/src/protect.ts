@@ -27,7 +27,7 @@ export async function protectRooms(dataDir: string, backupDir: string | undefine
     repo.migrate()
     const backup = join(backupDir, "masp.db")
     await repo.backupTo(backup)
-    for (const f of readdirSync(dataDir)) if (f.endsWith(".key")) copyFileSync(join(dataDir, f), join(backupDir, f))
+    for (const f of readdirSync(dataDir)) if (f.endsWith(".key") || f.endsWith(".key.dpapi")) copyFileSync(join(dataDir, f), join(backupDir, f))
     if (verifyState(backup) !== 0) { console.error("the backup failed its integrity check; nothing was changed"); return 1 }
     console.log(`backup verified: ${backupDir} (it holds the old plaintext; protect it like the data directory)`)
     report = sealExistingRooms(repo, new Ledger(repo))

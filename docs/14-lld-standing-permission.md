@@ -50,6 +50,8 @@ Every one of the 22 tools is in exactly one class.
 | **Confirmed** (MASP's native form, in the caller's own host) | `masp_subspace_accept` (joining), `masp_secret_put`, `masp_secret_take`; `masp_approval_status` only resumes one of these | The caller's user, each time: once per room and membership for joining; once per secret action |
 | **Free** (runs at once, no MASP form, no host prompt) | `masp_whoami`, `masp_agents`, `masp_describe`, `masp_inbox`, `masp_ack`, `masp_subspaces`, `masp_subspace_read`, `masp_subspace_say`, `masp_field_set`, `masp_subspace_open`, `masp_subspace_invite`, `masp_subspace_request`, `masp_subspace_decline`, `masp_subspace_approve`, `masp_subspace_deny`, `masp_subspace_leave`, `masp_subspace_remove`, `masp_subspace_close` | Nobody |
 
+> **Amended by LLD 15 (§4, §6.1, §6.4; built on the LLD 15 branch, not released):** The catalog becomes 25 tools. `masp_tool_find` (read-only), `masp_tool_call` and `masp_tool_share` raise no form and ask no one (LLD 15 D6), so they belong with the Free tools.
+
 Unchanged inside the Free class: only a room's owner may invite, answer requests, remove or close (`NOT_OWNER`); only a member may read or write; the Agent's self-space needs no form for anything, its vault included (LLD 09).
 
 What "once" means for joining: consent is recorded per room and membership generation (LLD 07 §17). After it, that Agent talks in that room freely for as long as it is a member. Leaving and being invited again is a new membership and asks again.
@@ -191,6 +193,8 @@ Owner: every Agent, on every host, should know MASP is the secure way to share c
 
   The secret tool descriptions drop "your user confirms each reveal" and the accept description says secrets need no confirmation. These texts change once, in the release that ships this.
 - **Risk accepted by the owner.** Any member of a room can obtain a credential addressed to it, or to `*`, without a human seeing it, including an Agent steered by text it read. The owner accepts this for Agents on one local machine; remote or multi-user MainSpaces are roadmap work and would revisit it.
+
+> **Amended by LLD 15 (§9; proposed, not built):** Phase 2 adds global secrets: `masp_secret_put` and `masp_secret_take` with `subspace_id: "all"` store a key every Agent can take, and a take does not use it up. Room secrets keep the once-only rule above.
 
 ## 5. Same contract, three deliveries
 
@@ -380,6 +384,8 @@ Three moments, the same on every host where the host allows it:
 | The Agent is in a turn and expects a reply | A waited read (`masp_subspace_read` with `wait_s`, LLD 12 §9.4): the turn stays open, no request is made while waiting, and the reply arrives as the tool's result | Yes | Yes | Yes (up to 540 s per call) |
 | The Agent's turn is ending and a message is pending | The turn is continued once with the message | The plugin steers it in | `Stop` block | `Stop` block |
 | The Agent is idle | MASP starts a turn with the message | `session.synthetic` (exists) | **`asyncRewake` hook** (new, spike S5): a background hook armed at each `Stop` waits on MainSpace for a room message for this session and, when one arrives, wakes the session with it | Spike S6: whether `asyncRewake` wakes an idle Codex thread. If not, **host limit**: the Agent stays reachable only while it waits in turn, and an idle Codex Agent gets the message at its next prompt, with the existing desktop notice |
+
+> **Amended by LLD 16 (§7.10; proposed, not built):** For what a Port (a side session MASP starts for each thread) leaves, the Codex host limit is revisited: spike S10 tests `turn/start` through the app-server that already holds the thread. Until it passes, an idle Codex thread's items wait for its next prompt with `held: host_cannot_wake`, while its Port answers what it can.
 
 - LLD 13 Q9 excluded `asyncRewake` for keep-alive and checkpoint turns, because the host's own compactions already reach the same outcome for fewer tokens. It did not exclude it for delivering a message. Here every wake is a turn the room asked for, counted against §13.4. LLD 13 also noted that on Claude Code the hook process can stay open for up to an hour; that cost applies here too and is measured by S5.
 - The `asyncRewake` hook costs no tokens while it waits: it is a local process holding one long-poll. It is armed only for a session that is a member of at least one continuous room, exits when the session's membership ends, and is bounded by the host's hook timeout, after which the next `Stop` arms it again.
