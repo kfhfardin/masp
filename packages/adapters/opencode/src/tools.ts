@@ -10,7 +10,16 @@ import { confirmParticipation } from "./consent.js"
 // Schema (OpenCode's catalog cannot convert Zod: it skipped the registration silently for the model, found on
 // 2.0.28) and validated here with the shared Zod definitions.
 export function discoveryTools(deps: { client: MainSpaceClient; store: AdapterStore; log: Logger; host?: PluginHost }): ToolInfoLike[] {
-  const self = async (sessionID: string) => (await deps.store.getAgent(sessionID))?.agentID
+  // MainSpace records a new session before this plugin stores its answer, so a tool called in that moment waits for the
+  // registration in flight (at most a few seconds) rather than answering NOT_REGISTERED.
+  const self = async (sessionID: string) => {
+    for (let waited = 0; ; waited += 100) {
+      const agent = await deps.store.getAgent(sessionID)
+      if (agent) return agent.agentID
+      if (waited >= 5_000 || !(await deps.store.getPending?.(sessionID))) return undefined
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
   const notRegistered = { error: "NOT_REGISTERED", hint: "this session is not registered with MainSpace yet; try again in a moment" }
 
   const whoami: ToolInfoLike = {

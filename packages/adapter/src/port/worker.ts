@@ -302,9 +302,10 @@ const codex: Host = {
       const run = (sandbox: string[]) => exec(bin, argsWith(sandbox), { cwd, env, input: `${PORT_INSTRUCTIONS}\n\n${prompt}`, timeoutMs: (claim.limits.seconds + 20) * 1000 })
       let ran = await run(codexPortProfile(secretPaths(ctx.env, ctx.data, [join(store.home, "auth.json")])))
       // Codex enforces a denied read only with a sandbox that can (on Windows, the elevated one set up from Codex's own
-      // settings). Where it cannot, Codex refuses to start rather than run unconfined, and the Port runs in Codex's plain
-      // read-only sandbox instead: it writes nothing, but its reads are not held away from secrets there.
-      if (ran.code !== 0 && /deny-read restrictions/i.test(ran.stderr + ran.stdout)) {
+      // settings; on Linux, one its sandbox tool supports). Where it cannot, Codex refuses to start the thread rather than
+      // run unconfined, and the Port runs in Codex's plain read-only sandbox instead: it writes nothing, but its reads are
+      // not held away from secrets there. A run that failed after its turn began is not run again.
+      if (ran.code !== 0 && !ran.timedOut && !ran.stdout.includes('"turn.started"')) {
         note(ctx.scratch, { job: claim.job_id, platform: "codex", note: "deny_read_unsupported" })
         ran = await run(["-s", "read-only"])
       }
