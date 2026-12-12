@@ -715,6 +715,16 @@ export class PortService {
       if (report.turn === "end") {
         turn = { ...turn, ended_at: now }
         lines.push(`${at} turn ended`)
+        // A `do` item the thread answered in this turn closes now if the turn did work (Codex reports a turn's steps only at
+        // its end, after the reply).
+        for (const item of this.repo.listPortItems({ agent_id: agentID, states: ["ordered", "in_progress"] }, PORT_OPEN_ITEMS_MAX)) {
+          const reply = this.answered.get(item.id)
+          this.answered.delete(item.id)
+          if (reply && (turn.started_at ?? 0) >= item.created_at && closesItem(item, turn) && this.repo.movePortItem(item.id, ["ordered", "in_progress"], "replied", { reply_message_id: reply }, now)) {
+            this.ledger.append({ type: "port.item_replied", actor: agentID, subject_kind: "port_item", subject_id: item.id, now, payload: { agent_id: agentID, subspace_id: item.subspace_id } })
+            changed.push(item)
+          }
+        }
         for (const item of this.repo.listPortItems({ agent_id: agentID, states: ["in_progress"] }, PORT_OPEN_ITEMS_MAX)) if (this.repo.movePortItem(item.id, ["in_progress"], "ordered", {}, now)) changed.push(item)
       }
       this.repo.putAgentTurn(turn)
@@ -747,6 +757,8 @@ export class PortService {
     if (this.config.enabled && this.repo.listPortItems({ agent_id: agentID, states: ["open"] }, 1).length > 0) this.notify(agentID)
   }
 
+  // `do` items the thread replied to in a turn whose work was not reported yet, with the reply.
+  private readonly answered = new Map<string, string>()
   // §7.5: the thread wrote in a room. That closes its items there, by the rule for `do` items.
   threadSaid(agentID: string, room: string, messageID: string, via: string | null): void {
     if (!this.config.enabled || via === "port") return
@@ -755,7 +767,14 @@ export class PortService {
     for (const item of this.repo.listPortItems({ agent_id: agentID, subspace_id: room, states: ["ordered", "in_progress"] }, PORT_OPEN_ITEMS_MAX)) {
       // A `do` item counts only work done in a turn that started after the item was left (the order is given at that turn's
       // own prompt, just after it starts).
-      if (!closesItem(item, turn && (turn.started_at ?? 0) >= item.created_at ? turn : undefined)) continue
+      // The thread naming the item in `doing` counts whenever it did; its steps only from a turn that began after the item.
+      const fresh = turn !== undefined && (turn.started_at ?? 0) >= item.created_at
+      if (!closesItem(item, turn && { work_steps: fresh ? turn.work_steps : 0, doing: turn.doing })) {
+        // Answered before the turn's work was reported: decided when the turn ends.
+        if (this.answered.size > 1000) this.answered.clear()
+        this.answered.set(item.id, messageID)
+        continue
+      }
       const closed = this.repo.transaction(() => {
         if (!this.repo.movePortItem(item.id, ["ordered", "in_progress"], "replied", { reply_message_id: messageID }, now)) return false
         this.ledger.append({ type: "port.item_replied", actor: agentID, subject_kind: "port_item", subject_id: item.id, now, payload: { agent_id: agentID, subspace_id: room } })

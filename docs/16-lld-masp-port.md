@@ -845,3 +845,12 @@ The built worker (`packages/adapter/dist/port/worker.js`) made the Claude Code w
 **The Port session's own cost.** Its Claude Code session now replaces the default system prompt with the Port's instructions and loads no skills: a two-request job that read one file took 31,344 input tokens, where the earlier flags took 41,799.
 
 **Not proved.** A wake of a thread open in the Codex desktop app itself (the test engine was the app's binary, started apart from the app); a Claude Code terminal window; OpenCode with a real model. Codex's `followUpQueueMode = "steer"` may put a queued order into a running turn; MainSpace queues only for a thread it holds to be idle.
+
+### 19.7 Review before release (2026-12-12)
+
+An independent review of the whole change (TESTING.md, "LLD 16 and LLD 15 review before release") led to these rules, now built:
+
+- **A Port acts only where its thread is.** An item a Port leaves goes to a room the job was asked from and the thread is in. A Port's reads move nothing of its thread's (no read cursor, no delivery), and it has no `masp_inbox`, `masp_ack` or `masp_describe`.
+- **A Port's reads are confined.** Claude Code: inside the thread's directory only (`Read(//<dir>/**)` and the same for Grep and Glob), never a `.env`. OpenCode: `portAllows`. Codex: a permissions profile (`default_permissions`) denies MASP's data, the login folders and `.env` files and turns the network off, and the user's other MCP servers and plugins are off. **Codex limit:** on Windows without Codex's elevated sandbox, Codex cannot enforce a denied read; it refuses the profile, and the Port runs in the plain read-only sandbox, which writes nothing but reads what the user can.
+- **A wake cannot hang.** A claimed wake times out, a failed one gives back its items and digest lines, and MainSpace decides again after every wake. A queued Codex order is withdrawn on any error.
+- **A `do` item** closes on the thread naming it in `doing`, or on a reply with work from a turn that began after the item; a reply that comes before Codex reports the turn's steps is decided when the turn ends.

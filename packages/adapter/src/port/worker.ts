@@ -294,13 +294,21 @@ const codex: Host = {
     try {
       // The relay Codex starts for `masp` reads the Port's key from this file and binds every call to it.
       const cwd = cwdOf(claim.directory, ctx.scratch)
-      const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-C", cwd, "-c", `approval_policy="never"`,
-        ...codexPortProfile(secretPaths(ctx.env, ctx.data, [join(store.home, "auth.json")])), ...codexOthersOff(store.home),
+      const argsWith = (sandbox: string[]) => ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-C", cwd, "-c", `approval_policy="never"`, ...sandbox, ...codexOthersOff(store.home),
         "--disable", "apps", "--disable", "browser_use", "--disable", "computer_use", "--disable", "image_generation",
         "-c", `mcp_servers.masp.env.${PORT_KEY_FILE_ENV}=${toml(key)}`, "-c", `mcp_servers.masp.env.${PORT_SESSION_ENV}="1"`,
         ...(ctx.env.MASP_PORT_CODEX_MODEL ? ["-m", ctx.env.MASP_PORT_CODEX_MODEL] : []), "-o", last, "-"]
       const env = { ...portEnv(ctx, claim), CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }
-      return codexRun(await exec(bin, args, { cwd, env, input: `${PORT_INSTRUCTIONS}\n\n${prompt}`, timeoutMs: (claim.limits.seconds + 20) * 1000 }), last)
+      const run = (sandbox: string[]) => exec(bin, argsWith(sandbox), { cwd, env, input: `${PORT_INSTRUCTIONS}\n\n${prompt}`, timeoutMs: (claim.limits.seconds + 20) * 1000 })
+      let ran = await run(codexPortProfile(secretPaths(ctx.env, ctx.data, [join(store.home, "auth.json")])))
+      // Codex enforces a denied read only with a sandbox that can (on Windows, the elevated one set up from Codex's own
+      // settings). Where it cannot, Codex refuses to start rather than run unconfined, and the Port runs in Codex's plain
+      // read-only sandbox instead: it writes nothing, but its reads are not held away from secrets there.
+      if (ran.code !== 0 && /deny-read restrictions/i.test(ran.stderr + ran.stdout)) {
+        note(ctx.scratch, { job: claim.job_id, platform: "codex", note: "deny_read_unsupported" })
+        ran = await run(["-s", "read-only"])
+      }
+      return codexRun(ran, last)
     } finally { rmSync(key, { force: true }); rmSync(last, { force: true }) }
   },
   async resume(wake, ctx) {
