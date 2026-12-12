@@ -79,13 +79,14 @@ export async function runPort(prompt, mcpConfigFile, log) {
   return p.fail ? undefined : JSON.stringify(p.result)
 }
 
-// A thread resumed with a work order, as Claude Code would run it: its own hooks fire around what the plan says it does.
-export async function runResume(sessionID, prompt, env, serverOrigin, log) {
+// A thread given a work order as its prompt, as Claude Code would run it: its own hooks fire around what the plan says it
+// does. `resumed` is a closed session started again; otherwise the open session was sent the order and woke.
+export async function runResume(sessionID, prompt, env, serverOrigin, log, resumed = true) {
   const launcher = join(env.MASP_DATA_DIR, "runtime", "adapter-launcher.cjs")
   const base = { session_id: sessionID, transcript_path: join(env.CLAUDE_CONFIG_DIR ?? "", "projects", "resumed", sessionID + ".jsonl"), cwd: process.cwd() }
   const hook = (payload) => execFileSync(process.execPath, [launcher, "hook"], { input: JSON.stringify({ ...base, ...payload }), env, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], timeout: 30_000 })
   const p = plan(prompt, "thread")
-  hook({ hook_event_name: "SessionStart", source: "resume", model: "claude-opus-5", session_title: "resumed" })
+  if (resumed) hook({ hook_event_name: "SessionStart", source: "resume", model: "claude-opus-5", session_title: "resumed" })
   hook({ hook_event_name: "UserPromptSubmit", prompt })
   for (const step of p.steps) hook({ hook_event_name: "PostToolUse", tool_name: step.kind === "edit" ? "Edit" : step.kind === "command" ? "Bash" : "Read", tool_input: step.kind === "command" ? { command: step.target } : { file_path: step.target }, tool_response: {} })
   const answers = []
@@ -102,6 +103,6 @@ export async function runResume(sessionID, prompt, env, serverOrigin, log) {
     } finally { await client.close().catch(() => undefined) }
   }
   hook({ hook_event_name: "Stop", stop_hook_active: false, last_assistant_message: "Done with the work order." })
-  log?.({ kind: "resume", session: sessionID, calls: p.calls, steps: p.steps, answers, prompt })
+  log?.({ kind: "resume", live: !resumed, session: sessionID, calls: p.calls, steps: p.steps, answers, prompt })
   return "Done with the work order."
 }

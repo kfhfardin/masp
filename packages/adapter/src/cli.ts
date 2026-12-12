@@ -91,9 +91,11 @@ async function main(args: string[]): Promise<number> {
     return 0
   }
   if (command === "port") {
-    // LLD 16 §7.2: one round, to its end. `--wait <seconds>` lets MainSpace hold the question open until a job comes.
-    const started = await portRound(data, options.server, process.env, undefined, Math.min(25, Math.max(0, Number(values.get("--wait") ?? 0) || 0)))
+    // LLD 16 §7.2: rounds until one starts nothing, each to its end (a Port session may leave a wake for the next round).
+    // `--wait <seconds>` lets MainSpace hold the first question open until a job comes.
+    let started = await portRound(data, options.server, process.env, undefined, Math.min(25, Math.max(0, Number(values.get("--wait") ?? 0) || 0)))
     await portIdle()
+    for (let more = started, rounds = 0; more > 0 && rounds < 5; rounds++) { more = await portRound(data, options.server, process.env); await portIdle(); started += more }
     console.log(JSON.stringify({ started }))
     return 0
   }

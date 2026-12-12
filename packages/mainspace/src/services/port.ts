@@ -35,6 +35,8 @@ export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, resum
 
 const IN_TURN_MS = 2 * 60_000
 const HOUR = 60 * 60_000
+// After a wake the worker carried out failed, the thread is not woken that way again for this long.
+const WAKE_RETRY_MS = 10 * 60_000
 const JOB_RATE = { n: 6, ms: 10 * 60_000 }
 
 // §7.1: where a new dispatch for an Agent goes. Pure.
@@ -77,9 +79,11 @@ export interface WakeFacts {
   explicit: boolean
   platform: Platform
   session: "in_turn" | "idle" | "closed"
-  // An idle Claude Code session can be woken only while its rewake hook is waiting on MainSpace.
+  // Claude Code's rewake hook is waiting on MainSpace for this idle session: it is handed the order with no model call.
   listening: boolean
   workerAlive: boolean
+  // A wake the worker carried out for this thread failed a short while ago: it is not tried again until then.
+  failedRecently: boolean
   wakesLastHour: number
   guard: number
   resume: boolean
@@ -90,12 +94,14 @@ export function decideWake(f: WakeFacts): WakeDecision {
   if (f.wakesLastHour >= f.guard) return { how: "none", reason: "wake_guard" }
   if (f.session === "in_turn") return { how: "idle" }
   if (f.session === "closed") {
-    if (!f.resume) return { how: "none", reason: "not_running" }
+    if (!f.resume || f.failedRecently) return { how: "none", reason: "not_running" }
     return f.workerAlive ? { how: "resume" } : { how: "none", reason: "host_offline" }
   }
+  // An open, idle session. OpenCode's plugin starts its turn; Claude Code's waiting hook is handed the order. Otherwise the
+  // worker reaches the live session through the host (Claude Code's session messaging, Codex's thread queue).
   if (f.platform === "opencode") return { how: "idle" }
   if (f.platform === "claude-code" && f.listening) return { how: "idle" }
-  return { how: "none", reason: "host_cannot_wake" }
+  return f.workerAlive && !f.failedRecently ? { how: "idle" } : { how: "none", reason: "host_cannot_wake" }
 }
 
 // §7.5: the thread's open items as one order: the new ones (state open), those with a `due` first, earliest first, the rest
@@ -527,6 +533,7 @@ export class PortService {
     const decision = decideWake({
       explicit: open.some(i => i.explicit === 1), platform: agent.platform, session, listening: this.dispatch.listening(agentID), workerAlive: this.workerAlive(agent.platform),
       wakesLastHour: this.repo.countPortWakes(agentID, now - HOUR), guard: this.config.wakesPerHour, resume: this.config.resume,
+      failedRecently: this.repo.listPortWakes({ agent_id: agentID, state: "failed" }, 200).some(w => (w.finished_at ?? 0) > now - WAKE_RETRY_MS),
     })
     const row: PortWakeRow = {
       id: portWakeID(), agent_id: agentID, order_no: this.repo.nextPortOrderNo(agentID), how: decision.how,
@@ -560,7 +567,8 @@ export class PortService {
     }
     let waked = false
     for (const wake of this.repo.listPortWakes({ agent_id: agentID, state: "queued" }, 10)) waked = this.repo.movePortWake(wake.id, ["queued"], "done", null, now) || waked
-    if (moved.length > 0 && !waked) this.repo.insertPortWake({ id: portWakeID(), agent_id: agentID, order_no: orderNo, how: "none", cache: "unknown", state: "done", reason: via, text: "", created_at: now, started_at: null, finished_at: now })
+    // Given with no wake (at the thread's own prompt): recorded as such. A wake the worker is carrying out is its own record.
+    if (moved.length > 0 && !waked && via !== "port.live" && via !== "port.resume") this.repo.insertPortWake({ id: portWakeID(), agent_id: agentID, order_no: orderNo, how: "none", cache: "unknown", state: "done", reason: via, text: "", created_at: now, started_at: null, finished_at: now })
     this.putSelfField(agentID, "work_order", JSON.stringify(this.orderItems(agentID).map(i => ({ id: `w${i.no}`, kind: i.kind, from: i.from, room: i.room, subspace_id: i.subspace_id, need: i.need, state: i.state }))), now)
     if (text) this.count?.(agentID, "work_order", Math.ceil(text.length / 4))
     if (waked) this.count?.(agentID, "port_wake", 0)
@@ -574,23 +582,36 @@ export class PortService {
   }
 
   // ---- Wakes the worker carries out: resuming a closed session (§7.6) ----
+  // The wakes the worker carries out: a closed session is resumed; an open idle one that neither a plugin nor a waiting
+  // hook reaches is given the order live, through the host. Either way the order is the prompt of the turn.
   claimWakes(platform: Platform): PortWakeClaim[] {
     this.workerSeen(platform)
-    if (!this.config.enabled || !this.config.resume) return []
+    if (!this.config.enabled) return []
     const now = this.clock()
     const out: PortWakeClaim[] = []
-    for (const wake of this.repo.listPortWakes({ state: "queued", platform, how: "resume" }, 10)) {
+    for (const wake of this.repo.listPortWakes({ state: "queued", platform }, 20)) {
       const agent = this.repo.getAgent(wake.agent_id)
-      if (!agent) continue
-      // One writer only: a session seen again since the decision is open somewhere, so the notice goes the usual way.
-      if (!this.closed(agent)) { this.repo.movePortWake(wake.id, ["queued"], "held", "session_open", now); this.notify(agent.id, now); continue }
+      if (!agent || wake.how === "none") continue
+      const session = this.session(agent, now)
+      let how: PortWakeClaim["how"]
+      if (wake.how === "resume") {
+        if (!this.config.resume) continue
+        // One writer only: a session seen again since the decision is open somewhere, so the notice goes the usual way.
+        if (session !== "closed") { this.repo.movePortWake(wake.id, ["queued"], "held", "session_open", now); this.notify(agent.id, now); continue }
+        how = "resume"
+      } else {
+        // OpenCode's plugin, a running turn's hooks and Claude Code's waiting hook take the notice themselves.
+        if (platform === "opencode" || session === "in_turn" || this.dispatch.listening(agent.id)) continue
+        if (session === "closed") { this.repo.movePortWake(wake.id, ["queued"], "held", "session_closed", now); this.notify(agent.id, now); continue }
+        how = "live"
+      }
       const notice = this.pendingNotice(agent.id)
       const text = this.noticeText(agent.id)
       if (!notice || !text) { this.repo.movePortWake(wake.id, ["queued"], "done", "nothing_owed", now); continue }
       if (!this.repo.movePortWake(wake.id, ["queued"], "running", null, now)) continue
-      // The order is the prompt of the resumed turn; the notice is not given a second time through a hook.
-      try { this.dispatch.markDelivered(notice.id, agent.id, "port.resume") } catch { /* delivered meanwhile */ }
-      out.push({ wake_id: wake.id, agent_id: agent.id, host_session_id: agent.host_session_id, directory: agent.directory, text })
+      // The order is the prompt of the woken turn; the notice is not given a second time through a hook.
+      try { this.dispatch.markDelivered(notice.id, agent.id, how === "live" ? "port.live" : "port.resume") } catch { /* delivered meanwhile */ }
+      out.push({ wake_id: wake.id, how, agent_id: agent.id, host_session_id: agent.host_session_id, directory: agent.directory, text })
     }
     return out
   }
@@ -598,8 +619,13 @@ export class PortService {
     const now = this.clock()
     const wake = this.repo.getPortWake(wakeID)
     if (!wake || !this.repo.movePortWake(wakeID, ["running"], outcome.ok ? "done" : "failed", outcome.reason ?? null, now)) return false
-    this.ledger.append({ type: outcome.ok ? "port.wake_done" : "port.wake_failed", actor: "system", subject_kind: "agent", subject_id: wake.agent_id, now, payload: { how: wake.how, ...(outcome.reason ? { reason: outcome.reason } : {}) } })
+    this.repo.transaction(() => {
+      this.ledger.append({ type: outcome.ok ? "port.wake_done" : "port.wake_failed", actor: "system", subject_kind: "agent", subject_id: wake.agent_id, now, payload: { how: wake.how, ...(outcome.reason ? { reason: outcome.reason } : {}) } })
+      // The order never reached the thread: its items are open again, and are given at the thread's own next prompt.
+      if (!outcome.ok) for (const item of this.repo.listPortItems({ agent_id: wake.agent_id, states: ["ordered"] }, PORT_OPEN_ITEMS_MAX)) if ((item.ordered_at ?? 0) >= (wake.started_at ?? now)) this.repo.movePortItem(item.id, ["ordered"], "open", {}, now)
+    })
     this.count?.(wake.agent_id, "port_wake", outcome.input_tokens + outcome.output_tokens)
+    if (!outcome.ok) this.notify(wake.agent_id, now)
     return true
   }
 
@@ -760,12 +786,16 @@ export class PortService {
   }
 
   // For the owner's dashboard: metadata only, never a `need` or trail text.
-  overview(): { jobs: { id: string; agent: string; state: string; asked_by: string; input_tokens: number; output_tokens: number; created_at: number }[]; items: { id: string; agent: string; from: string; kind: string; state: string; created_at: number }[]; wakes: { agent: string; how: string; cache: string; state: string; reason: string | null; created_at: number }[]; share: ReturnType<PortService["share"]> } {
+  overview(): { jobs: { id: string; agent: string; state: string; asked_by: string; input_tokens: number; output_tokens: number; created_at: number }[]; items: { id: string; agent: string; from: string; kind: string; state: string; created_at: number }[]; wakes: { agent: string; how: string; cache: string; state: string; reason: string | null; created_at: number; ms: number | null; woke: boolean }[]; share: ReturnType<PortService["share"]> } {
     const since = this.clock() - 24 * HOUR
     return {
       jobs: this.repo.listPortJobs({ since }, 200).map(j => ({ id: j.id, agent: this.handle(j.agent_id), state: j.state, asked_by: j.asked_by, input_tokens: j.input_tokens, output_tokens: j.output_tokens, created_at: j.created_at })),
       items: this.repo.listPortItems({}, 500).filter(i => i.created_at >= since || i.state !== "replied").map(i => ({ id: `w${i.no}`, agent: this.handle(i.agent_id), from: this.handle(i.from_agent), kind: i.kind, state: i.state, created_at: i.created_at })),
-      wakes: this.repo.listPortWakes({}, 500).filter(w => w.created_at >= since).map(w => ({ agent: this.handle(w.agent_id), how: w.how, cache: w.cache, state: w.state, reason: w.reason, created_at: w.created_at })),
+      wakes: this.repo.listPortWakes({}, 500).filter(w => w.created_at >= since).map(w => {
+        // The sign a wake worked: the thread's hooks reported a turn starting after it. `ms` is decision to delivery.
+        const turn = this.repo.getAgentTurn(w.agent_id)
+        return { agent: this.handle(w.agent_id), how: w.how, cache: w.cache, state: w.state, reason: w.reason, created_at: w.created_at, ms: w.state === "done" && w.finished_at !== null ? w.finished_at - w.created_at : null, woke: w.state === "done" && (turn?.started_at ?? 0) >= w.created_at }
+      }),
       share: this.share(),
     }
   }

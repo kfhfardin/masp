@@ -156,8 +156,9 @@ export const PortJobOutcome = z.object({
 })
 export type PortJobOutcome = z.infer<typeof PortJobOutcome>
 
-// A wake the worker carries out by resuming the thread's own closed session (§7.6).
-export const PortWakeClaim = z.object({ wake_id: z.string(), agent_id: z.string(), host_session_id: z.string(), directory: z.string(), text: z.string() })
+// A wake the worker carries out (§7.6): `resume` restarts the thread's own closed session with the order; `live` gives the
+// order to its open, idle session through the host.
+export const PortWakeClaim = z.object({ wake_id: z.string(), how: z.enum(["resume", "live"]).default("resume"), agent_id: z.string(), host_session_id: z.string(), directory: z.string(), text: z.string() })
 export type PortWakeClaim = z.infer<typeof PortWakeClaim>
 export const PortWakeOutcome = z.object({ ok: z.boolean(), reason: z.string().max(200).optional(), input_tokens: z.number().int().min(0).default(0), output_tokens: z.number().int().min(0).default(0) })
 export type PortWakeOutcome = z.infer<typeof PortWakeOutcome>

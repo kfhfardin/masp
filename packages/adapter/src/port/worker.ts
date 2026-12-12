@@ -20,6 +20,9 @@ export interface Host {
   port(claim: PortJobClaim, prompt: string, ctx: Ctx): Promise<Run>
   // The thread's own closed session, resumed with `text` as the prompt.
   resume(wake: PortWakeClaim, ctx: Ctx): Promise<Run>
+  // The thread's open, idle session, given `text` through the host so that it starts a turn by itself. Hosts whose own
+  // adapter starts the turn (OpenCode's plugin) have none.
+  live?(wake: PortWakeClaim, ctx: Ctx): Promise<Run>
 }
 export interface Ctx { data: string; server: string; env: NodeJS.ProcessEnv; scratch: string }
 
@@ -60,7 +63,55 @@ function claudeRun(ran: Ran): Run {
     ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "claude") }), ...detail(ran),
   }
 }
+// A running Claude Code session registers a message channel in its own session list (`sessions/<pid>.json`). The address
+// of the channel is unique to the session, where a session's name is not.
+export function claudeChannel(env: NodeJS.ProcessEnv, sessionID: string): string | undefined {
+  const dir = join(env.CLAUDE_CONFIG_DIR ?? join(home(env), ".claude"), "sessions")
+  let names: string[]
+  try { names = readdirSync(dir) } catch { return undefined }
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue
+    try {
+      const s = JSON.parse(readFileSync(join(dir, name), "utf8")) as { pid?: unknown; sessionId?: unknown; messagingSocketPath?: unknown }
+      if (s.sessionId !== sessionID || typeof s.messagingSocketPath !== "string" || typeof s.pid !== "number") continue
+      try { process.kill(s.pid, 0) } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EPERM") continue }
+      return `uds:${s.messagingSocketPath}`
+    } catch { /* not a session record */ }
+  }
+  return undefined
+}
+// Whether the one SendMessage call of a sender session went through, from its `stream-json` output. Pure.
+export function claudeSent(stdout: string): { sent: boolean; input_tokens: number; output_tokens: number } {
+  let sent = false, input = 0, output = 0
+  for (const line of stdout.split("\n")) {
+    if (!line.trim().startsWith("{")) continue
+    try {
+      const e = JSON.parse(line) as { type?: string; usage?: Record<string, unknown>; message?: { content?: unknown } }
+      if (e.type === "result" && e.usage) { input = num(e.usage.input_tokens) + num(e.usage.cache_creation_input_tokens) + num(e.usage.cache_read_input_tokens); output = num(e.usage.output_tokens) }
+      if (e.type !== "user" || !Array.isArray(e.message?.content)) continue
+      for (const part of e.message.content as { type?: string; is_error?: unknown; content?: unknown }[]) {
+        if (part.type !== "tool_result") continue
+        sent = part.is_error !== true && !/not reachable|no agent named|failed/i.test(JSON.stringify(part.content ?? ""))
+      }
+    } catch { /* not an event line */ }
+  }
+  return { sent, input_tokens: input, output_tokens: output }
+}
+const CLAUDE_SENDER = "You deliver one message. Call SendMessage once, to the given recipient, with the given text exactly as written. Then stop. Write nothing else."
 const claude: Host = {
+  // Claude Code has no command that sends into a session; its SendMessage tool does. So one small session with that tool
+  // alone, and none of the default prompt, carries the order to the thread's channel. The thread starts a turn by itself.
+  async live(wake, ctx) {
+    const bin = claudeBin(ctx.env)
+    if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "claude_not_found" }
+    const to = claudeChannel(ctx.env, wake.host_session_id)
+    if (!to) return { output: "", input_tokens: 0, output_tokens: 0, error: "session_not_open" }
+    const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", ctx.env.MASP_PORT_CLAUDE_MODEL ?? "haiku", "--setting-sources", "project", "--strict-mcp-config",
+      "--tools", "SendMessage", "--allowedTools", "SendMessage", "--disable-slash-commands", "--no-session-persistence", "--system-prompt", CLAUDE_SENDER]
+    const ran = await exec(bin, args, { cwd: cwdOf(wake.directory), env: portEnv(ctx, wake), input: `Recipient: ${to}\nText:\n${wake.text}`, timeoutMs: 120_000 })
+    const got = claudeSent(ran.stdout)
+    return { output: "", input_tokens: got.input_tokens, output_tokens: got.output_tokens, ...(got.sent ? {} : { error: ran.code === 0 && !ran.timedOut ? "live_not_delivered" : fail(ran, "claude") }), ...(got.sent ? {} : { detail: `${ran.stderr.slice(-800)}\n--- stdout ---\n${ran.stdout.slice(-2400)}` }) }
+  },
   async port(claim, prompt, ctx) {
     const bin = claudeBin(ctx.env)
     if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "claude_not_found" }
@@ -106,7 +157,67 @@ function codexRun(ran: Ran, last: string): Run {
   return { output: text, input_tokens: input, output_tokens: output, ...(ran.code === 0 && !ran.timedOut ? {} : { error: fail(ran, "codex") }), ...detail(ran) }
 }
 const toml = (path: string) => JSON.stringify(path.replace(/\\/g, "/"))
+// One engine of the same Codex store, spoken to over its standard streams (`codex app-server`), for the calls a wake needs.
+async function codexEngine<T>(bin: string, env: NodeJS.ProcessEnv, cwd: string, work: (call: (method: string, params: unknown) => Promise<unknown>) => Promise<T>): Promise<T> {
+  const cmd = command(bin, ["app-server"])
+  const child = spawn(cmd.file, cmd.args, { cwd, env, windowsHide: true, windowsVerbatimArguments: cmd.verbatim ?? false, stdio: ["pipe", "pipe", "ignore"] })
+  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+  let buf = "", id = 0
+  const stop = (why: string) => { for (const p of pending.values()) p.reject(new Error(why)); pending.clear() }
+  child.on("error", () => stop("codex_not_started"))
+  child.on("close", () => stop("codex_engine_closed"))
+  child.stdin.on("error", () => undefined)
+  child.stdout.on("data", (d) => {
+    buf += String(d)
+    for (let at = buf.indexOf("\n"); at >= 0; at = buf.indexOf("\n")) {
+      const line = buf.slice(0, at); buf = buf.slice(at + 1)
+      try {
+        const m = JSON.parse(line) as { id?: number; result?: unknown; error?: { message?: string } }
+        const p = m.id === undefined ? undefined : pending.get(m.id)
+        if (!p) continue
+        pending.delete(m.id!)
+        if (m.error) p.reject(new Error(m.error.message ?? "codex_error")); else p.resolve(m.result)
+      } catch { /* not a message */ }
+    }
+  })
+  const call = (method: string, params: unknown) => new Promise<unknown>((resolve, reject) => {
+    const n = ++id
+    const timer = setTimeout(() => { pending.delete(n); reject(new Error("codex_engine_timeout")) }, 30_000)
+    pending.set(n, { resolve: (v) => { clearTimeout(timer); resolve(v) }, reject: (e) => { clearTimeout(timer); reject(e) } })
+    child.stdin.write(JSON.stringify({ id: n, method, params }) + "\n")
+  })
+  try {
+    await call("initialize", { clientInfo: { name: "masp_port", version: "0.1.0" }, capabilities: { experimentalApi: true } })
+    child.stdin.write('{"method":"initialized","params":{}}\n')
+    return await work(call)
+  } finally { child.kill() }
+}
+// How long the engine that holds a thread is given to take a queued order before it is withdrawn.
+const CODEX_QUEUE_WAIT_MS = 20_000
 const codex: Host = {
+  // Codex keeps a queue of submissions for each thread, shared by every engine of the store. The order is put there; the
+  // engine that has the thread open (the desktop app, a terminal session) starts the turn itself: one writer, its own cache.
+  // When no engine takes it the order is withdrawn, so nothing is left to run unattended later.
+  async live(wake, ctx) {
+    const [, storeID, thread] = /^cx:([^:]+):(.+)$/.exec(wake.host_session_id) ?? []
+    const store = codexStore(ctx.data, storeID)
+    const bin = ctx.env.MASP_PORT_CODEX_BIN ?? ctx.env.CODEX_BIN ?? store?.binary
+    if (!bin || !store || !thread) return { output: "", input_tokens: 0, output_tokens: 0, error: "codex_not_found" }
+    const none = { output: "", input_tokens: 0, output_tokens: 0 }
+    try {
+      return await codexEngine(bin, { ...ctx.env, CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }, cwdOf(wake.directory), async (call) => {
+        const added = await call("thread/queue/add", { threadId: thread, clientUserMessageId: wake.wake_id, input: [{ type: "text", text: wake.text, text_elements: [] }] }) as { queuedSubmission: { id: string } }
+        const queued = async () => ((await call("thread/queue/list", { threadId: thread })) as { data: { id: string }[] }).data.some(q => q.id === added.queuedSubmission.id)
+        for (const end = Date.now() + CODEX_QUEUE_WAIT_MS; Date.now() < end;) {
+          await new Promise(r => setTimeout(r, 500))
+          if (!await queued()) return none
+        }
+        const gone = await call("thread/queue/delete", { threadId: thread, queuedSubmissionId: added.queuedSubmission.id }) as { deleted: boolean }
+        // Taken in the last moment: the delete found nothing.
+        return gone.deleted ? { ...none, error: "live_not_taken" } : none
+      })
+    } catch (e) { return { ...none, error: "live_failed", detail: String((e as Error).message).slice(0, 400) } }
+  },
   async port(claim, prompt, ctx) {
     const store = codexStore(ctx.data, /^cx:([^:]+):/.exec(claim.host_session_id)?.[1])
     const bin = ctx.env.MASP_PORT_CODEX_BIN ?? ctx.env.CODEX_BIN ?? store?.binary
@@ -227,7 +338,8 @@ export async function portRound(data: string, server: string, env: NodeJS.Proces
     for (const wake of await portWakes(server, platform, headers)) {
       track((async () => {
         let run: Run
-        try { run = await hosts[platform].resume(wake, ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
+        const host = hosts[platform]
+        try { run = wake.how === "live" ? await (host.live?.(wake, ctx) ?? Promise.resolve({ output: "", input_tokens: 0, output_tokens: 0, error: "live_not_supported" })) : await host.resume(wake, ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
         if (run.error) note(scratch, { wake: wake.wake_id, platform, error: run.error, detail: run.detail })
         else if (env.MASP_PORT_DEBUG) note(scratch, { wake: wake.wake_id, platform, output: run.output.slice(-1500) })
         const outcome: PortWakeOutcome = { ok: !run.error, input_tokens: run.input_tokens, output_tokens: run.output_tokens, ...(run.error ? { reason: run.error } : {}) }

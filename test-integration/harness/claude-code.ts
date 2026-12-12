@@ -61,6 +61,20 @@ if (argv.includes("-p")) {
   for await (const chunk of process.stdin) prompt += String(chunk)
   const log = (entry) => appendFileSync(${JSON.stringify(join(bin, "port.log"))}, JSON.stringify({ argv, port_session: process.env.MASP_PORT_SESSION ?? null, ...entry }) + "\\n")
   const value = (flag) => argv[argv.indexOf(flag) + 1]
+  if (value("--tools") === "SendMessage") {
+    // The sender of a live wake: the order goes to the channel of an open session, which then runs a turn with it.
+    const { readdirSync } = await import("node:fs")
+    const { join } = await import("node:path")
+    const to = /^Recipient: uds:(.+)$/m.exec(prompt)?.[1]
+    const mark = "Text:" + String.fromCharCode(10)
+    const order = prompt.slice(prompt.indexOf(mark) + mark.length)
+    const dir = join(process.env.CLAUDE_CONFIG_DIR, "sessions")
+    const open = readdirSync(dir).map((n) => JSON.parse(readFileSync(join(dir, n), "utf8"))).find((s) => s.messagingSocketPath === to)
+    console.log(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", is_error: !open, content: open ? "sent" : "No agent named '" + to + "' is reachable" }] } }))
+    console.log(JSON.stringify({ type: "result", result: "", usage: { input_tokens: 4, cache_creation_input_tokens: 0, cache_read_input_tokens: 10000, output_tokens: 60 } }))
+    if (open) await runResume(open.sessionId, order, { ...process.env, MASP_PORT_SESSION: "", MASP_PORT_AGENT: "" }, "", log, false)
+    process.exit(0)
+  }
   const resumed = argv.includes("--resume")
   const text = resumed ? await runResume(value("--resume"), prompt, process.env, "", log) : await runPort(prompt, value("--mcp-config"), log)
   if (text === undefined) process.exit(3)
@@ -261,7 +275,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     const file = join(this.home, "bin", "port.log")
     return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }) : []
   }
-  async endSession(s: HostSession): Promise<void> { this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "SessionEnd", reason: "other" }) }
+  async endSession(s: HostSession): Promise<void> { rmSync(join(this.configDir, "sessions", `${s.id}.json`), { force: true }); this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "SessionEnd", reason: "other" }) }
   async toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void> {
     // What the model wrote around the step is in the transcript, as Claude Code records it.
     mkdirSync(dirname(this.transcriptPath(s)), { recursive: true })
@@ -306,6 +320,9 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     const s: HostSession = { id: randomUUID(), directory }
     const out = this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: directory, hook_event_name: "SessionStart", source: "startup", model: "claude-opus-5", session_title: title })
     this.lastContext.set(s.id, ClaudeCodeRig.context(out))
+    // An open session is in Claude Code's own session list, with the channel other sessions reach it by.
+    mkdirSync(join(this.configDir, "sessions"), { recursive: true })
+    writeFileSync(join(this.configDir, "sessions", `${s.id}.json`), JSON.stringify({ pid: process.pid, sessionId: s.id, messagingSocketPath: `fake-channel-${s.id}` }))
     return s
   }
 
