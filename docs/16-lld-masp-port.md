@@ -346,7 +346,7 @@ A job's context is the fixed text, the brief and the question. The Port reads a 
 - **One wake, everything owed.** A wake carries the whole work order. An item that arrives before the wake starts joins it.
 - **At the tail, never in the prefix** (§6).
 - **A guard against loops, not a budget.** At most `MASP_WAKES_PER_HOUR` (default 6) wakes of one thread an hour, warm or cold counted alike, so two Agents cannot wake each other without end. Past it the items wait for the thread's next turn, the receipt says `held: wake_guard`, and the dashboard shows it. The tokens of a woken turn count in LLD 14's per-Agent `room` budget.
-- **How each host is woken when idle.** OpenCode starts a turn of its own session (`opencode.synthetic`). Claude Code uses the asynchronous rewake hook of LLD 14 (`hook --rewake`, I71; S11). Codex has no safe way today: LLD 13 §7.4 excluded `turn/start` from a second app-server. Spike S10 tests `turn/start` through the app-server that already holds the thread. Until it passes, an idle open Codex thread gets the order at its next prompt, the receipt says `held: host_cannot_wake`, and the Port carries the conversation meanwhile (§10).
+- **How each host is woken when idle.** One rule for every host: the order is the prompt of a turn nobody typed, in the thread's own open session. OpenCode's plugin starts the turn (`opencode.synthetic`). On Claude Code the rewake hook of LLD 14, while it is waiting, is handed the order with no model call; otherwise the worker sends the order to the session's own message channel (Claude Code's session-to-session messaging), and the session starts a turn. On Codex the worker puts the order in the thread's queue (`thread/queue/add`); the engine that holds the thread, the desktop app or a terminal session, starts the turn itself. When the worker cannot reach the session (no engine takes the queued order within 20 seconds, the Claude Code session is not in the host's session list) the order is withdrawn, the receipt says `held: host_cannot_wake`, the order is given at the thread's next prompt, and the worker does not try that thread again for ten minutes. See §19.6.
 
 **Waking a closed thread, as a user would.** A user brings a closed session back by opening it and typing. The worker does the same: it resumes the thread's own session with the work order as the prompt. The thread then runs a normal turn as itself, with its full context, its own model and its own tools.
 
@@ -573,7 +573,7 @@ Where a Port is not used: the thread is in a waiting read or in a turn on a host
 ## 10. Host limits
 
 - **Claude Code.** `--bare` cannot be used with a subscription, so a Port session relies on MASP's own hooks standing down by the environment marker. Other plugins' hooks still run inside a Port session (S1). The text between steps is only in the transcript, whose format is internal (S13); without it the trail has steps and each turn's final message.
-- **Codex.** No single flag turns hooks off for one run; the configuration override is to be confirmed (S2). An idle open thread cannot be woken until S10 passes: its order waits for its next prompt, with `held: host_cannot_wake`. A closed thread can be resumed. The transcript limit is the same as Claude Code's.
+- **Codex.** No single flag turns hooks off for one run; the configuration override is to be confirmed (S2). An idle open thread is woken through its queue (§7.6, §19.6); when no engine holds it, its order waits for its next prompt, with `held: host_cannot_wake`. A closed thread can be resumed. The transcript limit is the same as Claude Code's.
 - **OpenCode.** Plugin hooks fire in plugin-created sessions, so MASP's filter by agent. The Port and the resume need a running OpenCode process until S14 finds a start from the worker: `held: host_not_running`.
 - **Every host.** A Port answers in seconds, not at once. A wake or a resume needs the machine on and the worker running.
 
@@ -581,7 +581,7 @@ Where a Port is not used: the thread is in a waiting read or in a turn on a host
 
 Options A, B and E to H of §4, with the reasons given there. Two more:
 
-- **Wake Claude Code and Codex when idle** (Concord's approach: a plugin monitor on Claude Code, `turn/start` through the Codex app-server). It delivers into the main thread, so it keeps the cost of §1, and LLD 13 excluded the Codex route. As the way to deliver every message it stays rejected. **For the items a Port defers it is adopted (owner, 2026-12-07)**, under the rule of §7.6: the Port makes most wakes unnecessary, and the rest are for explicit asks only, one wake for the whole order. On Codex the route waits for S10.
+- **Wake Claude Code and Codex when idle** (Concord's approach: a plugin monitor on Claude Code, `turn/start` through the Codex app-server). It delivers into the main thread, so it keeps the cost of §1, and LLD 13 excluded the Codex route. As the way to deliver every message it stays rejected. **For the items a Port defers it is adopted (owner, 2026-12-07)**, under the rule of §7.6: the Port makes most wakes unnecessary, and the rest are for explicit asks only, one wake for the whole order. Both routes are built (§19.6).
 - **A Port that only answers, with no MASP tool** (the first draft): the launcher posts one structured result and the Port can call nothing. It is smaller and a misled Port can do almost nothing. Dropped on the owner's direction: the Port must be able to do everything the thread does in MASP, with the same security. Q12 keeps a narrower setting available.
 
 ## 12. Wire, data and documentation
@@ -608,7 +608,7 @@ Integration, status **pending**:
 | I83 (`adapters/`, all three) | **The main thread across a Port job**: its next model request has the same prefix as before, with the digest only at the tail; no turn was started; its transcript is unchanged. With LLD 15 built: a connector shared during the job arrives as the last line of that same notice | Nothing was added, started or rewritten |
 | I84 (`adapters/`, all three) | The Port does the thread's MASP work: joins an invited room, reads and writes sealed content, takes a secret into the thread's vault and hands one to a room member; every record is the thread's with `via: "port"`; its key is refused outside its thread's rights and after the Port ends; a request to edit a file is left for the thread; an injected instruction to send a credential to a non-member fails. With LLD 15 built: the Port finds and calls a read-only tool of a connector shared after its thread's last prompt, leaves a writing tool for the thread, and passes a request to share its thread's connector to the thread through the digest, sharing nothing itself by default | Full function with the thread's own security, and its limits |
 | I85 | A Port session is registered as kind `port` under its thread, not as a new thread; it gets no Port of its own; two Ports converse inside the room and job limits and stop at them; usage is metered apart | No recursion, bounded Port-to-Port exchange |
-| I91 (`adapters/`, all three) | **Waking when needed.** The Port defers a request for work: a warm idle thread is woken at once with the item at the tail of its context; a cold one over the floor is woken at once too (owner, 2026-12-11); items that arrive together make one wake; a general sweep wakes nobody, and one marked `SEVERITY: high` wakes only the thread whose Port's check passes; past the loop guard the item waits for the next turn; the woken thread answers in the room. On Codex, until S10 passes: `held: host_cannot_wake` and delivery at the next prompt | Wakes only when needed, at the cheapest moment, and never a broken prefix |
+| I91 (`adapters/`, all three) | **Waking when needed.** The Port defers a request for work: a warm idle thread is woken at once with the item at the tail of its context; a cold one over the floor is woken at once too (owner, 2026-12-11); items that arrive together make one wake; a general sweep wakes nobody, and one marked `SEVERITY: high` wakes only the thread whose Port's check passes; past the loop guard the item waits for the next turn; the woken thread answers in the room. Every host wakes an idle open thread: OpenCode by its plugin, Claude Code by the worker's message or the waiting hook, Codex through the thread's queue | Wakes only when needed, at the cheapest moment, and never a broken prefix |
 | I92 (`adapters/`, all three) | **No user step.** Two idle threads on two hosts and a third Agent: a room is opened, invitations are joined by Ports, questions are answered via port, a request for work wakes its thread, a secret is handed over. No human input at any point, no host permission prompt, and every message's receipt reaches a final state of §7.7 within its deadline | Agents find and talk to each other through rooms with no person in the loop |
 | I93 (`adapters/`, all three) | **The board.** Auto posts from the header and the paths of a turn, with no model call; an update an Agent writes with `masp_subspace_say {subspace_id: "board"}`; the view (one line per Agent, the caps, `since`); `board:all`; sealed at rest, metadata only for the owner; nothing added to any context but the fixed line, given once; the conditions `board_auto`, `board_post` and `board_read` counted | A shared picture of the work at almost no token cost |
 | I94 (`adapters/`, all three) | **Talking in the general space.** An Agent asks everyone on the board: no one is woken and no Port job is queued. It asks one Agent by handle: that Agent's Port answers, marked via port. The two agree there to work together; one opens a room, the other (or its Port) joins at once, and a third Agent of the space sees the line and asks to join. No human input at any step, and the `board_say` and `port` conditions are counted | Agents find each other and start their own collaboration in the open, with no user step |
@@ -660,7 +660,7 @@ Integration, status **pending**:
 | Q15 | May a Port share its thread's connector when another Agent asks for it | Not by default: the thread does it at its next turn, still with no human. `MASP_PORT_SHARE=port` allows it. The Port keeps every other MASP function, including taking a global secret |
 | Q16 | Build order with LLD 15, since the two are not built in parallel | LLD 15's phase 1 first (schema v11, 25 tools), then this design (v13) with the Port built on 25 tools from the start, then LLD 15's phase 2. Phase 0 here writes no product code and can run before either |
 | Q17 | The wake rule (§7.6): an explicit ask wakes at once whatever the time or context size; a general sweep wakes nobody unless marked `SEVERITY: high` and the Port's check passes; a loop guard of 6 wakes a thread an hour | **Decided (owner, 2026-12-11): yes.** The guard stays at 6 and scales with `MASP_WAKES_PER_HOUR` |
-| Q18 | On Codex, wake through the desktop's own app-server if S10 passes | Yes if S10 passes; otherwise `held: host_cannot_wake` and the Port carries the conversation |
+| Q18 | On Codex, wake through the desktop's own app-server if S10 passes | **Decided by the build (2026-12-12):** through the thread's queue, which any engine of the store can write and the holding engine runs (§19.6). No second writer, and the desktop's app-server is not touched |
 | Q19 | A board per space and one for all, read through the reserved names `"board"` and `"board:all"` (a tool-text change in LLD 15's release) | Yes |
 | Q20 | What MASP posts by itself: the header, the paths and branch of each turn, and the final message's first line where a host exposes it | Yes to the header and paths. The final line only after S9, since it is the model's own text |
 | Q21 | A message on the board with no `to` is pushed to no one (read when an Agent chooses); one with `to` is delivered like a room message | Yes: a busy board then costs only its readers |
@@ -775,7 +775,8 @@ Tests: I81 and I85 on the server; I82, I83, I84, I91, I93, I94, I97, I98 and I99
 | S3, S14 (OpenCode 2.2.0) | `opencode run --standalone --format json --file <prompt>` starts a private server, loads the plugin and needs no OpenCode running: **a Port can be started with OpenCode closed.** The session it creates stays in OpenCode's own list, so it is titled `MASP port` and never registered as a thread |
 | S9, S13 | Claude Code: the model's text is read from the transcript's assistant records at each PostToolUse and Stop. Codex: there is no hook for a tool call; the steps and the text of a turn are read from the rollout when the turn ends. OpenCode: `session.tool.input.*` and `session.text.ended` give both as they happen |
 | S16 (one writer) | Codex refuses a resume of a thread another engine holds: `thread … already has an active writer`. Claude Code and OpenCode have no such check that was found; there MainSpace resumes only a session whose host reported it ended and that has not been seen since |
-| S10 (Codex idle wake), S5 (cache on a real session), S6, S8, S11 beyond the rewake window, S12, S15 | Not run |
+| S10 (Codex idle wake) | Run on 2026-12-12: see §19.6 |
+| S5 (cache on a real session), S6, S8, S12, S15 | Not run |
 
 ### 19.3 Where the build differs
 
@@ -789,7 +790,7 @@ Tests: I81 and I85 on the server; I82, I83, I84, I91, I93, I94, I97, I98 and I99
 | Two Ports stop "after 4 exchanges" (§7.12) | After four messages in a row that Ports wrote in a room, the next is held for its thread (`held: sweep`) |
 | A question that was settled while it waited | It is dropped before a job starts (a message the thread read meanwhile, an invitation already answered); a job with nothing left ends as `expired` with no session |
 | "In a turn" (§7.6) | A host that has reported a turn's start and end decides it; before that, a session seen within two minutes on Claude Code or Codex is taken to be in a turn |
-| An idle Claude Code session is woken by the rewake hook (§7.6) | Only while that hook is waiting, which Claude Code arms at each Stop for about 9.5 minutes. An idle session older than that is `held: host_cannot_wake` until its next prompt or until it is closed (then it is resumed). MainSpace knows a hook is waiting by its long-poll |
+| An idle Claude Code session is woken by the rewake hook (§7.6) | While that hook is waiting (Claude Code arms it at each Stop for about 9.5 minutes) it is handed the order, with no model call. After that the worker sends the order to the open session's message channel (§19.6). MainSpace knows a hook is waiting by its long-poll |
 | Status entries (§7.7) | System messages with `status_item`; a view shows the newest of each item, the history keeps all. `in_progress` entries are rewritten at most every five minutes |
 | MASP's own board line comes from the adapter and `git` (§7.9) | MainSpace writes it at the end of a turn from the Agent's header and the paths its hooks reported. The branch and `git` status are not read (S12 was not run) |
 | The Port's connector calls and the tool-change line in the one notice (§7.4, §7.8) | A Port's `masp_tool_call` is refused unless the connector marks the tool read-only (`PORT_READ_ONLY`), and `masp_tool_share` is refused (`PORT_CANNOT_SHARE`). The brief has no common-tools line yet. LLD 15's tool-change line stays its own notice, given at the same prompt |
@@ -800,12 +801,47 @@ Tests: I81 and I85 on the server; I82, I83, I84, I91, I93, I94, I97, I98 and I99
 
 ### 19.4 Host limits as built
 
-- **Codex.** An idle open thread cannot be woken (`held: host_cannot_wake`). Its steps are known at the end of a turn, not as they happen. A closed thread is resumed with `codex exec resume <thread> <order>`.
-- **Claude Code.** An idle open session can be woken only inside the rewake hook's window. The resume of a closed session is `claude -p --resume <id>` with the order on stdin; it runs with the user's normal settings, so MASP's hooks see the turn.
+- **Codex.** An idle open thread is woken only while some engine holds it (the desktop app, a terminal session): the queued order is taken by that engine. With none, `held: host_cannot_wake`. The Codex rig of the tests runs no hooks of its own, so the turn-start report of a queued turn is proved on Claude Code only. Its steps are known at the end of a turn, not as they happen. A closed thread is resumed with `codex exec resume <thread> <order>`.
+- **Claude Code.** Outside the rewake hook's window the wake costs one small model call (the sender session), because Claude Code has no command that sends into a session; its SendMessage tool does. It was proved on background sessions (`claude --bg`), which register the same channel as a terminal window; no test sent into a user's terminal window. The resume of a closed session is `claude -p --resume <id>` with the order on stdin; it runs with the user's normal settings, so MASP's hooks see the turn.
 - **OpenCode, a closed session.** OpenCode tells a plugin of no session end, so the adapter never reports one. With OpenCode running, an idle session is woken through it. With OpenCode not running, MainSpace does not know the session is closed: the work order waits, marked to wake, until OpenCode is opened again. The resume path (`opencode run --session`) is built and tested (I99, where the test reports the end itself) but nothing triggers it on a real OpenCode yet. Detecting that no OpenCode is running belongs to the worker and is not built.
 - **OpenCode.** Under Code Mode every tool call is one `execute`; a step's target is the start of its code. The Port's notice that starts no turn is appended to the user's next prompt by the plugin's prompt hook (it becomes part of that message), since steering it into a turn depended on the poll landing while the turn ran.
 - **Windows.** The watcher is started at login from the Startup folder and is not restarted if it exits (macOS and Linux restart it). Without it no Port starts, and messages follow the earlier rules.
 
 ### 19.5 Not built
 
-The fork mode (§7.13) and the standing subagent (§7.14); spikes S5, S6, S8, S10, S12 and S15; a measured run of answer quality (S4); the common-tools line of the brief; the two switches of Q12 and Q15; a `doctor` line for the Port worker.
+The fork mode (§7.13) and the standing subagent (§7.14); spikes S5, S6, S8, S12 and S15; a measured run of answer quality (S4); the common-tools line of the brief; the two switches of Q12 and Q15; a `doctor` line for the Port worker.
+
+### 19.6 Waking an idle, open thread (2026-12-12)
+
+Owner, 2026-12-12: "the main purpose is to awaken the thread as needed". The two host limits of phase 1 (an idle open Codex thread could not be woken; an idle Claude Code session only inside the rewake window) are closed.
+
+**One path.** MainSpace decides a wake (`decideWake`); how the turn is started is the host's:
+
+| Thread's state | OpenCode | Claude Code | Codex |
+|---|---|---|---|
+| Open, idle | The plugin starts the turn | A waiting rewake hook is handed the order (no model call); with none waiting, the worker's **live** wake: one sender session (`claude -p`, the SendMessage tool alone, a one-line system prompt, no skills) sends the order to the session's channel, the `uds:` address in Claude Code's session list (`sessions/<pid>.json`), unique to the session | The worker's **live** wake: `thread/queue/add` through one engine of the same store (`codex app-server` on its standard streams); the engine holding the thread starts the turn. Not taken within 20 seconds: `thread/queue/delete`, and the wake fails |
+| Closed | Resume (`opencode run --session`) | Resume (`claude -p --resume`) | Resume (`codex exec resume`) |
+| Cannot be reached | Held, given at its next prompt | Held (`host_cannot_wake`), given at its next prompt | Held (`host_cannot_wake`), given at its next prompt |
+
+- **The wire.** A wake the worker claims carries `how`: `resume` or `live`. The order is the prompt of the woken turn either way, so the notice is marked delivered when the wake is claimed (`port.live`, `port.resume`) and a hook does not give it a second time.
+- **A wake that failed** (live or resume) puts the items of its order back to `open`, so they are given at the thread's own next prompt, and the worker does not wake that thread again for ten minutes.
+- **One guard.** A wake for a work order answers to MainSpace's loop guard alone. The OpenCode plugin's own bound on turns it starts by itself (three in ten minutes) no longer applies to it.
+- **The sign a wake worked** is the thread's own report: `/v1/port/overview` gives each wake `ms` (decision to delivery) and `woke` (the thread's hooks reported a turn starting after it), and the item's status moves to `in_progress`.
+- **The one-shot command** `masp-adapter port` runs rounds until one starts nothing, since a Port session may leave a wake for the next round.
+
+**Measured on real hosts** (Windows 11; throwaway sessions and threads, not the owner's; each thread replied with a random code it was asked for):
+
+| | Claude Code 2.1.327 | Codex (the desktop app's engine, 0.174) |
+|---|---|---|
+| Idle before the wake | 5 minutes, and 10.5 minutes (past the rewake window) | 30 seconds, and 11 minutes |
+| Order sent to reply | 3.6 to 6.5 seconds | 1.7 to 8.9 seconds (the holding engine notices the queue within about 6 seconds) |
+| The woken turn | 44,000 to 49,500 tokens read from cache, 340 to 5,400 written, 14 out | 20,700 to 22,000 of 21,000 to 27,100 input tokens cached, 22 to 43 out |
+| What the wake itself costs | The sender: 20,800 input tokens the first time, about 10,000 cached after; with a plain `claude -p` it was about 102,000 | No model call |
+| One thread | The same session and transcript | The same thread, one rollout file; the open view saw the turn as it ran |
+| Not reachable | `session_not_open`, nothing sent | Withdrawn after 20.7 seconds, `live_not_taken` |
+
+The built worker (`packages/adapter/dist/port/worker.js`) made the Claude Code wake and the Codex wake of this table's last runs itself. Codex 0.166, the version the tests pin, has the same queue; I91 proves the wake there with the real engine.
+
+**The Port session's own cost.** Its Claude Code session now replaces the default system prompt with the Port's instructions and loads no skills: a two-request job that read one file took 31,344 input tokens, where the earlier flags took 41,799.
+
+**Not proved.** A wake of a thread open in the Codex desktop app itself (the test engine was the app's binary, started apart from the app); a Claude Code terminal window; OpenCode with a real model. Codex's `followUpQueueMode = "steer"` may put a queued order into a running turn; MainSpace queues only for a thread it holds to be idle.

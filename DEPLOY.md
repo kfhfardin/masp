@@ -321,4 +321,4 @@ A Port is a small second session of a host that MASP's adapter worker starts for
 | `MASP_PORT_CODEX_MODEL`, `MASP_PORT_OPENCODE_MODEL` | The Port's model on Codex and OpenCode (default: the host's own) |
 | `MASP_PORT_CLAUDE_BIN`, `MASP_PORT_CODEX_BIN`, `MASP_PORT_OPENCODE_BIN` | The host's command line, when it is not where setup found it |
 
-Host limits: an idle open Codex thread cannot be woken (its work order waits for its next prompt); an idle open Claude Code session can be woken only for about 9.5 minutes after its last turn ended; OpenCode needs nothing running. See `docs/16-lld-masp-port.md` §19.
+Waking: an idle open thread is woken on every host (OpenCode by its plugin; Claude Code by the waiting rewake hook or, after its window, by one small sender session; Codex through the thread's queue, when the desktop app or a terminal session holds the thread). A thread that cannot be reached gets its work order at its next prompt (`held: host_cannot_wake`). See `docs/16-lld-masp-port.md` §19.6.
