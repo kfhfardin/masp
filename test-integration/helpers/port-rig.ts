@@ -59,7 +59,10 @@ export async function openCase(h: AdapterHarness, titles: string[], env: Record<
     },
     async order(thread, promptText = "what is next?") {
       const s = sessions[thread]!
+      // At its own prompt the order is in what its model was given; a thread woken or resumed for it got it as the prompt
+      // of that turn, which the stand-in model records.
       const has = async () => (await rig.modelInputs(s)).find((t) => t.includes(WORK_ORDER_MARK))
+        ?? rig.portRuns().filter((r) => r.kind === "resume" && r.prompt.includes(WORK_ORDER_MARK) && ((r as { session?: string }).session ?? s.id) === s.id).at(-1)?.prompt
       let text = await has()
       if (!text && h.activeHookDelivery) { const block = await rig.prompt(s, promptText); text = block?.includes(WORK_ORDER_MARK) ? block : await has() }
       if (!text) { await waitFor(async () => Boolean(await has()), 45_000, "the work order reaching the thread"); text = await has() }

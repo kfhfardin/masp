@@ -55,7 +55,12 @@ export class NativeHost {
     const items = input.input as Json[]
     const text = items.filter(item => item.role === "user").flatMap(item => Array.isArray(item.content) ? (item.content as Json[]).map(c => typeof c.text === "string" ? c.text : "") : [typeof item.content === "string" ? item.content : ""]).join("\n")
     const port = text.includes("You are a MASP Port"), order = !port && text.includes(WORK_ORDER_MARK) && text.includes("<<thread:")
-    if (!port && !order) return undefined
+    if (!port && !order) {
+      // A turn whose prompt is a work order with nothing written for the stand-in to do: recorded, then answered as usual.
+      const last = items.filter(item => item.role === "user").at(-1)
+      if (text.includes(WORK_ORDER_MARK) && JSON.stringify(last?.content ?? "").includes("MASP work order") && !this.portRuns.some(r => r.prompt === text)) this.portRuns.push({ kind: "resume", prompt: text, calls: [] })
+      return undefined
+    }
     const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }
     // Only what happened since the prompt that carries the plan counts: a resumed thread has earlier calls in its history.
     const marked = (item: Json) => item.role === "user" && JSON.stringify(item.content ?? "").includes(port ? "You are a MASP Port" : "MASP work order")

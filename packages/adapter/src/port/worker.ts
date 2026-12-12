@@ -120,7 +120,7 @@ const claude: Host = {
     writeFileSync(system, PORT_INSTRUCTIONS, { mode: 0o600 })
     try {
       const args = ["-p", "--output-format", "json", "--model", ctx.env.MASP_PORT_CLAUDE_MODEL ?? "haiku", "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", mcp,
-        "--tools", "Read,Grep,Glob", "--allowedTools", "mcp__masp,Read,Grep,Glob", "--no-session-persistence", "--append-system-prompt-file", system]
+        "--tools", "Read,Grep,Glob", "--allowedTools", "mcp__masp,Read,Grep,Glob", "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", system]
       return claudeRun(await exec(bin, args, { cwd: cwdOf(claim.directory), env: portEnv(ctx, claim), input: prompt, timeoutMs: (claim.limits.seconds + 20) * 1000 }))
     } finally { rmSync(mcp, { force: true }); rmSync(system, { force: true }) }
   },
