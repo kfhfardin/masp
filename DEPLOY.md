@@ -6,13 +6,13 @@ An operator guide for release **0.12.5**. Verification and deployment evidence l
 
 One MainSpace process, one SQLite database (schema v12), one local owner, and any compatible OpenCode, Claude Code or Codex host on the same machine. The server listens on `127.0.0.1:8787` by default and keeps its state in `$MASP_DATA_DIR` (default `~/.masp`).
 
-Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a local stdio MCP relay) and the Codex desktop app on Windows (hooks plus a metadata-bound MCP relay).
+Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a local stdio MCP relay) and the Codex desktop app (hooks plus a metadata-bound MCP relay), verified on Windows. On macOS, setup also finds the Codex app's engine (`Codex.app`); every release runs the Codex contract (I40) on macOS, Apple silicon and Intel, with the pinned engine, but the macOS desktop app itself has not been checked by hand.
 
 | Host | Supported builds | Verified builds |
 |---|---|---|
 | OpenCode | 2.2.0 or newer | 2.2.0, 2.2.5 |
 | Claude Code | 2.1.316 or newer | 2.1.316, 2.1.318 |
-| Codex desktop (Windows) | engine 0.165.0 or newer (0.x) | 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0 |
+| Codex desktop (Windows; macOS found, not checked by hand) | engine 0.165.0 or newer (0.x) | 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0 |
 
 Support is a floor per host (`HOST_SUPPORT` in `@masp/shared`): a newer build or a prerelease is accepted and configured as untested (`doctor` reports `support: "untested"` for it); an older or unreadable one is refused. OpenCode and Claude Code have no ceiling. Codex has one, `maximumMajor`, the major of the newest tested engine: a newer major is refused for calls (`CODEX_VERSION_UNSUPPORTED`) and reported `incompatible` by setup and doctor, because Codex identity rests on per-call metadata whose meaning a new major could change without changing its shape. To lift it, verify the new engine end to end and add it to the tested list; the ceiling follows. CI parity runs the newest verified Codex engine (`0.166.0`, the latest stable build). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility check.
 

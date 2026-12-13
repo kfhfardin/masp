@@ -10,6 +10,10 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
+### Documentation review after 0.12.5, branch `docs/review-0.12.5`, 2026-12-13. Not released
+
+Owner (2026-12-13): review every document against the code. Four reviewers checked the README files, the operator and working documents, every package `AGENTS.md` and `README.md`, and the status lines of the design documents; each fact was checked against the code before it changed. Also in this change (owner: "include the fix as part of the clean-up PR"): the server's `masp` help lists `masp connector restrict`, which the command already took (`packages/mainspace/src/cli.ts`, help text only); `DEPLOY.md` and `README.md` say that setup also finds the Codex app on macOS, that I40 runs there on every release with the pinned engine, and that the macOS desktop app has not been checked by hand; and the three `src/` folders that had no `AGENTS.md` (`mainspace`, `shared`, `adapter-core`) have one (T8). No behaviour changes and no test changes.
+
 ### Main's parity failure after the PR #23 merge, branch `fix/main-parity-after-23`, 2026-12-12. Not released
 
 Main's native parity run after the PR #23 merge (run 48973515324) failed on both Linux lanes, in two LLD 15 tests. Fixed here apart from the LLD 16 branch (PR #24), which waits for more live testing.
