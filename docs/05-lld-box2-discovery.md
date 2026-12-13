@@ -1,6 +1,6 @@
 # MASP Box 2: Low-Level Design — Agent Discovery
 
-**Document 5** · Current discovery subsystem · Reviewed 2026-11-07 (release 0.11.9) · Not re-reviewed since 0.11.9: the current release is 0.12.5 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 5** · Current discovery subsystem · Reviewed 2026-11-07 (release 0.11.9) · Not re-reviewed since 0.11.9: the current release is 0.12.6 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 Discovery was introduced in 0.5.0 and now runs identically on OpenCode, Claude Code and Codex. This document describes the authenticated session/context behavior of 0.11.9, including privacy P1 (0.11.7) and the Agent's own header (0.11.8). See [status](README.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 
