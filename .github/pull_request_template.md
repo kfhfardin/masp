@@ -1,4 +1,4 @@
-<!-- Title: [Area][Host] summary. Area: Server, Installer, Relay, Consent, Rooms, Discovery, Dispatch, Notify, Security, Tests, Docs, CI, Release, Deploy. Host: OpenCode, ClaudeCode, Codex, or general-adapter for all three. Example: [Installer][general-adapter] Back up only state during upgrade -->
+<!-- Title: [Area][Host] summary. Area: Server, Installer, Relay, Consent, Rooms, Discovery, Dispatch, Notify, Security, Tests, Docs, CI, Release, Deploy, Hosts, Design, Chore. Host: OpenCode, ClaudeCode, Codex, or general-adapter for all three. Example: [Installer][general-adapter] Back up only state during upgrade -->
 
 ## Overview
 
@@ -28,5 +28,5 @@
 - [ ] No SQL `DELETE`; every state change writes its ledger event in the same transaction.
 - [ ] No key, token, secret value or room content in logs, events, errors or test output.
 - [ ] LLD, README and `DEPLOY.md` are updated where behaviour changed.
-- [ ] Release PRs only: native parity passed on the release commit.
+- [ ] Release PRs only: native Linux parity passed on the release commit (the macOS lanes run on the tag).
 </details>

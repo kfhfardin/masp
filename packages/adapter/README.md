@@ -21,10 +21,10 @@ Setup stages a durable runtime under `$MASP_DATA_DIR/runtime/releases/<version>`
 | `dashboard` | Open the local dashboard already signed in (a one-time link; `--no-open` prints it) |
 | `notify [on\|off]` | Local desktop notice for new subspace invitations and token-usage warnings (the watcher checks every 5 s) |
 
-Other flags: `--server <origin>`, `--no-service` (attach to a running server), `--no-watch`/`--watch` (future-host reconciliation), `--claude-transport relay|http`, `--resume`, `--json`, `--no-open` (an interactive setup or upgrade opens the dashboard signed in; this skips it). Interactive terminals get a short per-host receipt; piped output and `--json` stay machine-readable.
+Other flags: `--server <origin>`, `--no-service` (attach to a running server), `--no-watch`/`--watch` (future-host reconciliation), `--claude-transport relay|http`, `--codex-compact <percent|off>` (Codex's post-turn compaction share, default 50), `--permissions standing|ask` (standing is the default for a local MainSpace; `ask` keeps each host's own permission prompt for MASP's tools), `--resume`, `--json`, `--no-open` (an interactive setup or upgrade opens the dashboard signed in; this skips it). Interactive terminals get a short per-host receipt; piped output and `--json` stay machine-readable.
 
 - **OpenCode:** an in-process V2 plugin entry in `opencode.jsonc`.
-- **Claude Code:** seven hooks and a `masp` MCP entry. New installs use the local stdio relay, which reconnects to MainSpace after an outage without a manual reconnect; `--claude-transport http` selects direct HTTP. Existing installs keep their transport.
+- **Claude Code:** eight hook events (plus a background `Stop` hook under standing permission) and a `masp` MCP entry. New installs use the local stdio relay, which reconnects to MainSpace after an outage without a manual reconnect; `--claude-transport http` selects direct HTTP. Existing installs keep their transport.
 - **Codex:** seven lifecycle hooks, a store enrollment and a relay that binds each call to reserved native thread metadata. Supported on the Windows desktop app with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`); the human reviews and trusts the hooks in Codex when it asks (or with `/hooks`).
 
 The standalone OpenCode and Claude Code adapter packages are retired; this package replaces them. See [DEPLOY.md](https://github.com/kfhfardin/masp/blob/main/DEPLOY.md) for upgrades and state.

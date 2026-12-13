@@ -3,7 +3,7 @@
 ## Purpose
 LLD 08 installation for every supported host (OpenCode, Claude Code, Codex desktop (engine 0.165.0 or newer (0.x))), all-host reconciliation and the stdio MCP relay used by Claude Code and Codex. Published as `@kfhfardin/masp-adapter`, always at the server's version. The host implementations under `packages/adapters` are private build inputs whose built bundles ship inside this package.
 
-The watcher also shows a local desktop notice when a subspace invitation reaches one of this machine's sessions (LLD 10 §10, `src/notify/`); the notice decides nothing.
+The watcher also shows local desktop notices (`src/notify/`): a subspace invitation that reached one of this machine's sessions (LLD 10 §10), a token-usage warning (LLD 11), room messages held for a session (LLD 12) and a common tool one of its Agents shared (LLD 15). A notice decides nothing.
 
 ## Core functions (the only unit-test targets)
 - `planHost` (install policy, `src/install/policy.ts`) → `test/planHost.test.ts`
@@ -15,6 +15,8 @@ The watcher also shows a local desktop notice when a subspace invitation reaches
 - `windowsPowerShell` (the system's own `powershell.exe` by absolute path, `src/install/process.ts`) → `test/windowsPowerShell.test.ts`
 - `planUsageHealth` (doctor's token-usage report, `src/install/usage-health.ts`) → `test/planUsageHealth.test.ts`
 - `planUsageNotices` (usage-warning notices, `src/notify/usage.ts`) → `test/planUsageNotices.test.ts`
+- `planHeldNotices` (held room-message notices, `src/notify/held.ts`) → `test/planHeldNotices.test.ts`
+- `planShareNotices` (common-tool share notices, `src/notify/shares.ts`) → `test/planShareNotices.test.ts`
 - `newestCodexEngine` (the Codex engine setup records, `src/hosts/codex.ts`) → `test/planHost.test.ts`: by version, never file date; the Windows Store app's engine is found through the registry's package roots
 
 ## Boundaries

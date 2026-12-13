@@ -827,7 +827,7 @@ Unverified, carried into spikes: non-text results through an OpenCode plugin too
 
 ## 17. Changes to earlier documents
 
-Each earlier statement this design changes carries an amendment note directly after it, marked with the status of the part that changes it. The original text is kept. Phase 1 items are built on the LLD 15 branch and not released; phase 2 items (global secrets) are proposed and not built.
+Each earlier statement this design changes carries an amendment note directly after it, marked with the status of the part that changes it. The original text is kept. Phase 1 items and phase 2 steps 1 and 2 (global secrets, replacing a connector's key) are released in 0.12.5; phase 2 step 3 is not built.
 
 | Document | Section | What changes |
 |---|---|---|

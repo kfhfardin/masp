@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Universal Adapter and Installation
 
-**Document 8** · current design as of release 0.11.9
+**Document 8** · current design as of release 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.5 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document specifies MASP's two-package distribution, the universal installer `masp-adapter`, the durable runtimes and relays it manages, the Codex extension (§14) and Linux/macOS parity (§15). Test status and release or deployment evidence live in [TESTING.md](../TESTING.md). Operational steps live in [DEPLOY.md](../DEPLOY.md).
 
@@ -276,7 +276,7 @@ Explicit `disable` entries persist. A user-removed or user-changed owned entry i
 - The plugin registers sessions and serves the 22 tools in process with the native permission API. Registration support alone does not prove participation support: a 2.0.28 host lacked the native permission API that 2.2.x provides, so the catalog minimum is 2.2.0.
 - Unknown versions or capabilities are reported honestly and never marked configured. Restarting the application is the user's choice.
 
-> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** The plugin serves 25 tools in process: `masp_tool_find`, `masp_tool_call` and `masp_tool_share` are added. The plugin reaches the same MainSpace connector operation over HTTP.
+> **Amended by LLD 15 (§6.1; released in 0.12.5):** The plugin serves 25 tools in process: `masp_tool_find`, `masp_tool_call` and `masp_tool_share` are added. The plugin reaches the same MainSpace connector operation over HTTP.
 
 ### 8.2 Claude Code
 
@@ -339,7 +339,7 @@ Calls made while unavailable return a structured tool error promptly — `MAINSP
 - A pending approval lost with the connection stays pending in MainSpace; the agent can resume it after recovery, with fresh native confirmation when needed. A late answer from an invalidated request mapping is never retargeted to a new call.
 - Membership consent lives in MainSpace. Reconnection neither renews nor revokes it, and ordinary entitled conversation resumes without a new prompt.
 
-> **Amended by LLD 15 (§6.4, §11; built on the LLD 15 branch, not released):** `masp_tool_find` and `masp_tool_call` never raise a form, so the relay lets them run concurrently with each other and with one ordinary MASP call (spike S6). Every other business call keeps the one-at-a-time rule. The stale-session fault of LLD 15 §13 must be closed first.
+> **Amended by LLD 15 (§6.4, §11; released in 0.12.5):** `masp_tool_find` and `masp_tool_call` never raise a form, so the relay lets them run concurrently with each other and with one ordinary MASP call (spike S6). Every other business call keeps the one-at-a-time rule. The stale-session fault of LLD 15 §13 must be closed first.
 
 ## 10. Diagnostics and readiness
 
