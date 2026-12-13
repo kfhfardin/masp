@@ -12,4 +12,4 @@ Each finding gets a severity and its own `security/` branch. The fix includes a 
 
 ## Scope and trust model
 
-MASP is self-hosted and loopback by default. The local filesystem, the operating-system user and the host applications (OpenCode, Claude Code, Codex) are trusted; MASP is not a multi-user sandbox. Native consent, room confidentiality, credential handling and code loading are in scope. See `AGENTS.md` and `docs/03-high-level-design.md` for the design rules.
+MASP is self-hosted and loopback by default. The local filesystem, the operating-system user and the host applications (OpenCode, Claude Code, Codex) are trusted; MASP is not a multi-user sandbox. Native consent, room confidentiality, credential handling (including the encryption keys in the system key store, global secrets and shared connectors' credentials) and code loading are in scope. A shared connector (LLD 15) runs a command from a host's own MCP configuration, which is trusted like the host. See `AGENTS.md` and `docs/03-high-level-design.md` for the design rules.

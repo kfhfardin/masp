@@ -40,7 +40,7 @@ Consequences:
 | P5 | **Tokens, not money.** No price, currency or cost is stored, computed or shown. A cost the host reports itself (OpenCode) is ignored. |
 | P6 | **Uniform.** One wire shape, one store, one view and the same warnings for OpenCode, Claude Code and Codex, shipped together. |
 
-> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** P1's "the catalog stays at 22 tools" no longer holds: the catalog becomes 25 tools with `masp_tool_find`, `masp_tool_call` and `masp_tool_share`. Metering itself still adds nothing to any conversation.
+> **Amended by LLD 15 (§6.1; released in 0.12.5):** P1's "the catalog stays at 22 tools" no longer holds: the catalog becomes 25 tools with `masp_tool_find`, `masp_tool_call` and `masp_tool_share`. Metering itself still adds nothing to any conversation.
 
 ## 4. Scope
 

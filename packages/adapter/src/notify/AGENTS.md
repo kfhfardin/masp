@@ -1,7 +1,7 @@
-# Invitation notices (LLD 10 §10)
+# Local notices (LLD 10 §10, LLD 11, LLD 12, LLD 15)
 
 ## Purpose
-Tells the user, on this machine, that a subspace invitation reached one of their sessions, because an idle Claude Code or Codex session cannot be asked when it arrives. Invitations only; once per invitation; metadata only (inviter, invited session, host, space; never the room's purpose, note or content). A notice is never consent and has no answer path: the native form inside the host decides.
+Tells the user, on this machine, what a session cannot show them in time: a subspace invitation that reached one of their sessions (an idle Claude Code or Codex session cannot be asked when it arrives), a token-usage warning, room messages held for a session, and a common tool one of their Agents shared. Invitations: once per invitation; metadata only (inviter, invited session, host, space; never the room's purpose, note or content). A notice is never consent and has no answer path: the native form inside the host decides.
 
 ## Layout
 - `worker.ts`: `checkInvitations` asks `GET /v1/invitations?platform=` for every host with an installed adapter credential, plans notices with `planInviteNotices` (`@masp/adapter-core`) and remembers what it announced in `<data>/notify/invitations.json`. `notifyEnabled`/`setNotify` read and write `<data>/notify/config.json` (on unless turned off). The watcher (`cli.ts watch`) runs a check every five seconds, one at a time; `masp-adapter notify` runs one check, `notify on|off` switches. Not core.

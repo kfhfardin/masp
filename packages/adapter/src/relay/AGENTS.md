@@ -6,6 +6,8 @@ Keeps the downstream stdio server alive across MainSpace outages and across rele
 ## Layout
 - `shell.ts`: the stdio MCP server the host talks to. It never announces a changed tool list to the host after moving to a new release: tools lead every model request, so that would void the prompt cache of every open conversation; open sessions keep their list and a new session gets the new one. It holds no release logic. It loads the engine of its own release and, when `install/state.json` (parsed with the `InstallState` schema) names a different installed release that ships `relay-engine.js`, moves to that engine over the same host connection (checked before each call and every five seconds, only while idle; a call in flight is never interrupted or replayed). Before any `import()` the candidate must be a direct child of `<data>/runtime/releases` by real path (`planUpgrade`), pass the installer's release check (`verifyAdapterRelease`: package, catalog, every file hash, engine listed) and not be older than the running engine; a refusal is logged once and retried after a minute. The relay's server origin is fixed for the life of the process. Not core.
 - `engine.ts` (bundled as `relay-engine.js`): everything that belongs to one release: the tool catalog, the upstream connection and recovery, the adapter credential and the Codex binding. It speaks only plain data to the shell (`RELAY_ENGINE_API` 1). Not core.
+- `tools.ts`: `relayTools`, the 25 tools the relay advertises (discovery, SubSpace and common-tool definitions from `@masp/shared`, plus `masp_approval_status`). Not core.
+- `policy.ts`: `classifyFailure`, the recovery state for a failed upstream request. **Core.**
 - `upgrade.ts`: `planUpgrade`. **Core.**
 
 ## Core functions

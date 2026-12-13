@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Advanced Token Optimization: Warm Window and Close-Out
 
-**Document 13** · proposed 2026-11-17, §7 revised the same day from a deeper reading of both hosts · **approved by the owner 2026-11-18 ("start implementing"), implemented in PR #10, unreleased** (§15 records the build), with the proposals of §13 taken as decided. Host mechanisms wait for their spikes (§12.1); each integration test of §12 still needs the owner's approval before it is written (T6).
+**Document 13** · proposed 2026-11-17, §7 revised the same day from a deeper reading of both hosts · **approved by the owner 2026-11-18 ("start implementing"), implemented in PR #10, released in 0.12.2** (§15 records the build), with the proposals of §13 taken as decided. Host mechanisms wait for their spikes (§12.1); each integration test of §12 still needs the owner's approval before it is written (T6).
 
 This document specifies what MainSpace does when work in a session stops: it **keeps the session's prompt cache warm for ten minutes**, and if the user has not returned by then it **closes the session out**: the Agent saves its place and the conversation is compacted while the cache is still warm, so the next run starts small. It depends on LLD 12 (the cache model, the checkpoint convention, the regrowth measure and the optimization report) and builds on dispatch delivery (LLD 06), self-spaces and the recovery digest (LLD 09) and usage metering (LLD 11).
 
@@ -253,7 +253,7 @@ Early returns with high regrowth are the signal that the ten-minute window is co
 - **Adapter state**: the pending plan (timers) lives in the long-lived OpenCode plugin's memory and is rebuilt from the session's last activity on restart; the watcher keeps the notice mark in the store, as for other notices.
 - **Optimization report**: three more rows per Agent in `usage_condition` (`keepalive`, `closeout`, `checkpoint`), additive counters as in LLD 12 §11.2.
 
-> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** "The catalog stays at 22" no longer holds: it becomes 25 tools with `masp_tool_find`, `masp_tool_call` and `masp_tool_share`.
+> **Amended by LLD 15 (§6.1; released in 0.12.5):** "The catalog stays at 22" no longer holds: it becomes 25 tools with `masp_tool_find`, `masp_tool_call` and `masp_tool_share`.
 
 Allowed mutations: unchanged from LLD 12 (additive counters). Nothing is deleted. A compaction is the host's operation on the host's own conversation; MASP's domain records are untouched by it.
 

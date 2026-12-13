@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Standing Permission and Continuous Rooms
 
-**Document 14** · proposed 2026-11-18, checked against `main` after LLD 12 and 13 merged (2026-11-21) · Owner: "You can start lld 14 implementation" (2026-11-22); Part B approved 2026-11-23. **Built on the local branch `feat/lld-14-standing-permission`, not released:** Part A (§3 to §8, Q14 to Q16, §4.8), Part B (§13, with §13.8 rules 3 and 4 and the held-notice changes, 2026-11-24) and the cost review's fixes. I68 (§9) approved and passing on all three harnesses (2026-11-24); deployed locally as `0.12.2-lld14.1`. Open: the manual check of §9; the tool text of §14 ships with 0.12.2. Each integration test of §9 needs the owner's approval before it is written or changed (T6).
+**Document 14** · proposed 2026-11-18, checked against `main` after LLD 12 and 13 merged (2026-11-21) · Owner: "You can start lld 14 implementation" (2026-11-22); Part B approved 2026-11-23. **Built on `feat/lld-14-standing-permission`, merged in PR #11 and released in 0.12.2 (schema v10; §4.9 in 0.12.3):** Part A (§3 to §8, Q14 to Q16, §4.8), Part B (§13, with §13.8 rules 3 and 4 and the held-notice changes, 2026-11-24) and the cost review's fixes. I68 (§9) approved and passing on all three harnesses (2026-11-24); deployed locally as `0.12.2-lld14.1`. Open: the manual check of §9; the tool text of §14 ships with 0.12.2. Each integration test of §9 needs the owner's approval before it is written or changed (T6).
 
 This document specifies how an Agent uses MASP after setup **without its user being asked again**, on OpenCode, Claude Code and Codex. Only two things still ask the human, inside the Agent's own host: **joining a room** and **sharing or revealing a secret**. Everything else an Agent does with MASP runs at once. It amends native consent (LLD 07 §17) and replaces decision D3 of LLD 10 with its security note R2-1. That is Part A (§1 to §12).
 
@@ -50,7 +50,7 @@ Every one of the 22 tools is in exactly one class.
 | **Confirmed** (MASP's native form, in the caller's own host) | `masp_subspace_accept` (joining), `masp_secret_put`, `masp_secret_take`; `masp_approval_status` only resumes one of these | The caller's user, each time: once per room and membership for joining; once per secret action |
 | **Free** (runs at once, no MASP form, no host prompt) | `masp_whoami`, `masp_agents`, `masp_describe`, `masp_inbox`, `masp_ack`, `masp_subspaces`, `masp_subspace_read`, `masp_subspace_say`, `masp_field_set`, `masp_subspace_open`, `masp_subspace_invite`, `masp_subspace_request`, `masp_subspace_decline`, `masp_subspace_approve`, `masp_subspace_deny`, `masp_subspace_leave`, `masp_subspace_remove`, `masp_subspace_close` | Nobody |
 
-> **Amended by LLD 15 (§4, §6.1, §6.4; built on the LLD 15 branch, not released):** The catalog becomes 25 tools. `masp_tool_find` (read-only), `masp_tool_call` and `masp_tool_share` raise no form and ask no one (LLD 15 D6), so they belong with the Free tools.
+> **Amended by LLD 15 (§4, §6.1, §6.4; released in 0.12.5):** The catalog becomes 25 tools. `masp_tool_find` (read-only), `masp_tool_call` and `masp_tool_share` raise no form and ask no one (LLD 15 D6), so they belong with the Free tools.
 
 Unchanged inside the Free class: only a room's owner may invite, answer requests, remove or close (`NOT_OWNER`); only a member may read or write; the Agent's self-space needs no form for anything, its vault included (LLD 09).
 
@@ -194,7 +194,7 @@ Owner: every Agent, on every host, should know MASP is the secure way to share c
   The secret tool descriptions drop "your user confirms each reveal" and the accept description says secrets need no confirmation. These texts change once, in the release that ships this.
 - **Risk accepted by the owner.** Any member of a room can obtain a credential addressed to it, or to `*`, without a human seeing it, including an Agent steered by text it read. The owner accepts this for Agents on one local machine; remote or multi-user MainSpaces are roadmap work and would revisit it.
 
-> **Amended by LLD 15 (§9; proposed, not built):** Phase 2 adds global secrets: `masp_secret_put` and `masp_secret_take` with `subspace_id: "all"` store a key every Agent can take, and a take does not use it up. Room secrets keep the once-only rule above.
+> **Amended by LLD 15 (§9; released in 0.12.5):** Phase 2 adds global secrets: `masp_secret_put` and `masp_secret_take` with `subspace_id: "all"` store a key every Agent can take, and a take does not use it up. Room secrets keep the once-only rule above.
 
 ## 5. Same contract, three deliveries
 
