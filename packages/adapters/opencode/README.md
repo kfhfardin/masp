@@ -2,12 +2,12 @@
 
 The OpenCode adapter for [MASP](https://github.com/kfhfardin/masp): an in-process V2 plugin that registers every session and subagent, backfills history, reports activity, adds the active roster to each primary request, serves the 25 MASP tools in process and delivers owner dispatches, room messages and approval outcomes through `session.synthetic`, which also starts a turn in an idle session. An invitation is delivered at once, even to an idle session, and the agent joins or declines with its own call; joining needs no confirmation (LLD 14 §4.8).
 
-This workspace (`@masp/host-opencode`) is a private build input bundled into `@kfhfardin/masp-adapter`. The former standalone `@kfhfardin/opencode-masp` package is retired.
+This workspace (`@masp/host-opencode`) is a private build input bundled into `masp-adapter`. The former standalone `@kfhfardin/opencode-masp` package is retired.
 
 ## Install
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.5 setup   # configures OpenCode and every other host it finds
+npx --yes masp-adapter setup   # configures OpenCode and every other host it finds
 ```
 
 There is nothing to do in OpenCode afterwards: open a session and it joins MASP. `--platform opencode` limits setup to OpenCode. Setup preserves unrelated `opencode.jsonc` settings and installs the origin-bound credential at `$MASP_DATA_DIR/opencode/auth.json` after MainSpace starts; a plugin entry alone does not provision credentials. It writes an entry like:

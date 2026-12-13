@@ -3,7 +3,7 @@
 ## Purpose
 The in-process OpenCode adapter: registration/backfill, activity, per-Agent context, the 25 tools, native participation confirmation and room/owner/approval-outcome delivery through `session.synthetic`. Shared mechanics come from `@masp/adapter-core`; host APIs stay here.
 
-Private build input (workspace name `@masp/host-opencode`, never published): its bundle ships inside `@kfhfardin/masp-adapter`, which installs it and passes an explicit `dataDir` option so credentials bind to the selected local installation without changing the host process environment.
+Private build input (workspace name `@masp/host-opencode`, never published): its bundle ships inside `masp-adapter`, which installs it and passes an explicit `dataDir` option so credentials bind to the selected local installation without changing the host process environment.
 
 ## Layout
 - `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.
@@ -57,7 +57,7 @@ Observed on `@opencode/plugin`/CLI 2.2.0 and the desktop-bundled 2.0.28 CLI. Nat
 - `ctx.session.synthetic({ sessionID, text, description, delivery: "queue" | "steer", metadata })` (present on 2.0.28, spike S7) shows `text` to the model as injected context, typed `synthetic` in the transcript, and starts a turn on an idle session (S8). `ctx.tool.reload()` rebuilds the tool set of open sessions. `ctx.rpc.register(definition, handlers)` serves `POST /api/rpc/<id>/<method> { input }`.
 
 ## Build
-`npm run build` runs `tsc -b` (types) then `build.mjs` (esbuild). `dist/index.js` is a single bundle with `@masp/adapter-core`, `@masp/shared` and `zod` inlined; only `@opencode/plugin` and `node:*` stay external. This matters: OpenCode resolves a local plugin's dependencies when loading it, and the `@masp/*` packages are not on npm, so an unbundled build silently fails to load and takes the location's whole plugin runtime with it. `packages/adapter/build.mjs` copies the bundle to `dist/adapters/opencode/` of `@kfhfardin/masp-adapter`, whose installer stages it in the durable runtime and references it from `opencode.jsonc`.
+`npm run build` runs `tsc -b` (types) then `build.mjs` (esbuild). `dist/index.js` is a single bundle with `@masp/adapter-core`, `@masp/shared` and `zod` inlined; only `@opencode/plugin` and `node:*` stay external. This matters: OpenCode resolves a local plugin's dependencies when loading it, and the `@masp/*` packages are not on npm, so an unbundled build silently fails to load and takes the location's whole plugin runtime with it. `packages/adapter/build.mjs` copies the bundle to `dist/adapters/opencode/` of `masp-adapter`, whose installer stages it in the durable runtime and references it from `opencode.jsonc`.
 
 ## Boundaries
 - Depends on `@opencode/plugin`, `@masp/adapter-core`, `@masp/shared`, `zod`. Nothing else. Never imports from `packages/mainspace` or another adapter.

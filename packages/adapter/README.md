@@ -1,13 +1,13 @@
-# @kfhfardin/masp-adapter
+# masp-adapter
 
-The universal MASP installer and the only adapter package. It bundles the OpenCode, Claude Code and Codex adapters, stages the matching `@kfhfardin/masp` server, and provides the Claude Code and Codex stdio MCP relays. Design: [LLD 08](../../docs/08-lld-unified-installation.md).
+The universal MASP installer and the only adapter package. It bundles the OpenCode, Claude Code and Codex adapters, stages the matching `masp` server, and provides the Claude Code and Codex stdio MCP relays. Design: [LLD 08](../../docs/08-lld-unified-installation.md).
 
-With GitHub Packages credentials configured:
+On the public npm registry; no account needed:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.5 setup
-npx --yes @kfhfardin/masp-adapter@0.12.5 doctor
-npx --yes @kfhfardin/masp-adapter@0.12.5 dashboard   # opens the dashboard signed in
+npx --yes masp-adapter setup
+npx --yes masp-adapter doctor
+npx --yes masp-adapter dashboard   # opens the dashboard signed in
 ```
 
 Setup stages a durable runtime under `$MASP_DATA_DIR/runtime/releases/<version>`, starts the local MainSpace service, installs origin-bound credentials and configures every compatible detected host, preserving unrelated settings. It never restarts a host, trusts Codex hooks or approves participation for you.

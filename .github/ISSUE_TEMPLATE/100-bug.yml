@@ -31,7 +31,7 @@ body:
     id: doctor
     attributes:
       label: doctor output
-      description: Run `npx --yes @kfhfardin/masp-adapter@<version> doctor --json` and paste it. Check it for secrets first.
+      description: Run `npx --yes masp-adapter@<version> doctor --json` and paste it. Check it for secrets first.
       render: json
     validations:
       required: true

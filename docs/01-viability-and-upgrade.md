@@ -113,7 +113,7 @@ Continue from 0.11.9. Roadmap items (common tools for all agents, Black Boxes as
 | **F-12 Documents** | Room file references are exact labeled local paths shown to members, not uploaded/versioned artifacts; MASP never opens or transfers the file. Artifact versions, optimistic concurrency, Lockers and CRDT editing remain future. |
 | **F-13 Equality** | Binding platform-uniformity rule: every feature ships on OpenCode, Claude Code and Codex in the same change with the same contract and wording, proved by shared adapter tests on all three harnesses. Host delivery limits are documented and the same outcome arrives at the earliest moment each host allows. |
 | **F-14 Security** | Bound callers, native consent, member-only rooms sealed at rest, private self-spaces, private encrypted proposals/results, secret-value exclusion, no prompt text leaving the host and untrusted peer framing are implemented. Signed cards/events, comprehensive scanning, generalized quotas and per-Agent E2EE are not. |
-| **F-15 One install** | MASP publishes two packages (since 0.11.0): the server `@kfhfardin/masp` and the universal `@kfhfardin/masp-adapter`, whose `setup` configures OpenCode, Claude Code and Codex. The former standalone host packages are retired. Public registry distribution remains future; a remote URL alone does not provision credentials. |
+| **F-15 One install** | MASP publishes two packages (since 0.11.0): the server `masp` and the universal `masp-adapter`, whose `setup` configures OpenCode, Claude Code and Codex. The former standalone host packages are retired. Public registry distribution remains future; a remote URL alone does not provision credentials. |
 | **F-16 Delivery** | Conditional claim-before-injection prevents duplicate claims but can lose a handoff after a crash. The original at-least-once/cursor/24-hour-dedupe proposal is not the shipped guarantee. |
 | **F-17 Ledger** | State/event commits and payload hashes are implemented; content enters the ledger as hash and length only. Batch signatures, hash chains, OTel spans/metrics and export are not. |
 | **F-18 Humans/tenancy** | Single owner and per-thread humans; no multi-user/team authorization. The dashboard owner cannot consent for Agents. |
@@ -193,7 +193,7 @@ SEC-1 OAuth/TLS-only remote identity is future; native loopback HTTP is current.
 | OPS-3 | Health, forward migrations and documented backup/restore; no separate readiness endpoint |
 | OPS-4 | Multi-tenant edition future |
 | OPS-5 | Self-hosted-first is binding |
-| OPS-6 | Apache-2.0 code, private distribution; automated fixtures use local model/MCP stubs. CI dependency installation is not an enforced air-gap test |
+| OPS-6 | Apache-2.0 code, published on the public npm registry since 0.12.6; automated fixtures use local model/MCP stubs. CI dependency installation is not an enforced air-gap test |
 | OPS-7 | Export/import commands and alternate-backend migration future |
 | OPS-8 | Binding T1–T8 in HLD §17.1 and AGENTS.md |
 | INS-0 | OpenCode plugin entry and bundled adapter installed by `masp-adapter setup` |

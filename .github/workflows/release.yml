@@ -1,6 +1,6 @@
-# Tag a release and two PRIVATE packages ship from one commit, tied to this repository's visibility:
+# Tag a release and two public packages ship from one commit:
 #   tag and push the reviewed commit as v<version>, matching both publishable packages
-#     -> GitHub Packages (npm): @kfhfardin/masp and @kfhfardin/masp-adapter
+#     -> the public npm registry: masp and masp-adapter, with provenance
 #     -> GHCR: ghcr.io/kfhfardin/masp:<version>, :<major.minor>, :latest
 #     -> a GitHub Release with both .tgz tarballs
 #
@@ -8,9 +8,9 @@
 # I40, relay self-upgrade I47) is proved on Apple silicon and Intel before anything is published. Linux parity runs in
 # parity.yml on every relevant change.
 #
-# No secrets to configure: everything uses the built-in GITHUB_TOKEN. Nothing is published to the public npm
-# registry. Consumers need read access to this repository and a token with read:packages (see DEPLOY.md).
-# Public npm publication, scope or visibility changes require a separate owner decision; see DEPLOY.md.
+# One secret: NPM_TOKEN, an npm automation token of the account that owns masp and masp-adapter. GHCR and the release
+# use the built-in GITHUB_TOKEN. Consumers need no account: `npx masp-adapter setup`. Releases up to 0.12.5 stay on
+# GitHub Packages under @kfhfardin/*; nothing new is published there.
 
 name: release
 
@@ -106,7 +106,7 @@ jobs:
           path: parity-results/
 
   packages:
-    name: publish to GitHub Packages (private)
+    name: publish to npm
     runs-on: ubuntu-latest
     needs: [verify, macos]
     steps:
@@ -115,16 +115,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          registry-url: https://npm.pkg.github.com
-          scope: "@kfhfardin"
+          registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm run build
-      - run: npm publish -w packages/mainspace
+      - run: npm publish -w packages/mainspace --access public --provenance
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: npm publish -w packages/adapter
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: npm publish -w packages/adapter --access public --provenance
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - run: |
           mkdir -p tarballs
           npm pack -w packages/mainspace --pack-destination tarballs
@@ -180,10 +179,10 @@ jobs:
           generate_release_notes: true
           files: tarballs/*.tgz
           body: |
-            Private paired release. Repository access is required for release assets; GitHub Packages/GHCR additionally require package read access. Configure the @kfhfardin registry and credentials before running the universal installer. See DEPLOY.md for safe upgrades; use the explicit upgrade command for an existing different server version.
+            Paired release of `masp` and `masp-adapter` on npm. No account or registry setup is needed. See DEPLOY.md for safe upgrades; use the explicit upgrade command for an existing different server version.
 
             ```bash
-            npx --yes @kfhfardin/masp-adapter@${{ steps.v.outputs.version }} setup
+            npx --yes masp-adapter@${{ steps.v.outputs.version }} setup
             ```
             ```bash
             docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/${{ github.repository_owner }}/masp:${{ steps.v.outputs.version }}

@@ -1,10 +1,10 @@
 {
-  "name": "@kfhfardin/masp-adapter",
+  "name": "masp-adapter",
   "version": "0.12.5",
   "description": "Universal MASP installer and bundled coding-agent adapters",
   "type": "module",
   "license": "Apache-2.0",
-  "publishConfig": { "registry": "https://npm.pkg.github.com" },
+  "publishConfig": { "registry": "https://registry.npmjs.org", "access": "public", "provenance": true },
   "repository": { "type": "git", "url": "git+https://github.com/kfhfardin/masp.git", "directory": "packages/adapter" },
   "bin": { "masp-adapter": "dist/cli.js" },
   "files": ["dist/cli.js", "dist/relay.js", "dist/relay-engine.js", "dist/catalog.json", "dist/adapters", "README.md"],

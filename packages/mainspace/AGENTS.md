@@ -1,7 +1,7 @@
 # masp (MainSpace server)
 
 ## Purpose
-The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces and self-spaces, native-consent enforcement, private outcome notifications, room confidentiality, token usage (LLD 11 to 13), the common-tool catalog and global secrets (LLD 15) and the dashboard. SQLite schema v12; loopback by default. It does not bundle host adapters; those ship in `@kfhfardin/masp-adapter`.
+The MainSpace server (`masp`): authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces and self-spaces, native-consent enforcement, private outcome notifications, room confidentiality, token usage (LLD 11 to 13), the common-tool catalog and global secrets (LLD 15) and the dashboard. SQLite schema v12; loopback by default. It does not bundle host adapters; those ship in `masp-adapter`.
 
 ## Layout
 - `src/cli.ts`: `masp serve | setup | doctor | service | send | dispatches | usage | connector | secrets | keys | verify-state | protect-rooms`; env parsing, bind guard, wiring. Not core.
