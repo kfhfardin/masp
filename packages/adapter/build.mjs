@@ -25,7 +25,7 @@ for (const [platform, files] of [
     hashes[file] = createHash("sha256").update(readFileSync(source)).digest("hex")
   }
   if (platform === "opencode") {
-    const text = JSON.stringify({ name: "masp-bundled-opencode", version: pkg.version, type: "module", exports: "./index.js", dependencies: { "@opencode/plugin": "^2.2.0" } }, null, 2) + "\n"
+    const text = JSON.stringify({ name: "masp-bundled-opencode", version: pkg.version, type: "module", exports: "./index.js" }, null, 2) + "\n"
     writeFileSync(join(dest, "package.json"), text)
     hashes["package.json"] = createHash("sha256").update(text).digest("hex")
   }

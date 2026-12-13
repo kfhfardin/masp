@@ -122,7 +122,7 @@ dist/adapters/codex/binding.js
 
 The server tarball contains `dist/cli.js`, the schema and the dashboard/server code. Server and adapter never import each other's source or runtime modules: installation coordination uses documented server CLI commands (`verify-state`, `service`), and runtime communication uses HTTP. Only the private shared libraries are bundled across that boundary.
 
-`@opencode/plugin` is the universal package's one external runtime dependency, required by the installed OpenCode plugin. The MCP SDK and private shared packages are bundled. The server depends on `better-sqlite3`, a native module that must be installed for the target Node, OS and architecture; copying a JavaScript bundle alone is insufficient. Neither tarball may depend on an unpublished `@masp/*` package.
+Since 0.12.6 the universal package has no runtime dependency: the OpenCode plugin imports `@opencode/plugin` for types only (`Plugin.define` returns its argument), so a user with only Claude Code or Codex never downloads OpenCode's SDK. The MCP SDK and private shared packages are bundled. The server depends on `better-sqlite3`, a native module that must be installed for the target Node, OS and architecture; copying a JavaScript bundle alone is insufficient. Neither tarball may depend on an unpublished `@masp/*` package.
 
 ### 4.1 Release catalog
 
