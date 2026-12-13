@@ -6,17 +6,17 @@ This document specifies MASP's two-package distribution, the universal installer
 
 ## 1. Decision and user experience
 
-MASP publishes exactly two user-facing packages to the private GitHub Packages registry:
+MASP publishes exactly two user-facing packages to the public npm registry (GitHub Packages, under `@kfhfardin/*`, up to 0.12.5):
 
 | Package | Executable | Responsibility |
 |---|---|---|
-| `@kfhfardin/masp` | `masp` | MainSpace server, SQLite, HTTP/MCP API, dashboard, server service lifecycle and server maintenance commands |
-| `@kfhfardin/masp-adapter` | `masp-adapter` | Universal installer, host discovery, every supported host adapter, repair/upgrade orchestration and the MCP recovery relays |
+| `masp` | `masp` | MainSpace server, SQLite, HTTP/MCP API, dashboard, server service lifecycle and server maintenance commands |
+| `masp-adapter` | `masp-adapter` | Universal installer, host discovery, every supported host adapter, repair/upgrade orchestration and the MCP recovery relays |
 
 The normal entry point is:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@<release> setup
+npx --yes masp-adapter@<release> setup
 ```
 
 `<release>` is a published paired release, for example `0.12.5`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
@@ -36,9 +36,7 @@ User runs one adapter command
 
 ### 1.1 Registry and naming
 
-The `@kfhfardin` scope and `https://npm.pkg.github.com` are used. The user must already have package-read credentials and scope routing in their npm configuration. Setup never prints or embeds those credentials in host configuration.
-
-`npx masp-adapter` without a scope would resolve a different package and is **not** the documented command. Public npm publication and unscoped naming require a separate owner decision. `--yes` accepts npm's package-execution prompt. It does not approve room participation, secrets, host trust prompts or an unrelated coding-tool upgrade.
+Since 0.12.6 the packages are the unscoped `masp` and `masp-adapter` on `https://registry.npmjs.org`, published with provenance (owner decision, 2026-12-13); no credentials or scope routing are needed. A managed release installs them through npm aliases (`@kfhfardin/masp-adapter@npm:masp-adapter@<version>`), so they land in `node_modules/@kfhfardin/`, the folders 0.12.5 and earlier used: the launcher, the service process check and a running relay's self-upgrade see one layout across old and new releases, and the name checks accept both names. Releases up to 0.12.5 stay on GitHub Packages. `--yes` accepts npm's package-execution prompt. It does not approve room participation, secrets, host trust prompts or an unrelated coding-tool upgrade.
 
 The GHCR image `ghcr.io/kfhfardin/masp` serves server and container users. It is not a third npm package and does not configure applications on the host machine.
 
@@ -90,8 +88,8 @@ The installation unit is the current OS user and the selected MASP data director
 
 ```text
 packages/
-  mainspace/                  published as @kfhfardin/masp
-  adapter/                    published as @kfhfardin/masp-adapter
+  mainspace/                  published as masp
+  adapter/                    published as masp-adapter
     src/cli.ts                installer entry point and command dispatch
     src/catalog.ts            immutable release catalog validation
     src/relay.ts              stdio relay entry (Claude, and Codex with its binding)
@@ -363,7 +361,7 @@ Calls made while unavailable return a structured tool error promptly — `MAINSP
 
 1. Each release has a new version. Published tags and artifacts are never rebuilt, retagged or overwritten.
 2. Both publishable manifests carry the release version and the lockfile is updated. Host workspaces are private build inputs.
-3. `release.yml` publishes `@kfhfardin/masp` and `@kfhfardin/masp-adapter`, attaches exactly those two tarballs to the GitHub Release and pushes the amd64/arm64 GHCR image. Release notes show the universal adapter command first.
+3. `release.yml` publishes `masp` and `masp-adapter`, attaches exactly those two tarballs to the GitHub Release and pushes the amd64/arm64 GHCR image. Release notes show the universal adapter command first.
 4. Tagging is gated on paired versions, catalog integrity, package-content checks, the host harnesses and recorded acceptance (`scripts/verify-release.mjs` checks the required TESTING.md approvals and acceptance lines).
 5. Registries are not transactional. If one publication fails, the successful one is not overwritten: repair only the missing publication from the same verified commit, or release a new paired version if bytes must change.
 6. A user's local installation is migrated only after artifact verification, through §7.

@@ -8,6 +8,12 @@ import { findExecutable, run } from "./process.js"
 export const adapterRoot = (runtime: string) => join(runtime, "node_modules", "@kfhfardin", "masp-adapter")
 export const serverCli = (runtime: string) => join(runtime, "node_modules", "@kfhfardin", "masp", "dist", "cli.js")
 export const releasesDir = (data: string) => join(data, "runtime", "releases")
+// Since 0.12.6 the packages are published on the public npm registry as `masp-adapter` and `masp`. A release installs them
+// through npm aliases under the folders 0.12.5 and earlier used (`node_modules/@kfhfardin/...`), so the launcher, the
+// server process check and a running relay's self-upgrade find every release, old or new, at the same path. A kept
+// release from before 0.12.6 still carries the scoped names.
+export const ADAPTER_PACKAGES = ["masp-adapter", "@kfhfardin/masp-adapter"]
+export const SERVER_PACKAGES = ["masp", "@kfhfardin/masp"]
 
 // Keeps only the releases named in `keep` (the committed one and the one before it, for a rollback) and removes the other
 // directories directly under `<data>/runtime/releases`, each about 150 MB. Best effort: a release a running process still
@@ -48,7 +54,7 @@ export function verifyAdapterRelease(runtime: string, expectation: ReleaseExpect
   const root = adapterRoot(runtime)
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name: string; version: string }
   const catalog = Catalog.parse(JSON.parse(readFileSync(join(root, "dist", "catalog.json"), "utf8")))
-  if (manifest.name !== "@kfhfardin/masp-adapter" || manifest.version !== catalog.version) throw new Error("Installed adapter release does not match its catalog")
+  if (!ADAPTER_PACKAGES.includes(manifest.name) || manifest.version !== catalog.version) throw new Error("Installed adapter release does not match its catalog")
   if (expectation.exact && (manifest.version !== expectation.exact.version || JSON.stringify(catalog) !== JSON.stringify(expectation.exact))) throw new Error("Staged adapter release does not match this installer")
   if (expectation.atLeast !== undefined && isDowngrade(expectation.atLeast, catalog.version)) throw new Error("Installed release is older than the running one")
   for (const file of expectation.files ?? []) if (!(file in catalog.files)) throw new Error(`Installed release does not ship ${file}`)
@@ -63,7 +69,7 @@ function validate(runtime: string, expected: CatalogType, local: boolean): void 
   const catalog = verifyAdapterRelease(runtime, { exact: expected })
   if (local) {
     const server = JSON.parse(readFileSync(join(runtime, "node_modules", "@kfhfardin", "masp", "package.json"), "utf8")) as { name: string; version: string }
-    if (server.name !== "@kfhfardin/masp" || server.version !== expected.serverVersion) throw new Error("Staged server version mismatch")
+    if (!SERVER_PACKAGES.includes(server.name) || server.version !== expected.serverVersion) throw new Error("Staged server version mismatch")
     for (const [file, digest] of Object.entries(catalog.serverFiles)) if (hash(readFileSync(join(runtime, "node_modules", "@kfhfardin", "masp", "dist", file))) !== digest) throw new Error("Server executable hash mismatch")
     run(process.execPath, [serverCli(runtime), "verify-state", "--runtime-only"])
   }
@@ -78,7 +84,7 @@ export function stageRuntime(data: string, catalog: CatalogType, local: boolean)
   const stage = `${target}.stage-${process.pid}`
   mkdirSync(stage, { recursive: true, mode: 0o700 })
   atomicWrite(join(stage, "package.json"), JSON.stringify({ name: "masp-managed-runtime", private: true }))
-  const packages = [`@kfhfardin/masp-adapter@${catalog.version}`, ...(local ? [`@kfhfardin/masp@${catalog.serverVersion}`] : [])]
+  const packages = [`@kfhfardin/masp-adapter@npm:masp-adapter@${catalog.version}`, ...(local ? [`@kfhfardin/masp@npm:masp@${catalog.serverVersion}`] : [])]
   run(npm, ["install", "--prefix", realpathSync.native(stage), "--omit=dev", "--no-audit", "--no-fund", "--workspaces=false", ...packages], process.env, 300_000)
   validate(stage, catalog, local)
   const lock = JSON.parse(readFileSync(join(stage, "package-lock.json"), "utf8")) as { packages: Record<string, { integrity?: string }> }

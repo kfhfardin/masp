@@ -52,7 +52,7 @@ A completely idle Claude Code or Codex session receives its items at its next tu
 
 ## 2. Installation
 
-Delivery is part of the universal adapter (`@kfhfardin/masp-adapter`); the server package bundles no adapters. Setup configures the long-lived OpenCode plugin and the Claude Code and Codex hooks with matching origin-bound credentials. Use DEPLOY.md's paired upgrade procedure; server and adapter versions must match.
+Delivery is part of the universal adapter (`masp-adapter`); the server package bundles no adapters. Setup configures the long-lived OpenCode plugin and the Claude Code and Codex hooks with matching origin-bound credentials. Use DEPLOY.md's paired upgrade procedure; server and adapter versions must match.
 
 ## 3. Components
 

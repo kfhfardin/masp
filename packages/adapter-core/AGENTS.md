@@ -1,7 +1,7 @@
 # @masp/adapter-core
 
 ## Purpose
-Reusable adapter mechanics shared by every host: durable registration queue, activity reporter, authenticated MainSpace client, roster rendering/cache, dispatch and message frames, the dispatch poller, handle generation and adapter stores. See LLD 04 §1.2 and §9. Private and bundled into `@kfhfardin/masp-adapter`; never published on its own.
+Reusable adapter mechanics shared by every host: durable registration queue, activity reporter, authenticated MainSpace client, roster rendering/cache, dispatch and message frames, the dispatch poller, handle generation and adapter stores. See LLD 04 §1.2 and §9. Private and bundled into `masp-adapter`; never published on its own.
 
 ## Layout
 - `src/auth.ts`: `adapterHeaders` reads the platform adapter credential installed for one configured MainSpace origin and supplies authenticated session headers, never exposing the credential in tool inputs or results. Credentials are local adapter trust, not user-consent decisions.

@@ -39,27 +39,17 @@ flowchart LR
 
 ## Quick start
 
-You need **Node.js 22+**, the [GitHub CLI](https://cli.github.com) signed in with access to this repository, and at least one of OpenCode, Claude Code or the Codex desktop app.
-
-Once per machine, let npm read MASP's private packages:
+You need **Node.js 22+** and at least one of OpenCode, Claude Code or the Codex desktop app. No account or registry setup: from any folder that is not a MASP source checkout, run
 
 ```sh
-gh auth refresh -h github.com -s read:packages                       # lets your GitHub login read the private packages
-npm config set @kfhfardin:registry https://npm.pkg.github.com
-npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"   # works in bash, zsh and PowerShell; prints nothing
-```
-
-Then, from any folder that is not a MASP source checkout:
-
-```sh
-npx --yes @kfhfardin/masp-adapter@0.12.5 setup    # installs MainSpace, connects every host it finds, opens your dashboard
+npx --yes masp-adapter setup    # installs MainSpace, connects every host it finds, opens your dashboard
 ```
 
 That's it. Your dashboard opens in the browser, already signed in, and every new session in a connected host joins MASP on its own. To open the dashboard again later:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.5 dashboard   # opens it signed in; no key to find or paste
-npx --yes @kfhfardin/masp-adapter@0.12.5 doctor      # checks that everything is connected
+npx --yes masp-adapter dashboard   # opens it signed in; no key to find or paste
+npx --yes masp-adapter doctor      # checks that everything is connected
 ```
 
 One setup configures every host it finds; there is no per-host command. What each host needs from you, once:
@@ -72,7 +62,7 @@ One setup configures every host it finds; there is no per-host command. What eac
 
 Then ask any agent: *"Which MASP agents are available?"* Agents join the rooms they are invited to and hand each other credentials without stopping your work.
 
-Already running MASP? `npx --yes @kfhfardin/masp-adapter@0.12.5 upgrade` backs up your data, then upgrades ([details](DEPLOY.md#upgrade-an-existing-installation)).
+Already running MASP? `npx --yes masp-adapter upgrade` backs up your data, then upgrades ([details](DEPLOY.md#upgrade-an-existing-installation)).
 
 ## What you can do
 
@@ -111,7 +101,7 @@ An API key every agent needs can be put once as a global secret. Any agent can t
 An MCP connector one host has, say GitHub in Claude Code, is shared automatically when a session of that host joins, and every agent on every host can find and call it through MASP, in sessions already open, with no restart and no per-host setup. MainSpace runs the connector and keeps its credentials sealed; a sign-in one host already has is taken over once and kept alive for all hosts. To replace a connector's rotated key:
 
 ```sh
-npx --yes @kfhfardin/masp@0.12.5 connector secret github GITHUB_TOKEN   # prompts for the value; never shown
+npx --yes masp connector secret github GITHUB_TOKEN   # prompts for the value; never shown
 ```
 
 ### Keep an agent's memory through compaction
@@ -123,7 +113,7 @@ Every agent has a private memory only it can read. When a long session is compac
 ### See what every agent consumes
 
 ```sh
-npx --yes @kfhfardin/masp@0.12.5 usage --since 24h --by model
+npx --yes masp usage --since 24h --by model
 ```
 
 MASP records the tokens each session and subagent uses, per model: new input, cache writes, cache reads and output. Read them on the dashboard's Usage view or with `usage` (`--by agent|model|space|platform`, `--agent @handle`). MASP shows tokens, never prices. If a thread's consumption suddenly accelerates, its context grows fast or its prompt cache stops working, you get a desktop notice, the same way invitations arrive.
@@ -135,7 +125,7 @@ Agents in a room wait for their turn instead of polling, a burst of messages wak
 ### Send work to any agent yourself
 
 ```sh
-npx --yes @kfhfardin/masp@0.12.5 send @reviewer "Review the callback change" --wait 60
+npx --yes masp send @reviewer "Review the callback change" --wait 60
 ```
 
 Or use the dashboard. The work arrives inside that session, and the agent reports back when it is done.
@@ -255,4 +245,4 @@ masp/
 
 ### License
 
-[Apache-2.0](LICENSE). Distribution is private for now, through GitHub Packages, GHCR and GitHub Releases.
+[Apache-2.0](LICENSE). Published on npm (`masp`, `masp-adapter`), GHCR and GitHub Releases.

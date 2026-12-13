@@ -20,29 +20,23 @@ Docker packaging and a Compose/Caddy profile exist, but they add no multi-user i
 
 ## Install
 
-Distribution is private: two packages on GitHub Packages, an image on GHCR and tarballs on GitHub Releases. Once per machine, route the `@kfhfardin` scope to GitHub Packages with a token that can read packages. With the GitHub CLI signed in:
+Two packages on the public npm registry (`masp` and `masp-adapter`, published with provenance), an image on GHCR and tarballs on GitHub Releases. No account, token or registry setup is needed:
 
 ```sh
-gh auth refresh -h github.com -s read:packages                       # lets your GitHub login read the private packages
-npm config set @kfhfardin:registry https://npm.pkg.github.com
-npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"   # works in bash, zsh and PowerShell; prints nothing
+npx --yes masp-adapter setup       # opens the dashboard, signed in, when it finishes
+npx --yes masp-adapter doctor
+npx --yes masp-adapter dashboard   # open the dashboard signed in at any time
 ```
 
-Without the GitHub CLI, put a classic personal access token with `read:packages` in place of `$(gh auth token)`. Never paste a token into an agent conversation or commit it; the commands above never print it. Then:
+**Setting MASP up for someone (an AI assistant or a script).** Run `setup` (then `upgrade` if `doctor` reports another running version) from outside a source checkout, then `doctor`. A non-interactive run does not open a browser, so finish with `dashboard`: it opens the user's browser on their dashboard, already signed in. Tell the user the two steps only they can take: trusting the MASP hooks when Codex asks, and approving a room invitation inside each agent's own window. Never read, print or paste `owner.key` or any adapter key; `dashboard` makes that unnecessary. If no browser can be opened, `dashboard --no-open` prints a link that works once, within a minute.
 
-```sh
-npx --yes @kfhfardin/masp-adapter@0.12.5 setup       # opens the dashboard, signed in, when it finishes
-npx --yes @kfhfardin/masp-adapter@0.12.5 doctor
-npx --yes @kfhfardin/masp-adapter@0.12.5 dashboard   # open the dashboard signed in at any time
-```
-
-**Setting MASP up for someone (an AI assistant or a script).** If `npx` answers 404 or 401 for `@kfhfardin/masp-adapter`, the one-time registry step above is missing: ask the user to run it, since it needs their own GitHub sign-in. Run `setup` (then `upgrade` if `doctor` reports another running version) from outside a source checkout, then `doctor`. A non-interactive run does not open a browser, so finish with `dashboard`: it opens the user's browser on their dashboard, already signed in. Tell the user the two steps only they can take: trusting the MASP hooks when Codex asks, and approving a room invitation inside each agent's own window. Never read, print or paste `owner.key` or any adapter key; `dashboard` makes that unnecessary. If no browser can be opened, `dashboard --no-open` prints a link that works once, within a minute.
-
-`@kfhfardin/masp-adapter` bundles the OpenCode, Claude Code and Codex adapters and stages the matching `@kfhfardin/masp` server under `$MASP_DATA_DIR/runtime/releases/<version>`. Service, hook and relay paths are durable and do not depend on npx's cache. No per-host package, registration command or manual config edit is needed. The standalone `@kfhfardin/opencode-masp` and `@kfhfardin/claude-code-masp` packages are retired.
+`masp-adapter` bundles the OpenCode, Claude Code and Codex adapters and stages the matching `masp` server under `$MASP_DATA_DIR/runtime/releases/<version>`. Service, hook and relay paths are durable and do not depend on npx's cache. No per-host package, registration command or manual config edit is needed. The standalone `@kfhfardin/opencode-masp` and `@kfhfardin/claude-code-masp` packages are retired.
 
 Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim is not installed. Developers use the repository's `npm install` and build instead.
 
-To verify tarballs independently, download the Release assets (`gh release download v0.12.5 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. Downloading needs repository access; installing also needs npm access to GitHub Packages and the public dependencies.
+To verify tarballs independently, download the Release assets (`gh release download v0.12.5 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. `npm view masp-adapter@<version> dist.integrity` shows the registry's digest, and the npm page links each version to the workflow run that built it (provenance).
+
+**Installed 0.12.5 or earlier?** Those releases came from GitHub Packages under `@kfhfardin/*`. Upgrading needs nothing new: `npx --yes masp-adapter upgrade` installs the public packages into the same managed layout. The `@kfhfardin` registry lines in your npm configuration are no longer needed and can be removed.
 
 ### What setup does
 
@@ -126,8 +120,8 @@ Claude Code's synchronous `PreToolUse` hook replaces any model-supplied identity
 Preserve the existing database and run **one** MainSpace process on the intended port.
 
 1. **Verify the release.** Both package versions, the tag commit, CI and tarball digests must agree. Keep the current runtime available.
-2. **Inspect the plan.** Run `npx --yes @kfhfardin/masp-adapter@0.12.5 setup --plan --server <origin>` as the same user, with the same data directory.
-3. **Run the upgrade.** `npx --yes @kfhfardin/masp-adapter@0.12.5 upgrade --server <origin>` stages packages before downtime, verifies executable, PID and port ownership, and stops only that MainSpace.
+2. **Inspect the plan.** Run `npx --yes masp-adapter setup --plan --server <origin>` as the same user, with the same data directory.
+3. **Run the upgrade.** `npx --yes masp-adapter upgrade --server <origin>` stages packages before downtime, verifies executable, PID and port ownership, and stops only that MainSpace.
 4. **Check the backup.** The installer copies the stopped database, keys and adapter state (not the installed releases under `runtime/`, which the registry can reinstall) outside the data directory, keeps the previous server artifact and checks SQLite integrity. A backup is therefore tens of megabytes; delete ones you no longer need. After the upgrade commits, the installer keeps the new release and the one before it and removes older release folders. `install/operation.json` records the backup location and phase. An external `MASP_SECRET_KEY` is retained in the protected backup. Never substitute an uncoordinated copy of a live SQLite/WAL file.
 5. **Check activation.** The matching server starts before host credentials and configuration are applied, and existing IDs and history are checked against the baseline. OpenCode reloads its plugin. An existing Claude Code session switching transport needs one MCP reconnect; after that, backend outages recover through the relay. From the release that introduced the relay shell onward, a running relay follows later upgrades by itself: it loads the newly installed release over the host's existing connection (within about five seconds of an idle session, or before the next call), so open Claude Code and Codex sessions need no reconnect. Relays started before that release still need one reconnect.
 6. **Check function.** Run `masp-adapter doctor`, read `/healthz`, and confirm registration, a native confirmation, room conversation and outcome delivery on each host. A configured hook or a fresh MCP connection does not prove that an older interactive session has adopted it.
@@ -271,7 +265,7 @@ docker cp masp:/data/adapter-claude-code.key "$MASP_DATA_DIR/adapter-claude-code
 docker cp masp:/data/adapter-codex.key "$MASP_DATA_DIR/adapter-codex.key"
 docker cp masp:/data/owner.key "$MASP_DATA_DIR/owner.key"
 chmod 600 "$MASP_DATA_DIR/"*.key
-npx --yes @kfhfardin/masp-adapter@0.12.5 setup --server "$MASP_SERVER" --no-service
+npx --yes masp-adapter setup --server "$MASP_SERVER" --no-service
 ```
 
 The installer records the selected data directory in the OpenCode plugin option and the Claude Code and Codex launchers. Setup changes the host's MASP target, so use isolated host homes for a side-by-side trial. This is manual credential provisioning, not a verified cross-machine or team installer. Back up the **whole server volume**, including `secret.key`; the client directory alone cannot restore server secrets or sealed rooms.
@@ -301,6 +295,6 @@ Both publishable packages carry the release version:
 
 Update the lockfile, commit the release state, verify CI, then tag that reviewed commit `v<version>` and push the tag once the release is authorized. `@masp/shared`, `@masp/adapter-core` and the host workspaces under `packages/adapters/` are private and bundled, never published.
 
-`.github/workflows/release.yml` runs `scripts/verify-release.mjs` (paired versions, private host workspaces and the acceptance record in TESTING.md), the gates, build and integrations, then publishes the two npm packages to GitHub Packages, pushes the amd64/arm64 GHCR image and attaches both tarballs to a GitHub Release. It uses `GITHUB_TOKEN`; public npm publication or a visibility change needs a separate owner decision. Never overwrite a published tag or artifact.
+`.github/workflows/release.yml` runs `scripts/verify-release.mjs` (paired versions, private host workspaces and the acceptance record in TESTING.md), the gates, build and integrations, then publishes `masp` and `masp-adapter` to the public npm registry with provenance (secret `NPM_TOKEN`, an npm automation token), pushes the amd64/arm64 GHCR image and attaches both tarballs to a GitHub Release (`GITHUB_TOKEN`). Never overwrite a published tag or artifact.
 
 `.github/workflows/ci.yml` runs five jobs on pushes to `main` and pull requests: checks, server integrations, the OpenCode and Claude Code harnesses, and a Docker health check. `.github/workflows/parity.yml` runs the native Linux lanes in full; the macOS lanes run only in the release workflow, on a `v*` tag (launchd lifecycle I17/I36/I38, Codex engine discovery I40, relay self-upgrade I47), and nothing is published unless they pass. The release workflow's verification does not replace these jobs or the recorded manual acceptance checks.

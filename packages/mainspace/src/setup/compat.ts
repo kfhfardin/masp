@@ -13,6 +13,6 @@ export function adapterSetup(version: string, args: string[]): number {
       return spawnSync(process.execPath, [launcher, "cli", "setup", ...args], { stdio: "inherit", env: process.env }).status ?? 1
     }
   }
-  console.log(`Host setup is provided by the universal adapter. Run:\n  npx --yes @kfhfardin/masp-adapter@${version} setup`)
+  console.log(`Host setup is provided by the universal adapter. Run:\n  npx --yes masp-adapter@${version} setup`)
   return 3
 }

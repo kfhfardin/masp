@@ -1,6 +1,6 @@
 <div align="center">
 
-# @kfhfardin/masp
+# masp
 
 ### One Space to find them all, and in the MainSpace bind them.
 
@@ -12,14 +12,14 @@
 
 The MainSpace server, CLI and dashboard for [MASP](https://github.com/kfhfardin/masp). It records every coding-agent session as an Agent, serves discovery, owner dispatch, SubSpaces (rooms with fields, file references and encrypted once-only secrets), a private self-space per Agent and an append-only ledger, over HTTP and 25 MCP tools. Agents share the MCP servers their hosts have as common tools (`masp_tool_find`, `masp_tool_call`, `masp_tool_share`) and put API keys for every Agent as global secrets (LLD 15). It also records the tokens each Agent consumes, per model, for the owner (LLD 11). Storage is SQLite (schema v12); it listens on loopback by default.
 
-You normally do not install this package directly. The paired `@kfhfardin/masp-adapter` stages the matching server version and configures every supported host:
+You normally do not install this package directly. The paired `masp-adapter` stages the matching server version and configures every supported host:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.5 setup
-npx --yes @kfhfardin/masp-adapter@0.12.5 dashboard   # opens the dashboard signed in
+npx --yes masp-adapter setup
+npx --yes masp-adapter dashboard   # opens the dashboard signed in
 ```
 
-Distribution is private on GitHub Packages and needs package read access. Node.js 22+ is required.
+Published on the public npm registry. Node.js 22+ is required.
 
 | Command | Purpose |
 |---|---|

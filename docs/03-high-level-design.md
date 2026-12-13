@@ -326,7 +326,7 @@ Future Postgres/Redis/object-store/identity-provider interfaces must retain an o
 
 ## 16. Installation: two packages, one entry point
 
-The published pair is `@kfhfardin/masp` (server) plus `@kfhfardin/masp-adapter` (universal installer); they are the only published packages. The universal package bundles the OpenCode, Claude Code and Codex adapters and their relays; one versioned `npx` setup command stages the pair, preserves unrelated configuration and installs origin-bound credentials. Codex's native hook-trust review is separate from per-thread SubSpace participation consent. Registration support alone never proves native consent. Detailed operations are in DEPLOY.md and LLD 08.
+The published pair is `masp` (server) plus `masp-adapter` (universal installer); they are the only published packages. The universal package bundles the OpenCode, Claude Code and Codex adapters and their relays; one versioned `npx` setup command stages the pair, preserves unrelated configuration and installs origin-bound credentials. Codex's native hook-trust review is separate from per-thread SubSpace participation consent. Registration support alone never proves native consent. Detailed operations are in DEPLOY.md and LLD 08.
 
 ## 17. Testing and conformance
 

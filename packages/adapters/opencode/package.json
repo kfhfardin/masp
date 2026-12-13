@@ -1,7 +1,7 @@
 {
   "name": "@masp/host-opencode",
   "version": "0.1.0",
-  "description": "MASP host adapter for OpenCode: the in-process plugin. Private build input, bundled into @kfhfardin/masp-adapter.",
+  "description": "MASP host adapter for OpenCode: the in-process plugin. Private build input, bundled into masp-adapter.",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
