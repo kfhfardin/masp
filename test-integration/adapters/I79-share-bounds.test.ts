@@ -39,6 +39,9 @@ for (const h of harnesses) {
     }
 
     it("I79: a share goes through at once, and every bound that replaces a human holds", async () => {
+      // MainSpace first saw these entries at its start; Codex keeps a thread's creation time in whole seconds, so the sessions
+      // start a second later, or the same second could count as before the entries were seen (TOO_NEW), as in I80.
+      await new Promise((r) => setTimeout(r, 1_100))
       // The first session in the project makes MainSpace read the project's files; a later session may share from them.
       await opened("First")
       const s = await opened("Sharer")
