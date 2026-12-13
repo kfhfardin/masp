@@ -1,6 +1,6 @@
 # MASP: Viability Assessment and Upgrade Plan
 
-**Document 1** · Research and decision traceability · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.5 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 1** · Research and decision traceability · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.6 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document keeps finding IDs F-01–F-22 and the requirement IDs from the original specification review, and records their **current disposition** in release 0.11.9. The original full-system proposal is not a description of delivered software. See [documentation status](README.md), [visual architecture](02-design-architecture.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 

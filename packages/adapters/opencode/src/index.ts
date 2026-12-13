@@ -1,4 +1,6 @@
-import { Plugin } from "@opencode/plugin"
+// Types only: `Plugin.define` returns its argument, so the bundle imports nothing from OpenCode's SDK at run time and
+// masp-adapter needs no runtime dependency (the SDK pulls in about 270 packages).
+import type { Plugin } from "@opencode/plugin"
 import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
@@ -19,7 +21,7 @@ import type { PluginHost, Registration, SessionContextLike, SessionInfo } from "
 import { SessionWatcher } from "./watcher.js"
 import { UsageSender, usageFromEvent } from "./usage.js"
 
-export default Plugin.define({
+const plugin: Plugin.Plugin = {
   id: "masp",
   async setup(ctx) {
     // ctx is OpenCode's full Context; PluginHost is the slice this plugin uses (types.ts).
@@ -238,4 +240,6 @@ export default Plugin.define({
       for (const r of registrations) void r.dispose().catch(() => {})
     }
   },
-})
+}
+
+export default plugin
