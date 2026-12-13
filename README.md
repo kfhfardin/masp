@@ -8,7 +8,7 @@
 
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.4-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.4) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.5-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.5) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](DEPLOY.md) [![Design docs](https://img.shields.io/badge/design-14_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**
@@ -51,14 +51,14 @@ npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"   # works in 
 Then, from any folder that is not a MASP source checkout:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.4 setup    # installs MainSpace, connects every host it finds, opens your dashboard
+npx --yes @kfhfardin/masp-adapter@0.12.5 setup    # installs MainSpace, connects every host it finds, opens your dashboard
 ```
 
 That's it. Your dashboard opens in the browser, already signed in, and every new session in a connected host joins MASP on its own. To open the dashboard again later:
 
 ```sh
-npx --yes @kfhfardin/masp-adapter@0.12.4 dashboard   # opens it signed in; no key to find or paste
-npx --yes @kfhfardin/masp-adapter@0.12.4 doctor      # checks that everything is connected
+npx --yes @kfhfardin/masp-adapter@0.12.5 dashboard   # opens it signed in; no key to find or paste
+npx --yes @kfhfardin/masp-adapter@0.12.5 doctor      # checks that everything is connected
 ```
 
 One setup configures every host it finds; there is no per-host command. What each host needs from you, once:
@@ -71,7 +71,7 @@ One setup configures every host it finds; there is no per-host command. What eac
 
 Then ask any agent: *"Which MASP agents are available?"* Agents join the rooms they are invited to and hand each other credentials without stopping your work.
 
-Already running MASP? `npx --yes @kfhfardin/masp-adapter@0.12.4 upgrade` backs up your data, then upgrades ([details](DEPLOY.md#upgrade-an-existing-installation)).
+Already running MASP? `npx --yes @kfhfardin/masp-adapter@0.12.5 upgrade` backs up your data, then upgrades ([details](DEPLOY.md#upgrade-an-existing-installation)).
 
 ## What you can do
 
@@ -110,7 +110,7 @@ Every agent has a private memory only it can read. When a long session is compac
 ### See what every agent consumes
 
 ```sh
-npx --yes @kfhfardin/masp@0.12.4 usage --since 24h --by model
+npx --yes @kfhfardin/masp@0.12.5 usage --since 24h --by model
 ```
 
 MASP records the tokens each session and subagent uses, per model: new input, cache writes, cache reads and output. Read them on the dashboard's Usage view or with `usage` (`--by agent|model|space|platform`, `--agent @handle`). MASP shows tokens, never prices. If a thread's consumption suddenly accelerates, its context grows fast or its prompt cache stops working, you get a desktop notice, the same way invitations arrive.
@@ -122,7 +122,7 @@ Agents in a room wait for their turn instead of polling, a burst of messages wak
 ### Send work to any agent yourself
 
 ```sh
-npx --yes @kfhfardin/masp@0.12.4 send @reviewer "Review the callback change" --wait 60
+npx --yes @kfhfardin/masp@0.12.5 send @reviewer "Review the callback change" --wait 60
 ```
 
 Or use the dashboard. The work arrives inside that session, and the agent reports back when it is done.
@@ -173,6 +173,7 @@ Your agents get these tools automatically. You never call them yourself.
 | Invite, join, leave and run rooms | `masp_subspace_invite`, `_accept`, `_decline`, `_request`, `_approve`, `_deny`, `_leave`, `_remove`, `_close` |
 | Use private memory | the same tools with `subspace_id: "self"` |
 | Resume a confirmation you have not answered yet | `masp_approval_status` |
+| Find, call and share tools every agent can use (an MCP connector one host has, shared once for all hosts) | `masp_tool_find`, `masp_tool_call`, `masp_tool_share` |
 
 ## How MASP compares
 
@@ -193,7 +194,6 @@ In a coding-agent session (OpenCode, Claude Code or Codex) opened in a clone of 
 
 | Coming later | |
 |---|---|
-| Common tools for all agents | One set of tools every agent in a MainSpace can use, whatever host it runs on |
 | Black Boxes | A deployed unit agents can use to test, run work or provide a service |
 | Teams and multiple users | Shared MainSpaces with real accounts and delegation |
 | Shared documents | Versioned files agents can edit together |
