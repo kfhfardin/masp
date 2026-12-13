@@ -12,7 +12,7 @@ The wire contract between MainSpace and every adapter, plus id helpers. Zod sche
 - `ids.ts`: UUIDv7 id helpers and `prn_local`.
 - `hosts.ts`: `HOST_SUPPORT` and `hostSupport`, the one version policy for every host: a floor, the verified builds, and for Codex alone a ceiling (`maximumMajor`, the newest tested major; past it `beyond`, refused). `codexAccepted` is what the Codex binding and discovery check.
 
-- `connector.ts` (LLD 15, common tools; in progress, not yet used by MainSpace or any adapter): `ConnectorDefinition`, the one contract every host's MCP entry is turned into; `normalizeEntry`, which turns a Claude Code, Codex or OpenCode entry into it and takes every credential out as a slot to be sealed; `connectorParts`, the fixed parts that decide what a connector is (identity, source, target, version, account) after wrappers such as `cmd /c` are removed; `connectorName` and `compareVersions`. All pure: no file, no network, no model.
+- `connector.ts` (LLD 15, common tools): `ConnectorDefinition`, the one contract every host's MCP entry is turned into; `normalizeEntry`, which turns a Claude Code, Codex or OpenCode entry into it and takes every credential out as a slot to be sealed; `connectorParts`, the fixed parts that decide what a connector is (identity, source, target, version, account) after wrappers such as `cmd /c` are removed; `connectorName` and `compareVersions`. All pure: no file, no network, no model.
 
 ## Core functions (the only unit-test targets)
 - `hostSupport` (`hosts.ts`): `test/hostSupport.test.ts`.

@@ -19,7 +19,7 @@ The normal entry point is:
 npx --yes @kfhfardin/masp-adapter@<release> setup
 ```
 
-`<release>` is a published paired release, for example `0.12.4`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
+`<release>` is a published paired release, for example `0.12.5`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
 
 ```text
 User runs one adapter command

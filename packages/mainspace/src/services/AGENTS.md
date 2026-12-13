@@ -4,7 +4,7 @@
 Business rules plus local identity, key, content-encryption and file-reference helpers. Routes call services; persistence uses the Repository interface. No SQL or outbound HTTP here. `AuthService` inspects Request headers at the caller-identity boundary.
 
 ## Core functions (the only unit-test targets)
-- LLD 15 (common tools; in progress: the catalog and its rules, not yet reachable by a tool; `ConnectorRuntime` and the three tools follow). The pure rules are in `connectors.ts` unless named, with no model, clock or network:
+- LLD 15 (common tools): the catalog, its rules, `ConnectorRuntime` and the three tools. The pure rules are in `connectors.ts` unless named, with no model, clock or network:
   - `shareKind` → `test/shareKind.test.ts`: §6.10, what a share is (new, already, widen, update, second listing, refused) from the fixed parts of the candidate and of the listings with its identity.
   - `validateUpdate` → `test/validateUpdate.test.ts`: §6.12, the fixed comparisons before an update replaces a connector: no tool in use lost, no existing call broken.
   - `buildToolTree` → `test/buildToolTree.test.ts`: §6.9 and §6.13, groups and the category of a connector's tools from their names.

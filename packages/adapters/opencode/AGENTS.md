@@ -71,6 +71,6 @@ Observed on `@opencode/plugin`/CLI 2.2.0 and the desktop-bundled 2.0.28 CLI. Nat
 - Anything that loads this plugin into a real OpenCode is an integration test, driven through `test-integration/harness/opencode.ts`: propose in `TESTING.md`, wait for approval. Adapter-facing features are proved by the shared `test-integration/adapters/` tests on all three harnesses; `test-integration/opencode/` only adds OpenCode-specific detail.
 
 ## Do not
-- Inject unframed peer content or treat approval-result notices as fresh user instructions. Supported model-facing surfaces are roster context, the 22 tools and provenance-framed dispatches.
+- Inject unframed peer content or treat approval-result notices as fresh user instructions. Supported model-facing surfaces are roster context, the 25 tools and provenance-framed dispatches.
 - Re-implement anything `@masp/adapter-core` provides.
 - Add a core function without adding it here and to `TESTING.md`.
