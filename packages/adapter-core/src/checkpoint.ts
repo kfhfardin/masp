@@ -1,3 +1,4 @@
+import { MESSAGE_TOKENS } from "./defaults.js"
 import type { AgentIdle, IdleAction } from "@masp/shared"
 import { CHECKPOINT_MARK, withinBudget } from "./idle.js"
 import type { Json } from "./store.js"
@@ -16,7 +17,6 @@ export const CURRENT_MS = 10 * 60_000
 // LLD 14 §7: the host's record is stale when its newest request is this much older than the Stop it answers (one Claude Code
 // transcript stopped receiving message records past 50 MB). Its context then says nothing about this turn.
 export const STALE_RECORD_MS = 10 * 60_000
-const MESSAGE_TOKENS = 60
 const SAVED_FIELDS = ["task", "state", "next"]
 
 export interface CheckpointClient {

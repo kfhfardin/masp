@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { MOVED_STUB, systemVault } from "./services/keystore.js"
@@ -11,7 +12,7 @@ export function exportKeys(dataDir: string, to: string | undefined, env: NodeJS.
   const vault = systemVault(dataDir, env)
   const found: string[] = []
   mkdirSync(to, { recursive: true, mode: 0o700 })
-  for (const name of ["secret.key", "connector.key"]) {
+  for (const name of [DATA_FILES.secretKey, DATA_FILES.connectorKey]) {
     const path = join(dataDir, name)
     const plain = existsSync(path) ? readFileSync(path, "utf8") : undefined
     const text = plain !== undefined && plain !== MOVED_STUB ? plain : vault?.read(name)

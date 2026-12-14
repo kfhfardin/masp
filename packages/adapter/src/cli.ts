@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DEFAULT_SERVER } from "@masp/shared"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { loadCatalog, Platform } from "./catalog.js"
@@ -65,7 +66,7 @@ async function main(args: string[]): Promise<number> {
   const data = dataDir()
   const state = readState(data)
   let origin: URL
-  try { origin = new URL(values.get("--server") ?? state?.server ?? process.env.MASP_SERVER ?? "http://127.0.0.1:8787") } catch { throw new UsageError("Invalid server origin") }
+  try { origin = new URL(values.get("--server") ?? state?.server ?? process.env.MASP_SERVER ?? DEFAULT_SERVER) } catch { throw new UsageError("Invalid server origin") }
   if (!/^https?:$/.test(origin.protocol) || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) throw new UsageError("Server must be an HTTP(S) origin without embedded credentials")
   const parsePlatform = (value: string | undefined) => { const parsed = Platform.safeParse(value); if (!parsed.success) throw new UsageError("Platform must be opencode, claude-code or codex"); return parsed.data }
   const platform = values.has("--platform") ? parsePlatform(values.get("--platform")) : undefined

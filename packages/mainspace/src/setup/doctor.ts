@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { MOVED_STUB, systemVault } from "../services/keystore.js"
@@ -45,7 +46,7 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
   const svc = serviceStatus(env)
   svc === "not installed" ? r.note(`login service not installed (masp service install)`) : r.ok(`login service ${svc}`)
   r.note(`data directory ${dataDir(env)}`)
-  const secretPath = join(dataDir(env), "secret.key")
+  const secretPath = join(dataDir(env), DATA_FILES.secretKey)
   if (env.MASP_SECRET_KEY) {
     Buffer.from(env.MASP_SECRET_KEY, "base64url").length === 32 ? r.ok("subspace secret key supplied by environment") : r.bad("MASP_SECRET_KEY must encode 32 bytes")
   } else if (existsSync(secretPath) && readFileSync(secretPath, "utf8") === MOVED_STUB) {

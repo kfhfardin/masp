@@ -1,14 +1,13 @@
 // The files the universal installer writes and the host adapters read, defined once so the two sides cannot drift:
-// where they live, and their shapes. The server never reads these; it has its own data-directory helper.
+// where they live, and their shapes. The data directory and the file names the server also uses come from `@masp/shared`.
 import { existsSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
-import { codexAccepted } from "@masp/shared"
+import { codexAccepted, isLoopbackUrl, maspDataDir, userHome } from "@masp/shared"
 
-export const home = (env: NodeJS.ProcessEnv = process.env): string => env.HOME ?? env.USERPROFILE ?? homedir()
+export const home = (env: NodeJS.ProcessEnv = process.env): string => userHome(env)
 // The installation's data directory, absolute: MASP_DATA_DIR, else ~/.masp.
-export const maspDataDir = (env: NodeJS.ProcessEnv = process.env): string => resolve(env.MASP_DATA_DIR ?? join(home(env), ".masp"))
+export { maspDataDir }
 export const claudeConfigDir = (env: NodeJS.ProcessEnv = process.env): string => env.CLAUDE_CONFIG_DIR ?? join(home(env), ".claude")
 export const codexHomeDir = (env: NodeJS.ProcessEnv = process.env): string => env.CODEX_HOME ?? join(home(env), ".codex")
 
@@ -24,9 +23,7 @@ export const canonicalPath = (path: string): string => {
 // it was. A local MainSpace defaults to standing, a remote one to ask.
 export const PermissionsMode = z.enum(["standing", "ask"])
 export type PermissionsMode = z.infer<typeof PermissionsMode>
-export const isLoopback = (server: string | undefined): boolean => {
-  try { return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(new URL(server ?? "").hostname) || new URL(server ?? "").hostname.startsWith("127.") } catch { return false }
-}
+export const isLoopback = (server: string | undefined): boolean => isLoopbackUrl(server)
 export const permissionsFor = (chosen: PermissionsMode | undefined, server: string | undefined): PermissionsMode => chosen ?? (isLoopback(server) ? "standing" : "ask")
 
 // <data>/claude-code/meta.json: written by the installer, read by the Claude Code hook. The hook ignores fields it does not know.

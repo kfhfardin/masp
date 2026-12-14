@@ -23,6 +23,8 @@ import {
 import type { DispatchRow, MessageRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import { addressedTo, budgetSince, cheapestMember, collectDue, continuousWake, paceSince } from "./rooms.js"
+import { DEFAULT_ACTIVE_WINDOW_MS } from "./registry.js"
+import { DEFAULT_OPT_LIMITS } from "../config.js"
 export interface RoomBudgetRoom { subspace_id: string; purpose: string; owner_handle: string; approvedAt: number | null }
 
 // LLD 14 §13.4: deliveries that start or continue a turn of the Agent's (not a read or a tool the Agent called itself).
@@ -115,7 +117,7 @@ export class DispatchService {
     const field = this.repo.listFields(room).find((f) => f.name === ROOM_MODE_FIELD)
     try { return field !== undefined && JSON.parse(field.value) === "continuous" } catch { return false }
   }
-  private activeWindowMs = 10 * 60_000
+  private activeWindowMs = DEFAULT_ACTIVE_WINDOW_MS
   useActiveWindow(ms: number): void { this.activeWindowMs = ms }
   private holdsOf(room: string, agentID: string): { paused: boolean; budgetLeft: boolean; paced: boolean; cold: boolean } {
     return {
@@ -400,7 +402,7 @@ export class DispatchService {
 
   // LLD 12 §9.2: the recipient's cache model, when usage is reported; the fixed rules apply without it.
   private cacheOf: ((agentID: string) => AgentCache) | undefined
-  private coldWakeMax = 50_000
+  private coldWakeMax = DEFAULT_OPT_LIMITS.coldWakeMaxContext
   useCacheModel(cacheOf: (agentID: string) => AgentCache, coldWakeMax: number): void { this.cacheOf = cacheOf; this.coldWakeMax = coldWakeMax }
 
   // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT and LLD 12 §9.2).

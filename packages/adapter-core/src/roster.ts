@@ -1,3 +1,4 @@
+import { ROSTER_TIMEOUT_MS } from "./defaults.js"
 import { RosterView, type RosterEntry } from "@masp/shared"
 import { oneLine } from "./safe.js"
 import type { Logger } from "./log.js"
@@ -162,7 +163,7 @@ export class RosterClient {
     this.now = deps.now ?? Date.now
     this.cacheMs = deps.cacheMs ?? 30_000
     this.fetchImpl = deps.fetchImpl ?? fetch
-    this.timeoutMs = deps.timeoutMs ?? 3_000
+    this.timeoutMs = deps.timeoutMs ?? ROSTER_TIMEOUT_MS
   }
 
   get current(): RosterView | undefined {

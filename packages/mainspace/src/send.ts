@@ -1,6 +1,5 @@
-import { cacheHitOf, type Dispatch, type DispatchMode, type UsageConditionGroup, type UsageConditions, type UsageGroup, type UsageRows } from "@masp/shared"
+import { cacheHitOf, type Dispatch, type DispatchMode, type UsageConditionGroup, type UsageConditions, type UsageGroup, type UsageRows, DATA_FILES, DEFAULT_HOST, DEFAULT_SERVER, maspDataDir } from "@masp/shared"
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
 
 // `masp send`, `masp dispatches` (LLD 06 §5.7) and `masp usage` (LLD 11): the Principal's command-line face, over the same HTTP the
@@ -11,9 +10,9 @@ interface AgentLite { agent_id: string; handle: string; presence: string; platfo
 export async function json<T>(url: string, init?: RequestInit, timeoutMs = 10_000): Promise<{ status: number; body: T }> {
   const headers = new Headers(init?.headers)
   const origin = new URL(url).origin
-  const configured = new URL(process.env.MASP_SERVER ?? `http://127.0.0.1:${process.env.MASP_PORT ?? 8787}`).origin
+  const configured = new URL(process.env.MASP_SERVER ?? (process.env.MASP_PORT ? `http://${DEFAULT_HOST}:${process.env.MASP_PORT}` : DEFAULT_SERVER)).origin
   if (origin === configured) {
-    try { headers.set("authorization", "Bearer " + readFileSync(join(process.env.MASP_DATA_DIR ?? join(homedir(), ".masp"), "owner.key"), "utf8").trim()); headers.set("origin", origin) } catch { /* server returns authentication required */ }
+    try { headers.set("authorization", "Bearer " + readFileSync(join(maspDataDir(), DATA_FILES.ownerKey), "utf8").trim()); headers.set("origin", origin) } catch { /* server returns authentication required */ }
   }
   const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })
   return { status: res.status, body: (await res.json().catch(() => null)) as T }

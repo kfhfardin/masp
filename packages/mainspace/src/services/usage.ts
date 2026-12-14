@@ -14,6 +14,7 @@ import {
   cacheState, compactionFloor, conditionsAt, growthOf, longStopDue, noticeText, optChannels, optGroup, optRules, parseOpt, planOptNotice, regrowthOf,
   type OptState, type RecentSample,
 } from "./optimize.js"
+import { CACHE_TTL_LONG_S, COMPACTION_SUMMARY_TOKENS } from "@masp/shared"
 
 export type { RecentSample } from "./optimize.js"
 
@@ -31,7 +32,7 @@ const REPEAT_MS = 30 * 60_000
 const COPIED_MARGIN_MS = 60_000
 // §8.1 defaults before an Agent's first compaction: the context it would fall back to, and the summary's size.
 const C0_DEFAULT = 80_000
-const SUMMARY_DEFAULT = 5_000
+const SUMMARY_DEFAULT = COMPACTION_SUMMARY_TOKENS
 
 export interface BucketTotals { bucket: number; uncached: number; output: number; reasoning: number; requests: number }
 export interface FiredRule { rule: UsageRule; detail: Record<string, number | string> }
@@ -470,7 +471,7 @@ export class UsageService {
   // The weights of LLD 12 §8.1, with the heavier cache write of a one-hour cache.
   private weightsOf(state: Pick<UsageStateRow, "cache_ttl_s">): { read: number; write: number; output: number } | null {
     const w = this.opt.weights
-    return w ? { read: w.read, write: (state.cache_ttl_s ?? 0) >= 3600 ? w.write1h : w.write, output: w.output } : null
+    return w ? { read: w.read, write: (state.cache_ttl_s ?? 0) >= CACHE_TTL_LONG_S ? w.write1h : w.write, output: w.output } : null
   }
 
   // output_heavy's baseline: what the Agent wrote beyond its reasoning per request, over up to six earlier 10-minute buckets

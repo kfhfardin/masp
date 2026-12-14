@@ -1,3 +1,5 @@
+import { COMPACTION_SUMMARY_TOKENS } from "@masp/shared"
+import { MESSAGE_TOKENS } from "./defaults.js"
 import type { AgentIdle } from "@masp/shared"
 
 // LLD 13 §5: what happens when work in a session stops. Pure and identical for every host: the OpenCode plugin runs the
@@ -30,9 +32,8 @@ export function coldResumeLine(contextTokens: number): string {
   return `MASP: this session is ${Math.round(contextTokens / 1000)}k tokens and its prompt cache has expired, so the next request rewrites all of it. If you do not need the detail, run /compact first.`
 }
 
-const MESSAGE_TOKENS = 60         // the appended message and the one-word reply
 const MIN_OWN_PAUSES = 10          // §5.1: below this, the host-wide share of returns is used
-const SUMMARY = 5_000              // the size of a compaction's summary, as MainSpace assumes it (LLD 12 §8.1)
+const SUMMARY = COMPACTION_SUMMARY_TOKENS // the size of a compaction's summary, as MainSpace assumes it (LLD 12 §8.1)
 
 // §5.2: everything MASP adds stays within `pct`% of what the Agent has consumed, MASP's own requests included.
 export function withinBudget(consumed: number, added: number, tokens: number, pct: number): boolean {
