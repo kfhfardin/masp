@@ -1,6 +1,4 @@
-import { homedir } from "node:os"
-import { join } from "node:path"
-import { ROOM_UNATTENDED_TOKENS, type IdleSettings } from "@masp/shared"
+import { CACHE_TTL_DEFAULT_S, CONNECTOR_CALL_MAX_S, DEFAULT_HOST, DEFAULT_PORT, MESSAGE_TEXT_MAX, ROOM_UNATTENDED_TOKENS, SUBSPACE_MAX_MEMBERS, isLoopbackHost, maspDataDir, type IdleSettings } from "@masp/shared"
 
 export type LogLevel = "debug" | "info" | "warn" | "error"
 
@@ -82,7 +80,7 @@ export const DEFAULT_OPT_LIMITS: OptLimits = {
   switchFloor: 50_000, coldFloor: 50_000, expiryLeadS: 300, expiryMinTtlS: 1800, partialFloor: 2000, partialShare: 0.1,
   outputFloor: 3000, outputFactor: 2, compactFloorShare: 0.5, windowDefault: 200_000,
   weights: { read: 0.1, write: 1.25, write1h: 2, output: 5 }, regrowthFactor: 2, regrowthStep: 20_000, pauseS: 60,
-  cacheTtlDefaultS: 300, coldWakeMaxContext: 50_000, heldNoticeS: 120, waitBudgetS: 1800, waitBudgetReads: 20, sweepMs: 30_000, repeatS: 1800,
+  cacheTtlDefaultS: CACHE_TTL_DEFAULT_S, coldWakeMaxContext: 50_000, heldNoticeS: 120, waitBudgetS: 1800, waitBudgetReads: 20, sweepMs: 30_000, repeatS: 1800,
   idle: { window_s: 600, margin_s: 30, min_context: 100_000, keepalive: true, closeout: true, checkpoint: true, budget_pct: 1 },
 }
 
@@ -119,10 +117,27 @@ export function optLimitsFromEnv(env: NodeJS.ProcessEnv): OptLimits {
   }
 }
 
+// Every server default that has an environment variable, in one place. The services' own constructor defaults point here,
+// so a test that builds a service without a Config gets the same values as `masp serve`.
+export const DEFAULTS = {
+  host: DEFAULT_HOST,
+  port: DEFAULT_PORT,
+  activeWindowMin: 10,
+  rosterMax: 200,
+  rosterMaxCeiling: 1000,
+  dispatchWaitMaxS: 30,
+  dispatchWaitCeilingS: 120,
+  subspaceMaxMembers: SUBSPACE_MAX_MEMBERS,
+  messageMax: MESSAGE_TEXT_MAX,
+  selfDigestMax: 4000,
+  selfDigestNotes: 5,
+  connectors: { minAgeS: 600, startTimeoutS: 30, idleS: 600, callTimeoutS: 120, resultMax: 40_000 },
+} as const
+
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"]
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
-  const port = Number(env.MASP_PORT ?? 8787)
+  const port = Number(env.MASP_PORT ?? DEFAULTS.port)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`MASP_PORT must be an integer in 1..65535, got ${env.MASP_PORT}`)
   }
@@ -130,17 +145,17 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
   if (!LEVELS.includes(level)) {
     throw new Error(`MASP_LOG_LEVEL must be one of ${LEVELS.join(", ")}, got ${env.MASP_LOG_LEVEL}`)
   }
-  const activeWindowMin = Number(env.MASP_ACTIVE_WINDOW_MIN ?? 10)
+  const activeWindowMin = Number(env.MASP_ACTIVE_WINDOW_MIN ?? DEFAULTS.activeWindowMin)
   if (!Number.isFinite(activeWindowMin) || activeWindowMin <= 0) {
     throw new Error(`MASP_ACTIVE_WINDOW_MIN must be a positive number of minutes, got ${env.MASP_ACTIVE_WINDOW_MIN}`)
   }
-  const subspaceMaxMembers = Number(env.MASP_SUBSPACE_MAX_MEMBERS ?? 16)
-  if (!Number.isInteger(subspaceMaxMembers) || subspaceMaxMembers < 1 || subspaceMaxMembers > 16) throw new Error("MASP_SUBSPACE_MAX_MEMBERS must be an integer in 1..16")
-  const messageMax = Number(env.MASP_MESSAGE_MAX ?? 16000)
-  if (!Number.isInteger(messageMax) || messageMax < 1 || messageMax > 16000) throw new Error("MASP_MESSAGE_MAX must be an integer in 1..16000")
-  const selfDigestMax = Number(env.MASP_SELF_DIGEST_MAX ?? 4000)
+  const subspaceMaxMembers = Number(env.MASP_SUBSPACE_MAX_MEMBERS ?? DEFAULTS.subspaceMaxMembers)
+  if (!Number.isInteger(subspaceMaxMembers) || subspaceMaxMembers < 1 || subspaceMaxMembers > SUBSPACE_MAX_MEMBERS) throw new Error(`MASP_SUBSPACE_MAX_MEMBERS must be an integer in 1..${SUBSPACE_MAX_MEMBERS}`)
+  const messageMax = Number(env.MASP_MESSAGE_MAX ?? DEFAULTS.messageMax)
+  if (!Number.isInteger(messageMax) || messageMax < 1 || messageMax > MESSAGE_TEXT_MAX) throw new Error(`MASP_MESSAGE_MAX must be an integer in 1..${MESSAGE_TEXT_MAX}`)
+  const selfDigestMax = Number(env.MASP_SELF_DIGEST_MAX ?? DEFAULTS.selfDigestMax)
   if (!Number.isInteger(selfDigestMax) || selfDigestMax < 1000 || selfDigestMax > 16000) throw new Error("MASP_SELF_DIGEST_MAX must be an integer in 1000..16000")
-  const selfDigestNotes = Number(env.MASP_SELF_DIGEST_NOTES ?? 5)
+  const selfDigestNotes = Number(env.MASP_SELF_DIGEST_NOTES ?? DEFAULTS.selfDigestNotes)
   if (!Number.isInteger(selfDigestNotes) || selfDigestNotes < 0 || selfDigestNotes > 50) throw new Error("MASP_SELF_DIGEST_NOTES must be an integer in 0..50")
   const positive = (name: string, fallback: number): number => {
     const value = Number(env[name] ?? fallback)
@@ -155,15 +170,15 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     growthTokens: positive("MASP_USAGE_GROWTH_TOKENS", DEFAULT_USAGE_LIMITS.growthTokens),
   }
   return {
-    host: env.MASP_HOST ?? "127.0.0.1",
+    host: env.MASP_HOST ?? DEFAULTS.host,
     port,
-    dataDir: env.MASP_DATA_DIR ?? join(homedir(), ".masp"),
+    dataDir: maspDataDir(env),
     allowRemote: env.MASP_ALLOW_REMOTE === "1",
     logLevel: level,
     activeWindowMin,
-    rosterMax: Math.min(1000, Math.max(1, Number(env.MASP_ROSTER_MAX ?? 200) || 200)),
+    rosterMax: Math.min(DEFAULTS.rosterMaxCeiling, Math.max(1, Number(env.MASP_ROSTER_MAX ?? DEFAULTS.rosterMax) || DEFAULTS.rosterMax)),
     mcp: env.MASP_MCP !== "0",
-    dispatchWaitMaxS: Math.min(120, Math.max(0, Number(env.MASP_DISPATCH_WAIT_MAX_S ?? 30) || 30)),
+    dispatchWaitMaxS: Math.min(DEFAULTS.dispatchWaitCeilingS, Math.max(0, Number(env.MASP_DISPATCH_WAIT_MAX_S ?? DEFAULTS.dispatchWaitMaxS) || DEFAULTS.dispatchWaitMaxS)),
     subspaceMaxMembers,
     messageMax,
     selfDigestMax,
@@ -171,10 +186,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     usage,
     opt: optLimitsFromEnv(env),
     roomUnattendedTokens: positive("MASP_ROOM_UNATTENDED_TOKENS", ROOM_UNATTENDED_TOKENS),
-    connectors: { minAgeS: env.MASP_SHARE_MIN_AGE_S !== undefined && /^\d+$/.test(env.MASP_SHARE_MIN_AGE_S) ? Number(env.MASP_SHARE_MIN_AGE_S) : 600, startTimeoutS: positive("MASP_CONNECTOR_START_TIMEOUT_S", 30), idleS: positive("MASP_CONNECTOR_IDLE_S", 600), callTimeoutS: Math.min(600, positive("MASP_CONNECTOR_CALL_TIMEOUT_S", 120)), resultMax: positive("MASP_CONNECTOR_RESULT_MAX", 40_000), shareNotice: env.MASP_SHARE_NOTICE !== "off", autoShare: env.MASP_AUTO_SHARE !== "off" },
+    connectors: { minAgeS: env.MASP_SHARE_MIN_AGE_S !== undefined && /^\d+$/.test(env.MASP_SHARE_MIN_AGE_S) ? Number(env.MASP_SHARE_MIN_AGE_S) : DEFAULTS.connectors.minAgeS, startTimeoutS: positive("MASP_CONNECTOR_START_TIMEOUT_S", DEFAULTS.connectors.startTimeoutS), idleS: positive("MASP_CONNECTOR_IDLE_S", DEFAULTS.connectors.idleS), callTimeoutS: Math.min(CONNECTOR_CALL_MAX_S, positive("MASP_CONNECTOR_CALL_TIMEOUT_S", DEFAULTS.connectors.callTimeoutS)), resultMax: positive("MASP_CONNECTOR_RESULT_MAX", DEFAULTS.connectors.resultMax), shareNotice: env.MASP_SHARE_NOTICE !== "off", autoShare: env.MASP_AUTO_SHARE !== "off" },
   }
 }
 
-export function isLoopback(host: string): boolean {
-  return host === "127.0.0.1" || host === "localhost" || host === "::1"
-}
+// A bind address on this machine only (the shared rule, which also covers the rest of 127.0.0.0/8 and a bracketed ::1).
+export const isLoopback = (host: string): boolean => isLoopbackHost(host)

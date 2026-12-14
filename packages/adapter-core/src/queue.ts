@@ -1,3 +1,4 @@
+import { BACKOFF_BASE_MS, BACKOFF_MAX_MS } from "./defaults.js"
 import type { RegisterRequest } from "@masp/shared"
 import type { RegisterClient } from "./client.js"
 import type { Logger } from "./log.js"
@@ -18,7 +19,7 @@ export interface QueueDeps {
   random?: () => number
 }
 
-const MAX_DELAY_MS = 30_000
+const MAX_DELAY_MS = BACKOFF_MAX_MS
 
 // Durable, sequential registration with retry. A request is persisted under pending/<id> before the first
 // attempt and removed only on success or on a permanent (400) rejection; nothing is ever abandoned.
@@ -98,7 +99,7 @@ export class RegistrationQueue {
   }
 
   delay(n: number): number {
-    const base = Math.min(MAX_DELAY_MS, 1_000 * 2 ** n)
+    const base = Math.min(MAX_DELAY_MS, BACKOFF_BASE_MS * 2 ** n)
     return Math.round(base * (0.8 + this.random() * 0.4))
   }
 

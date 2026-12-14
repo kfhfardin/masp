@@ -18,6 +18,8 @@ import {
   type Repository,
 } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
+import { MINUTE } from "@masp/shared"
+import { DEFAULTS } from "../config.js"
 
 export interface RegisterResult {
   created: boolean
@@ -29,7 +31,7 @@ export interface ListResult {
   next_cursor: string | null
 }
 
-export const DEFAULT_ACTIVE_WINDOW_MS = 10 * 60 * 1000
+export const DEFAULT_ACTIVE_WINDOW_MS = DEFAULTS.activeWindowMin * MINUTE
 
 // Presence is derived, never stored as truth: an Agent is online if it did anything within the active window.
 // A title is one line of host metadata: control characters and line breaks never reach other agents' context.

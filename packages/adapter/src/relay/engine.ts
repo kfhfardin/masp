@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { CallToolResultSchema, ElicitRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js"
@@ -60,7 +61,7 @@ const failure = (error: string): ToolResult => ({ isError: true, content: [{ typ
 // host's relay from any other MCP client; it never appears in a tool input or result.
 function adapterAuthorization(platform: "claude-code" | "codex", origin: string): string | undefined {
   try {
-    const config = JSON.parse(readFileSync(join(dataDir(), platform, "auth.json"), "utf8")) as { server?: string; token?: string }
+    const config = JSON.parse(readFileSync(join(dataDir(), platform, DATA_FILES.auth), "utf8")) as { server?: string; token?: string }
     return config.token && config.server && new URL(config.server).origin === new URL(origin).origin ? `Bearer ${config.token}` : undefined
   } catch { return undefined }
 }

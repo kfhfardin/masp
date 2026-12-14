@@ -38,6 +38,9 @@ import type { DispatchService } from "./dispatch.js"
 import type { Ledger } from "./ledger.js"
 import type { SecretKey } from "./secret.js"
 import { fileReferences } from "./shared-files.js"
+import { DEFAULT_ACTIVE_WINDOW_MS } from "./registry.js"
+import { CACHE_TTL_DEFAULT_S } from "@masp/shared"
+import { DEFAULTS, DEFAULT_OPT_LIMITS } from "../config.js"
 
 export class SubspaceError extends Error {
   constructor(readonly code: string, readonly status: number, readonly extra: Record<string, unknown> = {}) {
@@ -66,10 +69,10 @@ export class SubspaceService {
     private readonly dispatch: DispatchService,
     private readonly secrets: SecretKey,
     private readonly clock: () => number = Date.now,
-    private readonly activeWindowMs: number = 10 * 60_000,
+    private readonly activeWindowMs: number = DEFAULT_ACTIVE_WINDOW_MS,
     private readonly principalName: () => string = () => "owner",
     private readonly limits: { members: number; message: number } = { members: SUBSPACE_MAX_MEMBERS, message: MESSAGE_TEXT_MAX },
-    private readonly digest: { max: number; notes: number } = { max: 4000, notes: 5 },
+    private readonly digest: { max: number; notes: number } = { max: DEFAULTS.selfDigestMax, notes: DEFAULTS.selfDigestNotes },
   ) {
     dispatch.onRoomTurn((room) => this.pace(room, "turn"))
     dispatch.useActiveWindow(activeWindowMs)
@@ -823,8 +826,8 @@ export class RoomWait {
     private readonly repo: Repository,
     private readonly dispatch: DispatchService,
     private readonly clock: () => number = Date.now,
-    private readonly bound: { seconds: number; reads: number } = { seconds: 1800, reads: 20 },
-    private readonly ttlOf: (agentID: string) => number = () => 300,
+    private readonly bound: { seconds: number; reads: number } = { seconds: DEFAULT_OPT_LIMITS.waitBudgetS, reads: DEFAULT_OPT_LIMITS.waitBudgetReads },
+    private readonly ttlOf: (agentID: string) => number = () => CACHE_TTL_DEFAULT_S,
   ) {}
 
   // The length of one wait: what was asked, under the longest any host allows, within the caller's cache lifetime (a wait that

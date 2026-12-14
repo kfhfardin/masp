@@ -13,6 +13,7 @@ import type { AgentRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import { shownTitle, type RegistryService } from "./registry.js"
 import { forViewer, type Viewer } from "./viewer.js"
+import { DEFAULT_ACTIVE_WINDOW_MS } from "./registry.js"
 
 export class HandleTaken extends Error {
   override readonly name = "HandleTaken"
@@ -38,7 +39,7 @@ export class DiscoveryService {
     private readonly ledger: Ledger,
     private readonly registry: RegistryService,
     private readonly clock: () => number = Date.now,
-    private readonly activeWindowMs: number = 10 * 60_000,
+    private readonly activeWindowMs: number = DEFAULT_ACTIVE_WINDOW_MS,
     private readonly rosterMax: number = 200,
   ) {}
 

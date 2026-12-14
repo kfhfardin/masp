@@ -1,3 +1,4 @@
+import { BACKOFF_BASE_MS, BACKOFF_MAX_MS } from "@masp/adapter-core"
 export type RecoveryState = "connecting" | "ready" | "retry_wait" | "session_lost" | "auth_required" | "incompatible" | "closed"
 
 export function classifyFailure(status?: number): RecoveryState {
@@ -8,5 +9,5 @@ export function classifyFailure(status?: number): RecoveryState {
 }
 
 export function retryDelay(attempt: number, random = Math.random()): number {
-  return Math.round(Math.min(30_000, 1000 * 2 ** Math.min(5, Math.max(0, attempt))) * (0.8 + 0.2 * random))
+  return Math.round(Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(5, Math.max(0, attempt))) * (0.8 + 0.2 * random))
 }

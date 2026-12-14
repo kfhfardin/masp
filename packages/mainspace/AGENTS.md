@@ -12,7 +12,7 @@ The MainSpace server (`masp`): authenticated adapter registration/activity, disc
 - `src/secrets-cli.ts`: `masp secrets list | retire <name>` (LLD 15 §9.3), the owner's view of the global secrets over `/v1/secrets`: names, short ids, who put and who took each; never a value. Not core.
 - `src/setup/`: server-side `setup` (delegates to the universal adapter), server-only `doctor`, `service`; see its AGENTS.md. **Core:** `unsafeWindowsArg`, `isServeCommandLine`, `windowsPowerShell`. The server holds no host-configuration code; that lives in `packages/adapter`.
 - `src/server.ts`: `createApp(deps)`, the Hono app factory, with the browser guard on every route: a non-loopback `Host` (DNS rebinding, skipped only with `MASP_ALLOW_REMOTE=1`), `Sec-Fetch-Site: cross-site|same-site` and a foreign `Origin` are refused with 403. CLI and adapter clients send none of those headers. Not core.
-- `src/config.ts`: `MASP_*` environment. Not core.
+- `src/config.ts`: `MASP_*` environment, with every default that has a variable in one `DEFAULTS` object (services' constructor defaults point at it). Not core.
 - `src/crypto.ts`: `mintKey()`, `sha256hex()`. Not core.
 - `src/routes/`: thin HTTP and MCP handlers and the dashboard; see its AGENTS.md.
 - `src/services/`: business rules; see its AGENTS.md. **Core functions live here.**

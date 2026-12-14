@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { MainSpaceClient, adapterHeaders, planInviteNotices, typedNotice, type InviteNotice } from "@masp/adapter-core"
+import { MainSpaceClient, adapterHeaders, planInviteNotices, typedNotice, type InviteNotice, CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
 import { HeldMessages, PendingInvitationList, Platform, ShareNoticeList, UsageWarningList } from "@masp/shared"
 import { atomicWrite } from "../install/state.js"
 import { showNotice } from "./desktop.js"
@@ -30,7 +30,7 @@ export async function checkInvitations(data: string, server: string, show: (noti
     if (!headers.authorization) continue
     let list: PendingInvitationList
     try {
-      const res = await fetch(`${server}/v1/invitations?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(5_000) })
+      const res = await fetch(`${server}/v1/invitations?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS) })
       if (!res.ok) continue
       list = PendingInvitationList.parse(await res.json())
     } catch { continue }
@@ -54,7 +54,7 @@ export async function checkShareNotices(data: string, server: string, show: (not
     if (!headers.authorization) continue
     let list: ShareNoticeList
     try {
-      const res = await fetch(`${server}/v1/connectors/notices?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(5_000) })
+      const res = await fetch(`${server}/v1/connectors/notices?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS) })
       if (!res.ok) continue
       list = ShareNoticeList.parse(await res.json())
     } catch { continue }
@@ -76,12 +76,12 @@ export async function checkUsageWarnings(data: string, server: string, show: (no
     if (!headers.authorization) continue
     let list: UsageWarningList
     try {
-      const res = await fetch(`${server}/v1/usage/warnings?unnotified=1`, { headers, redirect: "error", signal: AbortSignal.timeout(5_000) })
+      const res = await fetch(`${server}/v1/usage/warnings?unnotified=1`, { headers, redirect: "error", signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS) })
       if (!res.ok) continue
       list = UsageWarningList.parse(await res.json())
     } catch { continue }
     const plan = planUsageNotices(list.warnings, now)
-    const mark = (id: string) => fetch(`${server}/v1/usage/warnings/${encodeURIComponent(id)}/notified`, { method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(5_000) }).catch(() => undefined)
+    const mark = (id: string) => fetch(`${server}/v1/usage/warnings/${encodeURIComponent(id)}/notified`, { method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS) }).catch(() => undefined)
     for (const id of plan.quiet) await mark(id)
     for (const notice of plan.notices) { await mark(notice.warning_id); if (await show(notice)) shown++ }
   }
@@ -100,7 +100,7 @@ export async function checkHeldMessages(data: string, server: string, show: (not
     if (!headers.authorization) continue
     let list: HeldMessages
     try {
-      const res = await fetch(`${server}/v1/usage/held?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(5_000) })
+      const res = await fetch(`${server}/v1/usage/held?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS) })
       if (!res.ok) continue
       list = HeldMessages.parse(await res.json())
     } catch { continue }
@@ -120,7 +120,7 @@ export async function checkTypedCodes(data: string, server: string, show: (notic
   for (const platform of Platform.options) {
     const headers = adapterHeaders(platform, data, server)()
     if (!headers.authorization) continue
-    const client = new MainSpaceClient(server, 5_000, fetch, () => headers)
+    const client = new MainSpaceClient(server, CLIENT_TIMEOUT_MS, fetch, () => headers)
     for (const entry of await client.typedCodes(platform)) if (await show(typedNotice(entry))) shown++
   }
   return shown

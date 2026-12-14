@@ -1,3 +1,4 @@
+import { CACHE_TTL_DEFAULT_S, CACHE_TTL_LONG_S } from "@masp/shared"
 import { CHECKPOINT_MARK, ROOM_MARK, type LineAt, type UsageRecord } from "@masp/adapter-core"
 import type { TranscriptSummary } from "./types.js"
 
@@ -107,7 +108,7 @@ interface UsageRec {
 // none is stated when the request wrote nothing to the cache or the record has no breakdown.
 const lifetimeOf = (c: { ephemeral_5m_input_tokens?: unknown; ephemeral_1h_input_tokens?: unknown } | undefined): number | undefined => {
   const short = tokens(c?.ephemeral_5m_input_tokens), long = tokens(c?.ephemeral_1h_input_tokens)
-  return short === 0 && long === 0 ? undefined : long > short ? 3600 : 300
+  return short === 0 && long === 0 ? undefined : long > short ? CACHE_TTL_LONG_S : CACHE_TTL_DEFAULT_S
 }
 const tokens = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0)
 

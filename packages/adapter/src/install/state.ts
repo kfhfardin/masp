@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -11,7 +12,7 @@ export type InstallState = z.infer<typeof InstallState>
 export type HostRecord = z.infer<typeof HostRecord>
 export const home = (): string => userHome()
 export const dataDir = (): string => maspDataDir()
-export const statePath = (data: string) => join(data, "install", "state.json")
+export const statePath = (data: string) => join(data, DATA_FILES.installDir, DATA_FILES.installState)
 export const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 export const readText = (file: string): string | undefined => existsSync(file) ? readFileSync(file, "utf8") : undefined
 export const fileHash = (file: string) => { const text = readText(file); return text === undefined ? "absent" : hash(text) }

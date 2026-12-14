@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
-import { LOCAL_PRINCIPAL_ID, PLATFORMS, type Platform } from "@masp/shared"
+import { LOCAL_PRINCIPAL_ID, PLATFORMS, type Platform, DATA_FILES } from "@masp/shared"
 import type { Repository } from "../db/repository.js"
 
 export type Identity = { kind: "human"; principalID: string } | { kind: "agent"; principalID: string; agentID: string; sessionID: string } | { kind: "adapter"; platform: Platform }
@@ -32,7 +32,7 @@ export class AuthService {
       try { writeFileSync(path, value, { mode: 0o600, flag: "wx" }); return value }
       catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; return readFileSync(path, "utf8").trim() }
     }
-    return new AuthService(repo, key("owner.key"), Object.fromEntries(PLATFORMS.map(p => [p, key(`adapter-${p}.key`)])) as Record<Platform, string>, Date.now, trustProxy)
+    return new AuthService(repo, key(DATA_FILES.ownerKey), Object.fromEntries(PLATFORMS.map(p => [p, key(`adapter-${p}.key`)])) as Record<Platform, string>, Date.now, trustProxy)
   }
   // A signed token is valid in one channel only: the owner's browser cookie or an Agent's bearer call credential.
   // The channel is part of what is signed, so neither can stand in for the other.

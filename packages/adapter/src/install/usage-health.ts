@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { adapterHeaders } from "@masp/adapter-core"
+import { adapterHeaders, CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
 import { Platform, UsageStatus } from "@masp/shared"
 
 // LLD 11 §14: what `masp-adapter doctor` says about token usage, per host. Report only: it never changes `ok`, because usage
@@ -60,7 +60,7 @@ export async function usageHealth(data: string, server: string): Promise<Partial
     if (!headers.authorization) continue
     let status: UsageStatus | undefined
     try {
-      const res = await fetch(`${server}/v1/usage/status?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(5_000) })
+      const res = await fetch(`${server}/v1/usage/status?platform=${platform}`, { headers, redirect: "error", signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS) })
       if (res.ok) status = UsageStatus.parse(await res.json())
     } catch { status = undefined }
     out[platform] = planUsageHealth(status, replaced.filter(r => r.platform === platform))

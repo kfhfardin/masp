@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { execFileSync, spawn } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -95,7 +96,7 @@ export function uninstallService(env: NodeJS.ProcessEnv = process.env): { ok: bo
       // A stale masp.pid may name an unrelated process now: only a verified MainSpace server is stopped.
       if (pid && pidAlive(dataDir(env))) {
         if (isServeCommandLine(windowsCommandLine(pid) ?? "")) { run("taskkill", ["/PID", String(pid), "/T", "/F"]); stopped = true }
-        else try { unlinkSync(join(dataDir(env), "masp.pid")) } catch { /* already gone */ }
+        else try { unlinkSync(join(dataDir(env), DATA_FILES.pid)) } catch { /* already gone */ }
       }
       return { ok: true, detail: `Startup entry removed${stopped ? `; stopped MainSpace (pid ${pid})` : pid ? `; pid ${pid} is not a MainSpace server, left running` : ""}` }
     }
@@ -156,7 +157,7 @@ function windowsStartupFile(env: NodeJS.ProcessEnv): string {
 // masp serve writes <data>/masp.pid while it runs (cli.ts); these read it.
 export function readPid(data: string): number | undefined {
   try {
-    const n = Number(readFileSync(join(data, "masp.pid"), "utf8").trim())
+    const n = Number(readFileSync(join(data, DATA_FILES.pid), "utf8").trim())
     return Number.isInteger(n) && n > 0 ? n : undefined
   } catch {
     return undefined

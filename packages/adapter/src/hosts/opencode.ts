@@ -1,3 +1,4 @@
+import { isLoopbackUrl } from "@masp/shared"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { home } from "../install/state.js"
@@ -48,7 +49,7 @@ export async function detectOpenCode(): Promise<HostEvidence> {
   if (existsSync(registration)) try {
     const reg = JSON.parse(readFileSync(registration, "utf8")) as { url: string; password: string }
     const url = new URL(reg.url)
-    if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw new Error("Nonlocal service registration")
+    if (!isLoopbackUrl(url)) throw new Error("Nonlocal service registration")
     const response = await fetch(new URL("/api/info", url), { headers: { authorization: "Basic " + Buffer.from(`opencode:${reg.password}`).toString("base64") }, signal: AbortSignal.timeout(2000), redirect: "error" })
     const info = await response.json() as { version?: string }
     if (response.ok && info.version) return { detected: true, version: info.version, active: true }
