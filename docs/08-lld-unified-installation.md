@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Universal Adapter and Installation
 
-**Document 8** · current design as of release 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.6 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 8** · current design as of release 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.7 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document specifies MASP's two-package distribution, the universal installer `masp-adapter`, the durable runtimes and relays it manages, the Codex extension (§14) and Linux/macOS parity (§15). Test status and release or deployment evidence live in [TESTING.md](../TESTING.md). Operational steps live in [DEPLOY.md](../DEPLOY.md).
 
@@ -19,7 +19,7 @@ The normal entry point is:
 npx --yes masp-adapter@<release> setup
 ```
 
-`<release>` is a published paired release, for example `0.12.6`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
+`<release>` is a published paired release, for example `0.12.7`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
 
 ```text
 User runs one adapter command
@@ -36,7 +36,7 @@ User runs one adapter command
 
 ### 1.1 Registry and naming
 
-Since 0.12.6 the packages are the unscoped `masp` and `masp-adapter` on `https://registry.npmjs.org`, published with provenance (owner decision, 2026-12-13); no credentials or scope routing are needed. A managed release installs them through npm aliases (`@kfhfardin/masp-adapter@npm:masp-adapter@<version>`), so they land in `node_modules/@kfhfardin/`, the folders 0.12.5 and earlier used: the launcher, the service process check and a running relay's self-upgrade see one layout across old and new releases, and the name checks accept both names. Releases up to 0.12.5 stay on GitHub Packages. `--yes` accepts npm's package-execution prompt. It does not approve room participation, secrets, host trust prompts or an unrelated coding-tool upgrade.
+Since 0.12.7 the packages are the unscoped `masp` and `masp-adapter` on `https://registry.npmjs.org`, published with provenance (owner decision, 2026-12-13); no credentials or scope routing are needed. A managed release installs them through npm aliases (`@kfhfardin/masp-adapter@npm:masp-adapter@<version>`), so they land in `node_modules/@kfhfardin/`, the folders 0.12.5 and earlier used: the launcher, the service process check and a running relay's self-upgrade see one layout across old and new releases, and the name checks accept both names. Releases up to 0.12.5 stay on GitHub Packages. `--yes` accepts npm's package-execution prompt. It does not approve room participation, secrets, host trust prompts or an unrelated coding-tool upgrade.
 
 The GHCR image `ghcr.io/kfhfardin/masp` serves server and container users. It is not a third npm package and does not configure applications on the host machine.
 
@@ -122,7 +122,7 @@ dist/adapters/codex/binding.js
 
 The server tarball contains `dist/cli.js`, the schema and the dashboard/server code. Server and adapter never import each other's source or runtime modules: installation coordination uses documented server CLI commands (`verify-state`, `service`), and runtime communication uses HTTP. Only the private shared libraries are bundled across that boundary.
 
-Since 0.12.6 the universal package has no runtime dependency: the OpenCode plugin imports `@opencode/plugin` for types only (`Plugin.define` returns its argument), so a user with only Claude Code or Codex never downloads OpenCode's SDK. The MCP SDK and private shared packages are bundled. The server depends on `better-sqlite3`, a native module that must be installed for the target Node, OS and architecture; copying a JavaScript bundle alone is insufficient. Neither tarball may depend on an unpublished `@masp/*` package.
+Since 0.12.7 the universal package has no runtime dependency: the OpenCode plugin imports `@opencode/plugin` for types only (`Plugin.define` returns its argument), so a user with only Claude Code or Codex never downloads OpenCode's SDK. The MCP SDK and private shared packages are bundled. The server depends on `better-sqlite3`, a native module that must be installed for the target Node, OS and architecture; copying a JavaScript bundle alone is insufficient. Neither tarball may depend on an unpublished `@masp/*` package.
 
 ### 4.1 Release catalog
 

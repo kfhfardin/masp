@@ -1,6 +1,6 @@
 # MASP: Viability Assessment and Upgrade Plan
 
-**Document 1** · Research and decision traceability · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.6 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 1** · Research and decision traceability · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.7 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document keeps finding IDs F-01–F-22 and the requirement IDs from the original specification review, and records their **current disposition** in release 0.11.9. The original full-system proposal is not a description of delivered software. See [documentation status](README.md), [visual architecture](02-design-architecture.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 
@@ -193,7 +193,7 @@ SEC-1 OAuth/TLS-only remote identity is future; native loopback HTTP is current.
 | OPS-3 | Health, forward migrations and documented backup/restore; no separate readiness endpoint |
 | OPS-4 | Multi-tenant edition future |
 | OPS-5 | Self-hosted-first is binding |
-| OPS-6 | Apache-2.0 code, published on the public npm registry since 0.12.6; automated fixtures use local model/MCP stubs. CI dependency installation is not an enforced air-gap test |
+| OPS-6 | Apache-2.0 code, published on the public npm registry since 0.12.7; automated fixtures use local model/MCP stubs. CI dependency installation is not an enforced air-gap test |
 | OPS-7 | Export/import commands and alternate-backend migration future |
 | OPS-8 | Binding T1–T8 in HLD §17.1 and AGENTS.md |
 | INS-0 | OpenCode plugin entry and bundled adapter installed by `masp-adapter setup` |

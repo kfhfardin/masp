@@ -27,7 +27,7 @@ WORKDIR /app
 # Only the one native runtime dependency; everything else is bundled into dist/cli.js. A minimal manifest so npm
 # does not try to resolve the workspace's dev dependencies (which include the unpublished @masp/shared).
 RUN echo '{"name":"masp-runtime","private":true,"type":"module"}' > package.json \
- && npm install --omit=dev --no-package-lock better-sqlite3@^11.7.0 \
+ && npm install --omit=dev --no-package-lock better-sqlite3@^13.2.0 \
  && npm cache clean --force
 
 FROM node:22-bookworm-slim
