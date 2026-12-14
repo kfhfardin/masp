@@ -214,7 +214,7 @@ In a coding-agent session (OpenCode, Claude Code or Codex) opened in a clone of 
 Everything technical lives here and in the linked documents.
 
 ```sh
-npm ci
+npm run setup                                # the one install: the exact lockfile, checked (see AGENTS.md)
 npm run check                                # typecheck, unit tests, test-registry and ratio gates
 npm run test:integration -- --maxWorkers=3   # builds first, then the approved integration tests
 npm run build                                # shared → adapter-core → host adapters → server → universal adapter

@@ -10,6 +10,12 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
+### One clean install for a checkout, branch `fix/clean-install`, 2026-12-14. Not released
+
+Owner (2026-12-14, "fix sqlite issues, figure how a clean one install should take, make README and AGENTS.md clear"). With `better-sqlite3` 13 (0.12.7), `npm ci` on Windows failed with `gyp ERR! find VS`. Reproduced in an empty folder with only `better-sqlite3@^13.2.0`: a fresh `npm install` takes the shipped native build (`gypfile: false`, no script), while `npm ci` from the lockfile it wrote compiles from source under npm 10.9.3 and npm 11 alike, also with `hasInstallScript` set by hand. The cause is npm's arborist (`rebuild.js`), which reads `gypfile` from the lockfile's metadata, where it is never stored, and then finds `binding.gyp` on disk. Users are not affected: the installer, `npm install -g`, `npx` and the image install without a lockfile; the packed `masp-0.12.7.tgz` installed with npm 10 the way the installer does (3 packages, no compile, SQLite opens), and with npm 12 in ci.
+
+`npm run setup` (`scripts/setup.mjs`) is now the one install for a checkout. It runs `npm ci --ignore-scripts`, rebuilds only the packages whose own `package.json` declares an install script (today `esbuild` and `@opencode/cli`; the lockfile's `hasInstallScript` is not trusted, because npm sets it for any `binding.gyp`), and fails unless `better-sqlite3` opens SQLite. `ci.yml`, `parity.yml` and `release.yml` run it instead of `npm ci`. README, DEPLOY and AGENTS.md name it, and AGENTS.md says why. Verified on Windows without Visual Studio: `npm run setup` (2 packages rebuilt, SQLite 3.54.1, lockfile unchanged), `npm run check`, `npm run build`. No source or test change.
+
 ### One place for shared defaults, branch `refactor/defaults`, 2026-12-14. Not released
 
 Owner (2026-12-14, "review hardcoded static values … migrate them to structured file", then "Implement it"). Values that were written out in several places now come from one definition each:
