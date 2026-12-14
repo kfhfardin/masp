@@ -1,6 +1,6 @@
 {
   "name": "masp",
-  "version": "0.12.6",
+  "version": "0.12.7",
   "description": "MASP MainSpace: the self-hosted registry where every agent session is visible the moment it opens.",
   "license": "Apache-2.0",
   "private": false,
@@ -42,7 +42,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "better-sqlite3": "^11.7.0"
+    "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

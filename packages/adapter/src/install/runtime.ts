@@ -8,10 +8,10 @@ import { findExecutable, run } from "./process.js"
 export const adapterRoot = (runtime: string) => join(runtime, "node_modules", "@kfhfardin", "masp-adapter")
 export const serverCli = (runtime: string) => join(runtime, "node_modules", "@kfhfardin", "masp", "dist", "cli.js")
 export const releasesDir = (data: string) => join(data, "runtime", "releases")
-// Since 0.12.6 the packages are published on the public npm registry as `masp-adapter` and `masp`. A release installs them
+// Since 0.12.7 the packages are published on the public npm registry as `masp-adapter` and `masp`. A release installs them
 // through npm aliases under the folders 0.12.5 and earlier used (`node_modules/@kfhfardin/...`), so the launcher, the
 // server process check and a running relay's self-upgrade find every release, old or new, at the same path. A kept
-// release from before 0.12.6 still carries the scoped names.
+// release from before 0.12.7 still carries the scoped names.
 export const ADAPTER_PACKAGES = ["masp-adapter", "@kfhfardin/masp-adapter"]
 export const SERVER_PACKAGES = ["masp", "@kfhfardin/masp"]
 

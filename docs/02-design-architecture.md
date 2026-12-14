@@ -1,6 +1,6 @@
 # MASP: Visual Architecture
 
-**Document 2** · Current implementation, with roadmap diagrams labeled separately · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.6 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 2** · Current implementation, with roadmap diagrams labeled separately · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.7 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 The diagrams describe release 0.11.9 (SQLite schema v7) unless marked **future**. Packaging and relays are specified in [LLD 08](08-lld-unified-installation.md); self-spaces, member-only rooms and prompt privacy in [LLD 09](09-lld-self-space.md). See [documentation status](README.md), [HLD](03-high-level-design.md), [SubSpace LLD](07-lld-box6-part2-subspaces.md) and [DEPLOY.md](../DEPLOY.md).
 
