@@ -60,6 +60,10 @@ Checked 2026-11-17 for release **0.12.1** (prepared), on branch `feat/dashboard-
 
 Practical notes: I38 needs Windows `tar.exe`; Git Bash's `tar` breaks its loopback registry fixture. The Codex harness needs the pinned engine (`@openai/codex@0.165.0-alpha.1.2`, selected through `CODEX_BIN` exactly as `parity.yml` does); any other installed Codex reports `incompatible` before a case runs.
 
+### 0.12.9 publication, 2026-12-15
+
+Owner ("release it", then merged #36). `v0.12.9` tagged at `8b0494a` after ci and native parity (x64 and arm64) passed on it; the first attempt at `34b4060` was not tagged because x64 parity failed I79 [opencode] (the timing race fixed in #36). Release run [49520514746](https://github.com/kfhfardin/masp/actions/runs/49520514746): verify, macOS parity (arm64 and Intel x64), publish to npm, docker and github-release all passed. `@masp-ai/server@0.12.9` and `@masp-ai/adapter@0.12.9` are `latest` on the public registry; the GitHub Release carries `masp-ai-server-0.12.9.tgz` and `masp-ai-adapter-0.12.9.tgz`. Checked from the registry in an empty folder on Windows with npm 10.9.3: 4 packages, no compile, `masp --version` prints `0.12.9`. The owner's machine stays on `0.12.8-lld16.1` (schema v13), with the installed adapter renamed by hand as 0.12.9 now does.
+
 ### 0.12.9 release acceptance
 
 Owner (2026-12-15, "fix the bug"). Found while deploying `0.12.8-lld16.1` on the owner's machine: every relay already running in an open Claude Code or Codex session (10 of them) stayed at `INCOMPATIBLE_RELEASE` after the upgrade. A relay follows an upgrade by loading the new release's engine, but only after `verifyAdapterRelease` accepts it, and in 0.12.5 and earlier that check compares the installed adapter's `package.json` name with `@kfhfardin/masp-adapter` exactly. Installed through the npm alias, the 0.12.8 adapter keeps its published name `@masp-ai/adapter`, so old relays refused it until the host reconnected (`/mcp`, or a new Codex thread). New sessions and OpenCode were not affected. The release tests did not catch it because their "old" release is built from the current source, which accepts both names.
