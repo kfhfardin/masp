@@ -11,6 +11,7 @@ The watcher also shows local desktop notices (`src/notify/`): a subspace invitat
 - `classifyFailure` (relay recovery, `src/relay/policy.ts`) → `test/classifyFailure.test.ts`
 - `planUpgrade` (relay self-upgrade decision, `src/relay/upgrade.ts`) → `test/planUpgrade.test.ts`
 - `pruneReleases` (old release folders after an upgrade, `src/install/runtime.ts`) → `test/pruneReleases.test.ts`
+- `keepLegacyAdapterName` (the installed adapter keeps the name older relays accept, `src/install/runtime.ts`) → `test/keepLegacyAdapterName.test.ts`
 - `verifyAdapterRelease` (release check before any of its code runs, `src/install/runtime.ts`) → `test/verifyAdapterRelease.test.ts`
 - `windowsPowerShell` (the system's own `powershell.exe` by absolute path, `src/install/process.ts`) → `test/windowsPowerShell.test.ts`
 - `planUsageHealth` (doctor's token-usage report, `src/install/usage-health.ts`) → `test/planUsageHealth.test.ts`

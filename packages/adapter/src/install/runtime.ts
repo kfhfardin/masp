@@ -14,6 +14,18 @@ export const releasesDir = (data: string) => join(data, "runtime", "releases")
 // npm resolves an alias by its target, so the `@masp-ai` packages come from the public registry even where an old npm
 // configuration still sends `@kfhfardin` to GitHub Packages. A kept release from before 0.12.8 carries the older names.
 export const ADAPTER_PACKAGES = ["@masp-ai/adapter", "@kfhfardin/masp-adapter"]
+// Relays from 0.12.5 and earlier move to a newly installed release only when its adapter package is named exactly
+// `@kfhfardin/masp-adapter`; they refuse `@masp-ai/adapter` and the open session stays at INCOMPATIBLE_RELEASE until the host
+// reconnects. So the installed copy carries the older name, which every release since 0.12.8 also accepts. Only that one
+// field changes: the lockfile integrity and the catalog's file digests do not cover it. Returns whether it changed.
+export const LEGACY_ADAPTER_NAME = "@kfhfardin/masp-adapter"
+export function keepLegacyAdapterName(runtime: string): boolean {
+  const file = join(adapterRoot(runtime), "package.json")
+  const manifest = JSON.parse(readFileSync(file, "utf8")) as { name?: string }
+  if (manifest.name === LEGACY_ADAPTER_NAME || !ADAPTER_PACKAGES.includes(manifest.name ?? "")) return false
+  atomicWrite(file, JSON.stringify({ ...manifest, name: LEGACY_ADAPTER_NAME }, null, 2) + "\n")
+  return true
+}
 export const SERVER_PACKAGES = ["@masp-ai/server", "@kfhfardin/masp"]
 
 // Keeps only the releases named in `keep` (the committed one and the one before it, for a rollback) and removes the other
@@ -87,6 +99,7 @@ export function stageRuntime(data: string, catalog: CatalogType, local: boolean)
   atomicWrite(join(stage, "package.json"), JSON.stringify({ name: "masp-managed-runtime", private: true }))
   const packages = [`@kfhfardin/masp-adapter@npm:@masp-ai/adapter@${catalog.version}`, ...(local ? [`@kfhfardin/masp@npm:@masp-ai/server@${catalog.serverVersion}`] : [])]
   run(npm, ["install", "--prefix", realpathSync.native(stage), "--omit=dev", "--no-audit", "--no-fund", "--workspaces=false", ...packages], process.env, 300_000)
+  keepLegacyAdapterName(stage)
   validate(stage, catalog, local)
   const lock = JSON.parse(readFileSync(join(stage, "package-lock.json"), "utf8")) as { packages: Record<string, { integrity?: string }> }
   for (const name of ["masp-adapter", ...(local ? ["masp"] : [])]) if (!lock.packages[`node_modules/@kfhfardin/${name}`]?.integrity) throw new Error(`Missing installed package integrity: @kfhfardin/${name}`)
