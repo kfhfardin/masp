@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Token Optimization
 
-**Document 12** · proposed 2026-11-17 · **approved and implemented 2026-11-17** (owner: "Implement 12 LLD including integration test"), unreleased. The §16 proposals were taken as the decisions; §18 records what was built and where it differs from the text. Integration tests I54–I60 were approved with that instruction; I61 is deferred with Q9.
+**Document 12** · proposed 2026-11-17 · **approved and implemented 2026-11-17** (owner: "Implement 12 LLD including integration test"), **released in 0.12.2** (schema v9). The §16 proposals were taken as the decisions; §18 records what was built and where it differs from the text. Integration tests I54–I60 were approved with that instruction; I61 is deferred with Q9.
 
 This document specifies how MainSpace reduces the two things that make token consumption grow, **cache-read growth** and **output growth**, for every Agent on OpenCode, Claude Code and Codex, without lowering the quality of the Agents' work. It builds on registration (LLD 04), the cost rules for context and delivery (LLD 05 §6.1, LLD 06 "Cost rules"), SubSpaces (LLD 07), self-spaces and the recovery digest (LLD 09), the local notice (LLD 10 §10) and usage metering (LLD 11).
 
@@ -55,7 +55,7 @@ Dated observations for the host versions in use (Claude Code 2.1.325, Codex engi
 | O8 | **Uniform.** One set of rules, one wording, one delivery contract on all three hosts, shipped together. A host limit is documented and the same outcome delivered at the earliest moment that host allows. |
 | O9 | **Consent and confidentiality are untouched.** Nothing here joins an Agent to a room, shows room content to the owner, or answers a confirmation. |
 
-> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** O2's "the tool catalog stays at 22 tools" no longer holds: it becomes 25 tools in one release, and no tool text changes after it. Connectors come and go behind the three new tools, so a catalog change touches no open conversation's cache.
+> **Amended by LLD 15 (§6.1; released in 0.12.5):** O2's "the tool catalog stays at 22 tools" no longer holds: it becomes 25 tools in one release, and no tool text changes after it. Connectors come and go behind the three new tools, so a catalog change touches no open conversation's cache.
 
 O5 changes LLD 11 P3 ("an Agent is never told its own usage") and answers LLD 11 §13 Q5. That is the owner's decision in §16 Q1. The owner-side parts work without it.
 

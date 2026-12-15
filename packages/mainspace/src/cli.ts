@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { DispatchMode, LOCAL_PRINCIPAL_ID, OPT_NOTICE_REF, PLATFORMS, Platform, USAGE_BUCKET_MS, UsageConditionGroup, UsageGroup, type UsageCondition } from "@masp/shared"
+import { DispatchMode, LOCAL_PRINCIPAL_ID, OPT_NOTICE_REF, PLATFORMS, Platform, USAGE_BUCKET_MS, UsageConditionGroup, UsageGroup, type UsageCondition, DATA_FILES, DEFAULT_PORT } from "@masp/shared"
 import { PORT_DEFAULTS, PortService } from "./services/port.js"
 import { BoardService } from "./services/board.js"
 import { listConditions, listDispatches, listUsage, send } from "./send.js"
@@ -18,7 +18,7 @@ import { DispatchService } from "./services/dispatch.js"
 import { contentCipher, lazySecretKey } from "./services/secret.js"
 import { ConnectorService, DEFAULT_CATALOG_LIMITS } from "./services/catalog.js"
 import { HostConfigReader, localHostFiles } from "./services/hostConfig.js"
-import { ConnectorRuntime, connectorProbe } from "./services/runtime.js"
+import { ConnectorRuntime, DEFAULT_RUNTIME, connectorProbe } from "./services/runtime.js"
 import { ConnectorCalls } from "./services/calls.js"
 import { ConnectorSignIns } from "./services/signin.js"
 import { ConnectorFind } from "./services/find.js"
@@ -79,6 +79,8 @@ const USAGE = `masp ${VERSION}
       Hide a connector at one narrower set, or remove that override.
   masp connector limit <name> --ceiling all|host/<platform>|space/<key>|none
       A set no agent can widen this connector past.
+  masp connector restrict [--connector <name>] [--tool <tool>] [--host <platform>] [--space <key>] | restrict --clear <id>
+      Refuse a connector or one tool to a host or space, or lift that restriction; with no option, list the restrictions.
   masp connector secret <name> <slot>
       Replace one sealed value of a connector (a rotated key) without sharing again. Prompted for, never shown.
   masp secrets list | retire <name>
@@ -100,7 +102,7 @@ function validServerOrigin(server: string): boolean {
 
 async function main(argv: string[]): Promise<number> {
   const command = argv[0] ?? "help"
-  const port = Number(flag(argv, "--port") ?? process.env.MASP_PORT ?? 8787)
+  const port = Number(flag(argv, "--port") ?? process.env.MASP_PORT ?? DEFAULT_PORT)
   const server = (flag(argv, "--server") ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "")
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     console.error("--port must be an integer from 1 to 65535")
@@ -194,8 +196,8 @@ function serveForever(): number {
   }
 
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 })
-  const dbPath = join(config.dataDir, "masp.db")
-  const pidPath = join(config.dataDir, "masp.pid")
+  const dbPath = join(config.dataDir, DATA_FILES.db)
+  const pidPath = join(config.dataDir, DATA_FILES.pid)
   writeFileSync(pidPath, String(process.pid))
   const cipher = lazySecretKey(process.env, config.dataDir)
   const repo = SqliteRepository.open(dbPath, contentCipher(cipher))
@@ -251,7 +253,7 @@ function serveForever(): number {
   }
   const connectorKeys = lazyConnectorKeys(config.dataDir)
   const connectors = new ConnectorService(repo, ledger, hostReader, connectorKeys, connectorProbe(config.connectors.startTimeoutS * 1000), Date.now, config.activeWindowMin * 60_000, { ...DEFAULT_CATALOG_LIMITS, tooNewMs: config.connectors.minAgeS * 1000 })
-  const runtime = new ConnectorRuntime({ env: process.env, now: Date.now, idleMs: config.connectors.idleS * 1000, callTimeoutMs: config.connectors.callTimeoutS * 1000, startTimeoutMs: config.connectors.startTimeoutS * 1000, backoffMs: 1000 })
+  const runtime = new ConnectorRuntime({ env: process.env, now: Date.now, idleMs: config.connectors.idleS * 1000, callTimeoutMs: config.connectors.callTimeoutS * 1000, startTimeoutMs: config.connectors.startTimeoutS * 1000, backoffMs: DEFAULT_RUNTIME.backoffMs })
   connectors.onStop((key) => { void runtime.stop(key) })
   const connectorCalls = new ConnectorCalls(repo, connectors, runtime, connectorKeys, Date.now, config.connectors.resultMax)
   // §6.6: MainSpace owns the sign-in of every shared connector that signs in, taken over from the host that signed in.
@@ -284,8 +286,8 @@ function serveForever(): number {
   sweep.unref()
   // A key in the system key store is read with a blocking call (about a second on Windows). Read the ones that exist now,
   // before serving, so no request waits behind the first read and a health check right after start is answered.
-  if (existsSync(join(config.dataDir, "secret.key"))) cipher.encrypt("startup", "check", "")
-  if (existsSync(join(config.dataDir, "connector.key"))) connectorKeys()
+  if (existsSync(join(config.dataDir, DATA_FILES.secretKey))) cipher.encrypt("startup", "check", "")
+  if (existsSync(join(config.dataDir, DATA_FILES.connectorKey))) connectorKeys()
   const app = createApp({ port: config.ports.enabled ? port : undefined, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {

@@ -5,6 +5,7 @@ import { OAUTH_SLOT, checkArguments, restrictionFor, type ToolInfo } from "./con
 import { RuntimeError, capResult, materialize, planInstance, type CappedResult, type ConnectorRuntime } from "./runtime.js"
 import { openValue, type ConnectorKeys } from "./seal.js"
 import type { ConnectorSignIns } from "./signin.js"
+import { DEFAULTS } from "../config.js"
 
 // LLD 15 §6.4: the call path. Resolve the tree for the calling Agent, check the call by fixed rules, pick or start the
 // instance, return the result within the cap as connector data. Arguments and results pass through memory and are
@@ -23,7 +24,7 @@ export class ConnectorCalls {
     private readonly runtime: ConnectorRuntime,
     private readonly keys: () => ConnectorKeys,
     private readonly now: () => number,
-    private readonly resultCap = 40_000,
+    private readonly resultCap: number = DEFAULTS.connectors.resultMax,
     private readonly rollBackAfter = 3,
   ) {}
 

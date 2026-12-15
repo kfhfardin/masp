@@ -8,6 +8,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { SEALED_MARK, type ConnectorDefinition } from "@masp/shared"
 import type { ConnectorProbe } from "./catalog.js"
 import { OAUTH_SLOT, type ToolInfo } from "./connectors.js"
+import { SECOND } from "@masp/shared"
+import { DEFAULTS } from "../config.js"
 
 // LLD 15 §6.3: starting and running connectors. One start at a share (the validation of §6.12: it comes up and makes
 // its connection), and after that an instance per connector that starts on the first call, serves many Agents, and is
@@ -167,7 +169,7 @@ async function start(launch: Launch, wanted: string | undefined, env: NodeJS.Pro
 }
 
 /** Starts the connector once, alone, in an empty directory of its own; returns its tool list and stops it. */
-export function connectorProbe(timeoutMs = 30_000, env: NodeJS.ProcessEnv = process.env): ConnectorProbe {
+export function connectorProbe(timeoutMs = DEFAULTS.connectors.startTimeoutS * SECOND, env: NodeJS.ProcessEnv = process.env): ConnectorProbe {
   return async (definition, values) => {
     const started = await start(materialize(definition, values), undefined, env, timeoutMs)
     await shut(started)
@@ -184,7 +186,7 @@ export class RuntimeError extends Error {
 }
 
 export type RuntimeOptions = { env: NodeJS.ProcessEnv; now: () => number; idleMs: number; callTimeoutMs: number; startTimeoutMs: number; backoffMs: number }
-export const DEFAULT_RUNTIME: Omit<RuntimeOptions, "env" | "now"> = { idleMs: 600_000, callTimeoutMs: 120_000, startTimeoutMs: 30_000, backoffMs: 1000 }
+export const DEFAULT_RUNTIME: Omit<RuntimeOptions, "env" | "now"> = { idleMs: DEFAULTS.connectors.idleS * SECOND, callTimeoutMs: DEFAULTS.connectors.callTimeoutS * SECOND, startTimeoutMs: DEFAULTS.connectors.startTimeoutS * SECOND, backoffMs: SECOND }
 
 type Instance = { plan: InstancePlan; started: Promise<Started>; lastUsed: number; inFlight: number; closed: boolean }
 

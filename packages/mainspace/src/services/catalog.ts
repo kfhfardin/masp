@@ -1,4 +1,5 @@
-import { connectorKey, connectorName, connectorParts, connectorRevisionID, connectorShareID, normalizeEntry, Platform, RESERVED_CONNECTOR_NAMES, spaceOf, type ConnectorDefinition, type ConnectorParts } from "@masp/shared"
+import { connectorKey, connectorName, connectorParts, connectorRevisionID, connectorShareID, normalizeEntry, Platform, RESERVED_CONNECTOR_NAMES, spaceOf, type ConnectorDefinition, type ConnectorParts, SECOND } from "@masp/shared"
+import { DEFAULTS } from "../config.js"
 import { sha256hex } from "../crypto.js"
 import { UniqueViolation, type AgentRow, type ConnectorOrigin, type ConnectorRevisionRow, type ConnectorRow, type ConnectorShareRow, type Repository } from "../db/repository.js"
 import { OAUTH_SLOT, buildToolTree, canonicalJson, resolveTree, scopeCovers, shareKind, validateUpdate, type ListingParts, type ToolInfo, type TreePath } from "./connectors.js"
@@ -25,7 +26,7 @@ export type ShareOutcome =
 export type ConnectorProbe = (definition: ConnectorDefinition, values: Record<string, string>) => Promise<ToolInfo[]>
 
 export type CatalogLimits = { perAgent: number; perFamily: number; perHost: number; tooNewMs: number; inUseDays: number; rolledBackMs: number; rollBackAfter: number }
-export const DEFAULT_CATALOG_LIMITS: CatalogLimits = { perAgent: 10, perFamily: 10, perHost: 20, tooNewMs: 10 * 60_000, inUseDays: 30, rolledBackMs: 24 * 3_600_000, rollBackAfter: 3 }
+export const DEFAULT_CATALOG_LIMITS: CatalogLimits = { perAgent: 10, perFamily: 10, perHost: 20, tooNewMs: DEFAULTS.connectors.minAgeS * SECOND, inUseDays: 30, rolledBackMs: 24 * 3_600_000, rollBackAfter: 3 }
 
 const HOUR = 3_600_000
 const DAY = 86_400_000

@@ -16,7 +16,7 @@ A new feature or behaviour change starts as a **design proposal**. A new integra
 
 Issue and pull request titles start with tags: `[Area][Host] summary`.
 
-- Area: `Server`, `Installer`, `Relay`, `Consent`, `Rooms`, `Discovery`, `Dispatch`, `Notify`, `Security`, `Tests`, `Docs`, `CI`, `Release`, `Deploy`, `Hosts`, `Design`.
+- Area: `Server`, `Installer`, `Relay`, `Consent`, `Rooms`, `Discovery`, `Dispatch`, `Notify`, `Security`, `Tests`, `Docs`, `CI`, `Release`, `Deploy`, `Hosts`, `Design`, `Chore`.
 - Host: `OpenCode`, `ClaudeCode` or `Codex` for host-specific work; `general-adapter` for work on all three hosts. Server-only work needs no host tag.
 
 Examples: `[Installer][general-adapter] Back up only state during upgrade`, `[Security][Codex] Cap the engine major`, `[Server] Bound the events page size`.
@@ -41,7 +41,7 @@ npx vitest run --project integration <the integration tests your change touches>
 
 Never start a second server against the live data directory (`~/.masp`, port 8787); tests use isolated servers.
 
-CI must pass. Native parity (macOS and Linux) runs on pull requests that touch packages or tests, and must pass on release pull requests.
+CI must pass. The pull request workflow checks the title tags and that `TESTING.md` changes with any source or test change (T7). Native Linux parity runs on pull requests that touch packages, tests or the lockfile, and must pass on release pull requests; the macOS lanes run only in the release workflow, on the `v*` tag, before anything is published.
 
 ## Releases
 

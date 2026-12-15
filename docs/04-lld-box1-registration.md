@@ -1,6 +1,6 @@
 # MASP Box 1: Low-Level Design — Registration
 
-**Document 4** · Current registration subsystem · Reviewed 2026-11-07 (release 0.11.9)
+**Document 4** · Current registration subsystem · Reviewed 2026-11-07 (release 0.11.9) · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document describes registration as implemented in 0.11.9: automatic identity for every OpenCode, Claude Code and Codex session, backfill, durable queuing, activity, parent linkage, setup and health. Discovery, dispatch and SubSpaces build on it (LLDs 05–07); self-spaces are in [LLD 09](09-lld-self-space.md). See [status](README.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 
@@ -53,7 +53,7 @@ No adapter reports the user's prompt text. A new user turn forces an unthrottled
 
 ## 2. Installation
 
-`npx --yes @kfhfardin/masp-adapter@0.12.4 setup` installs and pairs every detected host; `doctor` checks it. [DEPLOY.md](../DEPLOY.md) is the authoritative procedure, including the backup-backed `upgrade`. The universal adapter `@kfhfardin/masp-adapter` and the server `@kfhfardin/masp` are the only published packages; the host workspaces are private build inputs bundled into the adapter. Native local authenticated setup needs the server's keys to exist before it writes adapter `auth.json`. Remote URLs do not provision credentials automatically.
+`npx --yes @masp-ai/adapter setup` installs and pairs every detected host; `doctor` checks it. [DEPLOY.md](../DEPLOY.md) is the authoritative procedure, including the backup-backed `upgrade`. The universal adapter `masp-adapter` and the server `masp` are the only published packages; the host workspaces are private build inputs bundled into the adapter. Native local authenticated setup needs the server's keys to exist before it writes adapter `auth.json`. Remote URLs do not provision credentials automatically.
 
 ### 2.1 Topology
 
@@ -77,7 +77,7 @@ OpenCode loads the installed plugin bundle from its `opencode.jsonc` entry. Clau
 
 One Principal owns Agent rows; Agent rows may reference a parent Agent. `(platform, host_session_id)` is unique. Agent metadata includes handle, title, directory/project, model, host version/timestamps, origin, last-seen and first-online timestamps, plus the discovery fields summary and described-at (LLD 05). The title is stored for Agents but returned only to agent-side callers; the owner and anonymous callers get `title: null` (privacy P1). No ledger event carries a title.
 
-> **Amended by LLD 15 (§6.2, §6.11; built on the LLD 15 branch, not released):** Agent metadata gains `tools_contract` (the adapter's tool-contract version, reported at registration) and `tools_seen` (connector name to revision, used for the one-line tool-change notice). Both are allowed mutations.
+> **Amended by LLD 15 (§6.2, §6.11; released in 0.12.5):** Agent metadata gains `tools_contract` (the adapter's tool-contract version, reported at registration) and `tools_seen` (connector name to revision, used for the one-line tool-change notice). Both are allowed mutations.
 
 > **Amended by LLD 16 (§7.11; proposed, not built):** A Port (a side session MASP starts for each thread) is recorded as an Agent of kind `port` with `parent_agent_id` set to its thread. It is not addressable, is not listed to other Agents and gets no Port of its own.
 
@@ -108,7 +108,7 @@ The shared registration/activity Zod schemas and route implementation are author
 | `GET /healthz` | Public `{ok, version, db}` health response |
 | `GET /` | Dashboard shell; private data/actions require owner sign-in |
 
-> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** The registration body of `POST /v1/agents` gains an optional `tools_contract`. MainSpace owes the common-tools context line and notices only to sessions registered with the contract that has the three new tools.
+> **Amended by LLD 15 (§6.1; released in 0.12.5):** The registration body of `POST /v1/agents` gains an optional `tools_contract`. MainSpace owes the common-tools context line and notices only to sessions registered with the contract that has the three new tools.
 
 Authentication failures are `401`/`403` according to the guard; validation/domain errors use the route's JSON error mapping. Unexpected server failures use `INTERNAL` with a request ID. Responses carry `X-MASP-Version`.
 

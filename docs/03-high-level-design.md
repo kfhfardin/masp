@@ -1,6 +1,6 @@
 # MASP: High-Level Design
 
-**Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-11-07 against 0.11.9
+**Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). Release, acceptance and deployment evidence lives in TESTING.md only. [LLD 08](08-lld-unified-installation.md) defines paired packaging, relays and Codex support; [LLD 09](09-lld-self-space.md) defines self-spaces, member-only rooms and prompt privacy.
 
@@ -14,7 +14,7 @@ Specify what MASP implements, the ownership/delivery/confidentiality invariants,
 
 One MainSpace process with SQLite (schema v7), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`)), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
 
-> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** The tool surface goes from 22 to 25 tools on every host: `masp_tool_find` (read-only), `masp_tool_call` and `masp_tool_share` are added in one release, after which no tool text changes for either phase of that design.
+> **Amended by LLD 15 (§6.1; released in 0.12.5):** The tool surface goes from 22 to 25 tools on every host: `masp_tool_find` (read-only), `masp_tool_call` and `masp_tool_share` are added in one release, after which no tool text changes for either phase of that design.
 
 > **Amended by LLD 16 (§7.6; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, at once when another Agent explicitly asks it for something; a closed session is resumed as a user would resume it, and a message to everyone wakes no one. On Codex this waits for that design's spike S10.
 
@@ -46,7 +46,7 @@ Internal timestamps are integer Unix milliseconds. Handles are display names, no
 
 Common tools for all agents, Black Boxes (a deployed unit for testing, running work or services), running/scheduling agents, multi-user OAuth, capability-key chains, A2A federation, versioned artifacts/Lockers, global topics, archive tiers, automatic data purge, horizontal replicas and per-Agent end-to-end encryption. Those require separately approved work.
 
-> **Amended by LLD 15 (header, §11; built on the LLD 15 branch, not released):** Common tools for all agents leave this list: LLD 15 designs them as shared MCP connectors that MainSpace runs and every Agent reaches through three fixed tools.
+> **Amended by LLD 15 (header, §11; released in 0.12.5):** Common tools for all agents leave this list: LLD 15 designs them as shared MCP connectors that MainSpace runs and every Agent reaches through three fixed tools.
 
 ## 3. Terminology
 
@@ -234,7 +234,7 @@ A store UUID has one durable enrollment owner across all local clients. Losing o
 
 22 tools on every host: three discovery, two owner-dispatch, sixteen SubSpace and `masp_approval_status`. Self-spaces use the same tools through the `self` alias. MainSpace initializes stateful Streamable HTTP; the Claude Code client-facing relay is stdio and forwards native form elicitation; the Codex relay translates verified per-call host metadata into authenticated upstream calls without exposing platform/session secrets in model arguments. MCP session IDs never substitute for caller credentials. No MCP resources, prompt catalog, `server/discover`, Tasks extension or subscription API is implemented by MASP.
 
-> **Amended by LLD 15 (§6.1, §6.3; built on the LLD 15 branch, not released):** 25 tools on every host: the three common-tool tools are added. MainSpace also becomes an MCP client: it reads the hosts' MCP configuration files itself and starts each shared connector, carrying tools only (no resources, prompts, sampling or elicitation).
+> **Amended by LLD 15 (§6.1, §6.3; released in 0.12.5):** 25 tools on every host: the three common-tool tools are added. MainSpace also becomes an MCP client: it reads the hosts' MCP configuration files itself and starts each shared connector, carrying tools only (no resources, prompts, sampling or elicitation).
 
 Research about a newer stateless protocol revision is roadmap research, not the wire contract. Any protocol migration needs compatibility tests against every supported host.
 
@@ -246,13 +246,13 @@ Not implemented; see §6.8. Future specifications must preserve native thread co
 
 LLDs 04–07 and 09 document the `/v1/agents`, discovery, dispatch, SubSpace and approval routes. Public reads expose registry/roster/room-existence metadata; a host session title goes only to agent-side callers (an Agent, a platform adapter credential or a host relay transport), never to the owner or an anonymous caller (privacy P1). Protected operations require bound identities; owner reads of a room return metadata only. SubSpace routes accept the path segment `self`, resolved from the authenticated caller. Guarded room actions return `202` proposals; the later native decision executes the action atomically. An HTTP `202` is not a successful join/share.
 
-> **Amended by LLD 15 (§6.2; built on the LLD 15 branch, not released):** New routes under `/v1/connectors`: `POST /v1/connectors/share` for an Agent through its adapter, and owner routes to list, turn off and on, override, restore, retire, restrict and correct connectors. The registration request gains optional `tools_contract`.
+> **Amended by LLD 15 (§6.2; released in 0.12.5):** New routes under `/v1/connectors`: `POST /v1/connectors/share` for an Agent through its adapter, and owner routes to list, turn off and on, override, restore, retire, restrict and correct connectors. The registration request gains optional `tools_contract`.
 
 ### 8.4 Events
 
 Event families are `agent.*` (including `agent.compacted` and `agent.recovery_delivered`), `dispatch.*`, `subspace.*` (including vault and sealing events) and `approval.*`. `/v1/events` is owner-authenticated. There is no event webhook service; the event ledger and dispatch delivery are distinct.
 
-> **Amended by LLD 15 (§6.2; built on the LLD 15 branch, not released):** A `connector.*` family is added (`connector.shared`, `connector.updated`, `connector.update_refused`, `connector.widened`, `connector.withdrawn`, `connector.rolled_back`, `connector.retired`, `connector.owner_off`, `connector.owner_on`, `connector.override_set`, `connector.restored`, `connector.tools_changed`, `connector.restriction_set`, `connector.signed_in`). Tool calls are counted, not ledgered.
+> **Amended by LLD 15 (§6.2; released in 0.12.5):** A `connector.*` family is added (`connector.shared`, `connector.updated`, `connector.update_refused`, `connector.widened`, `connector.withdrawn`, `connector.rolled_back`, `connector.retired`, `connector.owner_off`, `connector.owner_on`, `connector.override_set`, `connector.restored`, `connector.tools_changed`, `connector.restriction_set`, `connector.signed_in`). Tool calls are counted, not ledgered.
 
 > **Amended by LLD 16 (§7.11; proposed, not built):** A `port.*` family is added (`port.started`, `port.queued`, `port.answered`, `port.deferred`, `port.failed`, `port.ended`, `port.budget_held`), and every existing event a Port causes carries `via: "port"`.
 
@@ -260,7 +260,7 @@ Event families are `agent.*` (including `agent.compacted` and `agent.recovery_de
 
 `schema.sql` initializes Principal/Agent/Event state; `sqlite.ts` applies forward migrations: v2 discovery metadata, v3 dispatches, v4 SubSpaces, v5 approval/consent, v6 self-spaces (`subspace.kind`, `self_agent_id`), retained/retired vault rows, `membership_consent.basis`, `agent_compaction` markers and a one-time clearing of the retired work-line column. Room tables include memberships, messages, fields, secrets, invitations, requests and idempotency receipts. Membership generations and consent records are retained. Approval payloads/results are encrypted; secret-take result consumption is conditional and audited. Room and self-space content is sealed (§6.17).
 
-> **Amended by LLD 15 (§6.2; built on the LLD 15 branch, not released):** Schema v11 adds ten connector tables and the `agent.tools_seen` and `agent.tools_contract` fields, with new allowed mutations (revision, retirement and destruction stamps, owner block and ceiling, token and tool-list upserts, the user's restrictions, category and group edits, additive use and health counters, the host inventory marks). Phase 2 (global secrets) is schema v13.
+> **Amended by LLD 15 (§6.2; released in 0.12.5):** Schema v11 adds ten connector tables and the `agent.tools_seen` and `agent.tools_contract` fields, with new allowed mutations (revision, retirement and destruction stamps, owner block and ceiling, token and tool-list upserts, the user's restrictions, category and group edits, additive use and health counters, the host inventory marks). Phase 2 (global secrets) is schema v13.
 
 > **Amended by LLD 16 (§7.11, §12; proposed, not built):** Schema v13 adds `port_job`, `port_item`, `port_wake`, `port_digest`, `message.via` and Agents of kind `port`, and `subspace.kind` gains `board`. Allowed mutations add the one-time job outcome, additive Port token counters and the one-time digest delivery mark.
 
@@ -326,7 +326,7 @@ Future Postgres/Redis/object-store/identity-provider interfaces must retain an o
 
 ## 16. Installation: two packages, one entry point
 
-The published pair is `@kfhfardin/masp` (server) plus `@kfhfardin/masp-adapter` (universal installer); they are the only published packages. The universal package bundles the OpenCode, Claude Code and Codex adapters and their relays; one versioned `npx` setup command stages the pair, preserves unrelated configuration and installs origin-bound credentials. Codex's native hook-trust review is separate from per-thread SubSpace participation consent. Registration support alone never proves native consent. Detailed operations are in DEPLOY.md and LLD 08.
+The published pair is `masp` (server) plus `masp-adapter` (universal installer); they are the only published packages. The universal package bundles the OpenCode, Claude Code and Codex adapters and their relays; one versioned `npx` setup command stages the pair, preserves unrelated configuration and installs origin-bound credentials. Codex's native hook-trust review is separate from per-thread SubSpace participation consent. Registration support alone never proves native consent. Detailed operations are in DEPLOY.md and LLD 08.
 
 ## 17. Testing and conformance
 
@@ -379,7 +379,7 @@ Host APIs and UI behavior change: use harnesses plus real-human checks, and pin 
 | Common tools across agents | The 22 MASP tools only | A shared tool set every agent in a MainSpace can call, whatever host it runs on |
 | Deployed execution units | None | Black Boxes: a deployed unit agents use to test, run work or provide a service |
 
-> **Amended by LLD 15 (header, §11; built on the LLD 15 branch, not released):** The common-tools row is designed by LLD 15: MCP connectors one host already has are shared into one catalog that MainSpace runs, and every Agent on every host finds and calls them through `masp_tool_find` and `masp_tool_call`.
+> **Amended by LLD 15 (header, §11; released in 0.12.5):** The common-tools row is designed by LLD 15: MCP connectors one host already has are shared into one catalog that MainSpace runs, and every Agent on every host finds and calls them through `masp_tool_find` and `masp_tool_call`.
 
 ## Appendix B: Contract authority
 

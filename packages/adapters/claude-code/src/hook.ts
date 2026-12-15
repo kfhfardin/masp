@@ -5,8 +5,8 @@ import type { StepReport } from "@masp/shared"
 import { newTexts, stepOf, type ToolEvent } from "./steps.js"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, reportSteps, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome } from "@masp/adapter-core"
-import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE } from "@masp/shared"
+import { ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, reportSteps, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome, CLIENT_TIMEOUT_MS, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
+import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE, DEFAULT_SERVER } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { rewakeWait } from "./rewake.js"
 // The rewake hook's timeout is 600 s (the installer); it stops waiting a little before.
@@ -19,7 +19,6 @@ import { meterEvent, sweepUsage } from "./usage.js"
 import { usageFromTranscript } from "./transcript.js"
 import type { HookInput } from "./types.js"
 
-const DEFAULT_SERVER = "http://127.0.0.1:8787"
 
 export function adapterDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(maspDataDir(env), "claude-code")
@@ -63,7 +62,7 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     const server = (env.MASP_SERVER ?? meta.server ?? DEFAULT_SERVER).replace(/\/+$/, "")
     const store = new FileStore(dir)
     const authHeaders = adapterHeaders("claude-code", join(dir, ".."), server)
-    const client = new MainSpaceClient(server, 5_000, fetch, authHeaders)
+    const client = new MainSpaceClient(server, CLIENT_TIMEOUT_MS, fetch, authHeaders)
     const queue = new RegistrationQueue({ client, store, log, retry: "next-drain" })
     const reporter = new ActivityReporter({ client, store, log })
     const builder = new ClaudeRequestBuilder(meta.hostVersion ?? "unknown")
@@ -102,7 +101,7 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
 
     // LLD 11 §6.2: the watcher's pass over transcripts written during long turns. No hook event, nothing printed.
     if (argv.includes("--usage-sweep")) {
-      if (meta.usage?.enabled !== false) await sweepUsage(claudeConfigDir(env), store, new MainSpaceClient(server, 2_000, fetch, authHeaders), dir)
+      if (meta.usage?.enabled !== false) await sweepUsage(claudeConfigDir(env), store, new MainSpaceClient(server, HOOK_CLIENT_TIMEOUT_MS, fetch, authHeaders), dir)
       return
     }
 
@@ -203,7 +202,7 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     // LLD 11: the turn's token counts, read from the transcript after the answer above is written. Prints nothing; a failure
     // here only leaves usage to be read next time (LLD 11 §7 A3, A5).
     // Not after a checkpoint block: the Stop that ends the checkpoint reads both, so its requests are seen after its reason.
-    if (meta.usage?.enabled !== false && out?.reason !== CHECKPOINT_TEXT) await meterEvent(input, store, new MainSpaceClient(server, 2_000, fetch, authHeaders), dir).catch((e) => log.debug("usage not reported", e))
+    if (meta.usage?.enabled !== false && out?.reason !== CHECKPOINT_TEXT) await meterEvent(input, store, new MainSpaceClient(server, HOOK_CLIENT_TIMEOUT_MS, fetch, authHeaders), dir).catch((e) => log.debug("usage not reported", e))
   } catch (e) {
     log.error("hook failed", e)
   }

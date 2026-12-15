@@ -1,3 +1,4 @@
+import { isLoopbackHost } from "@masp/shared"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { agentsRoutes } from "./routes/agents.js"
@@ -61,7 +62,6 @@ export interface AppDeps {
 }
 
 export const MAX_BODY_BYTES = 256 * 1024
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
 // The hostname a request was addressed to, without port or IPv6 brackets.
 const hostnameOf = (host: string | undefined): string => {
   const bracketed = (host ?? "").match(/^\[([^\]]+)\](?::\d+)?$/)
@@ -80,7 +80,7 @@ export function createApp({ port, board, registry, discovery, dispatch, subspace
   // presenting a foreign Origin. Command-line and adapter clients send none of these browser headers.
   app.use("*", async (c, next) => {
     const host = c.req.header("host")
-    if (!allowRemote && !LOOPBACK_HOSTS.has(hostnameOf(host))) return c.json({ error: "FORBIDDEN" }, 403)
+    if (!allowRemote && !isLoopbackHost(hostnameOf(host))) return c.json({ error: "FORBIDDEN" }, 403)
     const site = c.req.header("sec-fetch-site")
     if (site === "cross-site" || site === "same-site") return c.json({ error: "SAME_ORIGIN_REQUIRED" }, 403)
     if (c.req.header("origin") && !auth.sameOrigin(c.req.raw)) return c.json({ error: "SAME_ORIGIN_REQUIRED" }, 403)

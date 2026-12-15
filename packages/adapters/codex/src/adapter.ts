@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, reportSteps, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, reportSteps, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
 import { findRollout, usageFromRollout } from "./usage.js"
@@ -138,7 +138,7 @@ export class CodexAdapter {
       if (stop && input.stop_hook_active) return checkpoint()
       const parts: string[] = approvedLine ? [approvedLine] : []
       if (!stop) {
-        const roster = new RosterClient({ base: this.store.server, timeoutMs: 2000, log: silentLogger, cacheMs: 0, authHeaders: adapterHeaders("codex", dataDir(), this.store.server) })
+        const roster = new RosterClient({ base: this.store.server, timeoutMs: HOOK_CLIENT_TIMEOUT_MS, log: silentLogger, cacheMs: 0, authHeaders: adapterHeaders("codex", dataDir(), this.store.server) })
         const view = await roster.get({ force: true, agentID: record.agentID })
         if (view) {
           const prev = record.meta?.contextMark as ContextMark | undefined

@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { atomicWrite } from "./state.js"
@@ -29,7 +30,7 @@ export function runningCommand(pid: number): string {
   return run("ps", ["-ww", "-p", String(pid), "-o", "args="])
 }
 export function identifyServer(data: string, origin: string): { pid: number; cli: string } {
-  const pid = Number(readFileSync(join(data, "masp.pid"), "utf8").trim())
+  const pid = Number(readFileSync(join(data, DATA_FILES.pid), "utf8").trim())
   const line = runningCommand(pid)
   const match = /(?:"([^"]*[\\/]@kfhfardin[\\/]masp[\\/]dist[\\/]cli\.js)"|([^\s"]*[\\/]@kfhfardin[\\/]masp[\\/]dist[\\/]cli\.js))\s+serve\b/.exec(line)
   let cli = match?.[1] ?? match?.[2]
@@ -89,7 +90,7 @@ export function backupState(data: string, hostFiles: string[], cli: string, prev
     cpSync(file, target)
     files[file] = target
   }
-  const db = join(backup, "data", "masp.db")
+  const db = join(backup, "data", DATA_FILES.db)
   const verification = existsSync(db) ? JSON.parse(run(process.execPath, [cli, "verify-state", db], process.env, 120_000)) as unknown : null
   // An operator-supplied MASP_SECRET_KEY stays with the operator: the backup records only that one is in use.
   if (previousCli) {

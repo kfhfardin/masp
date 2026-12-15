@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
 import { protectedKeyText, systemVault } from "./keystore.js"
 
@@ -40,5 +41,5 @@ export function lazyConnectorKeys(dataDir: string, env: NodeJS.ProcessEnv = proc
     return { seal, fingerprint }
   }
   const create = () => [randomBytes(32), randomBytes(32)].map((key) => key.toString("base64url") + "\n").join("")
-  return () => keys ??= parse(protectedKeyText("connector.key", dataDir, create, systemVault(dataDir, env)))
+  return () => keys ??= parse(protectedKeyText(DATA_FILES.connectorKey, dataDir, create, systemVault(dataDir, env)))
 }

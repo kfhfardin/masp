@@ -9,6 +9,7 @@ import {
 } from "@masp/shared"
 import type { AgentRow, AgentTurnRow, DispatchRow, MessageRow, PortItemRow, PortJobRow, PortWakeRow, Repository } from "../db/repository.js"
 import { sha256hex } from "../crypto.js"
+import { DEFAULT_ACTIVE_WINDOW_MS } from "./registry.js"
 
 import type { DispatchService } from "./dispatch.js"
 import type { Ledger } from "./ledger.js"
@@ -31,7 +32,7 @@ export interface PortConfig {
   workerWindowMs: number
   activeWindowMs: number
 }
-export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, resume: true, concurrency: 3, budgetPct: null, workerWindowMs: 45_000, activeWindowMs: 10 * 60_000 }
+export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, resume: true, concurrency: 3, budgetPct: null, workerWindowMs: 45_000, activeWindowMs: DEFAULT_ACTIVE_WINDOW_MS }
 
 const IN_TURN_MS = 2 * 60_000
 const HOUR = 60 * 60_000

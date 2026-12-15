@@ -239,7 +239,7 @@ const PAGE = `<!doctype html>
   </header>
   <form id="owner-signin" class="section" hidden>
     <p><strong>Sign in once on this computer.</strong> In a terminal, run:</p>
-    <p><code id="signin-cmd">npx --yes @kfhfardin/masp-adapter dashboard</code> <button class="close" type="button" id="signin-copy">Copy</button></p>
+    <p><code id="signin-cmd">npx --yes @masp-ai/adapter dashboard</code> <button class="close" type="button" id="signin-copy">Copy</button></p>
     <p class="muted">It opens this page signed in, and this browser stays signed in for 400 days. Agents on this machine cannot sign in as you.</p>
     <details>
       <summary class="muted">Or paste your owner key</summary>

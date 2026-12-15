@@ -1,11 +1,13 @@
 {
-  "name": "@kfhfardin/masp",
-  "version": "0.12.4",
+  "name": "@masp-ai/server",
+  "version": "0.12.8",
   "description": "MASP MainSpace: the self-hosted registry where every agent session is visible the moment it opens.",
   "license": "Apache-2.0",
   "private": false,
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org",
+    "access": "public",
+    "provenance": true
   },
   "repository": {
     "type": "git",
@@ -40,7 +42,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "better-sqlite3": "^11.7.0"
+    "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

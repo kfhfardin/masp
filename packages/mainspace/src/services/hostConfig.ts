@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { parse as parseJsonc } from "jsonc-parser"
 import { parse as parseToml } from "smol-toml"
-import { connectorName, type Platform } from "@masp/shared"
+import { connectorName, type Platform, isLoopbackHost } from "@masp/shared"
 import { sha256hex } from "../crypto.js"
 import type { ConnectorOrigin, Repository } from "../db/repository.js"
 import { canonicalJson } from "./connectors.js"
@@ -191,7 +191,7 @@ export const SIGN_IN_MARGIN_MS = 60_000
 export const signInUrl = (url: string): string | undefined => {
   try {
     const u = new URL(url)
-    const local = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]"
+    const local = isLoopbackHost(u.hostname)
     return u.protocol === "https:" || (u.protocol === "http:" && local) ? u.toString() : undefined
   } catch { return undefined }
 }

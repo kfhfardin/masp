@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Self-Spaces, Member-Only Rooms and Prompt Privacy
 
-**Document 9** · introduced in 0.11.0 (schema v6); current as of release 0.11.9 (schema v7)
+**Document 9** · introduced in 0.11.0 (schema v6); current as of release 0.11.9 (schema v7) · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document specifies three related privacy features:
 
@@ -161,7 +161,7 @@ The existing tools accept `subspace_id: "self"`:
 
 The tool count stays at 22. Tool descriptions mention `self`.
 
-> **Amended by LLD 15 (§6.1, §9.1; built on the LLD 15 branch, not released):** The tool count becomes 25 with the three common-tool tools. `masp_secret_put` and `masp_secret_take` reserve `subspace_id: "all"` beside `"self"` for global secrets; a call with `"all"` answers `NOT_ENABLED` until LLD 15's phase 2 (proposed, not built).
+> **Amended by LLD 15 (§6.1, §9.1; released in 0.12.5):** The tool count becomes 25 with the three common-tool tools. `masp_secret_put` and `masp_secret_take` reserve `subspace_id: "all"` beside `"self"` for global secrets; a call with `"all"` answers `NOT_ENABLED` until LLD 15's phase 2 (global secrets, also released in 0.12.5).
 
 > **Amended by LLD 16 (§7.9; proposed, not built):** `"board"` (this space's general space) and `"board:all"` become reserved names beside `"self"` on `masp_subspace_read` and `masp_subspace_say`, and those two descriptions name them.
 

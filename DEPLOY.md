@@ -1,48 +1,42 @@
 # Deploying MASP
 
-An operator guide for release **0.12.4**. Verification and deployment evidence lives in [TESTING.md](TESTING.md).
+An operator guide for release **0.12.8**. Verification and deployment evidence lives in [TESTING.md](TESTING.md).
 
 ## Supported operating model
 
-One MainSpace process, one SQLite database (schema v8), one local owner, and any compatible OpenCode, Claude Code or Codex host on the same machine. The server listens on `127.0.0.1:8787` by default and keeps its state in `$MASP_DATA_DIR` (default `~/.masp`).
+One MainSpace process, one SQLite database (schema v12), one local owner, and any compatible OpenCode, Claude Code or Codex host on the same machine. The server listens on `127.0.0.1:8787` by default and keeps its state in `$MASP_DATA_DIR` (default `~/.masp`).
 
-Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a local stdio MCP relay) and the Codex desktop app on Windows (hooks plus a metadata-bound MCP relay).
+Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a local stdio MCP relay) and the Codex desktop app (hooks plus a metadata-bound MCP relay), verified on Windows. On macOS, setup also finds the Codex app's engine (`Codex.app`); every release runs the Codex contract (I40) on macOS, Apple silicon and Intel, with the pinned engine, but the macOS desktop app itself has not been checked by hand.
 
 | Host | Supported builds | Verified builds |
 |---|---|---|
 | OpenCode | 2.2.0 or newer | 2.2.0, 2.2.5 |
 | Claude Code | 2.1.316 or newer | 2.1.316, 2.1.318 |
-| Codex desktop (Windows) | engine 0.165.0 or newer (0.x) | 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0 |
+| Codex desktop (Windows; macOS found, not checked by hand) | engine 0.165.0 or newer (0.x) | 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0 |
 
 Support is a floor per host (`HOST_SUPPORT` in `@masp/shared`): a newer build or a prerelease is accepted and configured as untested (`doctor` reports `support: "untested"` for it); an older or unreadable one is refused. OpenCode and Claude Code have no ceiling. Codex has one, `maximumMajor`, the major of the newest tested engine: a newer major is refused for calls (`CODEX_VERSION_UNSUPPORTED`) and reported `incompatible` by setup and doctor, because Codex identity rests on per-call metadata whose meaning a new major could change without changing its shape. To lift it, verify the new engine end to end and add it to the tested list; the ceiling follows. CI parity runs the newest verified Codex engine (`0.166.0`, the latest stable build). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility check.
 
-Docker packaging and a Compose/Caddy profile exist, but they add no multi-user identity, remote credential provisioning, OAuth or federation. A completely idle Claude Code or Codex session is not woken: it receives queued work at its next turn. Those remain roadmap work.
+Docker packaging and a Compose/Caddy profile exist, but they add no multi-user identity, remote credential provisioning, OAuth or federation. Those remain roadmap work. A completely idle Codex session is not woken: it receives queued work at its next turn. A completely idle Claude Code session is woken only for a continuous room's message, by a background `Stop` hook installed under standing permission (LLD 14 §13.3); other work waits for its next turn.
 
 ## Install
 
-Distribution is private: two packages on GitHub Packages, an image on GHCR and tarballs on GitHub Releases. Once per machine, route the `@kfhfardin` scope to GitHub Packages with a token that can read packages. With the GitHub CLI signed in:
+Two packages on the public npm registry (`@masp-ai/server` and `@masp-ai/adapter`, published with provenance; their commands are `masp` and `masp-adapter`), an image on GHCR and tarballs on GitHub Releases. No account, token or registry setup is needed:
 
 ```sh
-gh auth refresh -h github.com -s read:packages                       # lets your GitHub login read the private packages
-npm config set @kfhfardin:registry https://npm.pkg.github.com
-npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"   # works in bash, zsh and PowerShell; prints nothing
+npx --yes @masp-ai/adapter setup       # opens the dashboard, signed in, when it finishes
+npx --yes @masp-ai/adapter doctor
+npx --yes @masp-ai/adapter dashboard   # open the dashboard signed in at any time
 ```
 
-Without the GitHub CLI, put a classic personal access token with `read:packages` in place of `$(gh auth token)`. Never paste a token into an agent conversation or commit it; the commands above never print it. Then:
+**Setting MASP up for someone (an AI assistant or a script).** Run `setup` (then `upgrade` if `doctor` reports another running version) from outside a source checkout, then `doctor`. A non-interactive run does not open a browser, so finish with `dashboard`: it opens the user's browser on their dashboard, already signed in. Tell the user the two steps only they can take: trusting the MASP hooks when Codex asks, and approving a room invitation inside each agent's own window. Never read, print or paste `owner.key` or any adapter key; `dashboard` makes that unnecessary. If no browser can be opened, `dashboard --no-open` prints a link that works once, within a minute.
 
-```sh
-npx --yes @kfhfardin/masp-adapter@0.12.4 setup       # opens the dashboard, signed in, when it finishes
-npx --yes @kfhfardin/masp-adapter@0.12.4 doctor
-npx --yes @kfhfardin/masp-adapter@0.12.4 dashboard   # open the dashboard signed in at any time
-```
-
-**Setting MASP up for someone (an AI assistant or a script).** If `npx` answers 404 or 401 for `@kfhfardin/masp-adapter`, the one-time registry step above is missing: ask the user to run it, since it needs their own GitHub sign-in. Run `setup` (then `upgrade` if `doctor` reports another running version) from outside a source checkout, then `doctor`. A non-interactive run does not open a browser, so finish with `dashboard`: it opens the user's browser on their dashboard, already signed in. Tell the user the two steps only they can take: trusting the MASP hooks when Codex asks, and approving a room invitation inside each agent's own window. Never read, print or paste `owner.key` or any adapter key; `dashboard` makes that unnecessary. If no browser can be opened, `dashboard --no-open` prints a link that works once, within a minute.
-
-`@kfhfardin/masp-adapter` bundles the OpenCode, Claude Code and Codex adapters and stages the matching `@kfhfardin/masp` server under `$MASP_DATA_DIR/runtime/releases/<version>`. Service, hook and relay paths are durable and do not depend on npx's cache. No per-host package, registration command or manual config edit is needed. The standalone `@kfhfardin/opencode-masp` and `@kfhfardin/claude-code-masp` packages are retired.
+`masp-adapter` bundles the OpenCode, Claude Code and Codex adapters and stages the matching `masp` server under `$MASP_DATA_DIR/runtime/releases/<version>`. Service, hook and relay paths are durable and do not depend on npx's cache. No per-host package, registration command or manual config edit is needed. The standalone `@kfhfardin/opencode-masp` and `@kfhfardin/claude-code-masp` packages are retired.
 
 Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim is not installed. Developers use the repository's `npm install` and build instead.
 
-To verify tarballs independently, download the Release assets (`gh release download v0.12.4 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. Downloading needs repository access; installing also needs npm access to GitHub Packages and the public dependencies.
+To verify tarballs independently, download the Release assets (`gh release download v0.12.8 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. `npm view @masp-ai/adapter@<version> dist.integrity` shows the registry's digest, and the npm page links each version to the workflow run that built it (provenance).
+
+**Installed 0.12.5 or earlier?** Those releases came from GitHub Packages under `@kfhfardin/*`. Upgrading needs nothing new: `npx --yes @masp-ai/adapter upgrade` installs the public packages into the same managed layout. The `@kfhfardin` registry lines in your npm configuration are no longer needed and can be removed.
 
 ### What setup does
 
@@ -50,7 +44,7 @@ To verify tarballs independently, download the Release assets (`gh release downl
 2. Take the installation lock, stage the exact paired versions, and verify catalog/file integrity and the native SQLite runtime.
 3. Verify an existing matching MainSpace, or install and start the local server service. A different running version requires `upgrade`.
 4. Install origin-bound credentials from the matching local data directory, preserving existing keys and adapter queues.
-5. Update the MASP-owned parts of OpenCode, Claude Code and Codex configuration, preserving everything else. Claude Code gets seven hooks and the `masp` MCP entry. Codex gets seven lifecycle hooks, a metadata-bound relay entry and a durable store enrollment; trusting those hooks is the human's step in Codex.
+5. Update the MASP-owned parts of OpenCode, Claude Code and Codex configuration, preserving everything else. Claude Code gets hooks on eight events (`SessionStart`, `SubagentStart`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `SessionEnd`, `PreToolUse`, `PreCompact`), plus a background `Stop` hook under standing permission, and the `masp` MCP entry. Codex gets seven lifecycle hooks, a metadata-bound relay entry and a durable store enrollment; trusting those hooks is the human's step in Codex. Under standing permission MASP's own Codex entry also gets `default_tools_approval_mode = "approve"` unless you set a value yourself.
 6. Save installation state and enable all-host reconciliation unless disabled.
 7. In an interactive terminal, open the dashboard signed in (`--no-open` skips this; `--json`, `--plan`, piped output and `CI` never open a browser).
 
@@ -62,7 +56,7 @@ To verify tarballs independently, download the Release assets (`gh release downl
 | Claude Code | New sessions use MASP at once. A session that was open during setup needs `/mcp` → reconnect `masp` once; later upgrades need nothing (the relay follows them) |
 | Codex | Review and trust the MASP hooks when Codex asks, or with `/hooks` in a thread. `doctor` shows `awaiting_hook_trust` until then |
 
-Claude Code's auto mode cannot review MASP tool calls, because the `PreToolUse` hook binds each one to its session after auto mode has checked it (observed on 2.1.325); those calls are refused while auto mode is on. Switch it off (Shift+Tab) to use MASP tools in that session. Registration, context, delivery and token usage do not depend on the tools and keep working.
+Claude Code's auto mode runs MASP tool calls under standing permission: the `PreToolUse` hook answers `allow` with the session-bound input (LLD 14 spike S1). With `--permissions ask`, a MASP tool that has no MASP form gets the bound input and no decision, and auto mode may refuse it because the hook changed the input after auto mode checked it; switch auto mode off (Shift+Tab) in that session. Registration, context, delivery and token usage do not depend on the tools and keep working.
 
 Setup never restarts a host application, trusts hooks for you or approves SubSpace participation. A running host may need its normal configuration reload to pick up a new MCP entry. Interactive terminals get a short per-host receipt; piped output and `--json` stay machine-readable.
 
@@ -73,12 +67,14 @@ Setup never restarts a host application, trusts hooks for you or approves SubSpa
 | `doctor` | JSON diagnostics; exit code 3 when something needs attention |
 | `dashboard` | Open the local dashboard signed in, with a one-time link created from `owner.key` (one use, one minute); `--no-open` prints the link instead |
 | `enable <platform>` / `disable <platform>` | Change managed-host policy; explicit exclusions are respected by reconciliation |
+| `notify [on\|off]` | Without an argument, check once for invitations, token-usage warnings and held messages and show a desktop notice; `on`/`off` turns the watcher's notices on or off |
 | `--platform opencode\|claude-code\|codex` | Configure one platform only |
 | `--server <origin>` | Target origin. A loopback origin selects the native service port (default 8787); a remote origin does not start a local service |
 | `--no-service` | Configure adapters without installing or starting MainSpace; a matching authenticated server must already be running |
 | `--plan` | Show the proposed runtime and configuration changes without writing |
 | `--no-watch` / `--watch` | Disable or enable future-host reconciliation |
-| `--codex-compact <percent|off>` | Codex only. The share of the context window above which Codex compacts after a turn has ended (default 50, from 20 to 95). MASP writes `model_post_turn_compact_threshold_percent` in its own block at the head of `config.toml`; it applies to every Codex thread on the machine. A value you set yourself is left alone. `off` removes MASP's block |
+| `--codex-compact <percent\|off>` | Codex only. The share of the context window above which Codex compacts after a turn has ended (default 50, from 20 to 95). MASP writes `model_post_turn_compact_threshold_percent` in its own block at the head of `config.toml`; it applies to every Codex thread on the machine. A value you set yourself is left alone. `off` removes MASP's block |
+| `--permissions standing\|ask` | LLD 14 §4.5. `standing` (default for a loopback MainSpace) lets Agents use MASP tools with no host prompt: Claude Code's hook allows bound MASP calls and the background `Stop` hook is installed, Codex's `masp` entry gets `default_tools_approval_mode = "approve"`; OpenCode's configuration is the same in both. `ask` (default for a remote MainSpace) leaves every host's own permission layer in charge. Kept in the installation state and shown by `doctor` |
 | `--claude-transport relay\|http` | Claude Code transport: the local stdio relay (default for new installs) or direct HTTP. Existing installs keep their selected transport |
 | `--resume` | Resume the same interrupted operation after inspecting its journal |
 | `--json` | Machine-readable output |
@@ -99,12 +95,15 @@ Keep the server and adapters on the same `MASP_DATA_DIR` for native local operat
 | `claude-code/meta.json`, `agents.json`, `pending/`, `activity.json`, `backfill.json` | Claude Code adapter configuration and durable state |
 | OpenCode plugin storage | OpenCode registration mappings and durable queue, stored by the host |
 | `codex/stores/<uuid>.json`, `codex/threads/<store>/<native-id>/` | Codex enrollment, per-thread identity, registration queue and activity state |
+| `notify/` | Desktop-notice switch (`config.json`) and what the watcher has already shown (`invitations.json`, `held.json`, `shares.json`) |
 | `runtime/`, `install/` | Staged paired runtimes, installation state and the operation journal (`install/operation.json`) |
 | `masp.pid`, service launcher/log files | Process and service support; not a substitute for checking which process owns the port |
 
 Credentials are written with restrictive Unix modes where applicable; Windows uses directory ACLs. Never put adapter or owner credentials into agent prompts. The registration `agent_key` is a separate token returned once and stored hashed; adapters do not use it as their transport credential.
 
 **Losing `secret.key` makes secrets, sealed room content and self-spaces unreadable.** Back up the whole data directory, keys included, not only `masp.db`.
+
+**Common tools** (LLD 15, from 0.12.5): an MCP entry one host has is shared once and every Agent on every host finds and calls it through MainSpace, which runs the connector itself. With `MASP_AUTO_SHARE` on (the default) every eligible entry is shared when an Agent registers. The owner controls them on the dashboard or with `masp connector`: `list`, `shares`, `inventory` and `tools <name>` to look; `share --from <host> <name>` to share as the owner; `off`/`on`, `retire` and `restore <name> <revision>`; `override`, `restrict` and `limit --ceiling` to narrow where a connector is seen. None of them shows a credential value.
 
 **Global secrets** (LLD 15 §9, from 0.12.5): an API key an agent puts with `masp_secret_put {subspace_id: "all"}` is sealed under `connector.key` and every agent can take it. `masp secrets list` shows each name, who put it and who took it, never a value; `masp secrets retire <name>` stops every take at once. The dashboard's Secrets panel shows the same and retires with one button.
 
@@ -121,8 +120,8 @@ Claude Code's synchronous `PreToolUse` hook replaces any model-supplied identity
 Preserve the existing database and run **one** MainSpace process on the intended port.
 
 1. **Verify the release.** Both package versions, the tag commit, CI and tarball digests must agree. Keep the current runtime available.
-2. **Inspect the plan.** Run `npx --yes @kfhfardin/masp-adapter@0.12.4 setup --plan --server <origin>` as the same user, with the same data directory.
-3. **Run the upgrade.** `npx --yes @kfhfardin/masp-adapter@0.12.4 upgrade --server <origin>` stages packages before downtime, verifies executable, PID and port ownership, and stops only that MainSpace.
+2. **Inspect the plan.** Run `npx --yes @masp-ai/adapter setup --plan --server <origin>` as the same user, with the same data directory.
+3. **Run the upgrade.** `npx --yes @masp-ai/adapter upgrade --server <origin>` stages packages before downtime, verifies executable, PID and port ownership, and stops only that MainSpace.
 4. **Check the backup.** The installer copies the stopped database, keys and adapter state (not the installed releases under `runtime/`, which the registry can reinstall) outside the data directory, keeps the previous server artifact and checks SQLite integrity. A backup is therefore tens of megabytes; delete ones you no longer need. After the upgrade commits, the installer keeps the new release and the one before it and removes older release folders. `install/operation.json` records the backup location and phase. An external `MASP_SECRET_KEY` is retained in the protected backup. Never substitute an uncoordinated copy of a live SQLite/WAL file.
 5. **Check activation.** The matching server starts before host credentials and configuration are applied, and existing IDs and history are checked against the baseline. OpenCode reloads its plugin. An existing Claude Code session switching transport needs one MCP reconnect; after that, backend outages recover through the relay. From the release that introduced the relay shell onward, a running relay follows later upgrades by itself: it loads the newly installed release over the host's existing connection (within about five seconds of an idle session, or before the next call), so open Claude Code and Codex sessions need no reconnect. Relays started before that release still need one reconnect.
 6. **Check function.** Run `masp-adapter doctor`, read `/healthz`, and confirm registration, a native confirmation, room conversation and outcome delivery on each host. A configured hook or a fresh MCP connection does not prove that an older interactive session has adopted it.
@@ -147,10 +146,12 @@ Migrations are forward-only. Do not run an older binary against an upgraded data
 Build and test without touching the installed service:
 
 ```sh
-npm ci
+npm run setup
 npm run check
 npm run test:integration -- --maxWorkers=3
 ```
+
+`npm run setup` is the only install command for a checkout; `npm ci` alone can fail on Windows (see [AGENTS.md](AGENTS.md#commands)).
 
 The integration harnesses isolate host homes as well as server data. The Codex harness runs against a real Codex engine; point `CODEX_BIN` at one (the parity workflow installs the newest verified engine, `@openai/codex@0.166.0` in isolation and sets `MASP_HARNESSES=codex`). Model tokens, shell grants and automatic review cannot approve SubSpace participation.
 
@@ -189,7 +190,7 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_SECRET_KEY` | local `secret.key` | Base64url encoding of 32 key bytes; also seals room content and self-spaces |
 | `MASP_SELF_DIGEST_MAX` | `4000` | Recovery digest bound after compaction, 1000–16000 characters |
 | `MASP_SELF_DIGEST_NOTES` | `5` | Newest self-space notes considered for the digest, 0–50 |
-| `MASP_SERVER` | derived from `MASP_PORT` | Target origin for the owner CLI (`masp send`, `masp dispatches`, `masp usage`) and the default for `masp-adapter`; OpenCode uses its configured plugin `server` option |
+| `MASP_SERVER` | derived from `MASP_PORT` | Target origin for the owner CLI (`masp send`, `dispatches`, `usage`, `connector`, `secrets`) and the default for `masp-adapter`; OpenCode uses its configured plugin `server` option |
 | `MASP_USAGE_WARNINGS` | on | LLD 11. `off` stops the token-usage warnings; usage is still recorded |
 | `MASP_USAGE_ACCEL_FACTOR` | `3` | How many times an Agent's own recent pace its newest 10 minutes must reach to warn |
 | `MASP_USAGE_ACCEL_FLOOR_UNCACHED` / `MASP_USAGE_ACCEL_FLOOR_OUTPUT` | `200000` / `50000` | The least uncached input or output tokens in 10 minutes that can warn |
@@ -235,13 +236,15 @@ Token optimization (LLD 12) uses the same usage records. Nothing it does compact
 
 Token usage (LLD 11, since 0.12.0) is read by each host's adapter from the host's own records and shown only to the owner: the dashboard's Usage view, `masp usage` and local notices. It never adds anything to a conversation. To stop collecting it, set `usage.enabled: false` in the Claude Code adapter's `meta.json` or the OpenCode plugin options; the Codex adapter has no switch of its own yet. `masp-adapter doctor` reports per host whether its Agents are reporting usage (`silent` when sessions were active in the last day and none reported) and any transcript or rollout the host replaced; this never changes its `ok`.
 
+Two adapter-side variables are read by the processes MASP starts, not by MainSpace: `MASP_NOTIFY_COMMAND` (a JSON argv array) replaces the built-in desktop notice, receiving the title and body as its last two arguments, and `MASP_HOOK_DEBUG` (any value) adds debug and info lines to the Claude Code hook's `claude-code/hook.log`, which otherwise holds only warnings and errors.
+
 The owner CLI sends `owner.key` only to the origin in `MASP_SERVER`, or the default derived from `MASP_PORT`. Set these consistently when using a custom target.
 
 `masp doctor` checks server connectivity and secret-key setup; `masp-adapter doctor` checks the runtime, services, host configuration and credentials. Neither performs the native consent workflow.
 
 ## Container packaging
 
-Build a local image from the checkout, or use a published GHCR tag (`0.12.4`, `0.12` or `latest`; pin the version for reproducibility):
+Build a local image from the checkout, or use a published GHCR tag (`0.12.8`, `0.12` or `latest`; pin the version for reproducibility):
 
 ```sh
 docker build -t masp:local .
@@ -264,7 +267,7 @@ docker cp masp:/data/adapter-claude-code.key "$MASP_DATA_DIR/adapter-claude-code
 docker cp masp:/data/adapter-codex.key "$MASP_DATA_DIR/adapter-codex.key"
 docker cp masp:/data/owner.key "$MASP_DATA_DIR/owner.key"
 chmod 600 "$MASP_DATA_DIR/"*.key
-npx --yes @kfhfardin/masp-adapter@0.12.4 setup --server "$MASP_SERVER" --no-service
+npx --yes @masp-ai/adapter setup --server "$MASP_SERVER" --no-service
 ```
 
 The installer records the selected data directory in the OpenCode plugin option and the Claude Code and Codex launchers. Setup changes the host's MASP target, so use isolated host homes for a side-by-side trial. This is manual credential provisioning, not a verified cross-machine or team installer. Back up the **whole server volume**, including `secret.key`; the client directory alone cannot restore server secrets or sealed rooms.
@@ -294,7 +297,7 @@ Both publishable packages carry the release version:
 
 Update the lockfile, commit the release state, verify CI, then tag that reviewed commit `v<version>` and push the tag once the release is authorized. `@masp/shared`, `@masp/adapter-core` and the host workspaces under `packages/adapters/` are private and bundled, never published.
 
-`.github/workflows/release.yml` runs `scripts/verify-release.mjs` (paired versions, private host workspaces and the acceptance record in TESTING.md), the gates, build and integrations, then publishes the two npm packages to GitHub Packages, pushes the amd64/arm64 GHCR image and attaches both tarballs to a GitHub Release. It uses `GITHUB_TOKEN`; public npm publication or a visibility change needs a separate owner decision. Never overwrite a published tag or artifact.
+`.github/workflows/release.yml` runs `scripts/verify-release.mjs` (paired versions, private host workspaces and the acceptance record in TESTING.md), the gates, build and integrations, then publishes `@masp-ai/server` and `@masp-ai/adapter` to the public npm registry with provenance (secret `NPM_TOKEN`, an npm automation token), pushes the amd64/arm64 GHCR image and attaches both tarballs to a GitHub Release (`GITHUB_TOKEN`). Never overwrite a published tag or artifact.
 
 `.github/workflows/ci.yml` runs five jobs on pushes to `main` and pull requests: checks, server integrations, the OpenCode and Claude Code harnesses, and a Docker health check. `.github/workflows/parity.yml` runs the native Linux lanes in full; the macOS lanes run only in the release workflow, on a `v*` tag (launchd lifecycle I17/I36/I38, Codex engine discovery I40, relay self-upgrade I47), and nothing is published unless they pass. The release workflow's verification does not replace these jobs or the recorded manual acceptance checks.
 

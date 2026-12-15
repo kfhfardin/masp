@@ -1,8 +1,7 @@
 import type { Dispatch } from "@masp/shared"
-import { frameDispatches } from "@masp/adapter-core"
+import { frameDispatches, DEFAULT_WAKE_BUDGET, WAKE_WINDOW_MS } from "@masp/adapter-core"
 
-export const WAKE_WINDOW_MS = 10 * 60_000
-export const DEFAULT_WAKE_BUDGET = 3
+export { DEFAULT_WAKE_BUDGET, WAKE_WINDOW_MS } from "@masp/adapter-core"
 
 export type StopDecision = { kind: "continue" } | { kind: "block"; reason: string; wakes: number[] }
 

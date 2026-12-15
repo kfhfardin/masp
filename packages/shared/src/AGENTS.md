@@ -1,0 +1,19 @@
+# packages/shared/src
+
+## Purpose
+The wire contract every MainSpace route and adapter validates against: the Zod schemas and JSON Schemas of the 25 model tools (`tools.ts`, `subspace-tools.ts`, `connector-tools.ts`), the request and response shapes (`register.ts`, `agent.ts`, `dispatch.ts`, `approval.ts`, `subspace.ts`, `usage.ts`), the host version policy (`hosts.ts`), the connector entry contract (`connector.ts`) and id helpers (`ids.ts`). The package's `AGENTS.md` describes each file.
+
+## Core functions
+- `hostSupport` (`hosts.ts`) → `test/hostSupport.test.ts`
+- `connectorParts` (`connector.ts`, with `compareVersions`) → `test/connectorParts.test.ts`
+- `normalizeEntry` (`connector.ts`, with `connectorName`) → `test/normalizeEntry.test.ts`
+- `isLoopbackHost` (`defaults.ts`, with `isLoopbackUrl`) → `test/isLoopbackHost.test.ts`
+
+`defaults.ts` holds the values MainSpace and the adapters must agree on: time units, the default host, port and origin, the one loopback rule, the data directory (`maspDataDir`) and the names of the files in it (`DATA_FILES`), the compaction summary size, the cache lifetimes and the connector call ceiling. A value only one side uses belongs with that side (`mainspace/src/config.ts` `DEFAULTS`, `adapter-core/src/defaults.ts`).
+
+## Boundaries
+- Runtime dependency `zod` only; no I/O and no logging. The only environment reads are `userHome` and `maspDataDir`, from the environment they are given (`process.env` by default).
+- A change here is a contract change for every platform at once: the LLD and `TESTING.md` change in the same commit.
+
+## Testing
+`npm test` runs the three files above.

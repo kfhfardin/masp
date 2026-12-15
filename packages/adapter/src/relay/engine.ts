@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { CallToolResultSchema, ElicitRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js"
@@ -68,7 +69,7 @@ const PORT_KEY: string | undefined = (() => {
 function adapterAuthorization(platform: "claude-code" | "codex", origin: string): string | undefined {
   if (PORT_KEY) return `Bearer ${PORT_KEY}`
   try {
-    const config = JSON.parse(readFileSync(join(dataDir(), platform, "auth.json"), "utf8")) as { server?: string; token?: string }
+    const config = JSON.parse(readFileSync(join(dataDir(), platform, DATA_FILES.auth), "utf8")) as { server?: string; token?: string }
     return config.token && config.server && new URL(config.server).origin === new URL(origin).origin ? `Bearer ${config.token}` : undefined
   } catch { return undefined }
 }

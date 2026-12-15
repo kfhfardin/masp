@@ -4,7 +4,7 @@
 Business rules plus local identity, key, content-encryption and file-reference helpers. Routes call services; persistence uses the Repository interface. No SQL or outbound HTTP here. `AuthService` inspects Request headers at the caller-identity boundary.
 
 ## Core functions (the only unit-test targets)
-- LLD 15 (common tools; in progress: the catalog and its rules, not yet reachable by a tool; `ConnectorRuntime` and the three tools follow). The pure rules are in `connectors.ts` unless named, with no model, clock or network:
+- LLD 15 (common tools): the catalog, its rules, `ConnectorRuntime` and the three tools. The pure rules are in `connectors.ts` unless named, with no model, clock or network:
   - `shareKind` → `test/shareKind.test.ts`: §6.10, what a share is (new, already, widen, update, second listing, refused) from the fixed parts of the candidate and of the listings with its identity.
   - `validateUpdate` → `test/validateUpdate.test.ts`: §6.12, the fixed comparisons before an update replaces a connector: no tool in use lost, no existing call broken.
   - `buildToolTree` → `test/buildToolTree.test.ts`: §6.9 and §6.13, groups and the category of a connector's tools from their names.
@@ -38,7 +38,7 @@ Business rules plus local identity, key, content-encryption and file-reference h
 - `SubspaceService.continueHeld` (with `DispatchService.budgetHeld`, `roomBudgetOf`, `release`; `budgetSince` in `rooms.ts`, tested in `continuousWake.test.ts`) → `test/continuousWake.test.ts`: LLD 14 §13.4 (owner, 2026-11-23). The user typed `approved` in the thread of the Agent that owns a continuous room (`POST /v1/subspaces/continue`, adapter credential only; the prompt never reaches MainSpace): every open continuous room it owns with an active member held at twice the budget gets `budget_approved_at` and `subspace.budget_approved` (actor the owner Agent, the held member ids) in one transaction; its members' `room` tokens count from the bucket after the approval, so the room has another full allowance, and parked long-polls for the held members are answered. `UsageService` counts the warnings from the latest approval too, so they may come again, and names the owner handle and room purpose in the detail.
 - `AuthService.identify` → `test/identify.test.ts`: the human owner (`prn_local`), local platform adapter credentials and session-bound Agent call tokens. These are local trust-boundary credentials, not full Box 3 delegation.
 - `AuthService.redeemLink` (with `loginLink`) → `test/redeemLink.test.ts`: one-time dashboard sign-in codes for `masp-adapter dashboard`, minted only for the authenticated owner, kept in memory by digest, consumed by their first use, valid one minute, at most 20 unused; redeeming gives the ordinary owner cookie.
-- `fileReferences` → `test/fileReferences.test.ts`: explicit `Label: absolute-path` lines in member messages become labeled file references in room reads; no file contents are read and nothing is revealed on the host.
+- `fileReferences` (`shared-files.ts`) → `test/fileReferences.test.ts`: explicit `Label: absolute-path` lines in member messages become labeled file references in room reads; no file contents are read and nothing is revealed on the host.
 - `SubspaceService.open` → `test/subspaceOpen.test.ts`: room creation, public existence, atomic rollback.
 - `SubspaceService.say` → `test/subspaceSay.test.ts`: membership-scoped messaging, fan-out to offline members, paginated reads.
 - `SubspaceService.fieldSet` → `test/fieldSet.test.ts`: typed shared fields and thread history.

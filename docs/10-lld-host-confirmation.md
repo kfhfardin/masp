@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Reaching the User for Confirmation on Every Host
 
-**Document 10** · implemented in release 0.11.4, the local invitation notice (§10) in 0.11.5, and the R2-1/R2-4 hardening in 0.11.6; current as of 0.11.9
+**Document 10** · implemented in release 0.11.4, the local invitation notice (§10) in 0.11.5, and the R2-1/R2-4 hardening in 0.11.6; current as of 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document specifies how a MASP confirmation (joining a room, sharing or revealing a secret, governance) reaches the human on each host, what an Agent must do when it does not, and how MASP treats an answer the host gives on its own. It builds on native per-thread consent (LLD 07 §17) and the relay (LLD 08). Test status is in [TESTING.md](../TESTING.md).
 
@@ -106,7 +106,7 @@ Next step 1, approved by the owner on 2026-11-05 together with its test (I48). I
 | Worker | `packages/adapter/src/notify/`: the watcher checks every five seconds; `masp-adapter notify` checks once; `masp-adapter notify on\|off` is the switch (`<data>/notify/config.json`). |
 | Display | `showNotice`, the same on every system: a small window in front of other windows with the notice and only an OK button, plus an ordinary notification kept in the notification list. Windows: PowerShell WinForms window and toast. macOS: `osascript` dialog and notification. Linux: `zenity` or `kdialog` dialog, and a critical `notify-send` notification. `MASP_NOTIFY_COMMAND` (a JSON argv array) replaces both. |
 
-> **Amended by LLD 15 (§8.1; built on the LLD 15 branch, not released):** The same local notice channel also announces every connector share and update (and, in phase 2, every global-secret push). It informs and never asks or blocks; `MASP_SHARE_NOTICE=off` turns it off.
+> **Amended by LLD 15 (§8.1; released in 0.12.5):** The same local notice channel also announces every connector share and update (and, in phase 2, every global-secret push). It informs and never asks or blocks; `MASP_SHARE_NOTICE=off` turns it off.
 
 Why a window: in the owner's acceptance on Windows (M11, 2026-11-05) every toast reached Notification Center but none popped up, with Do Not Disturb off, under the PowerShell sender, File Explorer's sender and a registered MASP sender alike. A notification list alone does not get the user's attention, so the window carries the notice and the notification keeps a record.
 

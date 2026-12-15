@@ -3,7 +3,7 @@
 ## Purpose
 The in-process OpenCode adapter: registration/backfill, activity, per-Agent context, the 25 tools, native participation confirmation and room/owner/approval-outcome delivery through `session.synthetic`. Shared mechanics come from `@masp/adapter-core`; host APIs stay here.
 
-Private build input (workspace name `@masp/host-opencode`, never published): its bundle ships inside `@kfhfardin/masp-adapter`, which installs it and passes an explicit `dataDir` option so credentials bind to the selected local installation without changing the host process environment.
+Private build input (workspace name `@masp/host-opencode`, never published): its bundle ships inside `masp-adapter`, which installs it and passes an explicit `dataDir` option so credentials bind to the selected local installation without changing the host process environment.
 
 ## Layout
 - `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.
@@ -53,14 +53,14 @@ Observed on `@opencode/plugin`/CLI 2.2.0 and the desktop-bundled 2.0.28 CLI. Nat
 - OpenCode reloads the plugin when its entry file changes; an adapter upgrade needs no restart.
 - `ctx.session.hook("context", cb)` fires per model request with `{ sessionID, system: SystemPart[], messages, tools }`; `SystemPart` is `{ type: "text", text }`; auxiliary requests (title, compaction) carry no `tools`. `ctx.tool.transform(editor => editor.add({ name, description, input, execute(input, { sessionID }) }))` registers in-process tools. Both work on the desktop-bundled 2.0.28.
 - A turn ends with `session.execution.succeeded`, `.failed` or `.interrupted`; 2.2.0 sends no `session.idle` after it (LLD 13, I62). `session.tool.input.started` carries the tool's `id` and `name`, `session.tool.input.ended` its `id` and the complete input `text`. `ctx.session.compact({ sessionID })` returns once the compaction has started; `ctx.session.interrupt({ sessionID, resume? })` stops the running turn (`resume` lets a queued prompt run).
-- Code Mode (2.2.0): plugin tools, MASP's 22 among them, are not offered to the model directly; it calls them through the `execute` tool with code such as `await tools.masp.masp_field_set({…})` (observed in I63). The plugin's handlers run unchanged; only what the model calls, and what tool events name, differ.
+- Code Mode (2.2.0): plugin tools, MASP's 25 among them, are not offered to the model directly; it calls them through the `execute` tool with code such as `await tools.masp.masp_field_set({…})` (observed in I63). The plugin's handlers run unchanged; only what the model calls, and what tool events name, differ.
 - `ctx.session.synthetic({ sessionID, text, description, delivery: "queue" | "steer", metadata })` (present on 2.0.28, spike S7) shows `text` to the model as injected context, typed `synthetic` in the transcript, and starts a turn on an idle session (S8). `ctx.tool.reload()` rebuilds the tool set of open sessions. `ctx.rpc.register(definition, handlers)` serves `POST /api/rpc/<id>/<method> { input }`.
 
 ## Build
-`npm run build` runs `tsc -b` (types) then `build.mjs` (esbuild). `dist/index.js` is a single bundle with `@masp/adapter-core`, `@masp/shared` and `zod` inlined; only `@opencode/plugin` and `node:*` stay external. This matters: OpenCode resolves a local plugin's dependencies when loading it, and the `@masp/*` packages are not on npm, so an unbundled build silently fails to load and takes the location's whole plugin runtime with it. `packages/adapter/build.mjs` copies the bundle to `dist/adapters/opencode/` of `@kfhfardin/masp-adapter`, whose installer stages it in the durable runtime and references it from `opencode.jsonc`.
+`npm run build` runs `tsc -b` (types) then `build.mjs` (esbuild). `dist/index.js` is a single bundle with `@masp/adapter-core`, `@masp/shared` and `zod` inlined; only `node:*` stays external, and `@opencode/plugin` is imported for types only (`import type`; the plugin is a plain `{ id, setup }` object, which is all `Plugin.define` returns), so the bundle needs nothing from OpenCode's SDK at run time. This matters: OpenCode resolves a local plugin's dependencies when loading it, and the `@masp/*` packages are not on npm, so an unbundled build silently fails to load and takes the location's whole plugin runtime with it. `packages/adapter/build.mjs` copies the bundle to `dist/adapters/opencode/` of `masp-adapter`, whose installer stages it in the durable runtime and references it from `opencode.jsonc`.
 
 ## Boundaries
-- Depends on `@opencode/plugin`, `@masp/adapter-core`, `@masp/shared`, `zod`. Nothing else. Never imports from `packages/mainspace` or another adapter.
+- Depends on `@masp/adapter-core`, `@masp/shared`, `zod`, and on `@opencode/plugin` for types only (a dev dependency). Nothing else. Never imports from `packages/mainspace` or another adapter.
 - Talks to MainSpace only through adapter-core's authenticated HTTP client, including SubSpace and approval routes.
 - Never stores/logs the registration agent key or exposes the private platform credential in model inputs/results. The platform credential comes from the installed origin-bound `auth.json`.
 - Keep host shapes in `types.ts`; retain strict typing and the repository's boundary rules.
@@ -71,7 +71,7 @@ Observed on `@opencode/plugin`/CLI 2.2.0 and the desktop-bundled 2.0.28 CLI. Nat
 - Anything that loads this plugin into a real OpenCode is an integration test, driven through `test-integration/harness/opencode.ts`: propose in `TESTING.md`, wait for approval. Adapter-facing features are proved by the shared `test-integration/adapters/` tests on all three harnesses; `test-integration/opencode/` only adds OpenCode-specific detail.
 
 ## Do not
-- Inject unframed peer content or treat approval-result notices as fresh user instructions. Supported model-facing surfaces are roster context, the 22 tools and provenance-framed dispatches.
+- Inject unframed peer content or treat approval-result notices as fresh user instructions. Supported model-facing surfaces are roster context, the 25 tools and provenance-framed dispatches.
 - Re-implement anything `@masp/adapter-core` provides.
 - Add a core function without adding it here and to `TESTING.md`.
 

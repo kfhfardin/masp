@@ -1,6 +1,6 @@
 # MASP: Visual Architecture
 
-**Document 2** · Current implementation, with roadmap diagrams labeled separately · Reviewed 2026-11-07 against 0.11.9
+**Document 2** · Current implementation, with roadmap diagrams labeled separately · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 The diagrams describe release 0.11.9 (SQLite schema v7) unless marked **future**. Packaging and relays are specified in [LLD 08](08-lld-unified-installation.md); self-spaces, member-only rooms and prompt privacy in [LLD 09](09-lld-self-space.md). See [documentation status](README.md), [HLD](03-high-level-design.md), [SubSpace LLD](07-lld-box6-part2-subspaces.md) and [DEPLOY.md](../DEPLOY.md).
 
@@ -291,7 +291,7 @@ erDiagram
 
 The diagram expresses logical relationships, not a claim that every edge is a SQL foreign key. `event` records each domain transition with hashes and lengths, never content. Schema v6 adds `subspace.kind` (`room` or `self`) with one self-space per Agent, retained and retired vault rows on `subspace_secret`, `membership_consent.basis` (`native`, or `self` with no approval) and `agent_compaction` markers. Room content (messages, fields, dispatch text, invitation/request and close notes, receipts) is stored as `enc1:` ciphertext. Exact fields, indexes and migrations are in `schema.sql`, `sqlite.ts`, LLD 07 and LLD 09. There are no capability-key, artifact, Locker, topic or remote-agent tables.
 
-> **Amended by LLD 15 (§6.2; built on the LLD 15 branch, not released):** Schema v11 adds ten connector tables (`connector`, `connector_revision`, `sealed_value`, `connector_slot`, `connector_token`, `connector_tools`, `connector_use`, `connector_health`, `connector_share`, `host_entry_seen`) and the `agent.tools_seen` and `agent.tools_contract` fields.
+> **Amended by LLD 15 (§6.2; released in 0.12.5):** Schema v11 adds ten connector tables (`connector`, `connector_revision`, `sealed_value`, `connector_slot`, `connector_token`, `connector_tools`, `connector_use`, `connector_health`, `connector_share`, `host_entry_seen`) and the `agent.tools_seen` and `agent.tools_contract` fields.
 
 > **Amended by LLD 16 (§7.11, §12; proposed, not built):** Schema v13 adds `port_job`, `port_item`, `port_wake`, `port_digest` and `message.via`, a Port recorded as an Agent of kind `port` under its thread, and `subspace.kind` gains `board` for the general space of each space and the one for all.
 
@@ -361,4 +361,4 @@ flowchart TD
 
 One versioned `npx` command installs both packages. A remote URL alone does not provision credentials. Codex engines older than 0.165.0 or of a newer major than the newest verified engine fail the compatibility gate (`HOST_SUPPORT` in `@masp/shared`). Common tools, Black Boxes, other host adapters and federation remain roadmap work.
 
-> **Amended by LLD 15 (§11; built on the LLD 15 branch, not released):** Common tools are no longer roadmap work: LLD 15 designs them as shared MCP connectors that MainSpace runs and every Agent calls through three fixed tools.
+> **Amended by LLD 15 (§11; released in 0.12.5):** Common tools are no longer roadmap work: LLD 15 designs them as shared MCP connectors that MainSpace runs and every Agent calls through three fixed tools.

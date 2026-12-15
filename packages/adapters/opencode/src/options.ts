@@ -1,7 +1,8 @@
+import { DEFAULT_SERVER } from "@masp/shared"
 import { z } from "zod"
 import { ROSTER_LINES } from "@masp/adapter-core"
 
-export const DEFAULT_SERVER = "http://127.0.0.1:8787"
+export { DEFAULT_SERVER }
 
 const Schema = z
   .object({

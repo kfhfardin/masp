@@ -1,3 +1,4 @@
+import { DATA_FILES } from "@masp/shared"
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { protectedKeyText, systemVault } from "./keystore.js"
 
@@ -23,7 +24,7 @@ export class AesGcmSecretKey implements SecretKey {
   // MASP_KEY_STORE=file), created on first use.
   static load(env: NodeJS.ProcessEnv, dataDir: string): AesGcmSecretKey {
     if (env.MASP_SECRET_KEY) return new AesGcmSecretKey(Buffer.from(env.MASP_SECRET_KEY, "base64url"))
-    const text = protectedKeyText("secret.key", dataDir, () => randomBytes(32).toString("base64url") + "\n", systemVault(dataDir, env))
+    const text = protectedKeyText(DATA_FILES.secretKey, dataDir, () => randomBytes(32).toString("base64url") + "\n", systemVault(dataDir, env))
     return new AesGcmSecretKey(Buffer.from(text.trim(), "base64url"))
   }
 

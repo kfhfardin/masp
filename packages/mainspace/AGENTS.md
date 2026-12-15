@@ -1,17 +1,18 @@
 # masp (MainSpace server)
 
 ## Purpose
-The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces and self-spaces, native-consent enforcement, private outcome notifications, room confidentiality and the dashboard. SQLite schema v7; loopback by default. It does not bundle host adapters; those ship in `@kfhfardin/masp-adapter`.
+The MainSpace server (`masp`): authenticated adapter registration/activity, discovery, owner dispatch, SubSpaces and self-spaces, native-consent enforcement, private outcome notifications, room confidentiality, token usage (LLD 11 to 13), the common-tool catalog and global secrets (LLD 15) and the dashboard. SQLite schema v12; loopback by default. It does not bundle host adapters; those ship in `masp-adapter`.
 
 ## Layout
-- `src/cli.ts`: `masp serve | setup | doctor | service | send | dispatches | verify-state | protect-rooms`; env parsing, bind guard, wiring. Not core.
+- `src/cli.ts`: `masp serve | setup | doctor | service | send | dispatches | usage | connector | secrets | keys | verify-state | protect-rooms`; env parsing, bind guard, wiring. Not core.
 - `src/protect.ts`: `masp protect-rooms --backup-dir`, the LLD 09 §15.6 one-time migration for rooms created before 0.11.0 (service stopped; verified backup with keys; `sealExistingRooms`; `verify-state` against the backup). Not core.
 - `src/keys.ts`: `masp keys export --to`, the encryption keys (`secret.key`, `connector.key`) as plain files from the system key store, for a move to another machine or Windows user. Not core.
-- `src/connector-cli.ts`: `masp connector list | shares | inventory | tools | share | off | on | retire | restore | override | limit | secret` (LLD 15 §6.7; `secret` replaces one sealed value, prompted for, phase 2 step 2) over the owner's HTTP routes. No command takes a raw command line or URL. Not core (I74).
-- `src/send.ts`: `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory; ambiguity is an error), `--wait` follow. Not core (I27).
+- `src/connector-cli.ts`: `masp connector list | shares | inventory | tools | share | off | on | retire | restore | override | limit | restrict | secret` (LLD 15 §6.7; `secret` replaces one sealed value, prompted for, phase 2 step 2) over the owner's HTTP routes. No command takes a raw command line or URL. Not core (I74).
+- `src/send.ts`: `masp send` / `masp dispatches` over the same HTTP the dashboard uses: handle resolution (active first, then the directory; ambiguity is an error), `--wait` follow; also `masp usage` and `masp usage conditions` (`listUsage`, `listConditions`). Not core (I27).
+- `src/secrets-cli.ts`: `masp secrets list | retire <name>` (LLD 15 §9.3), the owner's view of the global secrets over `/v1/secrets`: names, short ids, who put and who took each; never a value. Not core.
 - `src/setup/`: server-side `setup` (delegates to the universal adapter), server-only `doctor`, `service`; see its AGENTS.md. **Core:** `unsafeWindowsArg`, `isServeCommandLine`, `windowsPowerShell`. The server holds no host-configuration code; that lives in `packages/adapter`.
 - `src/server.ts`: `createApp(deps)`, the Hono app factory, with the browser guard on every route: a non-loopback `Host` (DNS rebinding, skipped only with `MASP_ALLOW_REMOTE=1`), `Sec-Fetch-Site: cross-site|same-site` and a foreign `Origin` are refused with 403. CLI and adapter clients send none of those headers. Not core.
-- `src/config.ts`: `MASP_*` environment. Not core.
+- `src/config.ts`: `MASP_*` environment, with every default that has a variable in one `DEFAULTS` object (services' constructor defaults point at it). Not core.
 - `src/crypto.ts`: `mintKey()`, `sha256hex()`. Not core.
 - `src/routes/`: thin HTTP and MCP handlers and the dashboard; see its AGENTS.md.
 - `src/services/`: business rules; see its AGENTS.md. **Core functions live here.**
@@ -49,5 +50,5 @@ The MainSpace server (`@kfhfardin/masp`): authenticated adapter registration/act
 
 ## Do not
 - Add fixtures or test helpers under `src/`.
-- Add unapproved roadmap features: common tools, Black Boxes, capability-key delegation/OAuth, artifacts, project-workspace tables, federation or alternative databases.
+- Add unapproved roadmap features: Black Boxes, capability-key delegation/OAuth, artifacts, project-workspace tables, federation or alternative databases.
 - Add any path that lets the owner read or post room content.

@@ -1,5 +1,5 @@
 import { PORT_NOTICE_REF, type DeliveredVia, type Dispatch, type DispatchMode } from "@masp/shared"
-import { claimAndDeliver, frameDispatches, type DispatchClient, type Logger } from "@masp/adapter-core"
+import { claimAndDeliver, frameDispatches, type DispatchClient, type Logger, DEFAULT_WAKE_BUDGET, WAKE_WINDOW_MS } from "@masp/adapter-core"
 import type { PluginHost, SessionInfo } from "./types.js"
 
 export type SessionStatus = "idle" | "running" | "unknown"
@@ -33,8 +33,7 @@ export class SessionStatusMap {
 
 export type Decision = { channel: DeliveredVia; delivery: "queue" | "steer" } | "hold"
 
-export const WAKE_WINDOW_MS = 10 * 60_000
-export const DEFAULT_WAKE_BUDGET = 3
+export { DEFAULT_WAKE_BUDGET, WAKE_WINDOW_MS } from "@masp/adapter-core"
 // A provider keeps a conversation's prompt cache for about five minutes of silence. Starting a turn after that re-sends the
 // whole conversation uncached, many times the price of a turn in a live session, so a room message does not do it.
 export const IDLE_HOLD_MS = 5 * 60_000

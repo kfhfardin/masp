@@ -24,6 +24,9 @@ for (const [i, sharer] of available.entries()) {
       if (other !== own) await other.install(server.baseUrl)
       // The install may rewrite the file; the entry is the same definition, so MainSpace knows it from before.
       addHostConnector(sharer.platform, own.home, { name, tools: ["read_note", "list_notes"] })
+      // MainSpace first saw this entry at its start; Codex keeps a thread's creation time in whole seconds, so the sessions
+      // start a second later, or the same second could count as before the entry was seen (TOO_NEW), as in I79 and I90.
+      await new Promise((r) => setTimeout(r, 1_100))
     }, 240_000)
 
     afterAll(async () => {

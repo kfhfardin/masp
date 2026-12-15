@@ -102,9 +102,10 @@ export async function localRegistry(home: string, releases: { name: string; vers
     versions.set(pkg.version, source)
     sources.set(pkg.name, versions)
   }
-  for (const [name, path] of [["@kfhfardin/masp", "mainspace"], ["@kfhfardin/masp-adapter", "adapter"]]) sources.set(name!, new Map([[VERSION, join(root, "packages", path!)]]))
+  for (const [name, path] of [["@masp-ai/server", "mainspace"], ["@masp-ai/adapter", "adapter"]]) sources.set(name!, new Map([[VERSION, join(root, "packages", path!)]]))
   for (const release of releases) sources.get(release.name)!.set(release.version, release.source)
   const archives = new Map<string, Promise<Buffer>>()
+  const ours = (name: string) => name === "@masp-ai/server" || name === "@masp-ai/adapter"
   const tar = promisify(execFile)
   let packing = 0
   const waiting: (() => void)[] = []
@@ -127,7 +128,7 @@ export async function localRegistry(home: string, releases: { name: string; vers
         const target = join(directory, createHash("sha256").update(key).digest("hex").slice(0, 16))
         const pkg = join(target, "package")
         mkdirSync(pkg, { recursive: true })
-        if (name.startsWith("@kfhfardin/")) {
+        if (ours(name)) {
           cpSync(join(source, "package.json"), join(pkg, "package.json"))
           const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as { files: string[] }
           for (const file of manifest.files) if (existsSync(join(source, file))) {
@@ -136,7 +137,7 @@ export async function localRegistry(home: string, releases: { name: string; vers
           }
         }
         const file = join(target, "package.tgz")
-        await tar("tar", name.startsWith("@kfhfardin/")
+        await tar("tar", ours(name)
           ? ["-czf", file, "-C", target, "package"]
           : ["-czf", file, "--exclude=node_modules", "-C", dirname(source), basename(source)], { windowsHide: true, timeout: 60_000 })
         return readFileSync(file)
@@ -165,7 +166,7 @@ export async function localRegistry(home: string, releases: { name: string; vers
       const versions: Record<string, unknown> = {}
       for (const [version, source] of candidates) {
         const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as Record<string, unknown>
-        const integrity = path.startsWith("@kfhfardin/") ? "sha512-" + createHash("sha512").update(await archive(path, version, source)).digest("base64") : undefined
+        const integrity = ours(path) ? "sha512-" + createHash("sha512").update(await archive(path, version, source)).digest("base64") : undefined
         versions[version] = { ...manifest, dist: { tarball: url + "/tar/" + encodeURIComponent(path + "@" + version), ...(integrity ? { integrity } : {}) } }
       }
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ name: path, "dist-tags": { latest: [...candidates.keys()].at(-1) }, versions }))
@@ -182,18 +183,18 @@ export async function localRegistry(home: string, releases: { name: string; vers
 }
 
 export function versionedRelease(home: string, version: string): { name: string; version: string; source: string }[] {
-  return [["masp", "mainspace"], ["masp-adapter", "adapter"]].map(([name, workspace]) => {
+  return [["@masp-ai/server", "mainspace"], ["@masp-ai/adapter", "adapter"]].map(([name, workspace]) => {
     const source = join(home, "releases", version, name!)
     mkdirSync(source, { recursive: true })
     cpSync(join(root, "packages", workspace!, "dist"), join(source, "dist"), { recursive: true })
     const pkg = JSON.parse(readFileSync(join(root, "packages", workspace!, "package.json"), "utf8")) as Record<string, unknown>
     writeFileSync(join(source, "package.json"), JSON.stringify({ ...pkg, version }))
-    if (name === "masp-adapter") {
+    if (name === "@masp-ai/adapter") {
       const path = join(source, "dist/catalog.json")
       const catalog = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>
       writeFileSync(path, JSON.stringify({ ...catalog, version, serverVersion: version }))
     }
-    return { name: "@kfhfardin/" + name, version, source }
+    return { name: name!, version, source }
   })
 }
 
@@ -201,7 +202,8 @@ export function versionedRelease(home: string, version: string): { name: string;
 export function seedPreviousRuntime(home: string, releases: { name: string; version: string; source: string }[]): void {
   const prefix = join(home, ".masp/runtime/releases", releases[0]!.version)
   for (const release of releases) {
-    const destination = join(prefix, "node_modules", release.name)
+    // A managed release keeps the 0.12.5 folders whatever the published name: @masp-ai/server in @kfhfardin/masp, the adapter in @kfhfardin/masp-adapter.
+    const destination = join(prefix, "node_modules", "@kfhfardin", release.name === "@masp-ai/server" ? "masp" : "masp-adapter")
     mkdirSync(dirname(destination), { recursive: true })
     cpSync(release.source, destination, { recursive: true })
   }

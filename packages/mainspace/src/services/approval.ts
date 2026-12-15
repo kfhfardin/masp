@@ -10,6 +10,7 @@ import type { GlobalSecretService } from "./globalSecrets.js"
 import type { PortService } from "./port.js"
 import { isBoardName, type BoardService } from "./board.js"
 import { AuthError, type AuthService, type Identity } from "./auth.js"
+import { DEFAULT_ACTIVE_WINDOW_MS } from "./registry.js"
 
 type Agent = Extract<Identity, { kind: "agent" }>
 // LLD 14 §3, §4.8, §4.9: room actions that run at once, in one transaction with their ledger events. Since 2026-11-25 no tool
@@ -28,7 +29,7 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: un
 
 export class ApprovalService {
   constructor(private readonly repo: Repository, private readonly rooms: SubspaceService, private readonly ledger: Ledger,
-    private readonly cipher: SecretKey, private readonly auth: AuthService, private readonly dispatch: DispatchService, private readonly now = Date.now, private readonly activeWindowMs = 10 * 60_000) {
+    private readonly cipher: SecretKey, private readonly auth: AuthService, private readonly dispatch: DispatchService, private readonly now = Date.now, private readonly activeWindowMs = DEFAULT_ACTIVE_WINDOW_MS) {
     rooms.requireConsent((room, agent) => this.hasConsent(room, agent))
   }
 

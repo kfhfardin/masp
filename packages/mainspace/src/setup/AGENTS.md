@@ -3,7 +3,7 @@
 ## Purpose
 The server-side `masp setup`, `masp doctor` and `masp service` commands.
 
-- `compat.ts`: `masp setup` delegates to the installed universal adapter of the same version (through its durable launcher) or prints `npx --yes @kfhfardin/masp-adapter@<version> setup`. Host installation lives in `packages/adapter`; never import it here.
+- `compat.ts`: `masp setup` delegates to the installed universal adapter of the same version (through its durable launcher) or prints `npx --yes @masp-ai/adapter@<version> setup`. Host installation lives in `packages/adapter`; never import it here.
 - `doctor.ts`: `masp doctor` is server-only (health, data directory, secret key source/length/Unix mode bits, lazy key creation); host checks are `masp-adapter doctor`. Windows relies on inherited directory ACLs.
 - `service.ts`: install / uninstall / status of the login service per OS (Startup folder, launchd, systemd user). Not core; integration-tested (I17). On Windows it refuses an invalid port or a path with quote, `%`, `&`, `|`, `<`, `>`, `^` or a line break before writing the startup script, and `uninstallService` kills the process named in `masp.pid` only after its command line is verified as `dist/cli.js serve`.
 - `safe.ts`: `unsafeWindowsArg`, `safeBrowserUrl`, `isServeCommandLine`, `assertSafeWindowsCommand`, `windowsPowerShell`, the gates `service.ts` and `cli.ts` use before text reaches a Windows shell or script. **Core:** `unsafeWindowsArg` (with `safeBrowserUrl`), `isServeCommandLine` and `windowsPowerShell` (the system's own `powershell.exe` by absolute path under `SystemRoot`, or undefined; never a bare name resolved through PATH or the current directory, R2-3).

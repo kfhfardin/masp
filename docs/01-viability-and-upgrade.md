@@ -1,6 +1,6 @@
 # MASP: Viability Assessment and Upgrade Plan
 
-**Document 1** · Research and decision traceability · Reviewed 2026-11-07 against 0.11.9
+**Document 1** · Research and decision traceability · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document keeps finding IDs F-01–F-22 and the requirement IDs from the original specification review, and records their **current disposition** in release 0.11.9. The original full-system proposal is not a description of delivered software. See [documentation status](README.md), [visual architecture](02-design-architecture.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 
@@ -12,7 +12,7 @@ The differentiator is an operator-owned coordination hub for agent sessions the 
 
 Future work includes multi-user/capability authority, versioned artifacts, more host adapters, idle Claude Code/Codex wake-up, true end-to-end encryption and A2A federation. The original broad “MVP” estimates and fourteen-tool proposal are superseded by the delivered-box plan and the 22-tool contract.
 
-> **Amended by LLD 15 (§6.1; built on the LLD 15 branch, not released):** The tool contract goes from 22 to 25 tools on every host: `masp_tool_find`, `masp_tool_call` and `masp_tool_share` are added in one release.
+> **Amended by LLD 15 (§6.1; released in 0.12.5):** The tool contract goes from 22 to 25 tools on every host: `masp_tool_find`, `masp_tool_call` and `masp_tool_share` are added in one release.
 
 > **Amended by LLD 16 (§7.6; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, at once when another Agent explicitly asks it for something; a closed session is resumed as a user would resume it, and a message to everyone wakes no one. On Codex this waits for that design's spike S10.
 
@@ -93,7 +93,7 @@ The original feasibility scores and week-based estimates were planning judgments
 
 Continue from 0.11.9. Roadmap items (common tools for all agents, Black Boxes as a deployed unit for testing, running work or services, multi-user capability keys/delegation, versioned documents, more hosts, A2A federation) are taken up through explicit design and test approval, on all three hosts at once. Source-level feasibility of a new host is not evidence of a working adapter.
 
-> **Amended by LLD 15 (§11; built on the LLD 15 branch, not released):** Common tools for all agents is no longer a roadmap item. LLD 15 designs it as shared MCP connectors that MainSpace runs and every Agent reaches through three fixed tools.
+> **Amended by LLD 15 (§11; released in 0.12.5):** Common tools for all agents is no longer a roadmap item. LLD 15 designs it as shared MCP connectors that MainSpace runs and every Agent reaches through three fixed tools.
 
 ## 5. Findings and current disposition
 
@@ -113,7 +113,7 @@ Continue from 0.11.9. Roadmap items (common tools for all agents, Black Boxes as
 | **F-12 Documents** | Room file references are exact labeled local paths shown to members, not uploaded/versioned artifacts; MASP never opens or transfers the file. Artifact versions, optimistic concurrency, Lockers and CRDT editing remain future. |
 | **F-13 Equality** | Binding platform-uniformity rule: every feature ships on OpenCode, Claude Code and Codex in the same change with the same contract and wording, proved by shared adapter tests on all three harnesses. Host delivery limits are documented and the same outcome arrives at the earliest moment each host allows. |
 | **F-14 Security** | Bound callers, native consent, member-only rooms sealed at rest, private self-spaces, private encrypted proposals/results, secret-value exclusion, no prompt text leaving the host and untrusted peer framing are implemented. Signed cards/events, comprehensive scanning, generalized quotas and per-Agent E2EE are not. |
-| **F-15 One install** | MASP publishes two packages (since 0.11.0): the server `@kfhfardin/masp` and the universal `@kfhfardin/masp-adapter`, whose `setup` configures OpenCode, Claude Code and Codex. The former standalone host packages are retired. Public registry distribution remains future; a remote URL alone does not provision credentials. |
+| **F-15 One install** | MASP publishes two packages (since 0.11.0): the server `masp` and the universal `masp-adapter`, whose `setup` configures OpenCode, Claude Code and Codex. The former standalone host packages are retired. Public registry distribution remains future; a remote URL alone does not provision credentials. |
 | **F-16 Delivery** | Conditional claim-before-injection prevents duplicate claims but can lose a handoff after a crash. The original at-least-once/cursor/24-hour-dedupe proposal is not the shipped guarantee. |
 | **F-17 Ledger** | State/event commits and payload hashes are implemented; content enters the ledger as hash and length only. Batch signatures, hash chains, OTel spans/metrics and export are not. |
 | **F-18 Humans/tenancy** | Single owner and per-thread humans; no multi-user/team authorization. The dashboard owner cannot consent for Agents. |
@@ -193,7 +193,7 @@ SEC-1 OAuth/TLS-only remote identity is future; native loopback HTTP is current.
 | OPS-3 | Health, forward migrations and documented backup/restore; no separate readiness endpoint |
 | OPS-4 | Multi-tenant edition future |
 | OPS-5 | Self-hosted-first is binding |
-| OPS-6 | Apache-2.0 code, private distribution; automated fixtures use local model/MCP stubs. CI dependency installation is not an enforced air-gap test |
+| OPS-6 | Apache-2.0 code, published on the public npm registry since 0.12.8; automated fixtures use local model/MCP stubs. CI dependency installation is not an enforced air-gap test |
 | OPS-7 | Export/import commands and alternate-backend migration future |
 | OPS-8 | Binding T1–T8 in HLD §17.1 and AGENTS.md |
 | INS-0 | OpenCode plugin entry and bundled adapter installed by `masp-adapter setup` |

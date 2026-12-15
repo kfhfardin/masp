@@ -11,7 +11,7 @@ import { adapterRoot, installLauncher, pruneReleases, serverCli, stageRuntime, v
 import { backupConfig, backupState, health, identifyServer, installWatcher, startServer, stopServer, waitHealthy } from "./service.js"
 import { launch, run } from "./process.js"
 import { pathToFileURL } from "node:url"
-import { hostSupport } from "@masp/shared"
+import { hostSupport, DATA_FILES, isLoopbackUrl } from "@masp/shared"
 import { usageHealth } from "./usage-health.js"
 import { ClaudeMeta, CodexEnrollment, codexStoreFile, type PermissionsMode } from "@masp/adapter-core"
 
@@ -26,7 +26,7 @@ export interface Options {
 interface Change { file: string; before: string | undefined; after: string }
 interface Journal { version: string; server: string; phase: string; startedAt: number; backup?: string; previousCli?: string; error?: string }
 
-function localOrigin(server: string): boolean { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(server).hostname) }
+const localOrigin = (server: string): boolean => isLoopbackUrl(server)
 const filesFor = (platform: string) => platform === "opencode" ? [openCodeConfig()] : platform === "codex" ? [codexConfig(), codexHooks()] : [claudeSettings(), claudeMcp()]
 const hostFiles = () => [openCodeConfig(), claudeSettings(), claudeMcp(), codexConfig(), codexHooks()]
 const kindFor = (platform: string, file: string) => platform === "codex" && file === codexHooks() ? "hooks" : platform === "claude-code" && file === claudeMcp() ? "mcp" : "settings"
@@ -87,7 +87,7 @@ function applyChanges(changes: Change[]): void {
 }
 
 function credentials(data: string, server: string, platform: string, local: boolean): void {
-  const file = join(data, platform, "auth.json")
+  const file = join(data, platform, DATA_FILES.auth)
   if (local) {
     const token = readFileSync(join(data, `adapter-${platform}.key`), "utf8").trim()
     atomicWrite(file, JSON.stringify({ server, token }))
@@ -141,8 +141,8 @@ export async function install(options: Options): Promise<{ code: number; state?:
         journal.previousCli = identifyServer(data, options.server).cli
         checkpoint("stopping")
         await stopServer(data, options.server)
-      } else if (local && !current && existsSync(join(data, "masp.pid"))) {
-        const pid = Number(readFileSync(join(data, "masp.pid"), "utf8"))
+      } else if (local && !current && existsSync(join(data, DATA_FILES.pid))) {
+        const pid = Number(readFileSync(join(data, DATA_FILES.pid), "utf8"))
         let alive = false
         try { process.kill(pid, 0); alive = true } catch { /* Stale pid file. */ }
         if (alive) throw new Error("An unhealthy MainSpace process is still alive; stop it before backup")
@@ -159,8 +159,8 @@ export async function install(options: Options): Promise<{ code: number; state?:
       const now = await health(options.server)
       if (!now) startServer(data, cli, Number(new URL(options.server).port || (new URL(options.server).protocol === "https:" ? 443 : 80)))
       await waitHealthy(options.server, catalog.serverVersion)
-      if (journal.backup && existsSync(join(journal.backup, "data", "masp.db"))) {
-        run(process.execPath, [cli, "verify-state", join(data, "masp.db"), "--baseline", join(journal.backup, "data", "masp.db")], process.env, 120_000)
+      if (journal.backup && existsSync(join(journal.backup, "data", DATA_FILES.db))) {
+        run(process.execPath, [cli, "verify-state", join(data, DATA_FILES.db), "--baseline", join(journal.backup, "data", DATA_FILES.db)], process.env, 120_000)
       }
     }
     checkpoint("server_ready")
@@ -241,7 +241,7 @@ export async function doctor(data: string, catalog: Catalog): Promise<Record<str
   const server = await health(state.server)
   const auth = Object.fromEntries(Object.entries(state.hosts).filter(([, h]) => h.status === "configured_pending_activation").map(([platform]) => {
     try {
-      const value = JSON.parse(readFileSync(join(data, platform, "auth.json"), "utf8")) as { server?: string; token?: string }
+      const value = JSON.parse(readFileSync(join(data, platform, DATA_FILES.auth), "utf8")) as { server?: string; token?: string }
       return [platform, value.server === state.server && Boolean(value.token)]
     } catch { return [platform, false] }
   }))
