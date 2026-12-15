@@ -55,6 +55,6 @@ it("I53: the dashboard command opens a one-time owner sign-in that works once, f
   const html = await (await fetch(server.baseUrl + "/")).text()
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
   expect(script).toContain("/v1/auth/link/redeem")
-  expect(html).toContain("npx --yes masp-adapter dashboard")                 // the page says how to sign in
+  expect(html).toContain("npx --yes @masp-ai/adapter dashboard")                 // the page says how to sign in
   expect(() => new Function(script)).not.toThrow()
 })

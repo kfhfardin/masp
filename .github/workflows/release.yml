@@ -1,6 +1,6 @@
 # Tag a release and two public packages ship from one commit:
 #   tag and push the reviewed commit as v<version>, matching both publishable packages
-#     -> the public npm registry: masp and masp-adapter, with provenance
+#     -> the public npm registry: @masp-ai/server and @masp-ai/adapter, with provenance
 #     -> GHCR: ghcr.io/kfhfardin/masp:<version>, :<major.minor>, :latest
 #     -> a GitHub Release with both .tgz tarballs
 #
@@ -8,8 +8,8 @@
 # I40, relay self-upgrade I47) is proved on Apple silicon and Intel before anything is published. Linux parity runs in
 # parity.yml on every relevant change.
 #
-# One secret: NPM_TOKEN, an npm automation token of the account that owns masp and masp-adapter. GHCR and the release
-# use the built-in GITHUB_TOKEN. Consumers need no account: `npx masp-adapter setup`. Releases up to 0.12.5 stay on
+# One secret: NPM_TOKEN, an npm automation token of the account that can publish to the @masp-ai organization. GHCR and the release
+# use the built-in GITHUB_TOKEN. Consumers need no account: `npx @masp-ai/adapter setup`. Releases up to 0.12.5 stay on
 # GitHub Packages under @kfhfardin/*; nothing new is published there.
 
 name: release
@@ -179,10 +179,10 @@ jobs:
           generate_release_notes: true
           files: tarballs/*.tgz
           body: |
-            Paired release of `masp` and `masp-adapter` on npm. No account or registry setup is needed. See DEPLOY.md for safe upgrades; use the explicit upgrade command for an existing different server version.
+            Paired release of `@masp-ai/server` and `@masp-ai/adapter` on npm. No account or registry setup is needed. See DEPLOY.md for safe upgrades; use the explicit upgrade command for an existing different server version.
 
             ```bash
-            npx --yes masp-adapter@${{ steps.v.outputs.version }} setup
+            npx --yes @masp-ai/adapter@${{ steps.v.outputs.version }} setup
             ```
             ```bash
             docker run -d --name masp -p 127.0.0.1:8787:8787 -v masp-data:/data ghcr.io/${{ github.repository_owner }}/masp:${{ steps.v.outputs.version }}

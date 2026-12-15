@@ -15,7 +15,7 @@ body:
     attributes:
       label: MASP version
       description: "`/healthz` version and the installed adapter version (they should match)."
-      placeholder: "server 0.12.7, adapter 0.12.7"
+      placeholder: "server 0.12.8, adapter 0.12.8"
     validations:
       required: true
   - type: checkboxes
@@ -31,7 +31,7 @@ body:
     id: doctor
     attributes:
       label: doctor output
-      description: Run `npx --yes masp-adapter@<version> doctor --json` and paste it. Check it for secrets first.
+      description: Run `npx --yes @masp-ai/adapter@<version> doctor --json` and paste it. Check it for secrets first.
       render: json
     validations:
       required: true

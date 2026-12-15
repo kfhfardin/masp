@@ -1,6 +1,6 @@
 # MASP Box 1: Low-Level Design — Registration
 
-**Document 4** · Current registration subsystem · Reviewed 2026-11-07 (release 0.11.9) · Not re-reviewed since 0.11.9: the current release is 0.12.7 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 4** · Current registration subsystem · Reviewed 2026-11-07 (release 0.11.9) · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document describes registration as implemented in 0.11.9: automatic identity for every OpenCode, Claude Code and Codex session, backfill, durable queuing, activity, parent linkage, setup and health. Discovery, dispatch and SubSpaces build on it (LLDs 05–07); self-spaces are in [LLD 09](09-lld-self-space.md). See [status](README.md), [HLD](03-high-level-design.md) and [TESTING.md](../TESTING.md).
 
@@ -53,7 +53,7 @@ No adapter reports the user's prompt text. A new user turn forces an unthrottled
 
 ## 2. Installation
 
-`npx --yes masp-adapter setup` installs and pairs every detected host; `doctor` checks it. [DEPLOY.md](../DEPLOY.md) is the authoritative procedure, including the backup-backed `upgrade`. The universal adapter `masp-adapter` and the server `masp` are the only published packages; the host workspaces are private build inputs bundled into the adapter. Native local authenticated setup needs the server's keys to exist before it writes adapter `auth.json`. Remote URLs do not provision credentials automatically.
+`npx --yes @masp-ai/adapter setup` installs and pairs every detected host; `doctor` checks it. [DEPLOY.md](../DEPLOY.md) is the authoritative procedure, including the backup-backed `upgrade`. The universal adapter `masp-adapter` and the server `masp` are the only published packages; the host workspaces are private build inputs bundled into the adapter. Native local authenticated setup needs the server's keys to exist before it writes adapter `auth.json`. Remote URLs do not provision credentials automatically.
 
 ### 2.1 Topology
 
