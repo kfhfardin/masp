@@ -28,10 +28,10 @@ jobs:
           dir=$(mktemp -d)
           npm pack -w packages/mainspace --pack-destination "$dir"
           cd "$dir" && echo '{}' > package.json
-          npx --yes npm@12 install ./masp-*.tgz --no-audit --no-fund 2>&1 | tee install.log
+          npx --yes npm@12 install ./masp-ai-server-*.tgz --no-audit --no-fund 2>&1 | tee install.log
           ! grep -q "install scripts blocked" install.log
           node_modules/.bin/masp --version
-          node -e 'const D = require(require.resolve("better-sqlite3", { paths: [require.resolve("masp/package.json")] })); console.log(new D(":memory:").prepare("select sqlite_version() v").get())'
+          node -e 'const D = require(require.resolve("better-sqlite3", { paths: [require.resolve("@masp-ai/server/package.json")] })); console.log(new D(":memory:").prepare("select sqlite_version() v").get())'
 
   integration-server:
     name: integration server/ (real masp serve, no agent platform)
