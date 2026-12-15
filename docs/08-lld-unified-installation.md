@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Universal Adapter and Installation
 
-**Document 8** · current design as of release 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.7 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 8** · current design as of release 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 This document specifies MASP's two-package distribution, the universal installer `masp-adapter`, the durable runtimes and relays it manages, the Codex extension (§14) and Linux/macOS parity (§15). Test status and release or deployment evidence live in [TESTING.md](../TESTING.md). Operational steps live in [DEPLOY.md](../DEPLOY.md).
 
@@ -16,10 +16,10 @@ MASP publishes exactly two user-facing packages to the public npm registry (GitH
 The normal entry point is:
 
 ```sh
-npx --yes masp-adapter@<release> setup
+npx --yes @masp-ai/adapter@<release> setup
 ```
 
-`<release>` is a published paired release, for example `0.12.7`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
+`<release>` is a published paired release, for example `0.12.8`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
 
 ```text
 User runs one adapter command
@@ -36,7 +36,7 @@ User runs one adapter command
 
 ### 1.1 Registry and naming
 
-Since 0.12.7 the packages are the unscoped `masp` and `masp-adapter` on `https://registry.npmjs.org`, published with provenance (owner decision, 2026-12-13); no credentials or scope routing are needed. A managed release installs them through npm aliases (`@kfhfardin/masp-adapter@npm:masp-adapter@<version>`), so they land in `node_modules/@kfhfardin/`, the folders 0.12.5 and earlier used: the launcher, the service process check and a running relay's self-upgrade see one layout across old and new releases, and the name checks accept both names. Releases up to 0.12.5 stay on GitHub Packages. `--yes` accepts npm's package-execution prompt. It does not approve room participation, secrets, host trust prompts or an unrelated coding-tool upgrade.
+Since 0.12.8 the packages are `@masp-ai/server` and `@masp-ai/adapter` on `https://registry.npmjs.org`, in the owner's `masp-ai` organization, published with provenance (owner decisions, 2026-12-13 and 2026-12-15; npm refused the unscoped `masp` as too similar to existing names); no credentials or scope routing are needed. A managed release installs them through npm aliases (`@kfhfardin/masp-adapter@npm:@masp-ai/adapter@<version>`), which npm resolves by their `@masp-ai` target, so an old `@kfhfardin` registry line does not affect them, so they land in `node_modules/@kfhfardin/`, the folders 0.12.5 and earlier used: the launcher, the service process check and a running relay's self-upgrade see one layout across old and new releases, and the name checks accept both names. Releases up to 0.12.5 stay on GitHub Packages. `--yes` accepts npm's package-execution prompt. It does not approve room participation, secrets, host trust prompts or an unrelated coding-tool upgrade.
 
 The GHCR image `ghcr.io/kfhfardin/masp` serves server and container users. It is not a third npm package and does not configure applications on the host machine.
 
@@ -122,7 +122,7 @@ dist/adapters/codex/binding.js
 
 The server tarball contains `dist/cli.js`, the schema and the dashboard/server code. Server and adapter never import each other's source or runtime modules: installation coordination uses documented server CLI commands (`verify-state`, `service`), and runtime communication uses HTTP. Only the private shared libraries are bundled across that boundary.
 
-Since 0.12.7 the universal package has no runtime dependency: the OpenCode plugin imports `@opencode/plugin` for types only (`Plugin.define` returns its argument), so a user with only Claude Code or Codex never downloads OpenCode's SDK. The MCP SDK and private shared packages are bundled. The server depends on `better-sqlite3`, a native module that must be installed for the target Node, OS and architecture; copying a JavaScript bundle alone is insufficient. Neither tarball may depend on an unpublished `@masp/*` package.
+Since 0.12.8 the universal package has no runtime dependency: the OpenCode plugin imports `@opencode/plugin` for types only (`Plugin.define` returns its argument), so a user with only Claude Code or Codex never downloads OpenCode's SDK. The MCP SDK and private shared packages are bundled. The server depends on `better-sqlite3`, a native module that must be installed for the target Node, OS and architecture; copying a JavaScript bundle alone is insufficient. Neither tarball may depend on an unpublished `@masp/*` package.
 
 ### 4.1 Release catalog
 
@@ -361,7 +361,7 @@ Calls made while unavailable return a structured tool error promptly — `MAINSP
 
 1. Each release has a new version. Published tags and artifacts are never rebuilt, retagged or overwritten.
 2. Both publishable manifests carry the release version and the lockfile is updated. Host workspaces are private build inputs.
-3. `release.yml` publishes `masp` and `masp-adapter`, attaches exactly those two tarballs to the GitHub Release and pushes the amd64/arm64 GHCR image. Release notes show the universal adapter command first.
+3. `release.yml` publishes `@masp-ai/server` and `@masp-ai/adapter`, attaches exactly those two tarballs to the GitHub Release and pushes the amd64/arm64 GHCR image. Release notes show the universal adapter command first.
 4. Tagging is gated on paired versions, catalog integrity, package-content checks, the host harnesses and recorded acceptance (`scripts/verify-release.mjs` checks the required TESTING.md approvals and acceptance lines).
 5. Registries are not transactional. If one publication fails, the successful one is not overwritten: repair only the missing publication from the same verified commit, or release a new paired version if bytes must change.
 6. A user's local installation is migrated only after artifact verification, through §7.

@@ -1,13 +1,13 @@
-# masp-adapter
+# @masp-ai/adapter
 
-The universal MASP installer and the only adapter package. It bundles the OpenCode, Claude Code and Codex adapters, stages the matching `masp` server, and provides the Claude Code and Codex stdio MCP relays. Design: [LLD 08](../../docs/08-lld-unified-installation.md).
+The universal MASP installer and the only adapter package. It bundles the OpenCode, Claude Code and Codex adapters, stages the matching `@masp-ai/server`, and provides the Claude Code and Codex stdio MCP relays. Design: [LLD 08](../../docs/08-lld-unified-installation.md).
 
-On the public npm registry; no account needed:
+On the public npm registry as `@masp-ai/adapter` (command `masp-adapter`); no account needed:
 
 ```sh
-npx --yes masp-adapter setup
-npx --yes masp-adapter doctor
-npx --yes masp-adapter dashboard   # opens the dashboard signed in
+npx --yes @masp-ai/adapter setup
+npx --yes @masp-ai/adapter doctor
+npx --yes @masp-ai/adapter dashboard   # opens the dashboard signed in
 ```
 
 Setup stages a durable runtime under `$MASP_DATA_DIR/runtime/releases/<version>`, starts the local MainSpace service, installs origin-bound credentials and configures every compatible detected host, preserving unrelated settings. It never restarts a host, trusts Codex hooks or approves participation for you.

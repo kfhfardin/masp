@@ -15,11 +15,11 @@ The MainSpace server, CLI and dashboard for [MASP](https://github.com/kfhfardin/
 You normally do not install this package directly. The paired `masp-adapter` stages the matching server version and configures every supported host:
 
 ```sh
-npx --yes masp-adapter setup
-npx --yes masp-adapter dashboard   # opens the dashboard signed in
+npx --yes @masp-ai/adapter setup
+npx --yes @masp-ai/adapter dashboard   # opens the dashboard signed in
 ```
 
-Published on the public npm registry. Node.js 22+ is required.
+Published on the public npm registry as `@masp-ai/server` (command `masp`). Node.js 22+ is required.
 
 | Command | Purpose |
 |---|---|

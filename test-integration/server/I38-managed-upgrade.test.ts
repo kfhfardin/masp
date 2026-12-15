@@ -17,7 +17,7 @@ it.skipIf(process.platform !== "win32" && process.env.MASP_NATIVE_SERVICES !== "
   const registry = await localRegistry(home, old)
   configureRegistry(home, env, registry.url)
   const oc = universalOpenCode(home, env)
-  const oldInstaller = join(old.find(item => item.name.endsWith("masp-adapter"))!.source, "dist/cli.js")
+  const oldInstaller = join(old.find(item => item.name === "@masp-ai/adapter")!.source, "dist/cli.js")
   const newInstaller = executionCopy(home)
   const data = join(home, ".masp")
   const port = await freePort(), origin = `http://127.0.0.1:${port}`

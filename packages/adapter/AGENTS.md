@@ -1,7 +1,7 @@
 # Universal adapter (`masp-adapter`)
 
 ## Purpose
-LLD 08 installation for every supported host (OpenCode, Claude Code, Codex desktop (engine 0.165.0 or newer (0.x))), all-host reconciliation and the stdio MCP relay used by Claude Code and Codex. Published as `masp-adapter`, always at the server's version. The host implementations under `packages/adapters` are private build inputs whose built bundles ship inside this package.
+LLD 08 installation for every supported host (OpenCode, Claude Code, Codex desktop (engine 0.165.0 or newer (0.x))), all-host reconciliation and the stdio MCP relay used by Claude Code and Codex. Published as `@masp-ai/adapter` (command `masp-adapter`), always at the server's version. The host implementations under `packages/adapters` are private build inputs whose built bundles ship inside this package.
 
 The watcher also shows local desktop notices (`src/notify/`): a subspace invitation that reached one of this machine's sessions (LLD 10 §10), a token-usage warning (LLD 11), room messages held for a session (LLD 12) and a common tool one of its Agents shared (LLD 15). A notice decides nothing.
 

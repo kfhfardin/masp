@@ -41,10 +41,10 @@ it("accepts a release whose package and every shipped file match its catalog, an
     writeFileSync(join(dist, "catalog.json"), JSON.stringify(catalog))
   }), { files: ["relay-engine.js"] })).toThrow("does not ship relay-engine.js")
   // a package that is not the adapter, or whose version differs from its catalog
-  // the public name since 0.12.7, installed through an npm alias in the same folder, is the adapter too
-  expect(verifyAdapterRelease(release("public", "0.12.7", dist => writeFileSync(join(dist, "..", "package.json"), JSON.stringify({ name: "masp-adapter", version: "0.12.7" })))).version).toBe("0.12.7")
+  // the public name since 0.12.8, installed through an npm alias in the same folder, is the adapter too
+  expect(verifyAdapterRelease(release("public", "0.12.8", dist => writeFileSync(join(dist, "..", "package.json"), JSON.stringify({ name: "@masp-ai/adapter", version: "0.12.8" })))).version).toBe("0.12.8")
   expect(() => verifyAdapterRelease(release("other", "0.11.5", dist => writeFileSync(join(dist, "..", "package.json"), JSON.stringify({ name: "@kfhfardin/masp", version: "0.11.5" }))))).toThrow("does not match its catalog")
-  expect(() => verifyAdapterRelease(release("server", "0.12.7", dist => writeFileSync(join(dist, "..", "package.json"), JSON.stringify({ name: "masp", version: "0.12.7" }))))).toThrow("does not match its catalog")
+  expect(() => verifyAdapterRelease(release("server", "0.12.8", dist => writeFileSync(join(dist, "..", "package.json"), JSON.stringify({ name: "@masp-ai/server", version: "0.12.8" }))))).toThrow("does not match its catalog")
   expect(() => verifyAdapterRelease(release("version", "0.11.5", dist => writeFileSync(join(dist, "..", "package.json"), JSON.stringify({ name: "@kfhfardin/masp-adapter", version: "0.11.6" }))))).toThrow("does not match its catalog")
   // an older release than the one running, or a different release than the installer's own
   expect(() => verifyAdapterRelease(release("older", "0.11.4"), { atLeast: "0.11.5" })).toThrow("older")
