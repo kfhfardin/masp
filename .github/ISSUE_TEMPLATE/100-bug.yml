@@ -15,7 +15,7 @@ body:
     attributes:
       label: MASP version
       description: "`/healthz` version and the installed adapter version (they should match)."
-      placeholder: "server 0.12.8, adapter 0.12.8"
+      placeholder: "server 0.12.9, adapter 0.12.9"
     validations:
       required: true
   - type: checkboxes
