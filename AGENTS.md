@@ -56,7 +56,7 @@ Core functions (the only unit-test targets) are listed in each directory's `AGEN
 ## Commands
 
 ```sh
-npm install                 # once
+npm run setup               # once, and after every pull that changes package-lock.json
 npm run typecheck           # tsc -b across all packages
 npm test                    # unit tests only (packages/*/test)
 npm run test:integration    # approved integration tests only (test-integration/)
@@ -65,6 +65,8 @@ npm run test:ratio          # prints real-code lines and unit-test count per pac
 npm run check               # typecheck + unit tests + test registry + ratio; not integrations
 npm run build               # emits dist/ for each package
 ```
+
+**Install with `npm run setup`, never plain `npm ci` or `npm install`.** It installs exactly `package-lock.json` with dependency scripts off, runs the install scripts the packages really declare (today `esbuild` and `@opencode/cli`), and proves `better-sqlite3` opens SQLite. The reason: npm 10 and 11 ignore `gypfile: false` when they install from a lockfile, so `npm ci` compiles `better-sqlite3` from source, which fails on Windows without Visual Studio, although its native builds ship in the package. CI and the release workflow run the same command. Users are not affected: `masp` and `masp-adapter` install without a lockfile. To add or change a dependency, run `npm install <pkg> --ignore-scripts`, commit the lockfile, then `npm run setup`.
 
 `npm run -w packages/mainspace dev` uses the normal environment/defaults. For development beside an installed server, set a separate `MASP_DATA_DIR` and unused `MASP_PORT`; see `DEPLOY.md`. Do not start a second process against the live database.
 

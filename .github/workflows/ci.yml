@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm run setup
       - run: npm run check
       - run: npm run build
       # npm 12 runs no dependency install scripts by default, so the packed server must work without one:
@@ -43,7 +43,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm run setup
       - run: npm run build
       - run: npx vitest run --project integration test-integration/server
 
@@ -59,7 +59,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm run setup
       - run: npm run build
       - run: npx vitest run --project integration test-integration/adapters test-integration/claude-code
 
@@ -77,7 +77,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm run setup
       - run: npm run build
       - run: npx vitest run --project integration test-integration/adapters test-integration/opencode
 
