@@ -10,6 +10,20 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
+### Codex engine 0.177.1 verified, branch `feat/lld-16-masp-port`, 2026-12-16. Not released
+
+Owner (2026-12-16): check MASP against Codex 0.177.1, the engine the Codex desktop app (26.1209.2770.0) now ships, at `…WindowsAppsOpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0appesourcescodex.exe`.
+
+| What was run, on Windows 11, `CODEX_BIN` = that engine | Result |
+|---|---|
+| I40 (native onboarding, 3 tests) | Pass |
+| I41 (caller metadata, 3 tests) | Pass after the fixture fix below, including the reserved-metadata check in direct and code mode: `_meta.threadId` comes from the engine and a forged `arguments._meta` stays in the arguments |
+| I82, I83, I84, I91, I93, I94, I97, I98, I99 with `MASP_HARNESSES=codex`, each run alone | All pass |
+
+Change: 0.177.1 opens every MCP connection with `server/discover` (MCP 2026-07-28) and falls back to `initialize` only after 10 seconds without an answer. I41's capture fixture (`test-integration/codex/capture.cjs`) ignored requests it did not know, so its tool was not ready in the first turn. It now answers an unknown request with `-32601 Method not found`, as any MCP server does; MASP's relay already did (the real-relay test passed unchanged). `0.177.1` is added to `CODEX_TESTED` and to the lists in README, DEPLOY and the design documents. CI still installs `@openai/codex@0.166.0` (`parity.yml`, `release.yml`).
+
+Found, not caused by this change: on 0.166.0 the code-mode half of I41's metadata test times out on this machine (`nested code mode MCP call`), before and after the fixture fix.
+
 ### LLD 16 wake rule: 3 wakes per asker per hour, re-ask to the thread, severe 1/hour and 3/day, branch `feat/lld-16-masp-port`, 2026-12-16. Not released
 
 Owner (2026-12-16): "3 should be time period of 1 hour and then it resets, not when it wakes"; "upgrade LLD 16 and build it in". Design in LLD 16 §7.1, §7.6, §7.12 and §19.8; research basis `masp-research/reports/Agent discussion wake rules.md`.

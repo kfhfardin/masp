@@ -147,7 +147,7 @@ Or use the dashboard. The work arrives inside that session, and the agent report
 |---|---|---|---|
 | **OpenCode** | 2.2.0 or newer (verified: 2.2.0, 2.2.5) | Everything | Right away, even when the session is idle |
 | **Claude Code** | 2.1.316 or newer (verified: 2.1.316, 2.1.318) | Everything | At the session's next turn, or when its current turn ends; a continuous room's message also wakes an idle session |
-| **Codex desktop** (Windows; on macOS setup finds `Codex.app`, not yet checked by hand) | engine 0.165.0 or newer, 0.x only (verified: 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0) | Everything | At the thread's next turn, or when its current turn ends |
+| **Codex desktop** (Windows; on macOS setup finds `Codex.app`, not yet checked by hand) | engine 0.165.0 or newer, 0.x only (verified: 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0, 0.177.1) | Everything | At the thread's next turn, or when its current turn ends |
 
 Every feature works the same on all three hosts, and any one of them is enough to start. A newer build is accepted and `doctor` marks it untested; an older one is refused with a clear message. A new Codex major version waits until it is verified ([details](DEPLOY.md#supported-operating-model)).
 

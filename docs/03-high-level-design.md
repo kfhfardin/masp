@@ -12,7 +12,7 @@ Specify what MASP implements, the ownership/delivery/confidentiality invariants,
 
 ### 1.2 Scope
 
-One MainSpace process with SQLite (schema v7), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`)), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
+One MainSpace process with SQLite (schema v7), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1`, `0.166.0` and `0.177.1`)), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
 
 > **Amended by LLD 15 (§6.1; released in 0.12.5):** The tool surface goes from 22 to 25 tools on every host: `masp_tool_find` (read-only), `masp_tool_call` and `masp_tool_share` are added in one release, after which no tool text changes for either phase of that design.
 
