@@ -10,6 +10,19 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
+### LLD 16 wake rule: 3 wakes per asker per hour, re-ask to the thread, severe 1/hour and 3/day, branch `feat/lld-16-masp-port`, 2026-12-16. Not released
+
+Owner (2026-12-16): "3 should be time period of 1 hour and then it resets, not when it wakes"; "upgrade LLD 16 and build it in". Design in LLD 16 §7.1, §7.6, §7.12 and §19.8; research basis `masp-research/reports/Agent discussion wake rules.md`.
+
+| What was run, on Windows 11 | Result |
+|---|---|
+| `npm run check` | Typecheck clean; 118 unit test files, 375 tests pass (`routeFor` and `decideWake` gain the re-ask route and the asker limit); registry and ratio ok |
+| I82, I91, I97, I99 with `MASP_HARNESSES` claude-code and opencode, in one run | All pass |
+| The same four with `MASP_HARNESSES=codex`, each run alone, `CODEX_BIN` = the real 0.166.0 engine | All pass |
+| Not run | I92 (needs all three hosts at once); I100, proposed and pending approval; a deployment of this build |
+
+Note: without `CODEX_BIN` the Codex harness picks the first engine under `%LOCALAPPDATA%OpenAICodexin`, on this machine a stale 0.146.0-alpha that the installer reports `incompatible`, so every Codex test fails at install. The Codex desktop app now bundles 0.177.1, not yet tried.
+
 ### LLD 16 brought up to 0.12.8, branch `feat/lld-16-masp-port`, 2026-12-15. Not released
 
 Owner (2026-12-15, "deploy locally, continue monitoring token flow, rebase onto latest"). `main` at 0.12.8 merged into the branch. Conflicts were import lists and the server wiring (both sides kept: the Port and board services with `DATA_FILES` and the shared defaults; the OpenCode plugin keeps the types-only `@opencode/plugin` import), the server config (the Port settings on top of `DEFAULTS`) and the documents (AGENTS.md takes main's text with LLD 16's additions; LLD 16's own document keeps the branch's rewritten design). The Port's default active window now uses the shared `DEFAULT_ACTIVE_WINDOW_MS`. Verified: typecheck, 373 unit cases; the full integration suite on all three harnesses (Windows, PowerShell, Codex pinned to 0.166.0, `--maxWorkers=2`): 94 files, 243 cases, all passed.
