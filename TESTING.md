@@ -33,7 +33,9 @@ Owner (2026-12-16): "3 should be time period of 1 hour and then it resets, not w
 | `npm run check` | Typecheck clean; 118 unit test files, 375 tests pass (`routeFor` and `decideWake` gain the re-ask route and the asker limit); registry and ratio ok |
 | I82, I91, I97, I99 with `MASP_HARNESSES` claude-code and opencode, in one run | All pass |
 | The same four with `MASP_HARNESSES=codex`, each run alone, `CODEX_BIN` = the real 0.166.0 engine | All pass |
-| Not run | I92 (needs all three hosts at once); I100, proposed and pending approval; a deployment of this build |
+| Not run | I92 (needs all three hosts at once); I100, proposed and pending approval |
+
+**Local deployment, 2026-12-16 (owner: "do local deploy").** `0.12.8-lld16.2` was built from this branch at `587ba3d` (version set for the build only, not committed), packed as `@masp-ai/server` and `@masp-ai/adapter`, served from a loopback-only registry for the `@masp-ai` scope, and installed with `npx --yes @masp-ai/adapter@0.12.8-lld16.2 upgrade --no-open` under a separate npm user config. Afterwards `/healthz` is ok on `0.12.8-lld16.2`; schema still v13 with `port_item.severe` and `port_wake.askers` added; `masp doctor` all good (keys in DPAPI, login service running); `masp-adapter doctor` ok with no issues; Codex detected at 0.177.1, Claude Code 2.1.327, OpenCode 2.3.0.
 
 Note: without `CODEX_BIN` the Codex harness picks the first engine under `%LOCALAPPDATA%OpenAICodexin`, on this machine a stale 0.146.0-alpha that the installer reports `incompatible`, so every Codex test fails at install. The Codex desktop app now bundles 0.177.1, not yet tried.
 
