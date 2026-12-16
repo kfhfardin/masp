@@ -12,7 +12,8 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ### Codex engine 0.177.1 verified, branch `feat/lld-16-masp-port`, 2026-12-16. Not released
 
-Owner (2026-12-16): check MASP against Codex 0.177.1, the engine the Codex desktop app (26.1209.2770.0) now ships, at `…WindowsAppsOpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0appesourcescodex.exe`.
+Owner (2026-12-16): check MASP against Codex 0.177.1, the engine the Codex desktop app (26.1209.2770.0) now ships, at `…WindowsAppsOpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0app
+esourcescodex.exe`.
 
 | What was run, on Windows 11, `CODEX_BIN` = that engine | Result |
 |---|---|
@@ -35,6 +36,8 @@ Owner (2026-12-16): "3 should be time period of 1 hour and then it resets, not w
 | The same four with `MASP_HARNESSES=codex`, each run alone, `CODEX_BIN` = the real 0.166.0 engine | All pass |
 | I100 (owner approved 2026-12-16), each host alone, Codex on the 0.177.1 engine | Pass on Claude Code, OpenCode and Codex. A first version used two rooms and exceeded the thread's Port limit of 6 jobs in 10 minutes (the invitation to the second room is a job), so its last ask was never run; it now uses one room |
 | CI | `parity.yml` and `release.yml` install `@openai/codex@0.177.1` instead of 0.166.0 (owner, 2026-12-16) |
+| CI on `7852b17` | I81 failed on all three Linux lanes: its new follow-up request after a Port answer was taken for a re-ask and skipped the Port. Fix: a re-ask must name the thread (`to` its handle), as the context already tells agents ("ask again with the agent's handle"); an unaddressed follow-up is a new question, for the Port. Codex 0.177.1 passed on both Linux lanes |
+| After the fix, each file alone | I81, I27, I33, I59, I67 pass; I100 passes on Claude Code, OpenCode and Codex 0.177.1; `npm test` 377 pass |
 | Not run | I92 (needs all three hosts at once) |
 
 **Local deployment, 2026-12-16 (owner: "do local deploy").** `0.12.8-lld16.2` was built from this branch at `587ba3d` (version set for the build only, not committed), packed as `@masp-ai/server` and `@masp-ai/adapter`, served from a loopback-only registry for the `@masp-ai` scope, and installed with `npx --yes @masp-ai/adapter@0.12.8-lld16.2 upgrade --no-open` under a separate npm user config. Afterwards `/healthz` is ok on `0.12.8-lld16.2`; schema still v13 with `port_item.severe` and `port_wake.askers` added; `masp doctor` all good (keys in DPAPI, login service running); `masp-adapter doctor` ok with no issues; Codex detected at 0.177.1, Claude Code 2.1.327, OpenCode 2.3.0. Open Claude Code sessions whose relay came from 0.12.5 or earlier then answered `INCOMPATIBLE_RELEASE`, because this branch lacked 0.12.9's `keepLegacyAdapterName` (PR #35). `main` (0.12.9) was merged into the branch (`056499c`, no conflicts; `npm run check` 377 tests pass) and `0.12.9-lld16.1` was deployed the same way: `/healthz` ok on that version, `masp doctor` all good, `masp-adapter doctor` ok with no issues, and an old relay (this session's) works again.

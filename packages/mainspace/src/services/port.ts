@@ -264,7 +264,8 @@ export class PortService {
       })(),
       severe: (message?.text ?? "").split("\n", 1)[0]!.trim() === SEVERITY_MARK && this.severeAllowed(message!, now),
       reask: (() => {
-        if (!message || message.via || !row.subspace_id) return false
+        // Asked again with the thread's handle (to): an unaddressed follow-up is a new question, for the Port.
+        if (!message || message.via || !row.subspace_id || !to?.includes(agent.id)) return false
         // The sender's own previous message here, within the hour, went to this thread's Port, which answered it.
         const prev = this.repo.latestMessages(row.subspace_id, "say", 40, message.seq - 1).reverse().find(m => m.sender === row.sender && !m.via)
         if (!prev || now - prev.created_at > HOUR) return false
