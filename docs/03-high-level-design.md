@@ -1,6 +1,6 @@
 # MASP: High-Level Design
 
-**Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.8 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 3** · Current implementation and explicit roadmap boundaries · Reviewed 2026-11-07 against 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.9 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
 
 See [the documentation map](README.md), [deployment guide](../DEPLOY.md) and [test registry](../TESTING.md). Release, acceptance and deployment evidence lives in TESTING.md only. [LLD 08](08-lld-unified-installation.md) defines paired packaging, relays and Codex support; [LLD 09](09-lld-self-space.md) defines self-spaces, member-only rooms and prompt privacy.
 

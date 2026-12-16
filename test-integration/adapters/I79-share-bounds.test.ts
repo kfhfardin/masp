@@ -44,6 +44,9 @@ for (const h of harnesses) {
       await new Promise((r) => setTimeout(r, 1_100))
       // The first session in the project makes MainSpace read the project's files; a later session may share from them.
       await opened("First")
+      // MainSpace first sees the project's own entry when that session registers; the sharer must start after it, or its
+      // share of that entry counts as too new (TOO_NEW), the same race as above (seen on OpenCode, x64 parity, 2026-12-15).
+      await new Promise((r) => setTimeout(r, 1_100))
       const s = await opened("Sharer")
       const share = (input: Record<string, unknown>) => rig.callTool(s, "masp_tool_share", input)
 
