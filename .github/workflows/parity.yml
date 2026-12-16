@@ -57,7 +57,7 @@ jobs:
           CODEX_BIN=$(find "$RUNNER_TEMP/masp-codex/node_modules" -type f -path '*/vendor/*/bin/codex' | head -1)
           test -n "$CODEX_BIN"
           "$CODEX_BIN" --version | tee parity-results/codex-version.txt
-          grep -Fx 'codex-cli 0.166.0' parity-results/codex-version.txt
+          grep -Fx 'codex-cli 0.177.1' parity-results/codex-version.txt
           echo "CODEX_BIN=$CODEX_BIN" >> "$GITHUB_ENV"
       - name: Server contract
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
