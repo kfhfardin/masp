@@ -72,7 +72,7 @@ jobs:
         id: build
       - name: Install pinned native Codex
         run: |
-          npm install --prefix "$RUNNER_TEMP/masp-codex" --no-audit --no-fund @openai/codex@0.166.0
+          npm install --prefix "$RUNNER_TEMP/masp-codex" --no-audit --no-fund @openai/codex@0.177.1
           CODEX_BIN=$(find "$RUNNER_TEMP/masp-codex/node_modules" -type f -path '*/vendor/*/bin/codex' | head -1)
           test -n "$CODEX_BIN"
           "$CODEX_BIN" --version | tee parity-results/codex-version.txt

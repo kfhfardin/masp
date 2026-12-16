@@ -153,7 +153,7 @@ npm run test:integration -- --maxWorkers=3
 
 `npm run setup` is the only install command for a checkout; `npm ci` alone can fail on Windows (see [AGENTS.md](AGENTS.md#commands)).
 
-The integration harnesses isolate host homes as well as server data. The Codex harness runs against a real Codex engine; point `CODEX_BIN` at one (the parity workflow installs the newest verified engine, `@openai/codex@0.166.0` in isolation and sets `MASP_HARNESSES=codex`). Model tokens, shell grants and automatic review cannot approve SubSpace participation.
+The integration harnesses isolate host homes as well as server data. The Codex harness runs against a real Codex engine; point `CODEX_BIN` at one (the parity workflow installs the newest verified engine, `@openai/codex@0.177.1` in isolation and sets `MASP_HARNESSES=codex`). Model tokens, shell grants and automatic review cannot approve SubSpace participation.
 
 For a foreground server, choose an unused port and a fresh directory. PowerShell:
 
