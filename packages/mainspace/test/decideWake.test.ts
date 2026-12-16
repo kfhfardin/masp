@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 import { decideWake, type WakeFacts } from "../src/services/port.js"
 
 // LLD 16 §7.6: whether, and how, a thread is woken for what its Port left. Pure.
-const f: WakeFacts = { explicit: true, platform: "opencode", session: "idle", listening: false, workerAlive: true, wakesLastHour: 0, guard: 6, resume: true, failedRecently: false }
+const f: WakeFacts = { explicit: true, platform: "opencode", session: "idle", listening: false, workerAlive: true, wakesLastHour: 0, guard: 6, resume: true, failedRecently: false, askerRoom: true }
 
 it("wakes for an explicit ask at once, whatever the thread's state, and never for a sweep", () => {
   expect(decideWake(f)).toEqual({ how: "idle" })
@@ -33,4 +33,11 @@ it("says why a thread is not woken: no worker to reach it, a wake that just fail
   expect(decideWake({ ...f, session: "closed", failedRecently: true })).toEqual({ how: "none", reason: "not_running" })
   expect(decideWake({ ...f, session: "closed", workerAlive: false })).toEqual({ how: "none", reason: "host_offline" })
   expect(decideWake({ ...f, session: "closed", resume: false })).toEqual({ how: "none", reason: "not_running" })
+})
+
+it("holds a wake when every asker used its own limit, before the loop guard", () => {
+  expect(decideWake({ ...f, askerRoom: false })).toEqual({ how: "none", reason: "asker_limit" })
+  expect(decideWake({ ...f, askerRoom: false, session: "closed" })).toEqual({ how: "none", reason: "asker_limit" })
+  expect(decideWake({ ...f, askerRoom: false, explicit: false })).toEqual({ how: "none", reason: "sweep" })
+  expect(decideWake({ ...f, askerRoom: true, wakesLastHour: 6 })).toEqual({ how: "none", reason: "wake_guard" })
 })

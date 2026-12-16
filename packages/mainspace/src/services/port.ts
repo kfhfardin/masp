@@ -20,8 +20,11 @@ import type { Ledger } from "./ledger.js"
 
 export interface PortConfig {
   enabled: boolean
-  // §7.6: the loop guard, MASP_WAKES_PER_HOUR.
+  // §7.6: the loop guard, MASP_WAKES_PER_HOUR: wakes of one thread an hour, from all askers together.
   wakesPerHour: number
+  // §7.6 (owner, 2026-12-16): MASP_ASKER_WAKES_PER_HOUR, wakes of one thread one asker may cause in any 60 minutes. Past it
+  // only an ask marked SEVERITY: high wakes; the count frees up with time, not when the thread wakes or its user types.
+  askerWakesPerHour: number
   // MASP_PORT_RESUME: a closed thread is resumed for a work order.
   resume: boolean
   // MASP_PORT_CONCURRENCY: Port sessions at once on this machine.
@@ -32,7 +35,7 @@ export interface PortConfig {
   workerWindowMs: number
   activeWindowMs: number
 }
-export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, resume: true, concurrency: 3, budgetPct: null, workerWindowMs: 45_000, activeWindowMs: DEFAULT_ACTIVE_WINDOW_MS }
+export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, askerWakesPerHour: 3, resume: true, concurrency: 3, budgetPct: null, workerWindowMs: 45_000, activeWindowMs: DEFAULT_ACTIVE_WINDOW_MS }
 
 const IN_TURN_MS = 2 * 60_000
 const HOUR = 60 * 60_000
@@ -60,10 +63,13 @@ export interface RouteFacts {
   answering: boolean
   // How many messages in a row, this one included, Ports wrote in this room with no thread taking part (§7.12).
   portRun: number
+  // §7.1 (owner, 2026-12-16): the sender asked this thread here within the hour, the thread's Port answered, and the
+  // sender asks again: the Port's answer was not enough, so this goes to the thread itself.
+  reask: boolean
 }
 // §7.12: after this many messages between Ports alone, both stop; the next one waits for its thread.
 export const PORT_EXCHANGE_MAX = 4
-export type Route = "direct" | "port" | "sweep"
+export type Route = "direct" | "port" | "sweep" | "thread"
 export function routeFor(f: RouteFacts): Route {
   if (!f.enabled || f.kind === "other" || f.continuous) return "direct"
   if (f.kind === "message" && f.messageKind !== "say") return "direct"
@@ -71,6 +77,7 @@ export function routeFor(f: RouteFacts): Route {
   if (!f.workerAlive) return "direct"
   if (f.kind !== "message") return "port"
   if (f.via === "port" && f.portRun > PORT_EXCHANGE_MAX) return "sweep"
+  if (f.explicit && f.reask && f.via !== "port") return "thread"
   if (f.explicit || f.severe) return "port"
   // A message a Port wrote goes to the recipient's Port, never straight to a thread; a sweep from a thread waits for a turn.
   return f.via === "port" ? "port" : "sweep"
@@ -89,10 +96,13 @@ export interface WakeFacts {
   wakesLastHour: number
   guard: number
   resume: boolean
+  // §7.6: some open explicit item is from an asker still under its own limit, or was marked SEVERITY: high.
+  askerRoom: boolean
 }
-export interface WakeDecision { how: "idle" | "resume" | "none"; reason?: "sweep" | "wake_guard" | "host_cannot_wake" | "host_offline" | "not_running" }
+export interface WakeDecision { how: "idle" | "resume" | "none"; reason?: "sweep" | "asker_limit" | "wake_guard" | "host_cannot_wake" | "host_offline" | "not_running" }
 export function decideWake(f: WakeFacts): WakeDecision {
   if (!f.explicit) return { how: "none", reason: "sweep" }
+  if (!f.askerRoom) return { how: "none", reason: "asker_limit" }
   if (f.wakesLastHour >= f.guard) return { how: "none", reason: "wake_guard" }
   if (f.session === "in_turn") return { how: "idle" }
   if (f.session === "closed") {
@@ -165,12 +175,12 @@ const scrub = (text: string) => text.replace(SECRETISH, "[removed]").replace(/\b
 const oneLine = (text: string) => text.replace(/\s+/g, " ").replace(/\[MASP/gi, "[masp").trim()
 // A wake the worker claimed and never reported is failed after this long: a live wake is a few seconds; a resume runs a turn.
 const WAKE_LIVE_MS = 5 * 60_000, WAKE_RESUME_MS = 35 * 60_000
-// §9: one severe sweep an hour per Agent; more are ordinary sweeps.
-const SEVERE_PER_HOUR = 1
+// §9: one severe sweep an hour per Agent, and three a day (owner, 2026-12-16); more are ordinary sweeps.
+const SEVERE_PER_HOUR = 1, SEVERE_PER_DAY = 3
 // The questions one queued job collects before a new job is started.
 const JOB_QUESTIONS_MAX = 20
 
-interface StoredQuestion extends PortQuestion { dispatch_id: string | null }
+interface StoredQuestion extends PortQuestion { dispatch_id: string | null; severe?: boolean }
 type AgentIdentity = { kind: "agent"; principalID: string; agentID: string; sessionID: string; via: "port" }
 
 export class PortService {
@@ -214,11 +224,11 @@ export class PortService {
     return { kind: "agent", principalID: agent.principal_id, agentID: agent.id, sessionID: agent.host_session_id, via: "port" }
   }
 
-  // One severe sweep per sender an hour (§9): the same message reaches every member, so it is counted once.
+  // One severe sweep per sender an hour and three a day (§9): the same message reaches every member, so it is counted once.
   private severeAllowed(message: MessageRow, now: number): boolean {
-    const sent = (severeSent.get(message.sender) ?? []).filter(t => now - t < HOUR)
+    const sent = (severeSent.get(message.sender) ?? []).filter(t => now - t < 24 * HOUR)
     if (sent.includes(message.created_at)) return true
-    if (sent.length >= SEVERE_PER_HOUR) return false
+    if (sent.filter(t => now - t < HOUR).length >= SEVERE_PER_HOUR || sent.length >= SEVERE_PER_DAY) return false
     severeSent.set(message.sender, [...sent, message.created_at])
     return true
   }
@@ -253,6 +263,15 @@ export class PortService {
         return own !== undefined && !own.via && now - own.created_at < HOUR && this.repo.findPortRoute(own.id, row.sender)?.route === "port"
       })(),
       severe: (message?.text ?? "").split("\n", 1)[0]!.trim() === SEVERITY_MARK && this.severeAllowed(message!, now),
+      reask: (() => {
+        if (!message || message.via || !row.subspace_id) return false
+        // The sender's own previous message here, within the hour, went to this thread's Port, which answered it.
+        const prev = this.repo.latestMessages(row.subspace_id, "say", 40, message.seq - 1).reverse().find(m => m.sender === row.sender && !m.via)
+        if (!prev || now - prev.created_at > HOUR) return false
+        const route = this.repo.findPortRoute(prev.id, agent.id)
+        const job = route?.route === "port" && route.job_id ? this.repo.getPortJob(route.job_id) : undefined
+        return job?.state === "answered" || job?.state === "noted"
+      })(),
     }
   }
   private inTurn(agent: AgentRow, now: number): boolean {
@@ -278,6 +297,7 @@ export class PortService {
     const route = routeFor(facts)
     if (route === "direct") return
     const now = this.clock()
+    if (route === "thread") { this.reasked(row, message!, agent, now); return }
     this.repo.transaction(() => {
       if (route === "sweep") { this.repo.insertPortRoute({ dispatch_id: row.id, agent_id: agent.id, job_id: null, route, message_id: message?.id ?? null, explicit: 0, created_at: now }); return }
       const room = row.subspace_id ? this.repo.getSubspace(row.subspace_id) : undefined
@@ -287,9 +307,22 @@ export class PortService {
         subspace_id: row.subspace_id, room: room?.purpose ?? null, message_id: message?.id ?? null,
         what: row.kind === "message" ? (facts.explicit ? "message" : "sweep") : row.kind === "invitation" ? "invitation" : "request", text: row.text,
       }
-      const job = this.enqueue(agent.id, question, now)
+      const job = this.enqueue(agent.id, facts.severe ? { ...question, severe: true } : question, now)
       this.repo.insertPortRoute({ dispatch_id: row.id, agent_id: agent.id, job_id: job, route, message_id: message?.id ?? null, explicit: facts.explicit || row.kind !== "message" ? 1 : 0, created_at: now })
     })
+  }
+
+  // §7.1 (owner, 2026-12-16): an ask again after the Port answered goes to the thread as an item, with no Port job; the
+  // asker limit (§7.6) still decides whether it wakes the thread.
+  private reasked(row: DispatchRow, message: MessageRow, agent: AgentRow, now: number): void {
+    const room = row.subspace_id!
+    const item = this.repo.transaction(() => {
+      this.repo.insertPortRoute({ dispatch_id: row.id, agent_id: agent.id, job_id: null, route: "port", message_id: message.id, explicit: 1, created_at: now })
+      return this.addItem({ id: null, agent_id: agent.id }, room, { kind: "answer", need: "asked again after your port's answer: see the room", message_ids: [message.id] }, [], now)
+    })
+    if (!item) return
+    try { this.dispatch.markDelivered(row.id, agent.id, "port") } catch { /* delivered meanwhile */ }
+    this.notify(agent.id, now)
   }
 
   // §7.4: the thread hands its own Port a read-only lookup, by writing its self field `port`.
@@ -439,7 +472,7 @@ export class PortService {
       open_items: this.repo.listPortItems({ agent_id: agent.id, states: ["open", "ordered", "in_progress"] }, PORT_OPEN_ITEMS_MAX).map(i => ({ id: `w${i.no}`, kind: i.kind as WorkOrderItem["kind"], from: this.handle(i.from_agent), room: this.repo.getSubspace(i.subspace_id)?.purpose ?? "", need: i.need, state: i.state })),
       rooms,
       tools_line: this.toolsLine?.(agent) ?? null,
-      questions: questions.map(({ dispatch_id: _d, ...q }) => q),
+      questions: questions.map(({ dispatch_id: _d, severe: _s, ...q }) => q),
     }
   }
   private handle(id: string): string { return this.repo.getAgent(id)?.handle ?? id }
@@ -497,7 +530,7 @@ export class PortService {
     this.ledger.append({ type: "port.over_mark", actor: "system", subject_kind: "principal", subject_id: LOCAL_PRINCIPAL_ID, now, payload: { ...this.share() } })
   }
 
-  private addItem(job: PortJobRow, room: string, item: PortResultItem, questions: StoredQuestion[], now: number): PortItemRow | undefined {
+  private addItem(job: { id: string | null; agent_id: string }, room: string, item: PortResultItem, questions: StoredQuestion[], now: number): PortItemRow | undefined {
     if (this.repo.listPortItems({ agent_id: job.agent_id, states: ["open", "ordered", "in_progress"] }, PORT_OPEN_ITEMS_MAX + 1).length >= PORT_OPEN_ITEMS_MAX) return undefined
     const message = item.message_ids?.[0] ? this.repo.getMessage(item.message_ids[0]) : undefined
     const asker = message?.sender ?? this.repo.latestMessages(room, "say", 40).filter(m => m.sender !== job.agent_id).at(-1)?.sender ?? job.agent_id
@@ -506,6 +539,7 @@ export class PortService {
       id: portItemID(), no: this.repo.nextPortItemNo(job.agent_id), agent_id: job.agent_id, job_id: job.id, from_agent: asker, subspace_id: room,
       message_ids: JSON.stringify(item.message_ids ?? mine.map(q => q.message_id).filter(Boolean)), kind: item.kind, need: item.need, port_gave: item.port_gave ?? null, due: null,
       state: "open", order_no: null, explicit: mine.length === 0 || mine.some(q => q.asked_by === "agent" || q.what === "sweep") ? 1 : 0,
+      severe: mine.some(q => q.severe === true) ? 1 : 0,
       reply_message_id: null, status_seq: 0, created_at: now, updated_at: now, ordered_at: null,
     }
     this.repo.insertPortItem(row)
@@ -569,8 +603,10 @@ export class PortService {
     if (open.length === 0 || this.repo.listPortWakes({ agent_id: agentID, state: "queued" }, 1).length > 0 || this.repo.listPortWakes({ agent_id: agentID, state: "running" }, 1).length > 0) return
     const cache = this.cacheOf?.(agentID)
     const session = this.session(agent, now)
+    // §7.6: the askers this wake would be for: each still under its own limit in the last hour, or its ask marked severe.
+    const askers = [...new Set(open.filter(i => i.explicit === 1 && (i.severe === 1 || this.repo.countPortWakesFor(agentID, i.from_agent, now - HOUR) < this.config.askerWakesPerHour)).map(i => i.from_agent))]
     const decision = decideWake({
-      explicit: open.some(i => i.explicit === 1), platform: agent.platform, session, listening: this.dispatch.listening(agentID), workerAlive: this.workerAlive(agent.platform),
+      explicit: open.some(i => i.explicit === 1), askerRoom: askers.length > 0, platform: agent.platform, session, listening: this.dispatch.listening(agentID), workerAlive: this.workerAlive(agent.platform),
       wakesLastHour: this.repo.countPortWakes(agentID, now - HOUR), guard: this.config.wakesPerHour, resume: this.config.resume,
       failedRecently: this.failedRecently(agentID, now),
     })
@@ -578,10 +614,11 @@ export class PortService {
       id: portWakeID(), agent_id: agentID, order_no: this.repo.nextPortOrderNo(agentID), how: decision.how,
       cache: session === "closed" ? "closed" : cache === undefined || cache.cold_cost === null ? "unknown" : cache.warm ? "warm" : "cold",
       state: decision.how === "none" ? "held" : "queued", reason: decision.reason ?? null, text: "", created_at: now, started_at: null, finished_at: null,
+      askers: JSON.stringify(decision.how === "none" ? [] : askers),
     }
     this.repo.transaction(() => {
       this.repo.insertPortWake(row)
-      this.ledger.append({ type: decision.how === "none" ? "port.wake_held" : "port.wake", actor: "system", subject_kind: "agent", subject_id: agentID, now, payload: { how: decision.how, cache: row.cache, ...(decision.reason ? { reason: decision.reason } : {}) } })
+      this.ledger.append({ type: decision.how === "none" ? "port.wake_held" : "port.wake", actor: "system", subject_kind: "agent", subject_id: agentID, now, payload: { how: decision.how, cache: row.cache, askers: askers.length, ...(open.some(i => i.severe === 1) ? { severe: true } : {}), ...(decision.reason ? { reason: decision.reason } : {}) } })
     })
     if (decision.how === "idle") this.dispatch.release([agentID])
   }
@@ -610,7 +647,7 @@ export class PortService {
     let waked = false
     for (const wake of this.repo.listPortWakes({ agent_id: agentID, state: "queued" }, 10)) waked = this.repo.movePortWake(wake.id, ["queued"], "done", null, now) || waked
     // Given with no wake (at the thread's own prompt): recorded as such. A wake the worker is carrying out is its own record.
-    if (moved.length > 0 && !waked && via !== "port.live" && via !== "port.resume") this.repo.insertPortWake({ id: portWakeID(), agent_id: agentID, order_no: orderNo, how: "none", cache: "unknown", state: "done", reason: via, text: "", created_at: now, started_at: null, finished_at: now })
+    if (moved.length > 0 && !waked && via !== "port.live" && via !== "port.resume") this.repo.insertPortWake({ id: portWakeID(), agent_id: agentID, order_no: orderNo, how: "none", cache: "unknown", state: "done", reason: via, text: "", created_at: now, started_at: null, finished_at: now, askers: "[]" })
     this.putSelfField(agentID, "work_order", JSON.stringify(this.orderItems(agentID).map(i => ({ id: `w${i.no}`, kind: i.kind, from: i.from, room: i.room, subspace_id: i.subspace_id, need: i.need, state: i.state }))), now)
     if (text) this.count?.(agentID, "work_order", Math.ceil(text.length / 4))
     if (waked) this.count?.(agentID, "port_wake", 0)

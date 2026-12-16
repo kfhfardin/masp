@@ -93,9 +93,9 @@ export type Message = z.infer<typeof Message>
 export const DeliveryState = z.enum(["delivered", "will_wake", "held", "to_port", "answered_via_port", "ordered", "in_progress", "replied", "expired"])
 // LLD 14 §13.2: `paused` (a continuous room paused, or the member's unattended budget spent), `not_addressed` (a continuous
 // room's message not for this member: it rides along with the member's next turn).
-// LLD 16 §7.6: `wake_guard` (the loop guard), `host_cannot_wake`, `host_offline` (no worker), `host_not_running`, `sweep` (a
+// LLD 16 §7.6: `asker_limit` (this asker woke the thread 3 times in the last hour), `wake_guard` (the loop guard), `host_cannot_wake`, `host_offline` (no worker), `host_not_running`, `sweep` (a
 // message to everyone, read at the next turn).
-export const HeldReason = z.enum(["idle_host", "cold", "wake_limit", "not_running", "paused", "not_addressed", "wake_guard", "host_cannot_wake", "host_offline", "host_not_running", "sweep"])
+export const HeldReason = z.enum(["idle_host", "cold", "wake_limit", "not_running", "paused", "not_addressed", "asker_limit", "wake_guard", "host_cannot_wake", "host_offline", "host_not_running", "sweep"])
 // LLD 16 §7.7: what the hooks report of the turn that holds an item. Never a tool's arguments or output.
 export const ItemProgress = z.object({ since: z.number().int(), steps: z.number().int(), paths: z.array(z.string()), last: z.string().nullable(), doing: z.string().optional(), per_item: z.boolean() })
 export type ItemProgress = z.infer<typeof ItemProgress>

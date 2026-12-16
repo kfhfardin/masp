@@ -272,11 +272,15 @@ export type PortItemStateRow = "open" | "ordered" | "in_progress" | "replied" | 
 export interface PortItemRow {
   id: string; no: number; agent_id: string; job_id: string | null; from_agent: string; subspace_id: string; message_ids: string; kind: string
   need: string; port_gave: string | null; due: number | null; state: PortItemStateRow; order_no: number | null; explicit: number
+  // §7.6: 1 when the ask was marked SEVERITY: high within the sender's budget; it is not held by the asker limit.
+  severe: number
   reply_message_id: string | null; status_seq: number; created_at: number; updated_at: number; ordered_at: number | null
 }
 export interface PortWakeRow {
   id: string; agent_id: string; order_no: number; how: "idle" | "resume" | "none"; cache: "warm" | "cold" | "closed" | "unknown"
   state: "queued" | "running" | "done" | "failed" | "held"; reason: string | null; text: string; created_at: number; started_at: number | null; finished_at: number | null
+  // §7.6: the Agents whose asks this wake was for (JSON array of agent ids); the asker limit counts these.
+  askers: string
 }
 export interface PortDigestRow { id: string; agent_id: string; job_id: string | null; line: string; created_at: number; delivered_at: number | null }
 // What the hooks report of a thread's current turn (§7.7): additive within a turn, reset when a new one starts.
@@ -415,6 +419,7 @@ export interface Repository {
   listPortWakes(where: { state?: PortWakeRow["state"]; platform?: string; agent_id?: string; how?: PortWakeRow["how"] }, limit: number, newest?: boolean): PortWakeRow[]
   movePortWake(id: string, from: PortWakeRow["state"][], to: PortWakeRow["state"], reason: string | null, at: number): boolean
   countPortWakes(agentID: string, since: number): number
+  countPortWakesFor(agentID: string, asker: string, since: number): number
   insertPortDigest(row: PortDigestRow): void
   pendingPortDigests(agentID: string): PortDigestRow[]
   markPortDigestsDelivered(agentID: string, at: number, ids?: string[]): number

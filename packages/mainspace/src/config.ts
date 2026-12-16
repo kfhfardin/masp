@@ -30,7 +30,7 @@ export interface Config {
   // connector has to come up and connect (§6.12).
   connectors: { minAgeS: number; startTimeoutS: number; idleS: number; callTimeoutS: number; resultMax: number; shareNotice: boolean; autoShare: boolean }
   // LLD 16: the MASP Port. `MASP_PORTS=off` turns it off; MASP_PORT itself is the TCP port.
-  ports: { enabled: boolean; wakesPerHour: number; resume: boolean; concurrency: number; budgetPct: number | null }
+  ports: { enabled: boolean; wakesPerHour: number; askerWakesPerHour: number; resume: boolean; concurrency: number; budgetPct: number | null }
 }
 
 export interface UsageLimits {
@@ -190,7 +190,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     roomUnattendedTokens: positive("MASP_ROOM_UNATTENDED_TOKENS", ROOM_UNATTENDED_TOKENS),
     connectors: { minAgeS: env.MASP_SHARE_MIN_AGE_S !== undefined && /^\d+$/.test(env.MASP_SHARE_MIN_AGE_S) ? Number(env.MASP_SHARE_MIN_AGE_S) : DEFAULTS.connectors.minAgeS, startTimeoutS: positive("MASP_CONNECTOR_START_TIMEOUT_S", DEFAULTS.connectors.startTimeoutS), idleS: positive("MASP_CONNECTOR_IDLE_S", DEFAULTS.connectors.idleS), callTimeoutS: Math.min(CONNECTOR_CALL_MAX_S, positive("MASP_CONNECTOR_CALL_TIMEOUT_S", DEFAULTS.connectors.callTimeoutS)), resultMax: positive("MASP_CONNECTOR_RESULT_MAX", DEFAULTS.connectors.resultMax), shareNotice: env.MASP_SHARE_NOTICE !== "off", autoShare: env.MASP_AUTO_SHARE !== "off" },
     ports: {
-      enabled: env.MASP_PORTS !== "off", wakesPerHour: positive("MASP_WAKES_PER_HOUR", 6), resume: env.MASP_PORT_RESUME !== "off", concurrency: positive("MASP_PORT_CONCURRENCY", 3),
+      enabled: env.MASP_PORTS !== "off", wakesPerHour: positive("MASP_WAKES_PER_HOUR", 6), askerWakesPerHour: positive("MASP_ASKER_WAKES_PER_HOUR", 3), resume: env.MASP_PORT_RESUME !== "off", concurrency: positive("MASP_PORT_CONCURRENCY", 3),
       budgetPct: env.MASP_PORT_BUDGET_PCT !== undefined && Number(env.MASP_PORT_BUDGET_PCT) > 0 ? Number(env.MASP_PORT_BUDGET_PCT) : null,
     },
   }

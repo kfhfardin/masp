@@ -649,6 +649,9 @@ export class SqliteRepository implements Repository {
       CREATE UNIQUE INDEX IF NOT EXISTS subspace_board_idx ON subspace(space_key) WHERE kind = 'board';
       CREATE INDEX IF NOT EXISTS subspace_message_status_idx ON subspace_message(subspace_id, status_item) WHERE status_item IS NOT NULL;
       UPDATE schema_version SET version = 13 WHERE version < 13;`)
+    // LLD 16 §7.6 (owner, 2026-12-16): the asker limit. Added to v13 before its release; additive.
+    if (!cols("port_item").has("severe")) this.db.exec(`ALTER TABLE port_item ADD COLUMN severe INTEGER NOT NULL DEFAULT 0`)
+    if (!cols("port_wake").has("askers")) this.db.exec(`ALTER TABLE port_wake ADD COLUMN askers TEXT NOT NULL DEFAULT '[]'`)
   }
 
   insertPortRoute(row: PortRouteRow): void {
@@ -704,8 +707,8 @@ export class SqliteRepository implements Repository {
   }
   private item = (r: PortItemRow | undefined): PortItemRow | undefined => r && { ...r, need: this.unseal(`pit-need|${r.id}`, r.need), port_gave: this.unseal(`pit-gave|${r.id}`, r.port_gave) }
   insertPortItem(row: PortItemRow): void {
-    this.db.prepare(`INSERT INTO port_item (id, no, agent_id, job_id, from_agent, subspace_id, message_ids, kind, need, port_gave, due, state, order_no, explicit, reply_message_id, status_seq, created_at, updated_at, ordered_at)
-      VALUES (@id, @no, @agent_id, @job_id, @from_agent, @subspace_id, @message_ids, @kind, @need, @port_gave, @due, @state, @order_no, @explicit, @reply_message_id, @status_seq, @created_at, @updated_at, @ordered_at)`)
+    this.db.prepare(`INSERT INTO port_item (id, no, agent_id, job_id, from_agent, subspace_id, message_ids, kind, need, port_gave, due, state, order_no, explicit, severe, reply_message_id, status_seq, created_at, updated_at, ordered_at)
+      VALUES (@id, @no, @agent_id, @job_id, @from_agent, @subspace_id, @message_ids, @kind, @need, @port_gave, @due, @state, @order_no, @explicit, @severe, @reply_message_id, @status_seq, @created_at, @updated_at, @ordered_at)`)
       .run({ ...row, need: this.seal(`pit-need|${row.id}`, row.need), port_gave: this.seal(`pit-gave|${row.id}`, row.port_gave) })
   }
   getPortItem(id: string): PortItemRow | undefined { return this.item(this.db.prepare(`SELECT * FROM port_item WHERE id = ?`).get(id) as PortItemRow | undefined) }
@@ -730,7 +733,7 @@ export class SqliteRepository implements Repository {
   }
   private wake = (r: PortWakeRow | undefined): PortWakeRow | undefined => r && { ...r, text: this.unseal(`pwk|${r.id}`, r.text) }
   insertPortWake(row: PortWakeRow): void {
-    this.db.prepare(`INSERT INTO port_wake (id, agent_id, order_no, how, cache, state, reason, text, created_at, started_at, finished_at) VALUES (@id, @agent_id, @order_no, @how, @cache, @state, @reason, @text, @created_at, @started_at, @finished_at)`).run({ ...row, text: this.seal(`pwk|${row.id}`, row.text) })
+    this.db.prepare(`INSERT INTO port_wake (id, agent_id, order_no, how, cache, state, reason, text, created_at, started_at, finished_at, askers) VALUES (@id, @agent_id, @order_no, @how, @cache, @state, @reason, @text, @created_at, @started_at, @finished_at, @askers)`).run({ ...row, text: this.seal(`pwk|${row.id}`, row.text) })
   }
   getPortWake(id: string): PortWakeRow | undefined { return this.wake(this.db.prepare(`SELECT * FROM port_wake WHERE id = ?`).get(id) as PortWakeRow | undefined) }
   listPortWakes(where: { state?: PortWakeRow["state"]; platform?: string; agent_id?: string; how?: PortWakeRow["how"] }, limit: number, newest = false): PortWakeRow[] {
@@ -747,6 +750,9 @@ export class SqliteRepository implements Repository {
   }
   countPortWakes(agentID: string, since: number): number {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM port_wake WHERE agent_id = ? AND created_at >= ? AND how != 'none' AND state != 'held'`).get(agentID, since) as { n: number }).n
+  }
+  countPortWakesFor(agentID: string, asker: string, since: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM port_wake WHERE agent_id = ? AND created_at >= ? AND how != 'none' AND state != 'held' AND EXISTS (SELECT 1 FROM json_each(askers) WHERE value = ?)`).get(agentID, since, asker) as { n: number }).n
   }
   insertPortDigest(row: PortDigestRow): void {
     this.db.prepare(`INSERT INTO port_digest (id, agent_id, job_id, line, created_at, delivered_at) VALUES (@id, @agent_id, @job_id, @line, @created_at, @delivered_at)`).run({ ...row, line: this.seal(`pdg|${row.id}`, row.line) })

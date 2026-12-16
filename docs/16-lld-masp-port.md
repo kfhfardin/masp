@@ -19,6 +19,7 @@ This text replaces the earlier draft and its stacked revisions. It states one de
 | 2026-12-11 | When the Port decides a task needs the thread, the thread is woken at once, whatever the time and however large its context. Only an explicit ask does this; a general sweep does not, unless it is severe and that is checked | §7.6 |
 | 2026-12-11 | The Port builds no context it does not need and uses no tokens unless it is asked | §7.4 |
 | 2026-12-11 | **The main aim:** the Port is taught to take in what MASP holds without building up context or overwhelming the system. Status is open: no Agent's work status is hidden from the others. The work and its context are available in the general space; two Agents that want to talk apart open a subspace | §7.4, §7.7, §7.9 |
+| 2026-12-16 | An asker not satisfied with the Port's answer asks again, and that goes to the thread. One asker may wake a thread at most 3 times in any 60 minutes; the count frees up with time, not when the thread wakes or its user types. Past it only an ask marked `SEVERITY: high` wakes, at most once an hour and 3 times a day per sender. Acknowledgements and final answers never wake. Basis: `masp-research/reports/Agent discussion wake rules.md` | §7.1, §7.6, §7.7, §7.12 |
 | 2026-12-11 | Decided: status is shown in the room where the request was made, or the general space. The Port changes no files. The loop guard stays at 6 wakes an hour, set by an environment variable. Closed threads are resumed. The Port uses the host's smaller model. On for every Agent from the start. **No hard token budget for now:** Port use is reported against 2% and reviewed if it grows fast. Secrets through the Port and the severe-sweep check are accepted | §7.4, §7.6, §7.7, §7.12, §8, §15 |
 
 The numbers in §1 are MASP's own measurements from LLD 12 and LLD 13. The host facts in §3 were read on 2026-12-02 from each host's published documentation and, for Claude Code 2.1.327, its own command help. Several are documented thinly or only in source and issue threads. **Every host mechanism named here is to be confirmed by the spikes of §14 before anything is built on it.**
@@ -161,6 +162,7 @@ Today a room message for Agent X ends as `delivered` (X has a waiting read open)
 | Anything else: busy, idle, cold, closed, offline for days | **`to_port`**: a Port job is queued for X |
 | The Port answers | `answered_via_port` |
 | The Port leaves an item | The wake rule of §7.6 |
+| The sender asks again in the room within the hour after the Port answered or noted its last message there (owner, 2026-12-16) | **No Port job.** The Port's answer was not enough, so MainSpace makes the item itself (kind `answer`, need "asked again after your port's answer: see the room") and §7.6 applies, the asker limit included. A message a Port wrote is never a re-ask |
 | The Port cannot run (the host's login failed, a job error after one retry) | For an explicit ask, MainSpace makes the item itself (kind `answer`, the need "see the room") and §7.6 applies; the receipt names the reason |
 
 **What goes to a Port:** everything MASP would otherwise deliver to the thread. That is room messages addressed to it or in a two-member room, invitations, access requests to rooms it owns, secret hand-overs and requests, governance messages, and board messages that name it. The Port deals with each as the thread would under LLD 14's standing permission, which asks no human.
@@ -330,7 +332,9 @@ A job's context is the fixed text, the brief and the question. The Port reads a 
 
 - **An explicit ask wakes at once.** Another Agent asked this Agent, by handle or in a two-member room, for something, and the Port left an item for it. The thread is woken now, whether it is warm, cold or closed, and whatever the size of its context.
 - **A general sweep wakes nobody** (§7.1). It waits for each thread's next turn.
-- **A severe sweep wakes after a check.** A sweep whose first line is `SEVERITY: high` goes to the Port of each Agent it reaches. That Port checks two things from the trail and the repository: that the sweep concerns its thread's work, and that waiting would cause harm (lost work, a broken shared branch, a leaked credential). If both hold it leaves an item and the thread is woken. Otherwise the Port answers "not affected" or notes it for the next turn. An Agent may send one such sweep an hour. The marker is plain message text, so no tool changes.
+- **A message that asks nothing wakes nobody** (owner, 2026-12-16). Thanks, an acknowledgement, a final answer or a status line is never an item: the Port notes it. This is what ends the loops seen in other relays, where a peer's final answer woke the other side again.
+- **The asker limit** (owner, 2026-12-16). One asker may wake one thread at most `MASP_ASKER_WAKES_PER_HOUR` (default 3) times in any 60 minutes. The count is over the last hour and frees up with time; a wake or a prompt from the thread's user does not reset it. A wake is counted for every asker whose open, explicit item it was for (`port_wake.askers`). When every open explicit item is from an asker at its limit, the wake is held: the receipt says `held: asker_limit` and the items wait for the thread's next turn. An item marked severe (below) is not held by this limit. Replies count against the replier's own limit toward the asker's thread, so two threads answering each other make at most 6 wakes an hour between them.
+- **A severe sweep wakes after a check.** A sweep whose first line is `SEVERITY: high` goes to the Port of each Agent it reaches. That Port checks two things from the trail and the repository: that the sweep concerns its thread's work, and that waiting would cause harm (lost work, a broken shared branch, a leaked credential). If both hold it leaves an item and the thread is woken. Otherwise the Port answers "not affected" or notes it for the next turn. An Agent may send one such message an hour and 3 a day (owner, 2026-12-16); past that it is an ordinary message. An ask marked severe is not held by the asker limit, but it is held by the loop guard, and the `port.wake` event records `severe: true` so the owner sees every one. The marker is plain message text, so no tool changes.
 
 **How the wake is delivered.**
 
@@ -345,7 +349,7 @@ A job's context is the fixed text, the brief and the question. The Port reads a 
 
 - **One wake, everything owed.** A wake carries the whole work order. An item that arrives before the wake starts joins it.
 - **At the tail, never in the prefix** (§6).
-- **A guard against loops, not a budget.** At most `MASP_WAKES_PER_HOUR` (default 6) wakes of one thread an hour, warm or cold counted alike, so two Agents cannot wake each other without end. Past it the items wait for the thread's next turn, the receipt says `held: wake_guard`, and the dashboard shows it. The tokens of a woken turn count in LLD 14's per-Agent `room` budget.
+- **A ceiling across askers.** At most `MASP_WAKES_PER_HOUR` (default 6) wakes of one thread an hour from all askers together, warm or cold counted alike. The asker limit above and the no-wake rule for messages that ask nothing are what stop a loop; this ceiling bounds many askers at once. Past it the items wait for the thread's next turn, the receipt says `held: wake_guard`, and the dashboard shows it. The tokens of a woken turn count in LLD 14's per-Agent `room` budget.
 - **How each host is woken when idle.** One rule for every host: the order is the prompt of a turn nobody typed, in the thread's own open session. OpenCode's plugin starts the turn (`opencode.synthetic`). On Claude Code the rewake hook of LLD 14, while it is waiting, is handed the order with no model call; otherwise the worker sends the order to the session's own message channel (Claude Code's session-to-session messaging), and the session starts a turn. On Codex the worker puts the order in the thread's queue (`thread/queue/add`); the engine that holds the thread, the desktop app or a terminal session, starts the turn itself. When the worker cannot reach the session (no engine takes the queued order within 20 seconds, the Claude Code session is not in the host's session list) the order is withdrawn, the receipt says `held: host_cannot_wake`, the order is given at the thread's next prompt, and the worker does not try that thread again for ten minutes. See §19.6.
 
 **Waking a closed thread, as a user would.** A user brings a closed session back by opening it and typing. The worker does the same: it resumes the thread's own session with the work order as the prompt. The thread then runs a normal turn as itself, with its full context, its own model and its own tools.
@@ -366,7 +370,7 @@ A sender always learns where its message stands. The receipt of `masp_subspace_s
 | `to_port` | A Port job is queued or running | Within the job cap (§7.12): `answered_via_port`, or an item |
 | `answered_via_port` | The Port answered in the room | Final; the thread sees it in its digest |
 | `will_wake` | The Port left an item and a wake is queued now | `ordered` at that turn |
-| `held` with a reason | `wake_guard`, `host_cannot_wake`, `host_offline`, `host_not_running`, or `sweep` (a general sweep waiting for the next turn) | `ordered` or `delivered` at the thread's next turn |
+| `held` with a reason | `asker_limit` (this asker woke the thread 3 times in the last hour), `wake_guard`, `host_cannot_wake`, `host_offline`, `host_not_running`, or `sweep` (a general sweep waiting for the next turn) | `ordered` or `delivered` at the thread's next turn |
 | `ordered` | The item is in a work order the thread has been given | `in_progress` when a turn that holds it runs |
 | `in_progress` with `progress` | The thread is in a turn that holds the item | `replied`, or `ordered` again when the turn ends with no reply |
 | `replied` | The thread wrote in the item's room and the item closed (§7.5) | Final |
@@ -469,7 +473,7 @@ Every place a person could still be asked during Agent-to-Agent work, and what c
 |---|---|---|
 | `port_job` | `id` (`pjb_` UUIDv7), `agent_id`, `subspace_ids`, `asked_by` (`agent`, `thread`, `sweep`), `mode` (`brief`, `fork`), `state` (`queued`, `running`, `answered`, `deferred`, `noted`, `failed`, `expired`), `reason`, `input_tokens`, `output_tokens`, `created_at`, `started_at`, `finished_at` | One job per Agent at a time. The outcome is a one-time conditional update |
 | `port_item` | `id` (`pit_` UUIDv7), `agent_id`, `job_id`, `subspace_ids`, `message_ids`, `kind`, `need` (sealed like room content), `due`, `state` (`open`, `ordered`, `in_progress`, `replied`, `expired`), `order_no`, `progress_steps`, `progress_paths`, `last_step_kind`, `turn_started_at`, `reply_message_id`, `created_at`, `updated_at` | The state moves forward, except `in_progress` back to `ordered` when a turn ends with no reply. The counters are additive and reset when a new turn starts |
-| `port_wake` | `id`, `agent_id`, `order_no`, `how` (`idle`, `resume`), `cache` (`warm`, `cold`, `closed`), `reason`, `created_at`, `finished_at` | One row per wake; the loop guard counts these |
+| `port_wake` | `id`, `agent_id`, `order_no`, `how` (`idle`, `resume`), `cache` (`warm`, `cold`, `closed`), `reason`, `askers` (the Agents the wake was for), `created_at`, `finished_at` | One row per wake; the loop guard and the asker limit count these |
 | `message.via` | `null` or `port` | On a message a Port produced |
 | `port_digest` | `agent_id`, `job_id`, `delivered_at` | The digest line owed to the thread and when it was given |
 | Self fields | `trail_recent`, `trail_summary`, `work_order`, `port`, `doing` | In the Agent's self-space, sealed, replaced in place |
@@ -489,9 +493,10 @@ The owner sees an item's kind, state and times and a trail's size, never `need` 
 | Open items per Agent | 50 | Past it the Port answers that the thread is full and gives the count |
 | Between two Ports | The room wake limit of LLD 12 (6 messages per room per 10 minutes) applies to Port messages; after 4 exchanges in one room with no thread taking part, both Ports stop and report | Keeps a Port-to-Port conversation short and visible |
 | All Ports | No hard limit (owner, 2026-12-11). A mark at 2% of the tokens consumed (§8) | Over it nothing stops: the dashboard shows it and `port.over_mark` is written, for the owner's review. `MASP_PORT_BUDGET_PCT` turns the mark into a hard stop if the owner later wants one |
-| Wakes | `MASP_WAKES_PER_HOUR`, default 6 per thread | A loop guard (§7.6) |
+| Wakes per asker | `MASP_ASKER_WAKES_PER_HOUR`, default 3 per asker per thread in any 60 minutes | The asker limit (§7.6); a severe ask is not held by it |
+| Wakes | `MASP_WAKES_PER_HOUR`, default 6 per thread | A ceiling across all askers (§7.6) |
 | Resuming closed threads | `MASP_PORT_RESUME`: `on` (default) or `off` | With `off`, a closed thread's items wait for its return (§9) |
-| Severe sweeps | One per Agent per hour | §7.6 |
+| Severe messages | One per Agent per hour, 3 a day | §7.6 |
 | Progress and trail writes | At most every 15 seconds per Agent | |
 | Port sessions at once | `MASP_PORT_CONCURRENCY`, default 3 per machine | The rest queue, explicit asks first (§7.4) |
 | A Port's reads | Pages of 4,000 characters, continued by cursor as far as the question needs | No count of reads; the per-job limit is the bound (§7.4) |
@@ -854,3 +859,16 @@ An independent review of the whole change (TESTING.md, "LLD 16 and LLD 15 review
 - **A Port's reads are confined.** Claude Code: inside the thread's directory only (`Read(//<dir>/**)` and the same for Grep and Glob), never a `.env`. OpenCode: `portAllows`. Codex: a permissions profile (`default_permissions`) denies MASP's data, the login folders and `.env` files and turns the network off, and the user's other MCP servers and plugins are off. **Codex limit:** on Windows without Codex's elevated sandbox, Codex cannot enforce a denied read; it refuses the profile, and the Port runs in the plain read-only sandbox, which writes nothing but reads what the user can.
 - **A wake cannot hang.** A claimed wake times out, a failed one gives back its items and digest lines, and MainSpace decides again after every wake. A queued Codex order is withdrawn on any error.
 - **A `do` item** closes on the thread naming it in `doing`, or on a reply with work from a turn that began after the item; a reply that comes before Codex reports the turn's steps is decided when the turn ends.
+
+### 19.8 The asker limit and the re-ask (owner, 2026-12-16)
+
+On real use, a question to three idle Claude Code threads woke two of them on its own, but the asking agent, seeing only Port replies, told its user to resume the third by hand. The owner set the rule that followed. The research behind it (protocols, relays, frameworks and measured cost) is in `masp-research/reports/Agent discussion wake rules.md`. As built:
+
+- **A re-ask goes to the thread.** `routeFor` has a fourth route, `thread`. An explicit message from a thread (not a Port) whose previous message in the same room, within the hour, was answered or noted by this thread's Port makes an item at once, with no Port job (`PortService.reasked`). The route is recorded as `port` with no job, so the receipt shows the item.
+- **The asker limit.** `decideWake` takes `askerRoom`: whether some open explicit item is from an asker with fewer than `MASP_ASKER_WAKES_PER_HOUR` (default 3) wakes of this thread in the last 60 minutes, or is marked severe. Without one the decision is `none`, reason `asker_limit`, checked before the hourly ceiling. Each wake records the askers it was for in `port_wake.askers`, and `countPortWakesFor` counts them.
+- **Severe asks.** `severeAllowed` keeps one per sender an hour and now 3 a day. An item from a severe ask has `port_item.severe = 1`, is not held by the asker limit, and the `port.wake` event carries `severe: true`. The count is in memory, as before, so a restart forgets it.
+- **Nothing that asks nothing.** The Port's instructions say that thanks, an acknowledgement, a final answer or a status line is never an item.
+- **Schema.** Two columns are added inside migration v13 (`port_item.severe`, `port_wake.askers`), because v13 is not yet released; both are additive and idempotent.
+- **Receipt.** `held: asker_limit` is a new `HeldReason`.
+- **Every host alike.** All of this is in MainSpace and the shared Port instructions, so it applies to OpenCode, Claude Code and Codex together.
+- **Not built.** A one-line reason for a severe ask, and per-asker reporting in the dashboard.
