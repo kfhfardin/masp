@@ -6,6 +6,7 @@ import {
 } from "@masp/adapter-core"
 import { Platform, TRAIL_SUMMARY_CHARS, parsePortResult, type PortJobClaim, type PortJobOutcome, type PortWakeClaim, type PortWakeOutcome } from "@masp/shared"
 import { command, findExecutable } from "../install/process.js"
+import { openCodeBinary } from "../hosts/opencode.js"
 
 // LLD 16 §7.2, §7.6: the worker's part of the Port. It asks MainSpace for the jobs of each host it has a credential for,
 // starts one small session of that host for each (the host's own command line, with the user's own login), and reports what
@@ -194,11 +195,12 @@ function codexRun(ran: Ran, last: string): Run {
 }
 const toml = (path: string) => JSON.stringify(path.replace(/\\/g, "/"))
 // The user's own MCP servers and plugins are turned off for a Port: it has the `masp` server and its read-only shell only.
-function codexOthersOff(home: string): string[] {
-  let text = ""
-  try { text = readFileSync(join(home, "config.toml"), "utf8") } catch { return [] }
+// Codex splits a `-c` key on its dots and keeps quotes as part of a name, so a server is named bare: `mcp_servers."x"`
+// would add a second server literally named `"x"`, with no command, and Codex would refuse its whole configuration
+// (observed on 0.177.1, 2026-12-17). A name that is not bare cannot be addressed this way and is left as it is. Pure.
+export function codexOthersOff(text: string): string[] {
   const off: string[] = []
-  for (const m of text.matchAll(/^\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*$/gm)) { const name = m[1] ?? m[2]!; if (name !== "masp") off.push("-c", `mcp_servers.${JSON.stringify(name)}.enabled=false`) }
+  for (const m of text.matchAll(/^\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*$/gm)) { const name = m[1] ?? m[2]!; if (name !== "masp" && /^[A-Za-z0-9_-]+$/.test(name)) off.push("-c", `mcp_servers.${name}.enabled=false`) }
   for (const m of text.matchAll(/^\[plugins\."([^"]+)"\]\s*$/gm)) off.push("-c", `plugins.${JSON.stringify(m[1]!)}.enabled=false`)
   return off
 }
@@ -294,7 +296,7 @@ const codex: Host = {
     try {
       // The relay Codex starts for `masp` reads the Port's key from this file and binds every call to it.
       const cwd = cwdOf(claim.directory, ctx.scratch)
-      const argsWith = (sandbox: string[]) => ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-C", cwd, "-c", `approval_policy="never"`, ...sandbox, ...codexOthersOff(store.home),
+      const argsWith = (sandbox: string[]) => ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-C", cwd, "-c", `approval_policy="never"`, ...sandbox, ...codexOthersOff((() => { try { return readFileSync(join(store.home, "config.toml"), "utf8") } catch { return "" } })()),
         "--disable", "apps", "--disable", "browser_use", "--disable", "computer_use", "--disable", "image_generation",
         "-c", `mcp_servers.masp.env.${PORT_KEY_FILE_ENV}=${toml(key)}`, "-c", `mcp_servers.masp.env.${PORT_SESSION_ENV}="1"`,
         ...(ctx.env.MASP_PORT_CODEX_MODEL ? ["-m", ctx.env.MASP_PORT_CODEX_MODEL] : []), "-o", last, "-"]
@@ -328,7 +330,8 @@ const codex: Host = {
 }
 
 // ---- OpenCode: `opencode run` with a private server, so it needs no OpenCode running; the plugin is in Port mode ----
-const openCodeBin = (env: NodeJS.ProcessEnv) => findExecutable("opencode", env.MASP_PORT_OPENCODE_BIN ?? env.OPENCODE_BIN)
+// The desktop app ships its command line as `opencode-cli` outside PATH; setup finds it the same way (2026-12-17).
+const openCodeBin = (env: NodeJS.ProcessEnv) => openCodeBinary(env, process.platform, env.MASP_PORT_OPENCODE_BIN)
 function openCodeRun(ran: Ran): Run {
   // `--format json` prints events, one a line; the text parts of the last assistant message are the answer.
   let text = "", input = 0, output = 0

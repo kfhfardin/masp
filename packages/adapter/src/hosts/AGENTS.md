@@ -7,6 +7,7 @@
 - `config.ts`: `patchHostConfig`, the pure JSONC/TOML/JSON edit combiner.
 
 ## Core functions
+- `openCodeBinary` (`opencode.ts`) → `test/openCodeBinary.test.ts`: `OPENCODE_BIN` or PATH, else the desktop app's newest `opencode-cli` (Windows `%APPDATA%i.opencode.desktop\cli\<version>`, macOS inside the app); setup and the Port worker share it.
 - `patchHostConfig` → `test/patchHostConfig.test.ts` (JSONC and the Codex TOML/JSON path). Semantic no-op edits preserve the original text.
 - `newestCodexEngine` (`codex.ts`) → `test/planHost.test.ts`: the engine `codexBinary` returns, after `CODEX_BIN` and PATH, is the newest accepted version among `%LOCALAPPDATA%\OpenAI\Codex\bin\*` and, on Windows, the Codex Store app's `<package root>\app\resources\codex.exe` (package roots read with the system's `reg.exe` from the user's AppModel package repository; the WindowsApps folder cannot be listed). An update leaves the older engine in place, so file dates decide nothing (2026-11-24).
 

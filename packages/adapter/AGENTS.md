@@ -18,6 +18,8 @@ The watcher also shows local desktop notices (`src/notify/`): a subspace invitat
 - `planUsageNotices` (usage-warning notices, `src/notify/usage.ts`) → `test/planUsageNotices.test.ts`
 - `planHeldNotices` (held room-message notices, `src/notify/held.ts`) → `test/planHeldNotices.test.ts`
 - `planShareNotices` (common-tool share notices, `src/notify/shares.ts`) → `test/planShareNotices.test.ts`
+- `codexOthersOff` (the Codex Port's switches for the user's other MCP servers and plugins, `src/port/worker.ts`) → `test/codexOthersOff.test.ts`
+- `openCodeBinary` (the OpenCode command line for setup and the Port worker, `src/hosts/opencode.ts`) → `test/openCodeBinary.test.ts`
 - `newestCodexEngine` (the Codex engine setup records, `src/hosts/codex.ts`) → `test/planHost.test.ts`: by version, never file date; the Windows Store app's engine is found through the registry's package roots
 
 ## Boundaries
