@@ -15,7 +15,7 @@ export interface PortCase {
   room(owner: number, member: number, purpose: string): Promise<string>
   // One worker round: the Port sessions and resumes MainSpace has for this host run to their end.
   round(): Promise<void>
-  say(from: number, room: string, text: string, to?: number[]): Promise<Delivery[]>
+  say(from: number, room: string, text: string, to?: number[], wake?: boolean): Promise<Delivery[]>
   // Where the caller's own requests in a room (or on the board) stand now.
   asks(from: number, room: string): Promise<Delivery[]>
   // The work order the thread has been given, when it has one: at its prompt on a host whose hooks carry it, or as the
@@ -50,8 +50,8 @@ export async function openCase(h: AdapterHarness, titles: string[], env: Record<
       await round()
       return id
     },
-    async say(from, room, text, to) {
-      const r = await rig.callTool(sessions[from]!, "masp_subspace_say", { subspace_id: room, text, ...(to ? { to: to.map((i) => agents[i]!.handle) } : {}) })
+    async say(from, room, text, to, wake) {
+      const r = await rig.callTool(sessions[from]!, "masp_subspace_say", { subspace_id: room, text, ...(to ? { to: to.map((i) => agents[i]!.handle) } : {}), ...(wake ? { wake: true } : {}) })
       return (r.delivery ?? []) as Delivery[]
     },
     async asks(from, room) {
