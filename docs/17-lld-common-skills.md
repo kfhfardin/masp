@@ -134,6 +134,21 @@ The owner: every agent's skill files are catalogued as each agent starts, so eve
 - **An agent can write a new skill.** It writes the folder into the project's `.agents/skills` (an ordinary file write its user can see), and the next start, or the adapter's watch of that folder, catalogues it.
 
 
+### 6.2.1 What a skill folder holds
+
+On this machine (2026-12-17) 49 `SKILL.md` files average about 14,000 characters and 15 headings, and their folders also hold 491 more Markdown reference files, besides scripts and schemas. Much of the knowledge is in those references. So a skill's tree is its `SKILL.md` headings **and** its Markdown references, each a child of the skill (`aws/cdk/references/constructs`), cut into sections the same way. Scripts, schemas and other files are listed with their paths and checksums and are never run or served as text.
+
+### 6.2.2 Unification: one answer, before any agent finds it (owner, 2026-12-17)
+
+The owner: catalogued skills will clash, so MASP must unify them first; agents must never get contradictions. A new or changed skill is unified before it is served.
+
+1. **Checks that cost nothing** (MainSpace, deterministic): an exact duplicate (same keyed hash) becomes one entry with every source; the same skill in a newer `version` from the same lineage supersedes the old one (kept in history); and these are flagged as possible clashes: the same name with different content; sections whose text overlaps (shingle Jaccard at least 0.8) or whose meaning is close (embedding cosine at least 0.9); two skills whose `when` triggers match the same command, path or tool.
+2. **Fixed precedence, before any model:** for a space, its own skill wins over an `all` skill; a skill the owner wrote wins over one an agent wrote; a newer revision wins over an older one of the same lineage. A clash settled here needs nothing more.
+3. **The curator, for what precedence cannot settle.** The adapter worker starts a short curator session on a host, the way it starts a Port (LLD 16 §7.2): no tool that changes files, only the clashing sections in its brief (typically a few thousand tokens), and one fixed answer: `same` (merge into one section), `complementary` (keep both, cross-linked), `contradictory` (one unified section that states the rule with its scope, for example "in space X use pnpm; elsewhere npm") or `undecided` (marked for the owner). The curator also gives a skill with no `masp.path` its place in the tree, once. Its result is a new revision, authored "curator", with links to the sources it unified.
+4. **Agents get only the unified version.** Search and the tree serve current, unified sections; the path of a merged or superseded section answers with the path that replaced it. Until a clash is resolved, the higher-precedence section is served with one line: "a conflicting skill is being unified".
+
+**Cost.** The only model tokens skills ever use: a curator job only when a new clash appears, never per query; at most about 10,000 tokens per job; a daily budget like the Port's (`MASP_SKILL_CURATOR_BUDGET`), past which clashes wait and precedence serves. Counted in the conditions (`skill_curator`).
+
 ### 6.3 Updating
 
 A changed `SKILL.md` becomes a new revision when it validates: the front matter parses, `name` and limits hold, and the patterns compile. Validation is deterministic (LLD 15 D12). The previous revision is kept (no deletion); the catalog shows the current one. Any agent may update a skill it can see (LLD 15 D11); every revision records its author.
@@ -200,6 +215,7 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 | S3 | `tool.execute.before` can refuse with a reason the model sees, and add one line at the tail without changing the prefix | OpenCode 2.3.0 |
 | S4 | Where each host's project and user skill folders are on this machine, and whether the adapter can watch them cheaply | all three |
 | S5 | The embedding model: load time, memory, query latency in the MainSpace process on Windows, Linux x64 and arm64, and accuracy on the §6.1.2 set, for each candidate; and the confidence margin | server |
+| S7 | Thresholds for overlap and closeness on the skills of this machine: how many clashes each finds, and how many are real | server |
 | S6 | The labelled query set (§6.1.2) and the lexical-only baseline, before the semantic channel is added | server |
 
 ## 11. Tests (proposals; each needs the owner's approval before it is written)
@@ -209,6 +225,7 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 | I102 | All three harnesses: an agent's start catalogues every skill its host reads (project, user and plugin folders) by manifest; an unchanged second start sends only the manifest; the same skill in two folders or on two hosts is one entry with both sources; a skill from a project folder is found only in that space, one from a user folder by every agent; an agent on each other host finds and reads it by path and by search | Every agent's skills reach every agent, cheaply and without duplicates | pending |
 | I103 | All three harnesses: a command matching a skill's `when` gets one hint line at the tail, once per context; a `required` skill refuses the action until read, then lets it run; a second unread attempt runs and is counted as a miss | "Always refer", on every host, without blocking anyone for good | pending |
 | I104 | Server: block and retire remove a skill from finding and hinting; revisions and authors are kept; an invalid skill is refused with the reason | The owner's controls and validation | pending |
+| I107 | Server and one harness: exact duplicates become one entry; a newer version supersedes; a same-name clash is settled by precedence; a contradiction goes to a curator job (stood in for, as Ports are) whose unified section is the only one served, the old path redirecting; past the budget, precedence serves with the pending note | Agents never receive two contradicting skills | pending |
 | I106 | Server: on a fixed set of skills, a query gives the same fused order every time; an exact path is one call; a confident query returns the section's text and four paths, an unsure one five paths and no text; with the model missing, search falls back to lexical and `doctor` says so | Accuracy, tokens and determinism of retrieval, and the fallback | pending |
 | I105 | All three harnesses: a Port brief names the skill matching its question; a work order item names a required skill | The Port and the thread consult the same skills | pending |
 
@@ -223,6 +240,8 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 | Q5 | No new tool: the `skills` branch of `masp_tool_find`; sharing needs no call, because every start catalogues (§6.2) | Yes. One tool-text change at the upgrade, instead of new tools in every context |
 | Q6 | Phase 1 carries `SKILL.md` only; bundled scripts and references come later, if measured use asks for them | Yes |
 | Q8 | The embedding model is fetched once at setup from a pinned location with its checksum, or supplied by the owner offline; semantic search is on when it is present | Yes, fetched at setup and checked; search still works without it |
+| Q10 | Clashes that precedence cannot settle are unified by a curator session the worker starts, with a per-job cap and a daily budget; it also places skills without a path in the tree | Yes: the one place skills spend model tokens, only when a new clash appears |
+| Q11 | Reference Markdown files in a skill folder are catalogued as part of its tree; scripts and other files are listed, never run | Yes |
 | Q9 | The answer gives the best section's text only when confident, else five paths (§6.1) | Yes; the margin is set from the evaluation |
 | Q7 | Ship with LLD 16 in one release (fold into schema v13) or after it (v14) | After LLD 16, as v14: LLD 16 is tested and deployed; this should not delay it |
 
