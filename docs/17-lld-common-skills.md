@@ -2,6 +2,8 @@
 
 **Document 17** · proposed 2026-12-17 · design only, on the local branch `design/lld-17-common-skills`; nothing is built. Depends on LLD 15 (the catalog and its tree, global secrets) and LLD 16 (the Port brief, the trail, the hooks that see each step).
 
+**Owner decision on retrieval (2026-12-17):** a skill can be a large Markdown file. Agents never crawl a whole file: every skill and every section has a name in a tree (for example `security/rsa/key-rotation`), and MASP uses **both** that tree and semantic search, tuned for accuracy, tokens and latency together (§6.1). Research behind it: `masp-research/reports/Large skill file retrieval for agents.md`.
+
 **What the owner asked for (2026-12-17).** "Similar to tools global and secrets global, we need a system for skill md that agents always refer to to take action." A skill one agent's host has should be usable by every agent on every host, the way a connector is (LLD 15), and an agent about to act should consult the skills that apply to that action, every time, without being reminded by a person.
 
 ## 1. Problem
@@ -44,8 +46,14 @@ masp:
     tools: ["masp_tool_call github/releases/*"]
     words: ["release", "publish"]
   required: true
+  path: release/npm            # its place in the name tree; default: the folder name
+  keywords: [publish, tag, npm, version bump]
 ---
-Steps…
+# Release to npm
+## Before you tag
+…
+## Publishing
+…
 ```
 
 | Field | Meaning |
@@ -56,8 +64,10 @@ Steps…
 | `masp.when.tools` | Patterns matched against a tool about to be called (MASP tools, common tools, host tools) |
 | `masp.when.words` | Words matched against the user's prompt and a work order item's need, for the index (§7.1) |
 | `masp.required` | The action waits until the skill has been read in this context (§7.3). Default false |
+| `masp.path` | The skill's place in the name tree (`security/rsa`); its headings continue the tree below it. Default: the folder name |
+| `masp.keywords` | Words the author expects agents to search with; weighted above the body in search (§6.1) |
 
-Limits: the body at most 16,000 characters; at most 20 patterns per list. Files a skill folder bundles (scripts, references) are not carried in phase 1; a body may name them by path in the space they came from (Q6).
+Limits: a skill may be large (up to 200,000 characters), because it is never served whole: it is cut into sections at its headings, and a section is the unit that is found and read (at most about 1,500 tokens; a longer section is split at its sub-headings, else at paragraphs, each part keeping the heading path). At most 20 patterns per list. Files a skill folder bundles (scripts, references) are not carried in phase 1; a body may name them by path in the space they came from (Q6).
 
 ## 5. Scope: the same tree as connectors
 
@@ -70,15 +80,46 @@ A space skill and an `all` skill with the same name: the space one wins for that
 
 ## 6. Design
 
-### 6.1 Finding and reading: the `skills` branch of `masp_tool_find`
+### 6.1 Finding and reading: a tree of names and semantic search together
 
-No tool is added. LLD 15's catalog tree gains a `skills` branch beside `secrets`.
+**The shape.** Every skill has a path in one tree of names (`masp.path`, then its headings): `security/rsa/key-rotation` is the section "Key rotation" of the skill at `security/rsa`. The tree is built from the files with no model: a CommonMark parser (so `#` lines inside code blocks are not headings) gives the sections; each section's one-line summary is copied, never written: the front matter `description` for the top, else the section's first sentence. Agents never receive a whole file.
 
-- `masp_tool_find {path: "skills"}` lists the skills this agent can use, one line each (name, the first line of the description, scope, required), space skills first.
-- `masp_tool_find {path: "skills", query: "release"}` searches names, descriptions and `when` patterns.
-- `masp_tool_find {path: "skills/release-npm"}` returns the skill: front matter, body, scope, source (host, space, author agent) and revision. Reading it marks it read in this context (§7.3).
+**No tool is added.** LLD 15's catalog tree gains a `skills` branch beside `secrets`, served by `masp_tool_find`:
 
-The tool's description gains one sentence (one change to every host's tool list, at the upgrade that brings it): "The `skills` branch holds the skills shared for every agent: read the ones that apply before you act."
+| Call | Returns | Use |
+|---|---|---|
+| `{path: "skills/security/rsa/key-rotation"}` | That section's text, its heading path, the paths of its parent and siblings | The path is known (from a hook, a pointer or an earlier answer): **one call, no search** |
+| `{path: "skills", query: "<the task in a sentence>"}` | The best section, and the next four paths with one line each (below) | The usual way: **one call** |
+| `{path: "skills/security"}` | The names under that node, one line each | Browsing only, when the agent wants to see what exists |
+
+**Search uses both channels, fused.** Each section is indexed twice when a skill is shared or revised:
+
+1. **Lexical:** SQLite FTS5 with BM25, columns weighted path and title 4, author keywords 3, summary 2, body 1, with stemming. Exact names, commands, file names and error strings are found here.
+2. **Semantic:** one vector per section from a small local embedding model run inside MainSpace (no service, no network; §6.5), over the section's path, title, summary and keywords. Everyday wording that does not match the names is found here.
+
+A query runs both (top 20 each) and fuses them with reciprocal rank fusion (k = 60), then applies fixed boosts: an exact path or name match goes first; a skill of the agent's own space before an `all` skill; a required skill whose `when` matches the current action before others. Everything is deterministic: the same skills and the same query give the same answer.
+
+**The answer adapts to confidence, to save tokens and calls.**
+
+- **Confident** (the first result's fused score leads the second by a set margin, or an exact name matched): the first section's **text** comes back with the four next paths and their one-liners. The agent usually needs nothing more: one request.
+- **Not confident:** five paths with one-liners and no text (about 150 tokens); the agent reads the one it chooses: two requests, but no wrong section pays its text into the context.
+
+The margin is set from the evaluation in §6.1.2, not guessed.
+
+**Why this shape (from the research).** Each tool call is one more model request, and each request rereads the agent's whole context (115k to 475k tokens on this machine, 2026-12-17), so the number of calls costs far more than the size of an answer. Walking a tree level by level is the most expensive pattern measured; search first, then the tree inside the chosen skill, was the most accurate (VecTree-RAG). Small embedders alone do not beat BM25 (ToolRet), but lexical and semantic fused beat either alone (0.60 Recall@1 against 0.32 and 0.54 in Memento-Skills). Returning only the passage that answers cut answers by about two thirds (Context7). A query that states the task raised every retriever by 9 to 17 points (ToolRet), so the tool's description asks for one sentence about the task, not two keywords.
+
+The tool's description gains one sentence (one change to every host's tool list, at the upgrade that brings it): "The `skills` branch holds the skills shared for every agent: search it with one sentence about your task, or read a path you were given; read what applies before you act."
+
+### 6.1.1 The embedding model
+
+- **Local and small:** a pinned open model of about 30M to 300M parameters (candidates: bge-small-en-v1.5, all-MiniLM-L6-v2, EmbeddingGemma-300M quantized), run with ONNX Runtime inside the MainSpace process. Chosen by spike S5 on this machine: query latency, memory, and accuracy on the §6.1.2 evaluation.
+- **Off the request path:** sections are embedded when a skill is shared or revised, in the background; a query embeds only its own sentence. Vectors are stored in SQLite as blobs and compared by a full scan (sections in the thousands take a few milliseconds).
+- **Never a dependency of the adapter:** only the server carries it. If the model is missing or fails to load, search runs on the lexical channel alone and says so in `doctor`; nothing stops.
+- **Installed once, checked:** the model file is fetched at setup from a pinned location with its SHA-256 checked, or supplied offline by the owner (Q8). No query ever leaves the machine.
+
+### 6.1.2 Measuring it: the gate before it ships
+
+A labelled set of queries drawn from MASP's own docs and runbooks (the task sentence an agent would write, and the section that answers it) is checked in CI for each channel and for the fusion: hit@1, hit@5, the share of confident answers that were right, tokens per answer, and server latency (median and p95). The targets for phase 1: fused hit@5 at least 0.95 and hit@1 at least 0.80 on that set; a confident answer right at least 95% of the time; server time under 100 ms at the median. In use, the counters record each answer's rank chosen and how often a second call follows, which is the live measure of misses.
 
 ### 6.2 Sharing: automatic for project skills, explicit for the rest
 
@@ -98,7 +139,7 @@ The dashboard gets a Skills panel: each skill with its scope, source, author, re
 
 ### 7.1 The index, at context start
 
-The context block (the same text on every host) gains at most 8 lines: the skills whose `words` match the session's first prompt or open work order, else the space's required skills, else none. One line each: `skill release-npm (required): How a MASP release is cut and published. Read: masp_tool_find {path: "skills/release-npm"}`. The block is written only when a context starts, so no cache breaks. Above 8, one line says how many more and how to list them.
+The context block (the same text on every host) gains at most 8 lines: the skills whose `words` match the session's first prompt or open work order, else the space's required skills, else none. One line each: `skill release/npm (required): How a MASP release is cut and published. Read: masp_tool_find {path: "skills/release/npm"}`. The block is written only when a context starts, so no cache breaks. Above 8, one line says how many more and how to list them.
 
 ### 7.2 The hint, at the moment of the action
 
@@ -108,7 +149,12 @@ Every host already has a hook before a tool runs: Claude Code `PreToolUse`, Code
 - a file write or edit against `paths`,
 - the tool name (and a common tool's path) against `tools`.
 
-On a match with a skill not yet read in this context, the hook adds one line at the tail: `[MASP skill] release-npm applies to this action. Read it first: masp_tool_find {path: "skills/release-npm"}`. Once per skill per context; never for a skill already read. Matching is local, needs no model and no network, and adds under a millisecond.
+A trigger can name the section it governs (`when` under a heading, or `masp.when` on the skill for its first section). On a match with a section not yet read in this context, the hook adds at the tail one of:
+
+- **point** (the default): one line, `[MASP skill] release/npm/publishing applies to this action. Read it first: masp_tool_find {path: "skills/release/npm/publishing"}`, about 30 tokens;
+- **inject** (`inject: true` on the trigger): the section's text itself, at most about 1,500 tokens, so the agent needs no call at all.
+
+Once per section per context; never for a section already read. Matching is local, needs no model and no network, and adds under a millisecond. On OpenCode, adding text without blocking needs spike S3.
 
 ### 7.3 Required skills wait to be read
 
@@ -131,11 +177,12 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 
 ## 9. Data, wire and cost
 
-- **Tables** (schema v14, or inside v13 if both ship together, Q7): `skill` (`skl_` id, scope, space key, name, current revision, state: active/blocked/retired, counters: hinted, read, required_blocks, misses), `skill_revision` (`srv_` id, skill, body, front matter, hash, source host and path, author agent, created_at). Allowed mutations: the current-revision pointer forward, the state, the additive counters. No deletion.
+- **Tables** (schema v14, or inside v13 if both ship together, Q7): `skill` (`skl_` id, scope, space key, name, current revision, state: active/blocked/retired, counters: hinted, read, required_blocks, misses), `skill_revision` (`srv_` id, skill, body, front matter, hash, source host and path, author agent, created_at), `skill_section` (revision, path, title, summary, keywords, text, tokens, vector blob) and an FTS5 table over the sections. Each revision also keeps a SHA-256 manifest of its files in the shape of the MCP Skills extension (SEP-2640), so MASP can serve skills natively when hosts support it. Allowed mutations: the current-revision pointer forward, the state, the additive counters. No deletion.
 - **Ledger:** `skill.shared`, `skill.revised`, `skill.blocked`, `skill.retired`.
 - **Wire:** `GET /v1/skills` (an agent's list, for the adapter's matcher), `GET /v1/skills/{name}`, `POST /v1/skills` (share or revise), owner `POST /v1/skills/{id}/block|retire`. `masp_tool_find` serves the `skills` branch from the same service.
 - **Conditions (LLD 12)** so the cost is measured, not assumed: `skill_index` (lines in a context block), `skill_hint`, `skill_read` (tokens of bodies read), `skill_block`.
-- **Expected cost.** Index: up to 8 lines, about 300 tokens per context. A hint: one line at the tail. A body: up to about 4,000 tokens, read once per context when it applies. Against the measured contexts of 115k–475k tokens (2026-12-17), under 1% unless an agent reads many skills, which the counters show.
+- **Latency budget (server):** lexical under 10 ms, the query's embedding about 10 to 50 ms (spike S5), fusion under 5 ms: under 100 ms in all. The agent's own request is the larger time.
+- **Expected cost.** Index: up to 8 lines, about 300 tokens per context. A hint: one line at the tail. An answer: one section (at most about 1,500 tokens) and four one-line paths, read once per context when it applies; usually one request. Against the measured contexts of 115k–475k tokens (2026-12-17), under 1% unless an agent reads many skills, which the counters show.
 
 ## 10. Spikes (before building)
 
@@ -145,6 +192,8 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 | S2 | The same for Codex 0.177.1's `PreToolUse` on `exec` and MCP tools | Codex |
 | S3 | `tool.execute.before` can refuse with a reason the model sees, and add one line at the tail without changing the prefix | OpenCode 2.3.0 |
 | S4 | Where each host's project and user skill folders are on this machine, and whether the adapter can watch them cheaply | all three |
+| S5 | The embedding model: load time, memory, query latency in the MainSpace process on Windows, Linux x64 and arm64, and accuracy on the §6.1.2 set, for each candidate; and the confidence margin | server |
+| S6 | The labelled query set (§6.1.2) and the lexical-only baseline, before the semantic channel is added | server |
 
 ## 11. Tests (proposals; each needs the owner's approval before it is written)
 
@@ -153,6 +202,7 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 | I102 | All three harnesses: a project skill in one host's folder is shared on registration; an agent on each other host lists it under `skills` and reads it; a changed file becomes a new revision; a skill in a user folder is not shared until `masp_tool_share {skill}` | One skill, every host, automatic for projects only | pending |
 | I103 | All three harnesses: a command matching a skill's `when` gets one hint line at the tail, once per context; a `required` skill refuses the action until read, then lets it run; a second unread attempt runs and is counted as a miss | "Always refer", on every host, without blocking anyone for good | pending |
 | I104 | Server: block and retire remove a skill from finding and hinting; revisions and authors are kept; an invalid skill is refused with the reason | The owner's controls and validation | pending |
+| I106 | Server: on a fixed set of skills, a query gives the same fused order every time; an exact path is one call; a confident query returns the section's text and four paths, an unsure one five paths and no text; with the model missing, search falls back to lexical and `doctor` says so | Accuracy, tokens and determinism of retrieval, and the fallback | pending |
 | I105 | All three harnesses: a Port brief names the skill matching its question; a work order item names a required skill | The Port and the thread consult the same skills | pending |
 
 ## 12. Decisions for the owner
@@ -165,6 +215,8 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 | Q4 | Any agent may share to `all` (no owner approval), with block and retire for the owner | Yes, as for connectors (D6, D18) |
 | Q5 | No new tool: the `skills` branch of `masp_tool_find`, one optional input on `masp_tool_share` | Yes. One tool-text change at the upgrade, instead of new tools in every context |
 | Q6 | Phase 1 carries `SKILL.md` only; bundled scripts and references come later, if measured use asks for them | Yes |
+| Q8 | The embedding model is fetched once at setup from a pinned location with its checksum, or supplied by the owner offline; semantic search is on when it is present | Yes, fetched at setup and checked; search still works without it |
+| Q9 | The answer gives the best section's text only when confident, else five paths (§6.1) | Yes; the margin is set from the evaluation |
 | Q7 | Ship with LLD 16 in one release (fold into schema v13) or after it (v14) | After LLD 16, as v14: LLD 16 is tested and deployed; this should not delay it |
 
 ## 13. Phases
