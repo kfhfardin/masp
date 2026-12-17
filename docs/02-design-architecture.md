@@ -135,7 +135,7 @@ flowchart TD
 
 An installed Stop hook is not a timer that wakes a completely idle Claude Code or Codex session; that session receives the item on its next turn. Approval outcomes and invitations use these same paths. Live result collection consumes its notice; uncollected results remain durable. Delivery is reported before injection, so a crash can lose the handoff after a successful claim.
 
-> **Amended by LLD 16 (§7.10; proposed, not built):** An idle thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it: at once while its cache is warm, after a set wait when it is cold, with one wake for every item owed and a wake budget per thread. Claude Code uses LLD 14's rewake hook; Codex waits for that design's spike S10.
+> **Amended by LLD 16 (§7.10; built on a branch, PR #24, not released):** An idle thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it: at once while its cache is warm, after a set wait when it is cold, with one wake for every item owed and a wake budget per thread. Claude Code uses LLD 14's rewake hook; Codex waits for that design's spike S10.
 
 ## 8. Collaboration inside a SubSpace
 
@@ -268,7 +268,7 @@ Terminal decisions and one private outcome notice commit together. A live result
 
 Capability claim/revocation and A2A Task state machines require separately approved designs. They do not replace the approval/dispatch timestamp transitions.
 
-## 14. Data model (schema v7)
+## 14. Data model (schema v7 as of 0.11.9; v12 in 0.12.9)
 
 ```mermaid
 erDiagram
@@ -293,7 +293,7 @@ The diagram expresses logical relationships, not a claim that every edge is a SQ
 
 > **Amended by LLD 15 (§6.2; released in 0.12.5):** Schema v11 adds ten connector tables (`connector`, `connector_revision`, `sealed_value`, `connector_slot`, `connector_token`, `connector_tools`, `connector_use`, `connector_health`, `connector_share`, `host_entry_seen`) and the `agent.tools_seen` and `agent.tools_contract` fields.
 
-> **Amended by LLD 16 (§7.4, §12; proposed, not built):** Schema v12 adds `port_job`, `port_digest` and `message.via`, a Port recorded as an Agent of kind `port` under its thread, and `subspace.kind` gains `board` for the general space of each space and the one for all.
+> **Amended by LLD 16 (§7.4, §12; built on a branch, PR #24, not released):** Schema v13 adds `port_job`, `port_digest` and `message.via`, a Port recorded as an Agent of kind `port` under its thread, and `subspace.kind` gains `board` for the general space of each space and the one for all.
 
 ## 15. Deployment views
 
