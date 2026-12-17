@@ -121,11 +121,18 @@ The tool's description gains one sentence (one change to every host's tool list,
 
 A labelled set of queries drawn from MASP's own docs and runbooks (the task sentence an agent would write, and the section that answers it) is checked in CI for each channel and for the fusion: hit@1, hit@5, the share of confident answers that were right, tokens per answer, and server latency (median and p95). The targets for phase 1: fused hit@5 at least 0.95 and hit@1 at least 0.80 on that set; a confident answer right at least 95% of the time; server time under 100 ms at the median. In use, the counters record each answer's rank chosen and how often a second call follows, which is the live measure of misses.
 
-### 6.2 Sharing: automatic for project skills, explicit for the rest
+### 6.2 The catalogue: every agent's skills, taken at every start (owner, 2026-12-17)
 
-- **Project skills go up on their own** (as LLD 15 D19). When an agent registers, and when its adapter sees a project skill folder change, the adapter reads every `SKILL.md` under the space's skill folders and sends it to MainSpace as that agent, scope `space`. No model, no tool call.
-- **A user's own skills are not swept up.** `~/.claude/skills`, `~/.agents/skills` and the like hold personal and vendor skills, often dozens; they are shared only when an agent asks: `masp_tool_share {skill: "<folder>", scope: "space" | "all"}` (one new optional input on an existing tool).
-- **An agent can write a new skill.** It writes the folder into the project's `.agents/skills` (an ordinary file write its user can see) and the adapter shares it. Nothing else is needed.
+The owner: every agent's skill files are catalogued as each agent starts, so every agent can find all of them.
+
+- **At every start.** When an agent registers (a new session, a resume, a compaction's new context), its adapter reads every skill folder its host reads: the project's (`.claude/skills`, `.agents/skills`, `.opencode/skills`, `.codex/skills`, walking up to the repository root), the user's (`~/.claude/skills`, `~/.agents/skills`, `~/.config/opencode/skills`, `~/.codex/skills`) and the host's plugin skills. No model, no tool call, no person (LLD 15 D6, D19).
+- **Cheap, by manifest.** The adapter sends a manifest of each `SKILL.md` it found (path, size, SHA-256). MainSpace answers with the ones it does not already hold, and only those are sent. A start with nothing new costs one small request; dozens of unchanged skills cost nothing more. Sections are then cut and indexed in the background (§6.1), off the agent's path.
+- **One entry per skill, however many places hold it.** The same file in `~/.claude/skills` and `~/.agents/skills`, or on two hosts, is one catalogue entry (the keyed hash of its normalized body, as LLD 15 D10) with every source listed. Two different skills with the same name are both kept, each with its own path, the second marked by its source.
+- **Scope follows where it was found.** A project folder's skill belongs to that space; a user or plugin folder's skill belongs to every agent of this MainSpace (`all`, one owner, one machine).
+- **Nothing reaches a context by being catalogued.** The catalogue is found through the tree and search (§6.1) and the hooks (§7); no listing is added to any prompt, so its size costs agents nothing.
+- **Gone from disk is not gone.** A skill no longer found at its source is marked absent there; it stays findable until no source has it for 7 days, then it is retired (kept, not deleted).
+- **An agent can write a new skill.** It writes the folder into the project's `.agents/skills` (an ordinary file write its user can see), and the next start, or the adapter's watch of that folder, catalogues it.
+
 
 ### 6.3 Updating
 
@@ -199,7 +206,7 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 
 | ID | Exercises | Proves | Status |
 |---|---|---|---|
-| I102 | All three harnesses: a project skill in one host's folder is shared on registration; an agent on each other host lists it under `skills` and reads it; a changed file becomes a new revision; a skill in a user folder is not shared until `masp_tool_share {skill}` | One skill, every host, automatic for projects only | pending |
+| I102 | All three harnesses: an agent's start catalogues every skill its host reads (project, user and plugin folders) by manifest; an unchanged second start sends only the manifest; the same skill in two folders or on two hosts is one entry with both sources; a skill from a project folder is found only in that space, one from a user folder by every agent; an agent on each other host finds and reads it by path and by search | Every agent's skills reach every agent, cheaply and without duplicates | pending |
 | I103 | All three harnesses: a command matching a skill's `when` gets one hint line at the tail, once per context; a `required` skill refuses the action until read, then lets it run; a second unread attempt runs and is counted as a miss | "Always refer", on every host, without blocking anyone for good | pending |
 | I104 | Server: block and retire remove a skill from finding and hinting; revisions and authors are kept; an invalid skill is refused with the reason | The owner's controls and validation | pending |
 | I106 | Server: on a fixed set of skills, a query gives the same fused order every time; an exact path is one call; a confident query returns the section's text and four paths, an unsure one five paths and no text; with the model missing, search falls back to lexical and `doctor` says so | Accuracy, tokens and determinism of retrieval, and the fallback | pending |
@@ -210,7 +217,7 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 | # | Question | Recommended |
 |---|---|---|
 | Q1 | Common skills reach agents through MASP only, never written into the hosts' skill folders (as connectors, LLD 15 D20) | Yes. Writing into three hosts' folders differs per host and per version (Codex already changed its path) and changes each host's listing, which breaks caches |
-| Q2 | Project skill folders are shared automatically; a user's own skill folders only when an agent shares them | Yes. A user folder here holds dozens of vendor skills that would flood every agent |
+| Q2 | Every agent's skill folders, project, user and plugin, are catalogued at every start | **Decided (owner, 2026-12-17): yes**, by manifest so an unchanged start costs one small request (§6.2) |
 | Q3 | `required` skills refuse the action once until read (§7.3), rather than only hinting | Yes, once per action per context, then the miss is counted: strong enough to be "always", never a dead end |
 | Q4 | Any agent may share to `all` (no owner approval), with block and retire for the owner | Yes, as for connectors (D6, D18) |
 | Q5 | No new tool: the `skills` branch of `masp_tool_find`, one optional input on `masp_tool_share` | Yes. One tool-text change at the upgrade, instead of new tools in every context |
