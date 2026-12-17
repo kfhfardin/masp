@@ -74,7 +74,7 @@ Limits: a skill may be large (up to 200,000 characters), because it is never ser
 | Scope | Where it comes from | Who finds it |
 |---|---|---|
 | **space** | A project folder: `.claude/skills`, `.agents/skills`, `.opencode/skills`, `.codex/skills` under a space's directory | Every agent of that space, on every host |
-| **all** | Shared to all agents: an agent's explicit share (§6.2) or the owner | Every agent |
+| **all** | A user or plugin skill folder on any host, catalogued at an agent's start (§6.2) | Every agent |
 
 A space skill and an `all` skill with the same name: the space one wins for that space, as a host's project skill wins over its user skill.
 
@@ -220,7 +220,7 @@ One sentence joins the MASP rules, the same on every host: "Shared skills say ho
 | Q2 | Every agent's skill folders, project, user and plugin, are catalogued at every start | **Decided (owner, 2026-12-17): yes**, by manifest so an unchanged start costs one small request (§6.2) |
 | Q3 | `required` skills refuse the action once until read (§7.3), rather than only hinting | Yes, once per action per context, then the miss is counted: strong enough to be "always", never a dead end |
 | Q4 | Any agent may share to `all` (no owner approval), with block and retire for the owner | Yes, as for connectors (D6, D18) |
-| Q5 | No new tool: the `skills` branch of `masp_tool_find`, one optional input on `masp_tool_share` | Yes. One tool-text change at the upgrade, instead of new tools in every context |
+| Q5 | No new tool: the `skills` branch of `masp_tool_find`; sharing needs no call, because every start catalogues (§6.2) | Yes. One tool-text change at the upgrade, instead of new tools in every context |
 | Q6 | Phase 1 carries `SKILL.md` only; bundled scripts and references come later, if measured use asks for them | Yes |
 | Q8 | The embedding model is fetched once at setup from a pinned location with its checksum, or supplied by the owner offline; semantic search is on when it is present | Yes, fetched at setup and checked; search still works without it |
 | Q9 | The answer gives the best section's text only when confident, else five paths (§6.1) | Yes; the margin is set from the evaluation |
