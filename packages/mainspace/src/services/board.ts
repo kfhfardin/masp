@@ -67,7 +67,7 @@ export class BoardService {
 
   // Talk on the board. With `to` it is an explicit ask and reaches those Agents like a room message; with none it is read
   // by whoever reads the board, and is also the sender's own line.
-  say(agentID: string, name: typeof BOARD | typeof BOARD_ALL, text: string, to: string[] | undefined, via: string | null, idempotencyKey?: string): Message {
+  say(agentID: string, name: typeof BOARD | typeof BOARD_ALL, text: string, to: string[] | undefined, via: string | null, idempotencyKey?: string, wake = false): Message {
     const board = this.resolve(agentID, name)
     const now = this.clock()
     // The bounds of a room message: the rate per sender, at most a room's members named, and only Agents who read this board.
@@ -79,7 +79,7 @@ export class BoardService {
       if (existing) return this.message(existing)
     }
     const msg = this.repo.transaction(() => {
-      const row: MessageRow = { id: messageID(), subspace_id: board.id, seq: this.repo.nextMessageSeq(board.id), sender: agentID, kind: "say", text, to_members: to?.length ? JSON.stringify(to) : null, idempotency_key: idempotencyKey ?? null, created_at: now, via, status_item: null }
+      const row: MessageRow = { id: messageID(), subspace_id: board.id, seq: this.repo.nextMessageSeq(board.id), sender: agentID, kind: "say", text, to_members: to?.length ? JSON.stringify(to) : null, idempotency_key: idempotencyKey ?? null, created_at: now, via, status_item: null, wake: wake && to?.length && via !== "port" ? 1 : null }
       this.repo.insertMessage(row)
       this.ledger.append({ type: "board.message", actor: agentID, subject_kind: "subspace", subject_id: board.id, now, payload: { message_id: row.id, seq: row.seq, to: to ?? null, length: text.length, ...(via ? { via } : {}) } })
       for (const r of to ?? []) if (r !== agentID && r !== LOCAL_PRINCIPAL_ID) this.dispatch.create(r, { text, mode: "queue" }, agentID, { kind: "message", subspace_id: board.id, ref: row.id })

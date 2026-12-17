@@ -603,6 +603,7 @@ export class SqliteRepository implements Repository {
     const msg = cols("subspace_message")
     if (!msg.has("via")) this.db.exec(`ALTER TABLE subspace_message ADD COLUMN via TEXT`)
     if (!msg.has("status_item")) this.db.exec(`ALTER TABLE subspace_message ADD COLUMN status_item TEXT`)
+    if (!msg.has("wake")) this.db.exec(`ALTER TABLE subspace_message ADD COLUMN wake INTEGER`)
     if (!cols("agent").has("session_ended_at")) this.db.exec(`ALTER TABLE agent ADD COLUMN session_ended_at INTEGER`)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS port_job (
@@ -1236,7 +1237,7 @@ export class SqliteRepository implements Repository {
   }
 
   insertMessage(row: MessageRow): void {
-    this.db.prepare(`INSERT INTO subspace_message (id, subspace_id, seq, sender, kind, text, to_members, idempotency_key, created_at, via, status_item) VALUES (@id, @subspace_id, @seq, @sender, @kind, @text, @to_members, @idempotency_key, @created_at, @via, @status_item)`).run({ ...row, via: row.via ?? null, status_item: row.status_item ?? null, text: this.seal(`msg|${row.id}`, row.text) })
+    this.db.prepare(`INSERT INTO subspace_message (id, subspace_id, seq, sender, kind, text, to_members, idempotency_key, created_at, via, status_item, wake) VALUES (@id, @subspace_id, @seq, @sender, @kind, @text, @to_members, @idempotency_key, @created_at, @via, @status_item, @wake)`).run({ ...row, via: row.via ?? null, status_item: row.status_item ?? null, wake: row.wake ?? null, text: this.seal(`msg|${row.id}`, row.text) })
   }
 
   nextMessageSeq(subspaceID: string): number {

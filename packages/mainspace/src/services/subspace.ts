@@ -371,7 +371,7 @@ export class SubspaceService {
     const to = req.to ? [...new Set(this.resolveMany(req.to, { activeOnly: false }).map((a) => a.id))] : undefined
     if (to) for (const t of to) if (!this.isActiveMember(id, t)) throw err("NOT_MEMBER", 400, { member: t })
     return this.repo.transaction(() => {
-      const msg: MessageRow = { id: messageID(), subspace_id: id, seq: this.repo.nextMessageSeq(id), sender: sender.member, kind: "say", text: req.text, to_members: to ? JSON.stringify(to) : null, idempotency_key: req.idempotency_key ?? null, created_at: now, via, status_item: null }
+      const msg: MessageRow = { id: messageID(), subspace_id: id, seq: this.repo.nextMessageSeq(id), sender: sender.member, kind: "say", text: req.text, to_members: to ? JSON.stringify(to) : null, idempotency_key: req.idempotency_key ?? null, created_at: now, via, status_item: null, wake: req.wake && via !== "port" && row.kind !== "self" ? 1 : null }
       this.repo.insertMessage(msg)
       // A Port writing as its thread does not mark the room read for the thread.
       if (via !== "port") this.repo.advanceRead(id, sender.member, msg.seq)

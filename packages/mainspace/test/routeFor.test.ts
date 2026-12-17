@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 import { routeFor, type RouteFacts } from "../src/services/port.js"
 
 // LLD 16 §7.1: where a new dispatch for an Agent goes. Pure.
-const idle: RouteFacts = { enabled: true, workerAlive: true, kind: "message", messageKind: "say", via: null, continuous: false, waiting: false, steerable: false, explicit: true, severe: false, answering: false, portRun: 0, reask: false }
+const idle: RouteFacts = { enabled: true, workerAlive: true, kind: "message", messageKind: "say", via: null, continuous: false, waiting: false, steerable: false, explicit: true, severe: false, answering: false, portRun: 0, reask: false, wakeAsked: false }
 
 it("sends an explicit ask to an idle thread to its Port, and leaves a thread that is reading or steerable alone", () => {
   expect(routeFor(idle)).toBe("port")
@@ -38,4 +38,9 @@ it("sends an ask again after the Port answered to the thread itself, but never o
   expect(routeFor({ ...idle, reask: true, via: "port" })).toBe("port")
   expect(routeFor({ ...idle, reask: true, explicit: false })).toBe("sweep")
   expect(routeFor({ ...idle, reask: true, waiting: true })).toBe("direct")
+  // §19.9: the sender asked for the thread itself (`wake: true`): no Port job; never from a Port, never without naming it.
+  expect(routeFor({ ...idle, wakeAsked: true })).toBe("thread")
+  expect(routeFor({ ...idle, wakeAsked: true, via: "port" })).toBe("port")
+  expect(routeFor({ ...idle, wakeAsked: true, explicit: false })).toBe("sweep")
+  expect(routeFor({ ...idle, wakeAsked: true, workerAlive: false })).toBe("direct")
 })

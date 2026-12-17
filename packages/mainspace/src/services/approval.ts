@@ -107,7 +107,7 @@ export class ApprovalService {
       }
     }
     const to = Array.isArray(payload.to) ? payload.to as string[] : undefined
-    const m = board.say(actor.agentID, which, payload.text as string, to, actor.via ?? null, payload.idempotency_key as string | undefined)
+    const m = board.say(actor.agentID, which, payload.text as string, to, actor.via ?? null, payload.idempotency_key as string | undefined, payload.wake === true)
     const receipt = { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
     // A thread's own word on the board closes its items there, as in a room.
     this.port?.threadSaid(actor.agentID, id, m.message_id, actor.via ?? null)

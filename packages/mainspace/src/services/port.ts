@@ -66,6 +66,8 @@ export interface RouteFacts {
   // §7.1 (owner, 2026-12-16): the sender asked this thread here within the hour, the thread's Port answered, and the
   // sender asks again: the Port's answer was not enough, so this goes to the thread itself.
   reask: boolean
+  // §19.9 (owner, 2026-12-17): the sender sent this with `wake: true`, naming the thread: it needs the thread itself.
+  wakeAsked: boolean
 }
 // §7.12: after this many messages between Ports alone, both stop; the next one waits for its thread.
 export const PORT_EXCHANGE_MAX = 4
@@ -77,7 +79,7 @@ export function routeFor(f: RouteFacts): Route {
   if (!f.workerAlive) return "direct"
   if (f.kind !== "message") return "port"
   if (f.via === "port" && f.portRun > PORT_EXCHANGE_MAX) return "sweep"
-  if (f.explicit && f.reask && f.via !== "port") return "thread"
+  if (f.explicit && (f.reask || f.wakeAsked) && f.via !== "port") return "thread"
   if (f.explicit || f.severe) return "port"
   // A message a Port wrote goes to the recipient's Port, never straight to a thread; a sweep from a thread waits for a turn.
   return f.via === "port" ? "port" : "sweep"
@@ -262,6 +264,7 @@ export class PortService {
         const own = this.repo.latestMessages(row.subspace_id, "say", 40, message.seq - 1).reverse().find(m => m.sender === agent.id)
         return own !== undefined && !own.via && now - own.created_at < HOUR && this.repo.findPortRoute(own.id, row.sender)?.route === "port"
       })(),
+      wakeAsked: message?.wake === 1 && !message.via,
       severe: (message?.text ?? "").split("\n", 1)[0]!.trim() === SEVERITY_MARK && this.severeAllowed(message!, now),
       reask: (() => {
         // Asked again with the thread's handle (to): an unaddressed follow-up is a new question, for the Port.
@@ -298,7 +301,7 @@ export class PortService {
     const route = routeFor(facts)
     if (route === "direct") return
     const now = this.clock()
-    if (route === "thread") { this.reasked(row, message!, agent, now); return }
+    if (route === "thread") { this.reasked(row, message!, agent, now, facts.wakeAsked ? "asked for you yourself, not your port: see the room" : undefined); return }
     this.repo.transaction(() => {
       if (route === "sweep") { this.repo.insertPortRoute({ dispatch_id: row.id, agent_id: agent.id, job_id: null, route, message_id: message?.id ?? null, explicit: 0, created_at: now }); return }
       const room = row.subspace_id ? this.repo.getSubspace(row.subspace_id) : undefined
@@ -315,11 +318,11 @@ export class PortService {
 
   // §7.1 (owner, 2026-12-16): an ask again after the Port answered goes to the thread as an item, with no Port job; the
   // asker limit (§7.6) still decides whether it wakes the thread.
-  private reasked(row: DispatchRow, message: MessageRow, agent: AgentRow, now: number): void {
+  private reasked(row: DispatchRow, message: MessageRow, agent: AgentRow, now: number, need = "asked again after your port's answer: see the room"): void {
     const room = row.subspace_id!
     const item = this.repo.transaction(() => {
       this.repo.insertPortRoute({ dispatch_id: row.id, agent_id: agent.id, job_id: null, route: "port", message_id: message.id, explicit: 1, created_at: now })
-      return this.addItem({ id: null, agent_id: agent.id }, room, { kind: "answer", need: "asked again after your port's answer: see the room", message_ids: [message.id] }, [], now)
+      return this.addItem({ id: null, agent_id: agent.id }, room, { kind: "answer", need, message_ids: [message.id] }, [], now)
     })
     if (!item) return
     try { this.dispatch.markDelivered(row.id, agent.id, "port") } catch { /* delivered meanwhile */ }

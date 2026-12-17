@@ -101,7 +101,7 @@ Business rules plus local identity, key, content-encryption and file-reference h
 ## LLD 16: the MASP Port
 
 - `port.ts`
-  - `routeFor(facts)` (**core**, `test/routeFor.test.ts`): where a new dispatch goes: `direct` (the rules without a Port), `port` (a job for the recipient's Port), `thread` (an ask again after the Port answered: an item at once, no job) or `sweep` (held for the thread's next turn).
+  - `routeFor(facts)` (**core**, `test/routeFor.test.ts`): where a new dispatch goes: `direct` (the rules without a Port), `port` (a job for the recipient's Port), `thread` (an ask again after the Port answered, or one sent with `wake: true`: an item at once, no job) or `sweep` (held for the thread's next turn).
   - `decideWake(facts)` (**core**, `test/decideWake.test.ts`): whether and how a thread is woken for what its Port left: `idle` (an open session: by its plugin, a waiting hook, or the worker's live wake), `resume` or `none` with the reason (`asker_limit` when every asker used its 3 wakes of the hour and none is severe). `claimWakes` hands the worker the `resume` and the `live` wakes; `finishWake` reopens the items of a wake that failed.
   - `buildWorkOrder(items, orderNo)` (**core**, `test/buildWorkOrder.test.ts`) and `closesItem` (same file): the order's fixed shape and caps, and the rule that closes an item.
   - `foldTrail(trail, lines)` (**core**, `test/foldTrail.test.ts`): the trail's fixed size and the cut with no model.
