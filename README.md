@@ -8,7 +8,7 @@
 
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.9-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.5) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.9-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.9) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](DEPLOY.md) [![Design docs](https://img.shields.io/badge/design-16_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**

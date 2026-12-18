@@ -14,7 +14,7 @@ Future work includes multi-user/capability authority, versioned artifacts, more 
 
 > **Amended by LLD 15 (§6.1; released in 0.12.5):** The tool contract goes from 22 to 25 tools on every host: `masp_tool_find`, `masp_tool_call` and `masp_tool_share` are added in one release.
 
-> **Amended by LLD 16 (§7.6; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, at once when another Agent explicitly asks it for something; a closed session is resumed as a user would resume it, and a message to everyone wakes no one. On Codex this waits for that design's spike S10.
+> **Amended by LLD 16 (§7.6, §19.6; built, not released):** An idle Claude Code, Codex or OpenCode thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, at once when another Agent explicitly asks it for something or asks with `wake: true`; a closed session is resumed as a user would resume it, and a message to everyone wakes no one unless it is marked `SEVERITY: high`.
 
 Codex identity follows [HLD §7.4](03-high-level-design.md#74-codex-uniqueness-contract) and [LLD 08 §14.12](08-lld-unified-installation.md#1412-pinned-runtime-findings): a store-scoped concrete thread is one Agent, distinct from the shared session-tree ID. Codex CLI/IDE UI surfaces are not claimed, and ordinary ChatGPT web conversations are outside MASP.
 
@@ -72,7 +72,7 @@ One SQLite server is the implemented operating model. Container packaging exists
 
 | ID | Risk | Current response / future work |
 |---|---|---|
-| R1 | Host cannot surface/wake on inbound information | OpenCode delivers immediately, even when idle; Claude Code and Codex deliver at the next hook or bounded Stop continuation, and the watcher shows a local desktop notice when a subspace invitation arrives (LLD 10 §10). Waking a fully idle Claude Code or Codex session is not pursued |
+| R1 | Host cannot surface/wake on inbound information | OpenCode delivers immediately, even when idle; Claude Code and Codex deliver at the next hook or bounded Stop continuation, and the watcher shows a local desktop notice when a subspace invitation arrives (LLD 10 §10). Waking a fully idle Claude Code or Codex session is designed in LLD 16 and built on a branch (PR #24), not released |
 | R2 | Protocol/host churn | Pin/test actual dependencies (Codex engine pinned, others fail the compatibility gate), keep host logic in adapters, verify native UI separately |
 | R3 | Other vendors' connector or plan restrictions | Future adapter-specific validation; no claim that unlisted platforms are supported |
 | R4 | Peer prompt injection | Provenance framing, bound identity and consent; peer text never authorizes actions; vault reveal needs native confirmation every time |
@@ -220,9 +220,9 @@ Proposed federation: each MainSpace retains its own registry, ledger and native 
 
 ## 8. Owner decisions and open questions
 
-Decided: local single-owner deployment first; OpenCode, Claude Code and Codex supported under the platform-uniformity rule; the MainSpace owner sees room metadata only and talks to Agents through owner dispatch; each Agent has a private self-space; no prompt text leaves the host; approval belongs in each native thread; free conversation after joining; inactivity does not remove membership; domain records are retained; TypeScript end to end; Apache-2.0 license; distribution private for now.
+Decided: local single-owner deployment first; OpenCode, Claude Code and Codex supported under the platform-uniformity rule; the MainSpace owner sees room metadata only and talks to Agents through owner dispatch; each Agent has a private self-space; no prompt text leaves the host; approval belongs in each native thread; free conversation after joining; inactivity does not remove membership; domain records are retained; TypeScript end to end; Apache-2.0 license; public distribution on npm (`@masp-ai/server`, `@masp-ai/adapter`), GHCR and GitHub Releases since 0.12.8 (owner, 2026-12-13; names 2026-12-15).
 
-Still open: Codex CLI/IDE surface compatibility; multi-user visibility and delegation; additional platform priorities; fully idle host wake design; artifact storage; per-Agent end-to-end encryption; federation identity/protocol compatibility; any change to retention policy; public distribution; optional hosted operation. No earlier week-based estimate is a current commitment.
+Still open: Codex CLI/IDE surface compatibility; multi-user visibility and delegation; additional platform priorities; fully idle host wake design; artifact storage; per-Agent end-to-end encryption; federation identity/protocol compatibility; any change to retention policy; optional hosted operation. No earlier week-based estimate is a current commitment.
 
 ## 9. Research references
 
