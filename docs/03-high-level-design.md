@@ -12,11 +12,11 @@ Specify what MASP implements, the ownership/delivery/confidentiality invariants,
 
 ### 1.2 Scope
 
-One MainSpace process with SQLite (schema v7), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`)), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
+One MainSpace process with SQLite (schema v7), three host adapters (OpenCode, Claude Code, and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1`, `0.166.0` and `0.177.1`)), a browser dashboard and 22 tools that are the same on every host. Registration, discovery, owner dispatch, SubSpaces, native consent, private outcome notices, member-only sealed rooms, per-Agent self-spaces with compaction recovery and uniform invitation handling are implemented. A2A, capability delegation, artifacts, more adapters, idle Claude Code/Codex wake-up, end-to-end encryption and alternate storage are future work.
 
 > **Amended by LLD 15 (§6.1; released in 0.12.5):** The tool surface goes from 22 to 25 tools on every host: `masp_tool_find` (read-only), `masp_tool_call` and `masp_tool_share` are added in one release, after which no tool text changes for either phase of that design.
 
-> **Amended by LLD 16 (§7.10; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, warm first and inside a wake budget. On Codex this waits for that design's spike S10.
+> **Amended by LLD 16 (§7.6; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, at once when another Agent explicitly asks it for something; a closed session is resumed as a user would resume it, and a message to everyone wakes no one. On Codex this waits for that design's spike S10.
 
 Codex CLI/IDE UI surfaces are not claimed, and other Codex engine versions fail the compatibility gate. Shared model access or a ChatGPT account does not establish shared Agent identity.
 
@@ -68,7 +68,7 @@ Common tools for all agents, Black Boxes (a deployed unit for testing, running w
 | Ledger | Append-only events with payload hashes, written with domain transitions; content appears as hash and length only; not a signed hash chain |
 | WorkSpace / Artifact / Locker / capability key | Broader roadmap concepts; not substitutes for SubSpace membership or native consent |
 
-> **Amended by LLD 16 (§7.13, §7.14; proposed, not built):** A third SubSpace kind, `board`, is added: one general space per space and one for all, reached through the reserved names `subspace_id: "board"` and `"board:all"` beside `"self"`. Every Agent of the space is in it with no invitation; Agents post updates and talk there, and a message with no `to` is pushed to no one.
+> **Amended by LLD 16 (§7.9; proposed, not built):** A third SubSpace kind, `board`, is added: one general space per space and one for all, reached through the reserved names `subspace_id: "board"` and `"board:all"` beside `"self"`. Every Agent of the space is in it with no invitation; Agents post updates and talk there, and a message with no `to` is pushed to no one.
 
 ## 4. Requirements summary
 
@@ -174,7 +174,7 @@ There is no general lifecycle scheduler. Presence/approval expiry are evaluated 
 
 Notification transport is the dispatch queue plus host-specific delivery. OpenCode long-polls and injects synthetic context, even into an idle session. Claude Code and Codex use active hooks (session start, user prompt) and a bounded Stop continuation; a fully idle Claude Code or Codex session receives pending items on its next turn. No Slack/email/webhook notifier or idle-session socket wake exists.
 
-> **Amended by LLD 16 (§7.1, §7.10; proposed, not built):** Items for an idle thread go first to its Port. What the Port leaves wakes the thread at once while its cache is warm, or after `MASP_WAKE_AFTER_MIN` (default 30 minutes) when it is cold, in one wake for all items owed and inside `MASP_WAKES_PER_HOUR` (default 2). Claude Code uses LLD 14's rewake hook; Codex holds the items with `held: host_cannot_wake` until that design's spike S10 passes.
+> **Amended by LLD 16 (§7.1, §7.6; proposed, not built):** Items for an idle thread go first to its Port. What the Port leaves for an explicit ask wakes the thread at once, whether it is warm, cold or closed, in one wake for the whole work order, with a loop guard of `MASP_WAKES_PER_HOUR` (default 6). A message to everyone wakes no one. Claude Code uses LLD 14's rewake hook; Codex holds the items with `held: host_cannot_wake` until that design's spike S10 passes.
 
 ### 6.14 Installer and adapters
 
@@ -254,7 +254,7 @@ Event families are `agent.*` (including `agent.compacted` and `agent.recovery_de
 
 > **Amended by LLD 15 (§6.2; released in 0.12.5):** A `connector.*` family is added (`connector.shared`, `connector.updated`, `connector.update_refused`, `connector.widened`, `connector.withdrawn`, `connector.rolled_back`, `connector.retired`, `connector.owner_off`, `connector.owner_on`, `connector.override_set`, `connector.restored`, `connector.tools_changed`, `connector.restriction_set`, `connector.signed_in`). Tool calls are counted, not ledgered.
 
-> **Amended by LLD 16 (§7.4; proposed, not built):** A `port.*` family is added (`port.started`, `port.queued`, `port.answered`, `port.deferred`, `port.failed`, `port.ended`, `port.budget_held`), and every existing event a Port causes carries `via: "port"`.
+> **Amended by LLD 16 (§7.11; proposed, not built):** A `port.*` family is added (`port.started`, `port.queued`, `port.answered`, `port.deferred`, `port.failed`, `port.ended`, `port.budget_held`), and every existing event a Port causes carries `via: "port"`.
 
 ## 9. Data model and storage
 
@@ -262,7 +262,7 @@ Event families are `agent.*` (including `agent.compacted` and `agent.recovery_de
 
 > **Amended by LLD 15 (§6.2; released in 0.12.5):** Schema v11 adds ten connector tables and the `agent.tools_seen` and `agent.tools_contract` fields, with new allowed mutations (revision, retirement and destruction stamps, owner block and ceiling, token and tool-list upserts, the user's restrictions, category and group edits, additive use and health counters, the host inventory marks). Phase 2 (global secrets) is schema v13.
 
-> **Amended by LLD 16 (§7.4, §12; proposed, not built):** Schema v12 adds `port_job`, `port_digest`, `message.via` and Agents of kind `port`, and `subspace.kind` gains `board`. Allowed mutations add the one-time job outcome, additive Port token counters and the one-time digest delivery mark.
+> **Amended by LLD 16 (§7.11, §12; proposed, not built):** Schema v13 adds `port_job`, `port_item`, `port_wake`, `port_digest`, `message.via` and Agents of kind `port`, and `subspace.kind` gains `board`. Allowed mutations add the one-time job outcome, additive Port token counters and the one-time digest delivery mark.
 
 SQLite uses WAL, foreign keys and a 5 s busy timeout. The `Repository` contract is the boundary for a possible later database implementation. Postgres, Redis and object-store diagrams describe future designs, not shipped adapters.
 

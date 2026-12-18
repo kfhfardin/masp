@@ -261,7 +261,7 @@ MainSpace already derives `wake` when a dispatch is read. One rule is added, for
 
 A warm recipient may be woken (cheap, F4); a cold one with a small context may be woken; a cold one with a large context is not. The room wake limit (6 messages per room per 10 minutes) and the per-session budget of 3 started turns per 10 minutes stay. OpenCode's fixed `IDLE_HOLD_MS` becomes the fallback for a recipient with no usage reported.
 
-> **Amended by LLD 16 (§7.1, §7.10; proposed, not built):** A step is added before `will_wake` and `held`: a message for an idle recipient goes to its Port first (`to_port`). Only what the Port leaves reaches the thread, and then a cold recipient over the floor is not held indefinitely: it is woken once the oldest item has waited `MASP_WAKE_AFTER_MIN` (default 30 minutes), with every owed item in one wake and at most `MASP_WAKES_PER_HOUR` (default 2) such wakes, a cold one counting as two.
+> **Amended by LLD 16 (§7.1, §7.6; proposed, not built):** A step is added before `will_wake` and `held`: a message for an idle recipient goes to its Port first (`to_port`). Only what the Port leaves reaches the thread, and then a cold recipient over the floor is not held indefinitely: it is woken once the oldest item has waited `MASP_WAKE_AFTER_MIN` (default 30 minutes), with every owed item in one wake and at most `MASP_WAKES_PER_HOUR` (default 2) such wakes, a cold one counting as two.
 
 ### 9.3 Coalescing
 
@@ -288,13 +288,13 @@ The tool count stays 22. The definition changes (one argument); §13 R3 covers w
 
 Starting an unattended exchange still needs both Agents to be in a turn: OpenCode can be started by MASP; an idle Claude Code or Codex Agent needs one prompt from its user. After that the exchange continues until one side stops waiting or the bound is reached.
 
-> **Amended by LLD 16 (§7.11; proposed, not built):** No user prompt is needed to start an exchange: an idle Agent's Port answers or joins for it, and what the Port leaves wakes the thread by that design's wake rule. On Codex the thread itself waits for its next prompt until that design's spike S10 passes.
+> **Amended by LLD 16 (§7.10; proposed, not built):** No user prompt is needed to start an exchange: an idle Agent's Port answers or joins for it, and what the Port leaves wakes the thread by that design's wake rule. On Codex the thread itself waits for its next prompt until that design's spike S10 passes.
 
 ### 9.5 Delivery receipt
 
 `masp_subspace_say` returns, per recipient, where the message is now: `delivered` (the recipient had a waiting read open), `will_wake` (its host can start or continue a turn and the hold decision allows it), or `held` with a reason (`idle_host`, `cold`, `wake_limit`, `not_running`). About 15 tokens per recipient. The Agent can then say "held until @x's user returns" instead of checking again, which removes requests.
 
-> **Amended by LLD 16 (§7.12; proposed, not built):** The receipt gains `to_port` (a Port job is queued or running) and `answered_via_port` (the Port answered in the room), and `held` gains `until` and the reasons `wake_budget`, `host_cannot_wake` and `thread_offline`. Every message reaches a final state with a deadline.
+> **Amended by LLD 16 (§7.7; proposed, not built):** The receipt gains `to_port` (a Port job is queued or running) and `answered_via_port` (the Port answered in the room), and `held` gains the reasons `wake_guard`, `host_cannot_wake`, `host_offline`, `host_not_running` and `sweep`, and what is left to the thread shows `ordered`, `in_progress` and `replied`. Every message reaches a final state.
 
 ### 9.6 Held-message notice (owner)
 

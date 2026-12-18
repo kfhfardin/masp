@@ -60,6 +60,10 @@ export const DENIED_RETRY_MS = 10 * 60_000
 // How many of a room's newest messages are scanned for shared file references.
 const SHARED_FILE_SCAN = 200
 
+// LLD 16 §7.3: MASP's own record of a thread's steps lives in its self-space for its Port. The thread is not shown it:
+// it would only pay to read what it already did.
+export const HIDDEN_SELF_FIELDS: ReadonlySet<string> = new Set(["trail_recent", "trail_summary"])
+
 export class SubspaceService {
   private consent: (room: string, agent: string) => boolean = () => true
   requireConsent(check: (room: string, agent: string) => boolean): void { this.consent = check }
@@ -168,27 +172,31 @@ export class SubspaceService {
   // Without `sinceSeq` a member gets what it has not read yet (every message already returned to it, and its own, is skipped),
   // so reading a room twice does not return the thread twice; `sinceSeq` 0 is the whole thread. A self-space always starts at 0:
   // after a compaction the Agent re-reads all of its own notes.
-  read(id: string, callerID: string, sinceSeq?: number, limit = 50, via: "tool.read" | "tool.wait" = "tool.read"): SubspaceView {
+  // `peek`: a read by the Agent's Port (LLD 16 §7.11) moves nothing of the thread's own: no read cursor, no delivery.
+  read(id: string, callerID: string, sinceSeq?: number, limit = 50, via: "tool.read" | "tool.wait" = "tool.read", peek = false): SubspaceView {
     const row = this.visible(id, callerID)
     if (callerID === LOCAL_PRINCIPAL_ID) return { ...this.summary(row, undefined), fields: [], messages: [], secrets: [], invitations: [], requests: [], next_seq: this.repo.nextMessageSeq(id), shared_files: [], content_private: true }
     const m = this.repo.getMember(id, callerID)
     if (!m) throw err("NOT_MEMBER", 403, { subspace: this.summary(row, callerID), hint: "masp_subspace_request" })
     if (callerID !== LOCAL_PRINCIPAL_ID && !this.consent(id, callerID)) throw err("USER_APPROVAL_REQUIRED", 403)
     const maxSeq = m.ended_at !== null ? (m.ended_seq ?? 0) : undefined
-    const messages = this.repo.listMessages(id, sinceSeq ?? (row.kind === "self" ? 0 : m.last_read_seq), limit, maxSeq)
-    const last = messages[messages.length - 1]
-    if (m.ended_at === null) {
+    const listed = this.repo.listMessages(id, sinceSeq ?? (row.kind === "self" ? 0 : m.last_read_seq), limit, maxSeq)
+    const last = listed[listed.length - 1]
+    // LLD 16 §7.7: a status entry is replaced in the view by a later one for the same item; the history keeps them all.
+    const current = listed.some((x) => x.status_item) ? this.repo.latestStatusSeqs(id) : undefined
+    const messages = current ? listed.filter((x) => !x.status_item || current.has(x.seq)) : listed
+    if (m.ended_at === null && !peek) {
       this.repo.transaction(() => {
         if (last && last.seq > m.last_read_seq) {
           this.repo.advanceRead(id, callerID, last.seq)
           this.ledger.append({ type: "subspace.read", actor: callerID, subject_kind: "subspace", subject_id: id, now: this.clock(), payload: { through_seq: last.seq } })
         }
-        if (callerID !== LOCAL_PRINCIPAL_ID) this.dispatch.deliverPendingFor(callerID, id, via, messages.map((m) => m.id))
+        if (callerID !== LOCAL_PRINCIPAL_ID) this.dispatch.deliverPendingFor(callerID, id, via, listed.map((m) => m.id))
       })
     }
     return {
       ...this.summary(this.repo.getSubspace(id)!, callerID),
-      fields: m.ended_at === null ? this.repo.listFields(id).map((f) => this.field(f)) : [],
+      fields: m.ended_at === null ? this.repo.listFields(id).filter((f) => !(row.kind === "self" && HIDDEN_SELF_FIELDS.has(f.name))).map((f) => this.field(f)) : [],
       messages: messages.map((x) => this.message(x)),
       secrets: m.ended_at === null ? this.repo.listSecrets(id).map((s) => this.secretRef(s)) : [],
       invitations: m.ended_at === null && m.role === "owner" ? this.repo.listInvitations(id).map((i) => this.invitation(i)) : [],
@@ -200,15 +208,15 @@ export class SubspaceService {
 
   // masp_subspace_read for an Agent: only the unread messages and what needs it to act, unless it asks for details. Its own
   // self-space is always whole: that is where it recovers its state after a compaction.
-  readForAgent(id: string, callerID: string, sinceSeq: number | undefined, limit: number, details: boolean, via: "tool.read" | "tool.wait" = "tool.read"): SubspaceView | SubspaceReadCompact {
-    const view = this.read(id, callerID, sinceSeq, limit, via)
+  readForAgent(id: string, callerID: string, sinceSeq: number | undefined, limit: number, details: boolean, via: "tool.read" | "tool.wait" = "tool.read", peek = false): SubspaceReadCompact | SubspaceView {
+    const view = this.read(id, callerID, sinceSeq, limit, via, peek)
     if (details || view.kind === "self") return view
     const pending = <T extends { state: string }>(list: T[]) => list.filter((x) => x.state === "pending")
     const invitations = pending(view.invitations), requests = pending(view.requests)
     const waiting = view.secrets.filter((s) => s.state === "waiting" && s.for === callerID).map((s) => s.name)
     return {
       subspace_id: view.subspace_id, purpose: view.purpose, state: view.state, relation: view.relation, message_count: view.message_count,
-      messages: view.messages.map((m) => ({ seq: m.seq, from: m.sender_handle, kind: m.kind, text: m.text, ...(m.to?.length ? { to: m.to.map((t) => this.handleOf(t)) } : {}), ...(m.files?.length ? { files: m.files } : {}) })),
+      messages: view.messages.map((m) => ({ seq: m.seq, from: m.sender_handle, kind: m.kind, text: m.text, ...(m.to?.length ? { to: m.to.map((t) => this.handleOf(t)) } : {}), ...(m.files?.length ? { files: m.files } : {}), ...(m.via ? { via: m.via } : {}) })),
       next_seq: view.next_seq,
       ...(view.close_note ? { close_note: view.close_note } : {}),
       ...(waiting.length ? { waiting_secrets: waiting } : {}),
@@ -304,7 +312,7 @@ export class SubspaceService {
 
   private selfContext(agentID: string): SelfContext {
     const row = this.resolveSelf(agentID)
-    const fields = this.repo.listFields(row.id)
+    const fields = this.repo.listFields(row.id).filter((f) => !HIDDEN_SELF_FIELDS.has(f.name))
     const vault = this.liveVault(row.id)
     const out: SelfContext = { subspace_id: row.id, notes: this.repo.countMessages(row.id, "say"), fields: fields.map((f) => f.name), vault: vault.map((v) => v.name) }
     const pending = this.repo.pendingCompaction(agentID)
@@ -344,7 +352,7 @@ export class SubspaceService {
 
   // ---- say, fields, secrets
 
-  say(id: string, req: SayRequest): Message {
+  say(id: string, req: SayRequest, via: string | null = null): Message {
     if (req.agent_id === LOCAL_PRINCIPAL_ID) throw err("CONTENT_PRIVATE", 403)
     const row = this.visible(id, req.agent_id)
     if (row.closed_at !== null) throw err("CLOSED", 409)
@@ -363,10 +371,11 @@ export class SubspaceService {
     const to = req.to ? [...new Set(this.resolveMany(req.to, { activeOnly: false }).map((a) => a.id))] : undefined
     if (to) for (const t of to) if (!this.isActiveMember(id, t)) throw err("NOT_MEMBER", 400, { member: t })
     return this.repo.transaction(() => {
-      const msg: MessageRow = { id: messageID(), subspace_id: id, seq: this.repo.nextMessageSeq(id), sender: sender.member, kind: "say", text: req.text, to_members: to ? JSON.stringify(to) : null, idempotency_key: req.idempotency_key ?? null, created_at: now }
+      const msg: MessageRow = { id: messageID(), subspace_id: id, seq: this.repo.nextMessageSeq(id), sender: sender.member, kind: "say", text: req.text, to_members: to ? JSON.stringify(to) : null, idempotency_key: req.idempotency_key ?? null, created_at: now, via, status_item: null, wake: req.wake && via !== "port" && row.kind !== "self" ? 1 : null }
       this.repo.insertMessage(msg)
-      this.repo.advanceRead(id, sender.member, msg.seq)
-      this.ledger.append({ type: "subspace.message", actor: sender.member, subject_kind: "subspace", subject_id: id, now, payload: { message_id: msg.id, seq: msg.seq, kind: "say", to: to ?? null, text_hash: hash(req.text), length: req.text.length } })
+      // A Port writing as its thread does not mark the room read for the thread.
+      if (via !== "port") this.repo.advanceRead(id, sender.member, msg.seq)
+      this.ledger.append({ type: "subspace.message", actor: sender.member, subject_kind: "subspace", subject_id: id, now, payload: { message_id: msg.id, seq: msg.seq, kind: "say", to: to ?? null, text_hash: hash(req.text), length: req.text.length, ...(via ? { via } : {}) } })
       this.fanOut(row, msg, to)
       if (isProgress(req.text)) this.pace(id, "progress")
       return this.message(msg)
@@ -796,7 +805,7 @@ export class SubspaceService {
   }
 
   private message(m: MessageRow): Message {
-    return { message_id: m.id, subspace_id: m.subspace_id, seq: m.seq, sender: m.sender, sender_handle: m.kind === "system" ? "MASP" : this.handleOf(m.sender), kind: m.kind, text: m.text, to: m.to_members ? (JSON.parse(m.to_members) as string[]) : null, created_at: m.created_at, files: m.kind === "say" ? fileReferences(m.text) : [] }
+    return { message_id: m.id, subspace_id: m.subspace_id, seq: m.seq, sender: m.sender, sender_handle: m.kind === "system" ? "MASP" : this.handleOf(m.sender), kind: m.kind, text: m.text, to: m.to_members ? (JSON.parse(m.to_members) as string[]) : null, created_at: m.created_at, files: m.kind === "say" ? fileReferences(m.text) : [], ...(m.via ? { via: m.via } : {}) }
   }
 
   private field(f: FieldRow): Field {

@@ -41,7 +41,8 @@ export class ConnectorCalls {
   useSignIns(signIns: ConnectorSignIns): void { this.signIns = signIns }
 
   /** One `masp_tool_call` by one Agent. */
-  async call(agent: AgentRow, req: CallRequest): Promise<CallOutcome> {
+  // `via: "port"` (LLD 16 §7.4): a Port calls only a tool its connector marks read-only; anything else is its thread's.
+  async call(agent: AgentRow, req: CallRequest, via?: "port"): Promise<CallOutcome> {
     const found = this.catalog.resolve(agent).find((r) => r.connector.name === req.connector)
     if (!found) return { status: "refused", error: "CONNECTOR_NOT_AVAILABLE", hint: "You have no common tool of this name. masp_tool_find shows what you have." }
     const { connector, revision } = found
@@ -83,6 +84,9 @@ export class ConnectorCalls {
         this.catalog.recordTools(connector.key, revision.revision, tools)
         tool = tools.find((t) => t.name === req.tool)
       } catch { /* the call below reports the connector's state */ }
+    }
+    if (via === "port" && (tool?.annotations as { readOnlyHint?: unknown } | undefined)?.readOnlyHint !== true) {
+      return { status: "refused", error: "PORT_READ_ONLY", hint: "A port calls only tools the connector marks read-only. Leave this for the thread as an item that names the tool." }
     }
     if (!tool) return { status: "refused", error: "TOOL_NOT_FOUND", hint: `${connector.name} has: ${tools.slice(0, 12).map((t) => t.name).join(", ")}${tools.length > 12 ? `, and ${tools.length - 12} more` : ""}.` }
     const args = req.arguments ?? {}

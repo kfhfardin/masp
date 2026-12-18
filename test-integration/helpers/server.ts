@@ -94,7 +94,7 @@ export async function startServer(opts: { dataDir?: string; port?: number; env?:
   const port = opts.port ?? (await freePort())
   const proc = spawn(process.execPath, [CLI, "serve"], {
     // Automatic sharing at registration (LLD 15 D19) is off unless a test asks for it: the others prove what an Agent shares itself.
-    env: { ...process.env, MASP_DATA_DIR: dataDir, MASP_PORT: String(port), MASP_LOG_LEVEL: "warn", MASP_AUTO_SHARE: "off", MASP_KEY_STORE: "file", ...opts.env },
+    env: { ...process.env, MASP_DATA_DIR: dataDir, MASP_PORT: String(port), MASP_LOG_LEVEL: "warn", MASP_AUTO_SHARE: "off", MASP_PORTS: "off", MASP_KEY_STORE: "file", ...opts.env },
     stdio: ["ignore", "pipe", "pipe"],
   })
   const baseUrl = `http://127.0.0.1:${port}`

@@ -12,9 +12,9 @@ Supported hosts: OpenCode (in-process V2 plugin), Claude Code (hooks plus a loca
 |---|---|---|
 | OpenCode | 2.2.0 or newer | 2.2.0, 2.2.5 |
 | Claude Code | 2.1.316 or newer | 2.1.316, 2.1.318 |
-| Codex desktop (Windows; macOS found, not checked by hand) | engine 0.165.0 or newer (0.x) | 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0 |
+| Codex desktop (Windows; macOS found, not checked by hand) | engine 0.165.0 or newer (0.x) | 0.165.0-alpha.1.2, 0.166.0-alpha.5.1, 0.166.0, 0.177.1 |
 
-Support is a floor per host (`HOST_SUPPORT` in `@masp/shared`): a newer build or a prerelease is accepted and configured as untested (`doctor` reports `support: "untested"` for it); an older or unreadable one is refused. OpenCode and Claude Code have no ceiling. Codex has one, `maximumMajor`, the major of the newest tested engine: a newer major is refused for calls (`CODEX_VERSION_UNSUPPORTED`) and reported `incompatible` by setup and doctor, because Codex identity rests on per-call metadata whose meaning a new major could change without changing its shape. To lift it, verify the new engine end to end and add it to the tested list; the ceiling follows. CI parity runs the newest verified Codex engine (`0.166.0`, the latest stable build). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility check.
+Support is a floor per host (`HOST_SUPPORT` in `@masp/shared`): a newer build or a prerelease is accepted and configured as untested (`doctor` reports `support: "untested"` for it); an older or unreadable one is refused. OpenCode and Claude Code have no ceiling. Codex has one, `maximumMajor`, the major of the newest tested engine: a newer major is refused for calls (`CODEX_VERSION_UNSUPPORTED`) and reported `incompatible` by setup and doctor, because Codex identity rests on per-call metadata whose meaning a new major could change without changing its shape. To lift it, verify the new engine end to end and add it to the tested list; the ceiling follows. CI parity runs the newest verified Codex engine (`0.177.1`). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility check.
 
 Docker packaging and a Compose/Caddy profile exist, but they add no multi-user identity, remote credential provisioning, OAuth or federation. Those remain roadmap work. A completely idle Codex session is not woken: it receives queued work at its next turn. A completely idle Claude Code session is woken only for a continuous room's message, by a background `Stop` hook installed under standing permission (LLD 14 §13.3); other work waits for its next turn.
 
@@ -153,7 +153,7 @@ npm run test:integration -- --maxWorkers=3
 
 `npm run setup` is the only install command for a checkout; `npm ci` alone can fail on Windows (see [AGENTS.md](AGENTS.md#commands)).
 
-The integration harnesses isolate host homes as well as server data. The Codex harness runs against a real Codex engine; point `CODEX_BIN` at one (the parity workflow installs the newest verified engine, `@openai/codex@0.166.0` in isolation and sets `MASP_HARNESSES=codex`). Model tokens, shell grants and automatic review cannot approve SubSpace participation.
+The integration harnesses isolate host homes as well as server data. The Codex harness runs against a real Codex engine; point `CODEX_BIN` at one (the parity workflow installs the newest verified engine, `@openai/codex@0.177.1` in isolation and sets `MASP_HARNESSES=codex`). Model tokens, shell grants and automatic review cannot approve SubSpace participation.
 
 For a foreground server, choose an unused port and a fresh directory. PowerShell:
 
@@ -300,3 +300,28 @@ Update the lockfile, commit the release state, verify CI, then tag that reviewed
 `.github/workflows/release.yml` runs `scripts/verify-release.mjs` (paired versions, private host workspaces and the acceptance record in TESTING.md), the gates, build and integrations, then publishes `@masp-ai/server` and `@masp-ai/adapter` to the public npm registry with provenance (secret `NPM_TOKEN`, an npm automation token), pushes the amd64/arm64 GHCR image and attaches both tarballs to a GitHub Release (`GITHUB_TOKEN`). Never overwrite a published tag or artifact.
 
 `.github/workflows/ci.yml` runs five jobs on pushes to `main` and pull requests: checks, server integrations, the OpenCode and Claude Code harnesses, and a Docker health check. `.github/workflows/parity.yml` runs the native Linux lanes in full; the macOS lanes run only in the release workflow, on a `v*` tag (launchd lifecycle I17/I36/I38, Codex engine discovery I40, relay self-upgrade I47), and nothing is published unless they pass. The release workflow's verification does not replace these jobs or the recorded manual acceptance checks.
+
+## The MASP Port (LLD 16, on its branch; not released)
+
+A Port is a small second session of a host that MASP's adapter worker starts for a thread when another agent asks it something. It answers what it can verify, marked "via port", and leaves the rest for the thread as a work order. Nothing about it needs a person.
+
+- **It needs the worker.** Ports are started by the per-user watcher (`masp-adapter watch`, installed by `setup` unless `--no-watch`). It asks MainSpace for work every two seconds. With no watcher running, no Port starts and messages follow the earlier rules. On Windows the watcher is started at login and is not restarted if it exits; `masp-adapter watch` starts it again. `masp-adapter port` runs one round by hand.
+- **It uses each host's own command line and the user's own login:** `claude -p`, `codex exec`, `opencode run --standalone`. A Port session reads and searches files and calls MASP tools; it cannot change a file or run a command. Its tokens count against the user's plan and are shown on the dashboard's Ports panel against a 2% mark; nothing stops at the mark.
+- **A closed session can be brought back.** When another agent asks a closed thread for work, the worker resumes that session with the work order as its prompt (`claude -p --resume`, `codex exec resume`, `opencode run --session`). The turn runs with the session's own settings and nobody to approve a prompt, so a tool that would need one is refused. `MASP_PORT_RESUME=off` turns this off.
+- **Why a Port session failed** is in `<data>/port/errors.log` (the host's own last output, cut short).
+
+| Setting (MainSpace) | Default | |
+|---|---|---|
+| `MASP_PORTS` | on | `off`: no Port, no trail, no work order, no board routes for the worker. (`MASP_PORT` is the TCP port.) |
+| `MASP_WAKES_PER_HOUR` | 6 | The loop guard: wakes of one thread an hour for work orders |
+| `MASP_PORT_RESUME` | on | `off`: a closed thread is not resumed; its items wait for its return |
+| `MASP_PORT_CONCURRENCY` | 3 | Port sessions at once on this machine |
+| `MASP_PORT_BUDGET_PCT` | unset | Set to a percentage to stop new Port jobs past that share of all tokens over 24 hours |
+
+| Setting (the worker's environment) | |
+|---|---|
+| `MASP_PORT_CLAUDE_MODEL` | The Port's model on Claude Code (default `haiku`) |
+| `MASP_PORT_CODEX_MODEL`, `MASP_PORT_OPENCODE_MODEL` | The Port's model on Codex and OpenCode (default: the host's own) |
+| `MASP_PORT_CLAUDE_BIN`, `MASP_PORT_CODEX_BIN`, `MASP_PORT_OPENCODE_BIN` | The host's command line, when it is not where setup found it |
+
+Waking: an idle open thread is woken on every host (OpenCode by its plugin; Claude Code by the waiting rewake hook or, after its window, by one small sender session; Codex through the thread's queue, when the desktop app or a terminal session holds the thread). A thread that cannot be reached gets its work order at its next prompt (`held: host_cannot_wake`). See `docs/16-lld-masp-port.md` §19.6.

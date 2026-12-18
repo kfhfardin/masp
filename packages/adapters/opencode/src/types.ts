@@ -105,7 +105,7 @@ export interface ToolEditorLike {
 export interface PluginHost {
   permission?: {
     assert(input: { sessionID: string; action: string; resources: string[]; save: string[]; metadata: Record<string, unknown> }): Promise<void>
-    hook(name: "evaluate", callback: (event: { sessionID: string; action: string; effect: "allow" | "ask" | "deny"; metadata?: Record<string, unknown> }) => void): Promise<Registration>
+    hook(name: "evaluate", callback: (event: { sessionID: string; action: string; resources?: readonly string[]; effect: "allow" | "ask" | "deny"; metadata?: Record<string, unknown> }) => void): Promise<Registration>
   }
   app: { version: string }
   location: { directory: string }

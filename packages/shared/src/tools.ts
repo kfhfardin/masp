@@ -53,6 +53,9 @@ export const RosterView = z.object({
     // LLD 15 §6.5: the common tools this Agent has (at most ten names, the most used in its space), for a session given the
     // three tools. Absent: the session has the older tool list, and its block says nothing about common tools.
     common_tools: z.object({ names: z.array(z.string()), more: z.number().int(), categories: z.number().int() }).optional(),
+    // LLD 16 §7.9, §12: this MainSpace has the Port and the board; the block then names the board once and says what a
+    // reply via port is. Fixed per MainSpace, so the block never changes for it.
+    ports: z.boolean().optional(),
   }).optional(),
 })
 export type RosterView = z.infer<typeof RosterView>

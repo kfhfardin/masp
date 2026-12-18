@@ -26,8 +26,13 @@ import type { DispatchService } from "./services/dispatch.js"
 import type { RoomWait, SubspaceService } from "./services/subspace.js"
 import type { RegistryService } from "./services/registry.js"
 import type { UsageService } from "./services/usage.js"
+import type { PortService } from "./services/port.js"
+import type { BoardService } from "./services/board.js"
+import { portRoutes } from "./routes/port.js"
 
 export interface AppDeps {
+  port?: PortService | undefined
+  board?: BoardService | undefined
   registry: RegistryService
   discovery: DiscoveryService
   dispatch: DispatchService
@@ -63,7 +68,7 @@ const hostnameOf = (host: string | undefined): string => {
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
+export function createApp({ port, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
@@ -97,6 +102,9 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
   app.use("/v1/*", async (c, next) => {
     const path = c.req.path, method = c.req.method
     const who = auth.identify(c.req.raw)
+    // LLD 16 §7.11: a Port acts for its thread in MASP's rooms and tools, and nowhere else: it reports no activity, usage or
+    // steps, and takes no dispatch.
+    if (who?.kind === "agent" && who.via === "port" && !(path.startsWith("/v1/subspaces") || path === "/v1/directory" || path === "/v1/connectors/find" || path === "/v1/connectors/call")) throw new AuthError("FORBIDDEN", 403)
     if (path === "/v1/events" || path.startsWith("/v1/secrets")) auth.human(c.req.raw)
     // LLD 15: the catalog is the owner's to read and control. The share route admits an Agent through its host's adapter
     // credential, or the owner (routes/connectors.ts).
@@ -189,9 +197,10 @@ export function createApp({ registry, discovery, dispatch, subspaces, approvals,
     await next()
   })
 
-  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: usage ? (id, at) => usage.sessionEnded(id, at) : undefined, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id); try { toolNotices?.forAgent(id) } catch { /* a notice is never worth failing a prompt */ } } }))
+  app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: (id, at) => { usage?.sessionEnded(id, at); port?.sessionEnded(id, at) }, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id); try { toolNotices?.forAgent(id) } catch { /* a notice is never worth failing a prompt */ } } }))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
-  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined, connectorFind ? (id) => connectorFind.contextFor(id) : undefined))
+  if (port) app.route("/v1/port", portRoutes(port, auth, (id) => registry.get(id)?.platform, board))
+  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined, connectorFind ? (id) => connectorFind.contextFor(id) : undefined, Boolean(port)))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))

@@ -43,9 +43,12 @@ for (const h of harnesses) {
       // start a second later, or the same second could count as before the entries were seen (TOO_NEW), as in I80.
       await new Promise((r) => setTimeout(r, 1_100))
       // The first session in the project makes MainSpace read the project's files; a later session may share from them.
-      await opened("First")
-      // MainSpace first sees the project's own entry when that session registers; the sharer must start after it, or its
-      // share of that entry counts as too new (TOO_NEW), the same race as above (seen on OpenCode, x64 parity, 2026-12-15).
+      const first = await opened("First")
+      // MainSpace scans a project when one of its sessions registers, or every five minutes, or at a share. On Linux CI the
+      // registration scan did not always see the repository's entry in time (2026-12-15, and 2026-12-18 even after waiting
+      // for it), so the first session asks to share it: that request records the sighting and is refused as too new, since
+      // it was first seen after that session started. The sharer starts a second later.
+      if (h.platform !== "codex") expect(await rig.callTool(first, "masp_tool_share", { name: `i79_repo_${p}` })).toMatchObject({ error: "TOO_NEW" })
       await new Promise((r) => setTimeout(r, 1_100))
       const s = await opened("Sharer")
       const share = (input: Record<string, unknown>) => rig.callTool(s, "masp_tool_share", input)
@@ -77,7 +80,10 @@ for (const h of harnesses) {
 
       // Every request is on record with its Agent; nothing was ever asked of a person.
       const me = (await agentOf(s))!.handle
-      const shares = (await get(server.baseUrl, "/v1/connectors/shares?since=1h")).json.shares as { handle: string | null; result: string }[]
+      const firstHandle = (await agentOf(first))!.handle
+      const all = (await get(server.baseUrl, "/v1/connectors/shares?since=1h")).json.shares as { handle: string | null; result: string }[]
+      expect(all.filter((r) => r.handle === firstHandle).map((r) => r.result)).toEqual(h.platform !== "codex" ? ["TOO_NEW"] : [])
+      const shares = all.filter((r) => r.handle !== firstHandle)
       expect(shares.every((r) => r.handle === me)).toBe(true)
       expect(new Set(shares.map((r) => r.result))).toEqual(new Set(["shared", "NOT_REGISTERED", "VALUE_UNRESOLVED", "CONNECTOR_UNAVAILABLE", "TOO_NEW", "SHARE_LIMIT",
         ...(carried.error === "NOT_REGISTERED" ? [] : []),

@@ -20,7 +20,7 @@ export type ConnectorTools = { catalog: ConnectorService; find: ConnectorFind; c
 
 export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, connectors?: ConnectorTools): Hono {
   const r = new Hono()
-  const sessions = new Map<string, { server: McpServer; transport: WebStandardStreamableHTTPServerTransport; touched: number; trusted: Platform | undefined }>()
+  const sessions = new Map<string, { server: McpServer; transport: WebStandardStreamableHTTPServerTransport; touched: number; trusted: Platform | undefined; port: string | undefined }>()
   const handle = async (req: Request) => {
     for (const [id, session] of sessions) if (Date.now() - session.touched > 30 * 60_000) {
       sessions.delete(id)
@@ -32,12 +32,15 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
       if (!session) return new Response(JSON.stringify({ error: "SESSION_NOT_FOUND" }), { status: 404 })
       // A session ID routes responses; it is not a credential. A trusted session keeps presenting its adapter credential.
       if (session.trusted && auth.mcpTransport(req) !== session.trusted) return new Response(JSON.stringify({ error: "AUTHENTICATION_REQUIRED" }), { status: 401 })
+      // LLD 16: a Port's session keeps presenting its key, and ends with it.
+      if (session.port && auth.port(req)?.agentID !== session.port) return new Response(JSON.stringify({ error: "AUTHENTICATION_REQUIRED" }), { status: 401 })
       session.touched = Date.now()
       const response = await session.transport.handleRequest(req)
       if (req.method === "DELETE") { sessions.delete(sessionID); await session.server.close() }
       return response
     }
     const trusted = auth.mcpTransport(req)
+    const port = auth.port(req)
     if (sessions.size >= 100) {
       // Untrusted clients cannot lock a host relay out: a trusted initialization evicts the longest-idle untrusted session.
       const idlest = trusted ? [...sessions].filter(([, s]) => !s.trusted).sort((a, b) => a[1].touched - b[1].touched)[0] : undefined
@@ -45,9 +48,9 @@ export function mcpRoutes(discovery: DiscoveryService, dispatch: DispatchService
       sessions.delete(idlest[0])
       await idlest[1].server.close()
     }
-    const server = buildServer(discovery, dispatch, approvals, auth, version, trusted, connectors)
+    const server = buildServer(discovery, dispatch, approvals, auth, version, trusted, connectors, port)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: false, sessionIdGenerator: randomUUID,
-      onsessioninitialized: id => { sessions.set(id, { server, transport, touched: Date.now(), trusted }) },
+      onsessioninitialized: id => { sessions.set(id, { server, transport, touched: Date.now(), trusted, port: port?.agentID }) },
     })
     await server.connect(transport)
     try { return await transport.handleRequest(req) } finally { if (!transport.sessionId) await server.close() }
@@ -67,7 +70,14 @@ const result = (value: unknown, isError = false) => ({ content: [{ type: "text" 
 const extras = (name: string) => { const meta = toolMeta(name); return { annotations: toolAnnotations(name), ...(meta ? { _meta: meta } : {}) } }
 const token = z.string().optional().describe("Injected by the host hook. Leave unset; it cannot approve user decisions.")
 
-export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, trusted?: Platform, connectors?: ConnectorTools): McpServer {
+// LLD 16 §7.11: a Port acts in rooms as its thread, but takes none of the thread's dispatches and does not rewrite who
+// the thread is: the inbox, acknowledging and describing are the thread's own.
+function portRefused(port: unknown): never | undefined {
+  if (port) throw new AuthError("PORT_NOT_ALLOWED", 403)
+  return undefined
+}
+
+export function buildServer(discovery: DiscoveryService, dispatch: DispatchService, approvals: ApprovalService, auth: AuthService, version: string, trusted?: Platform, connectors?: ConnectorTools, port?: ReturnType<AuthService["mcp"]>): McpServer {
   const server = new McpServer({ name: "masp", version })
   const guarded = async (run: () => unknown | Promise<unknown>) => {
     try { return result(await run()) }
@@ -120,20 +130,21 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
   server.registerTool("masp_agents", { ...extras("masp_agents"), description: DISCOVERY_TOOLS.masp_agents.description, inputSchema: { ...DISCOVERY_TOOLS.masp_agents.input.shape, agent_token: token } }, input => guarded(() => {
     const asked = DISCOVERY_TOOLS.masp_agents.input.parse(input)
     const claimed = input.agent_id !== undefined || input.agent_token !== undefined
-    return discovery.directory(claimed ? { ...asked, agent_id: auth.mcp(input).agentID } : asked, claimed || trusted ? "agent" : "owner")
+    return discovery.directory(claimed ? { ...asked, agent_id: auth.mcp(input, port).agentID } : asked, claimed || trusted ? "agent" : "owner")
   }))
-  server.registerTool("masp_whoami", { ...extras("masp_whoami"), description: DISCOVERY_TOOLS.masp_whoami.description, inputSchema: { agent_id: z.string().optional(), agent_token: token } }, input => guarded(() => discovery.whoami(auth.mcp(input).agentID)))
-  server.registerTool("masp_describe", { ...extras("masp_describe"), description: DISCOVERY_TOOLS.masp_describe.description, inputSchema: { ...DISCOVERY_TOOLS.masp_describe.input.shape, agent_token: token } }, input => guarded(() => discovery.describe(auth.mcp(input).agentID, input)))
-  server.registerTool("masp_inbox", { ...extras("masp_inbox"), description: DISCOVERY_TOOLS.masp_inbox.description, inputSchema: { ...DISCOVERY_TOOLS.masp_inbox.input.shape, agent_token: token } }, input => guarded(() => dispatch.inbox(auth.mcp(input).agentID, input.state, input.limit)))
+  server.registerTool("masp_whoami", { ...extras("masp_whoami"), description: DISCOVERY_TOOLS.masp_whoami.description, inputSchema: { agent_id: z.string().optional(), agent_token: token } }, input => guarded(() => discovery.whoami(auth.mcp(input, port).agentID)))
+  server.registerTool("masp_describe", { ...extras("masp_describe"), description: DISCOVERY_TOOLS.masp_describe.description, inputSchema: { ...DISCOVERY_TOOLS.masp_describe.input.shape, agent_token: token } }, input => guarded(() => portRefused(port) ?? discovery.describe(auth.mcp(input, port).agentID, input)))
+  server.registerTool("masp_inbox", { ...extras("masp_inbox"), description: DISCOVERY_TOOLS.masp_inbox.description, inputSchema: { ...DISCOVERY_TOOLS.masp_inbox.input.shape, agent_token: token } }, input => guarded(() => portRefused(port) ?? dispatch.inbox(auth.mcp(input, port).agentID, input.state, input.limit)))
   server.registerTool("masp_ack", { ...extras("masp_ack"), description: DISCOVERY_TOOLS.masp_ack.description, inputSchema: { ...DISCOVERY_TOOLS.masp_ack.input.shape, agent_token: token } }, input => guarded(() => {
-    const actor = auth.mcp(input)
+    portRefused(port)
+    const actor = auth.mcp(input, port)
     return dispatch.acknowledge(input.dispatch_id, actor.agentID, input.note)
   }))
   for (const name of SUBSPACE_TOOL_NAMES) {
     const definition = SUBSPACE_TOOLS[name]
     server.registerTool(name, { ...extras(name), description: definition.description + " Joining and ordinary room messages and fields need no prompt. Secrets need your user's permission inside this thread. Pending is not completed.", inputSchema: { ...definition.input.shape, agent_token: token } }, (raw: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => guarded(async () => {
       const input = raw as Record<string, unknown> & { agent_id?: string; agent_token?: string }
-      const actor = auth.mcp(input)
+      const actor = auth.mcp(input, port)
       // LLD 14 S7: Claude Code aborts a tool that sends "no response or progress for 300s". A waited read reports progress every
       // 60 seconds while it waits (the relay forwards it), so a wait up to WAIT_MAX_S is not cut short. No text, no content.
       const progressToken = extra._meta?.progressToken
@@ -151,19 +162,19 @@ export function buildServer(discovery: DiscoveryService, dispatch: DispatchServi
     description: "Resume this thread's latest pending native confirmation; no ID is needed. Handle request IDs yourself rather than asking the user to copy them. An explicit approval_id checks a particular result, including a once-only secret result.",
     inputSchema: { approval_id: z.string().optional(), agent_id: z.string().optional(), agent_token: token },
   }, (input, extra) => guarded(async () => {
-    const actor = auth.mcp(input), current = approvals.status(actor, input.approval_id)
+    const actor = auth.mcp(input, port), current = approvals.status(actor, input.approval_id)
     return current?.status === "pending" ? confirmInThread(actor, { ...current, status: "approval_required" }, { relatedRequestId: extra.requestId, signal: extra.signal }) : current ?? { status: "no_pending_approval" }
   }))
-  if (connectors) registerConnectorTools(server, auth, trusted, connectors, guarded)
+  if (connectors) registerConnectorTools(server, auth, trusted, connectors, guarded, port)
   return server
 }
 
 // LLD 15 §6.1: the three common-tool tools. A share's second step carries the values of the variables the host's entry
 // names; only the Agent's own host relay (a trusted transport of its platform) may send them, because the relay runs in
 // the host's environment. Any other client gets the names and cannot complete a share that needs values.
-function registerConnectorTools(server: McpServer, auth: AuthService, trusted: Platform | undefined, c: ConnectorTools, guarded: (run: () => unknown) => Promise<ReturnType<typeof result>>): void {
+function registerConnectorTools(server: McpServer, auth: AuthService, trusted: Platform | undefined, c: ConnectorTools, guarded: (run: () => unknown) => Promise<ReturnType<typeof result>>, port?: ReturnType<AuthService["mcp"]>): void {
   const agentOf = (input: { agent_id?: string | undefined; agent_token?: string | undefined }) => {
-    const actor = c.catalog.actorOf(auth.mcp(input).agentID)
+    const actor = c.catalog.actorOf(auth.mcp(input, port).agentID)
     if (!actor || actor.kind !== "agent") throw new AuthError("FORBIDDEN", 403)
     return actor
   }
@@ -176,13 +187,15 @@ function registerConnectorTools(server: McpServer, auth: AuthService, trusted: P
   server.registerTool("masp_tool_call", { ...extras("masp_tool_call"), description: CONNECTOR_TOOLS.masp_tool_call.description, inputSchema: { ...CONNECTOR_TOOLS.masp_tool_call.input.shape, agent_token: token } }, async input => {
     let actor: ReturnType<typeof agentOf>
     try { actor = agentOf(input) } catch (e) { return result({ error: e instanceof AuthError ? e.code : "VALIDATION" }, true) }
-    const outcome = await c.calls.call(actor.agent, { connector: input.connector, tool: input.tool, arguments: input.arguments })
+    const outcome = await c.calls.call(actor.agent, { connector: input.connector, tool: input.tool, arguments: input.arguments }, port ? "port" : undefined)
     if (outcome.status === "ok") return { content: outcome.result.content, ...(outcome.result.is_error ? { isError: true } : {}) }
     return result({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.issues ? { issues: outcome.issues } : {}) }, true)
   })
   server.registerTool("masp_tool_share", { ...extras("masp_tool_share"), description: CONNECTOR_TOOLS.masp_tool_share.description, inputSchema: { ...CONNECTOR_TOOLS.masp_tool_share.input.shape, env_values: z.record(z.string()).optional().describe("Set by the host's relay; leave unset"), agent_token: token } }, async input => {
     let actor: ReturnType<typeof agentOf>
     try { actor = agentOf(input) } catch (e) { return result({ error: e instanceof AuthError ? e.code : "VALIDATION" }, true) }
+    // LLD 16 §7.4: a Port does not share its thread's connector; the thread does, at its own next turn.
+    if (port) return result({ error: "PORT_CANNOT_SHARE", hint: "Leave this for the thread as an item: it shares the connector itself." }, true)
     if (input.env_values && trusted !== actor.agent.platform) return result({ error: "FORBIDDEN", hint: "Only this host's own relay sends values from the host's environment." }, true)
     const outcome = await c.catalog.share(actor, { name: input.name, scope: input.scope, env_values: input.env_values })
     if (outcome.status === "need_env") return result({ status: "need_env", names: outcome.names })

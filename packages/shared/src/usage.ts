@@ -91,7 +91,7 @@ export const RECORD_ONLY_RULES: readonly UsageRule[] = ["model_switch", "cold_re
 // LLD 13 §8: `keepalive`, `closeout` and `checkpoint` count MASP's own requests; `pause_return` and `pause_late` count the first request
 // after a pause long enough for a keep-alive, by whether it came inside the warm window. Their share is how often returns
 // inside the window happen (§5.1), measured from recorded requests only.
-export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "checkpoint", "pause_return", "pause_late", "room"])
+export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "checkpoint", "pause_return", "pause_late", "room", "port", "port_trail", "port_wake", "work_order", "item_status", "board_auto", "board_post", "board_read", "board_say"])
 export type UsageCondition = z.infer<typeof UsageCondition>
 // The conditions that count MASP's own requests: the added tokens of the budget (LLD 13 §5.2).
 export const ADDED_CONDITIONS: readonly UsageCondition[] = ["keepalive", "closeout", "checkpoint"]

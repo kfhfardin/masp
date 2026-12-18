@@ -32,6 +32,8 @@ export interface AgentRow {
   // Box 2 (schema v2). The schema-v2 working_on columns remain, cleared and never written (LLD 09 §16).
   summary: string | null
   described_at: number | null
+  // Schema v13 (LLD 16): when the host last reported the session ended; cleared when a turn starts.
+  session_ended_at?: number | null
   // Schema v7: the Agent's own title (masp_describe). It replaces the host's `title` wherever a title is shown.
   agent_title: string | null
   // LLD 15 §6.11 (schema v11): what the Agent was last told of, and the tool contract its adapter gave the session.
@@ -256,6 +258,35 @@ export interface ConnectorSignInRow {
 }
 
 /** LLD 15 §9.5: one revision of a global secret. Its value is the `sealed_value` row of its fingerprint. */
+// LLD 16 §7.11: the Port's records.
+// Where a dispatch went when a Port could take it: to a job, or held as a sweep for the thread's next turn.
+export interface PortRouteRow { dispatch_id: string; agent_id: string; job_id: string | null; route: "port" | "sweep"; message_id: string | null; explicit: number; created_at: number }
+export interface PortSessionRow { id: string; agent_id: string; job_id: string; key_hash: string; created_at: number; ended_at: number | null }
+export type PortJobState = "queued" | "running" | "answered" | "deferred" | "noted" | "failed" | "expired"
+export interface PortJobRow {
+  id: string; agent_id: string; subspace_ids: string; asked_by: "agent" | "thread" | "sweep"; mode: "brief" | "fork"; state: PortJobState
+  reason: string | null; questions: string; input_tokens: number; output_tokens: number; attempts: number
+  created_at: number; started_at: number | null; finished_at: number | null
+}
+export type PortItemStateRow = "open" | "ordered" | "in_progress" | "replied" | "expired"
+export interface PortItemRow {
+  id: string; no: number; agent_id: string; job_id: string | null; from_agent: string; subspace_id: string; message_ids: string; kind: string
+  need: string; port_gave: string | null; due: number | null; state: PortItemStateRow; order_no: number | null; explicit: number
+  // §7.6: 1 when the ask was marked SEVERITY: high within the sender's budget; it is not held by the asker limit.
+  severe: number
+  reply_message_id: string | null; status_seq: number; created_at: number; updated_at: number; ordered_at: number | null
+}
+export interface PortWakeRow {
+  id: string; agent_id: string; order_no: number; how: "idle" | "resume" | "none"; cache: "warm" | "cold" | "closed" | "unknown"
+  state: "queued" | "running" | "done" | "failed" | "held"; reason: string | null; text: string; created_at: number; started_at: number | null; finished_at: number | null
+  // §7.6: the Agents whose asks this wake was for (JSON array of agent ids); the asker limit counts these.
+  askers: string
+}
+export interface PortDigestRow { id: string; agent_id: string; job_id: string | null; line: string; created_at: number; delivered_at: number | null }
+// What the hooks report of a thread's current turn (§7.7): additive within a turn, reset when a new one starts.
+export interface AgentTurnRow { agent_id: string; started_at: number | null; ended_at: number | null; steps: number; work_steps: number; paths: string; last_kind: string | null; doing: string | null; updated_at: number }
+export interface BoardUpdateRow { subspace_id: string; agent_id: string; source: "auto" | "agent" | "port"; body: string; updated_at: number }
+
 export interface GlobalSecretRow {
   id: string
   name: string
@@ -356,6 +387,54 @@ export interface Repository {
   recordGlobalTake(secretID: string, agentID: string, at: number): boolean
   listGlobalTakes(secretID: string): GlobalSecretTakeRow[]
   countGlobalPushes(where: { agent_ids?: string[]; platform?: string }, since: number): number
+  // LLD 16 §7.11: Port records. UPDATEs: the one-time job claim and outcome, additive token counters, the one-time
+  // digest delivery mark, the item state (forward, except in_progress back to ordered), the turn counters with their
+  // reset at a turn's start, the board line in place, the one-time Port session end, the wake's state.
+  insertPortRoute(row: PortRouteRow): void
+  getPortRoute(dispatchID: string): PortRouteRow | undefined
+  findPortRoute(messageID: string, agentID: string): PortRouteRow | undefined
+  insertPortSession(row: PortSessionRow): void
+  findPortSession(keyHash: string): PortSessionRow | undefined
+  endPortSessions(jobID: string, at: number): void
+  insertPortJob(row: PortJobRow): void
+  getPortJob(id: string): PortJobRow | undefined
+  // The queued or running job of an Agent, if any: one job per Agent at a time.
+  activePortJob(agentID: string): PortJobRow | undefined
+  setPortJobQuestions(id: string, subspaceIDs: string, questions: string): void
+  listPortJobs(where: { state?: PortJobState; platform?: string; agent_id?: string; since?: number }, limit: number): PortJobRow[]
+  claimPortJob(id: string, at: number): boolean
+  finishPortJob(id: string, from: PortJobState, state: PortJobState, reason: string | null, input: number, output: number, at: number): boolean
+  requeuePortJob(id: string): boolean
+  countPortJobs(agentID: string, since: number): number
+  sumPortTokens(since: number): number
+  insertPortItem(row: PortItemRow): void
+  getPortItem(id: string): PortItemRow | undefined
+  nextPortItemNo(agentID: string): number
+  listPortItems(where: { agent_id?: string; from_agent?: string; states?: PortItemStateRow[]; subspace_id?: string }, limit: number, newest?: boolean): PortItemRow[]
+  movePortItem(id: string, from: PortItemStateRow[], to: PortItemStateRow, patch: { order_no?: number; reply_message_id?: string; ordered_at?: number }, at: number): boolean
+  bumpPortItemStatus(id: string, seq: number): void
+  nextPortOrderNo(agentID: string): number
+  insertPortWake(row: PortWakeRow): void
+  getPortWake(id: string): PortWakeRow | undefined
+  listPortWakes(where: { state?: PortWakeRow["state"]; platform?: string; agent_id?: string; how?: PortWakeRow["how"] }, limit: number, newest?: boolean): PortWakeRow[]
+  movePortWake(id: string, from: PortWakeRow["state"][], to: PortWakeRow["state"], reason: string | null, at: number): boolean
+  countPortWakes(agentID: string, since: number): number
+  countPortWakesFor(agentID: string, asker: string, since: number): number
+  insertPortDigest(row: PortDigestRow): void
+  pendingPortDigests(agentID: string): PortDigestRow[]
+  markPortDigestsDelivered(agentID: string, at: number, ids?: string[]): number
+  // A wake that failed gives back the digest lines it carried: delivered at `at`, pending again.
+  reopenPortDigests(agentID: string, at: number): number
+  getAgentTurn(agentID: string): AgentTurnRow | undefined
+  putAgentTurn(row: AgentTurnRow): void
+  setSessionEnded(agentID: string, at: number | null): void
+  // A field written by MASP itself for an Agent's private memory (the trail, the work order): no message, no event.
+  getField(subspaceID: string, name: string): FieldRow | undefined
+  findBoard(spaceKey: string): SubspaceRow | undefined
+  upsertBoardUpdate(row: BoardUpdateRow): void
+  listBoardUpdates(subspaceID: string): BoardUpdateRow[]
+  // The latest status entry of each item in a room: the view shows one line per item, the history keeps them all.
+  latestStatusSeqs(subspaceID: string): Set<number>
   insertConnectorShare(row: ConnectorShareRow): void
   listConnectorShares(since: number, limit: number): ConnectorShareRow[]
   // Requests that were not refused for the rate itself, by any of these Agents or by one host, since a time.
@@ -530,7 +609,7 @@ export interface SubspaceRow {
   closed_at: number | null
   close_note: string | null
   idempotency_key: string | null
-  kind?: "room" | "self"
+  kind?: "room" | "self" | "board"
   self_agent_id?: string | null
 }
 
@@ -578,6 +657,11 @@ export interface MessageRow {
   to_members: string | null
   idempotency_key: string | null
   created_at: number
+  // LLD 16: `port` on a message a Port wrote; the item a status entry belongs to.
+  via?: string | null
+  status_item?: string | null
+  // LLD 16 §19.9: 1 when the sender asked for the addressed thread itself (`wake: true`).
+  wake?: number | null
 }
 
 export interface FieldRow {

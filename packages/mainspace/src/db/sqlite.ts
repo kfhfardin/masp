@@ -35,7 +35,7 @@ import {
   type UsageRow,
   type UsageStateRow,
   type UsageWarningRow,
-  type ConnectorHealthRow, type ConnectorSignInRow, type GlobalSecretRow, type GlobalSecretTakeRow,
+  type ConnectorHealthRow, type ConnectorSignInRow, type GlobalSecretRow, type GlobalSecretTakeRow, type PortSessionRow, type PortRouteRow, type PortJobRow, type PortJobState, type PortItemRow, type PortItemStateRow, type PortWakeRow, type PortDigestRow, type AgentTurnRow, type BoardUpdateRow,
   type ConnectorOwnerBlock,
   type ConnectorRevisionRow,
   type ConnectorRow,
@@ -348,6 +348,7 @@ export class SqliteRepository implements Repository {
     this.migrateV10()
     this.migrateV11()
     this.migrateV12()
+    this.migrateV13()
   }
 
   // Schema v11 (LLD 15 §6.2): the connector catalog. New tables and two agent columns only; nothing rewritten.
@@ -596,6 +597,201 @@ export class SqliteRepository implements Repository {
   getConnectorSignIn(url: string): ConnectorSignInRow | undefined {
     return this.db.prepare(`SELECT * FROM connector_signin WHERE url = ?`).get(url) as ConnectorSignInRow | undefined
   }
+  // LLD 16: the MASP Port. Additive.
+  private migrateV13(): void {
+    const cols = (t: string) => new Set((this.db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map(c => c.name))
+    const msg = cols("subspace_message")
+    if (!msg.has("via")) this.db.exec(`ALTER TABLE subspace_message ADD COLUMN via TEXT`)
+    if (!msg.has("status_item")) this.db.exec(`ALTER TABLE subspace_message ADD COLUMN status_item TEXT`)
+    if (!msg.has("wake")) this.db.exec(`ALTER TABLE subspace_message ADD COLUMN wake INTEGER`)
+    if (!cols("agent").has("session_ended_at")) this.db.exec(`ALTER TABLE agent ADD COLUMN session_ended_at INTEGER`)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS port_job (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agent(id), subspace_ids TEXT NOT NULL,
+        asked_by TEXT NOT NULL CHECK (asked_by IN ('agent', 'thread', 'sweep')), mode TEXT NOT NULL CHECK (mode IN ('brief', 'fork')),
+        state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'answered', 'deferred', 'noted', 'failed', 'expired')),
+        reason TEXT, questions TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER);
+      CREATE INDEX IF NOT EXISTS port_job_agent_idx ON port_job(agent_id, created_at);
+      CREATE INDEX IF NOT EXISTS port_job_state_idx ON port_job(state, created_at);
+      CREATE TABLE IF NOT EXISTS port_route (
+        dispatch_id TEXT PRIMARY KEY REFERENCES dispatch(id), agent_id TEXT NOT NULL REFERENCES agent(id), job_id TEXT REFERENCES port_job(id),
+        route TEXT NOT NULL CHECK (route IN ('port', 'sweep')), message_id TEXT, explicit INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS port_route_message_idx ON port_route(message_id, agent_id);
+      CREATE TABLE IF NOT EXISTS port_session (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agent(id), job_id TEXT NOT NULL REFERENCES port_job(id),
+        key_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, ended_at INTEGER);
+      CREATE TABLE IF NOT EXISTS port_item (
+        id TEXT PRIMARY KEY, no INTEGER NOT NULL, agent_id TEXT NOT NULL REFERENCES agent(id), job_id TEXT REFERENCES port_job(id),
+        from_agent TEXT NOT NULL, subspace_id TEXT NOT NULL REFERENCES subspace(id), message_ids TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('answer', 'decide', 'do', 'review')), need TEXT NOT NULL, port_gave TEXT, due INTEGER,
+        state TEXT NOT NULL CHECK (state IN ('open', 'ordered', 'in_progress', 'replied', 'expired')), order_no INTEGER,
+        explicit INTEGER NOT NULL DEFAULT 1, reply_message_id TEXT, status_seq INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ordered_at INTEGER, UNIQUE (agent_id, no));
+      CREATE INDEX IF NOT EXISTS port_item_agent_idx ON port_item(agent_id, state);
+      CREATE INDEX IF NOT EXISTS port_item_from_idx ON port_item(from_agent, state);
+      CREATE TABLE IF NOT EXISTS port_wake (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agent(id), order_no INTEGER NOT NULL,
+        how TEXT NOT NULL CHECK (how IN ('idle', 'resume', 'none')), cache TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed', 'held')), reason TEXT, text TEXT NOT NULL,
+        created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER);
+      CREATE INDEX IF NOT EXISTS port_wake_agent_idx ON port_wake(agent_id, created_at);
+      CREATE TABLE IF NOT EXISTS port_digest (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agent(id), job_id TEXT, line TEXT NOT NULL,
+        created_at INTEGER NOT NULL, delivered_at INTEGER);
+      CREATE INDEX IF NOT EXISTS port_digest_agent_idx ON port_digest(agent_id, delivered_at);
+      CREATE TABLE IF NOT EXISTS agent_turn (
+        agent_id TEXT PRIMARY KEY REFERENCES agent(id), started_at INTEGER, ended_at INTEGER, steps INTEGER NOT NULL DEFAULT 0,
+        work_steps INTEGER NOT NULL DEFAULT 0, paths TEXT NOT NULL DEFAULT '[]', last_kind TEXT, doing TEXT, updated_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS board_update (
+        subspace_id TEXT NOT NULL REFERENCES subspace(id), agent_id TEXT NOT NULL REFERENCES agent(id),
+        source TEXT NOT NULL CHECK (source IN ('auto', 'agent', 'port')), body TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY (subspace_id, agent_id, source));
+      CREATE UNIQUE INDEX IF NOT EXISTS subspace_board_idx ON subspace(space_key) WHERE kind = 'board';
+      CREATE INDEX IF NOT EXISTS subspace_message_status_idx ON subspace_message(subspace_id, status_item) WHERE status_item IS NOT NULL;
+      UPDATE schema_version SET version = 13 WHERE version < 13;`)
+    // LLD 16 §7.6 (owner, 2026-12-16): the asker limit. Added to v13 before its release; additive.
+    if (!cols("port_item").has("severe")) this.db.exec(`ALTER TABLE port_item ADD COLUMN severe INTEGER NOT NULL DEFAULT 0`)
+    if (!cols("port_wake").has("askers")) this.db.exec(`ALTER TABLE port_wake ADD COLUMN askers TEXT NOT NULL DEFAULT '[]'`)
+  }
+
+  insertPortRoute(row: PortRouteRow): void {
+    this.db.prepare(`INSERT OR IGNORE INTO port_route (dispatch_id, agent_id, job_id, route, message_id, explicit, created_at) VALUES (@dispatch_id, @agent_id, @job_id, @route, @message_id, @explicit, @created_at)`).run(row)
+  }
+  getPortRoute(dispatchID: string): PortRouteRow | undefined { return this.db.prepare(`SELECT * FROM port_route WHERE dispatch_id = ?`).get(dispatchID) as PortRouteRow | undefined }
+  findPortRoute(messageID: string, agentID: string): PortRouteRow | undefined {
+    return this.db.prepare(`SELECT * FROM port_route WHERE message_id = ? AND agent_id = ?`).get(messageID, agentID) as PortRouteRow | undefined
+  }
+  insertPortSession(row: PortSessionRow): void {
+    this.db.prepare(`INSERT INTO port_session (id, agent_id, job_id, key_hash, created_at, ended_at) VALUES (@id, @agent_id, @job_id, @key_hash, @created_at, @ended_at)`).run(row)
+  }
+  findPortSession(keyHash: string): PortSessionRow | undefined {
+    return this.db.prepare(`SELECT * FROM port_session WHERE key_hash = ?`).get(keyHash) as PortSessionRow | undefined
+  }
+  endPortSessions(jobID: string, at: number): void {
+    this.db.prepare(`UPDATE port_session SET ended_at = ? WHERE job_id = ? AND ended_at IS NULL`).run(at, jobID)
+  }
+  private job = (r: PortJobRow | undefined): PortJobRow | undefined => r && { ...r, questions: this.unseal(`pjb|${r.id}`, r.questions) }
+  insertPortJob(row: PortJobRow): void {
+    this.db.prepare(`INSERT INTO port_job (id, agent_id, subspace_ids, asked_by, mode, state, reason, questions, input_tokens, output_tokens, attempts, created_at, started_at, finished_at)
+      VALUES (@id, @agent_id, @subspace_ids, @asked_by, @mode, @state, @reason, @questions, @input_tokens, @output_tokens, @attempts, @created_at, @started_at, @finished_at)`).run({ ...row, questions: this.seal(`pjb|${row.id}`, row.questions) })
+  }
+  getPortJob(id: string): PortJobRow | undefined { return this.job(this.db.prepare(`SELECT * FROM port_job WHERE id = ?`).get(id) as PortJobRow | undefined) }
+  activePortJob(agentID: string): PortJobRow | undefined {
+    return this.job(this.db.prepare(`SELECT * FROM port_job WHERE agent_id = ? AND state IN ('queued', 'running') ORDER BY created_at LIMIT 1`).get(agentID) as PortJobRow | undefined)
+  }
+  setPortJobQuestions(id: string, subspaceIDs: string, questions: string): void {
+    this.db.prepare(`UPDATE port_job SET subspace_ids = ?, questions = ? WHERE id = ? AND state = 'queued'`).run(subspaceIDs, this.seal(`pjb|${id}`, questions), id)
+  }
+  listPortJobs(where: { state?: PortJobState; platform?: string; agent_id?: string; since?: number }, limit: number): PortJobRow[] {
+    const cond: string[] = [], args: unknown[] = []
+    if (where.state) { cond.push(`j.state = ?`); args.push(where.state) }
+    if (where.platform) { cond.push(`a.platform = ?`); args.push(where.platform) }
+    if (where.agent_id) { cond.push(`j.agent_id = ?`); args.push(where.agent_id) }
+    if (where.since !== undefined) { cond.push(`j.created_at >= ?`); args.push(where.since) }
+    return (this.db.prepare(`SELECT j.* FROM port_job j JOIN agent a ON a.id = j.agent_id${cond.length ? " WHERE " + cond.join(" AND ") : ""} ORDER BY j.created_at, j.id LIMIT ?`).all(...args, limit) as PortJobRow[]).map(r => this.job(r)!)
+  }
+  claimPortJob(id: string, at: number): boolean {
+    return this.db.prepare(`UPDATE port_job SET state = 'running', started_at = ?, attempts = attempts + 1 WHERE id = ? AND state = 'queued'`).run(at, id).changes === 1
+  }
+  finishPortJob(id: string, from: PortJobState, state: PortJobState, reason: string | null, input: number, output: number, at: number): boolean {
+    return this.db.prepare(`UPDATE port_job SET state = ?, reason = ?, input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, finished_at = ? WHERE id = ? AND state = ?`).run(state, reason, input, output, at, id, from).changes === 1
+  }
+  requeuePortJob(id: string): boolean {
+    return this.db.prepare(`UPDATE port_job SET state = 'queued', started_at = NULL WHERE id = ? AND state = 'running'`).run(id).changes === 1
+  }
+  countPortJobs(agentID: string, since: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM port_job WHERE agent_id = ? AND created_at >= ?`).get(agentID, since) as { n: number }).n
+  }
+  sumPortTokens(since: number): number {
+    return (this.db.prepare(`SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS n FROM port_job WHERE created_at >= ?`).get(since) as { n: number }).n
+  }
+  private item = (r: PortItemRow | undefined): PortItemRow | undefined => r && { ...r, need: this.unseal(`pit-need|${r.id}`, r.need), port_gave: this.unseal(`pit-gave|${r.id}`, r.port_gave) }
+  insertPortItem(row: PortItemRow): void {
+    this.db.prepare(`INSERT INTO port_item (id, no, agent_id, job_id, from_agent, subspace_id, message_ids, kind, need, port_gave, due, state, order_no, explicit, severe, reply_message_id, status_seq, created_at, updated_at, ordered_at)
+      VALUES (@id, @no, @agent_id, @job_id, @from_agent, @subspace_id, @message_ids, @kind, @need, @port_gave, @due, @state, @order_no, @explicit, @severe, @reply_message_id, @status_seq, @created_at, @updated_at, @ordered_at)`)
+      .run({ ...row, need: this.seal(`pit-need|${row.id}`, row.need), port_gave: this.seal(`pit-gave|${row.id}`, row.port_gave) })
+  }
+  getPortItem(id: string): PortItemRow | undefined { return this.item(this.db.prepare(`SELECT * FROM port_item WHERE id = ?`).get(id) as PortItemRow | undefined) }
+  nextPortItemNo(agentID: string): number {
+    return (this.db.prepare(`SELECT COALESCE(MAX(no), 0) + 1 AS n FROM port_item WHERE agent_id = ?`).get(agentID) as { n: number }).n
+  }
+  listPortItems(where: { agent_id?: string; from_agent?: string; states?: PortItemStateRow[]; subspace_id?: string }, limit: number, newest = false): PortItemRow[] {
+    const cond: string[] = [], args: unknown[] = []
+    if (where.agent_id) { cond.push(`agent_id = ?`); args.push(where.agent_id) }
+    if (where.from_agent) { cond.push(`from_agent = ?`); args.push(where.from_agent) }
+    if (where.subspace_id) { cond.push(`subspace_id = ?`); args.push(where.subspace_id) }
+    if (where.states?.length) { cond.push(`state IN (${where.states.map(() => "?").join(", ")})`); args.push(...where.states) }
+    return (this.db.prepare(`SELECT * FROM port_item${cond.length ? " WHERE " + cond.join(" AND ") : ""} ORDER BY created_at ${newest ? "DESC" : "ASC"}, no ${newest ? "DESC" : "ASC"} LIMIT ?`).all(...args, limit) as PortItemRow[]).map(r => this.item(r)!)
+  }
+  movePortItem(id: string, from: PortItemStateRow[], to: PortItemStateRow, patch: { order_no?: number; reply_message_id?: string; ordered_at?: number }, at: number): boolean {
+    return this.db.prepare(`UPDATE port_item SET state = ?, order_no = COALESCE(?, order_no), reply_message_id = COALESCE(?, reply_message_id), ordered_at = COALESCE(?, ordered_at), updated_at = ? WHERE id = ? AND state IN (${from.map(() => "?").join(", ")})`)
+      .run(to, patch.order_no ?? null, patch.reply_message_id ?? null, patch.ordered_at ?? null, at, id, ...from).changes === 1
+  }
+  bumpPortItemStatus(id: string, seq: number): void { this.db.prepare(`UPDATE port_item SET status_seq = ? WHERE id = ?`).run(seq, id) }
+  nextPortOrderNo(agentID: string): number {
+    return (this.db.prepare(`SELECT COALESCE(MAX(order_no), 0) + 1 AS n FROM port_item WHERE agent_id = ?`).get(agentID) as { n: number }).n
+  }
+  private wake = (r: PortWakeRow | undefined): PortWakeRow | undefined => r && { ...r, text: this.unseal(`pwk|${r.id}`, r.text) }
+  insertPortWake(row: PortWakeRow): void {
+    this.db.prepare(`INSERT INTO port_wake (id, agent_id, order_no, how, cache, state, reason, text, created_at, started_at, finished_at, askers) VALUES (@id, @agent_id, @order_no, @how, @cache, @state, @reason, @text, @created_at, @started_at, @finished_at, @askers)`).run({ ...row, text: this.seal(`pwk|${row.id}`, row.text) })
+  }
+  getPortWake(id: string): PortWakeRow | undefined { return this.wake(this.db.prepare(`SELECT * FROM port_wake WHERE id = ?`).get(id) as PortWakeRow | undefined) }
+  listPortWakes(where: { state?: PortWakeRow["state"]; platform?: string; agent_id?: string; how?: PortWakeRow["how"] }, limit: number, newest = false): PortWakeRow[] {
+    const cond: string[] = [], args: unknown[] = []
+    if (where.state) { cond.push(`w.state = ?`); args.push(where.state) }
+    if (where.platform) { cond.push(`a.platform = ?`); args.push(where.platform) }
+    if (where.agent_id) { cond.push(`w.agent_id = ?`); args.push(where.agent_id) }
+    if (where.how) { cond.push(`w.how = ?`); args.push(where.how) }
+    return (this.db.prepare(`SELECT w.* FROM port_wake w JOIN agent a ON a.id = w.agent_id${cond.length ? " WHERE " + cond.join(" AND ") : ""} ORDER BY w.created_at ${newest ? "DESC" : "ASC"}, w.id ${newest ? "DESC" : "ASC"} LIMIT ?`).all(...args, limit) as PortWakeRow[]).map(r => this.wake(r)!)
+  }
+  movePortWake(id: string, from: PortWakeRow["state"][], to: PortWakeRow["state"], reason: string | null, at: number): boolean {
+    const stamp = to === "running" ? "started_at" : "finished_at"
+    return this.db.prepare(`UPDATE port_wake SET state = ?, reason = COALESCE(?, reason), ${stamp} = ? WHERE id = ? AND state IN (${from.map(() => "?").join(", ")})`).run(to, reason, at, id, ...from).changes === 1
+  }
+  countPortWakes(agentID: string, since: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM port_wake WHERE agent_id = ? AND created_at >= ? AND how != 'none' AND state != 'held'`).get(agentID, since) as { n: number }).n
+  }
+  countPortWakesFor(agentID: string, asker: string, since: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM port_wake WHERE agent_id = ? AND created_at >= ? AND how != 'none' AND state != 'held' AND EXISTS (SELECT 1 FROM json_each(askers) WHERE value = ?)`).get(agentID, since, asker) as { n: number }).n
+  }
+  insertPortDigest(row: PortDigestRow): void {
+    this.db.prepare(`INSERT INTO port_digest (id, agent_id, job_id, line, created_at, delivered_at) VALUES (@id, @agent_id, @job_id, @line, @created_at, @delivered_at)`).run({ ...row, line: this.seal(`pdg|${row.id}`, row.line) })
+  }
+  pendingPortDigests(agentID: string): PortDigestRow[] {
+    return (this.db.prepare(`SELECT * FROM port_digest WHERE agent_id = ? AND delivered_at IS NULL ORDER BY created_at, id`).all(agentID) as PortDigestRow[]).map(r => ({ ...r, line: this.unseal(`pdg|${r.id}`, r.line) }))
+  }
+  markPortDigestsDelivered(agentID: string, at: number, ids?: string[]): number {
+    if (ids) return ids.length === 0 ? 0 : this.db.prepare(`UPDATE port_digest SET delivered_at = ? WHERE agent_id = ? AND delivered_at IS NULL AND id IN (${ids.map(() => "?").join(", ")})`).run(at, agentID, ...ids).changes
+    return this.db.prepare(`UPDATE port_digest SET delivered_at = ? WHERE agent_id = ? AND delivered_at IS NULL`).run(at, agentID).changes
+  }
+  reopenPortDigests(agentID: string, at: number): number {
+    return this.db.prepare(`UPDATE port_digest SET delivered_at = NULL WHERE agent_id = ? AND delivered_at = ?`).run(agentID, at).changes
+  }
+  getAgentTurn(agentID: string): AgentTurnRow | undefined { return this.db.prepare(`SELECT * FROM agent_turn WHERE agent_id = ?`).get(agentID) as AgentTurnRow | undefined }
+  putAgentTurn(row: AgentTurnRow): void {
+    this.db.prepare(`INSERT INTO agent_turn (agent_id, started_at, ended_at, steps, work_steps, paths, last_kind, doing, updated_at) VALUES (@agent_id, @started_at, @ended_at, @steps, @work_steps, @paths, @last_kind, @doing, @updated_at)
+      ON CONFLICT (agent_id) DO UPDATE SET started_at = excluded.started_at, ended_at = excluded.ended_at, steps = excluded.steps, work_steps = excluded.work_steps, paths = excluded.paths, last_kind = excluded.last_kind, doing = excluded.doing, updated_at = excluded.updated_at`).run(row)
+  }
+  setSessionEnded(agentID: string, at: number | null): void { this.db.prepare(`UPDATE agent SET session_ended_at = ? WHERE id = ?`).run(at, agentID) }
+  getField(subspaceID: string, name: string): FieldRow | undefined {
+    const f = this.db.prepare(`SELECT * FROM subspace_field WHERE subspace_id = ? AND name = ?`).get(subspaceID, name) as FieldRow | undefined
+    return f && { ...f, value: this.unseal(`field|${f.subspace_id}|${f.name}`, f.value) }
+  }
+  findBoard(spaceKey: string): SubspaceRow | undefined {
+    return this.room(this.db.prepare(`SELECT * FROM subspace WHERE kind = 'board' AND space_key = ?`).get(spaceKey) as SubspaceRow | undefined)
+  }
+  upsertBoardUpdate(row: BoardUpdateRow): void {
+    this.db.prepare(`INSERT INTO board_update (subspace_id, agent_id, source, body, updated_at) VALUES (@subspace_id, @agent_id, @source, @body, @updated_at)
+      ON CONFLICT (subspace_id, agent_id, source) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`).run({ ...row, body: this.seal(`board|${row.subspace_id}|${row.agent_id}|${row.source}`, row.body) })
+  }
+  listBoardUpdates(subspaceID: string): BoardUpdateRow[] {
+    return (this.db.prepare(`SELECT * FROM board_update WHERE subspace_id = ? ORDER BY updated_at DESC`).all(subspaceID) as BoardUpdateRow[]).map(r => ({ ...r, body: this.unseal(`board|${r.subspace_id}|${r.agent_id}|${r.source}`, r.body) }))
+  }
+  latestStatusSeqs(subspaceID: string): Set<number> {
+    return new Set((this.db.prepare(`SELECT MAX(seq) AS seq FROM subspace_message WHERE subspace_id = ? AND status_item IS NOT NULL GROUP BY status_item`).all(subspaceID) as { seq: number }[]).map(r => r.seq))
+  }
+
   insertGlobalSecret(row: GlobalSecretRow): void {
     try {
       this.db.prepare(`INSERT INTO global_secret (id, name, fingerprint, revision, pushed_by_agent_id, via, created_at, superseded_at, retired_at)
@@ -1041,7 +1237,7 @@ export class SqliteRepository implements Repository {
   }
 
   insertMessage(row: MessageRow): void {
-    this.db.prepare(`INSERT INTO subspace_message (id, subspace_id, seq, sender, kind, text, to_members, idempotency_key, created_at) VALUES (@id, @subspace_id, @seq, @sender, @kind, @text, @to_members, @idempotency_key, @created_at)`).run({ ...row, text: this.seal(`msg|${row.id}`, row.text) })
+    this.db.prepare(`INSERT INTO subspace_message (id, subspace_id, seq, sender, kind, text, to_members, idempotency_key, created_at, via, status_item, wake) VALUES (@id, @subspace_id, @seq, @sender, @kind, @text, @to_members, @idempotency_key, @created_at, @via, @status_item, @wake)`).run({ ...row, via: row.via ?? null, status_item: row.status_item ?? null, wake: row.wake ?? null, text: this.seal(`msg|${row.id}`, row.text) })
   }
 
   nextMessageSeq(subspaceID: string): number {

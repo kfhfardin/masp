@@ -5,7 +5,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { DispatchMode, LOCAL_PRINCIPAL_ID, OPT_NOTICE_REF, PLATFORMS, Platform, UsageConditionGroup, UsageGroup, DATA_FILES, DEFAULT_PORT } from "@masp/shared"
+import { DispatchMode, LOCAL_PRINCIPAL_ID, OPT_NOTICE_REF, PLATFORMS, Platform, USAGE_BUCKET_MS, UsageConditionGroup, UsageGroup, type UsageCondition, DATA_FILES, DEFAULT_PORT } from "@masp/shared"
+import { PORT_DEFAULTS, PortService } from "./services/port.js"
+import { BoardService } from "./services/board.js"
 import { listConditions, listDispatches, listUsage, send } from "./send.js"
 import { configFromEnv, isLoopback, type LogLevel } from "./config.js"
 import { SqliteRepository } from "./db/sqlite.js"
@@ -223,6 +225,21 @@ function serveForever(): number {
   usage.useRoomBudget(config.roomUnattendedTokens, (id) => dispatch.roomBudgetOf(id))
   const roomWait = new RoomWait(repo, dispatch, Date.now, { seconds: config.opt.waitBudgetS, reads: config.opt.waitBudgetReads }, (id) => usage.cacheOf(id).ttl_s)
   approvals.waitWith(roomWait)
+  // LLD 16: the Port and the board. A Port takes what other Agents ask of a thread; the dispatch service asks it which
+  // dispatches it has, and the notice it owes a thread is written when that thread reads it.
+  const port = new PortService(repo, ledger, dispatch, { ...PORT_DEFAULTS, ...config.ports, activeWindowMs: config.activeWindowMin * 60_000 })
+  const board = new BoardService(repo, ledger, dispatch)
+  port.useCacheModel((id) => usage.cacheOf(id))
+  port.useContinuous((room) => dispatch.isContinuous(room))
+  port.useTotals((since) => repo.listUsage({ from: since, to: Date.now() }).reduce((n, r) => n + r.input + r.cache_write + r.cache_read + r.output, 0))
+  const countCondition = (agentID: string, condition: UsageCondition, tokens: number) => { try { repo.addUsageCondition({ agent_id: agentID, bucket: Math.floor(Date.now() / USAGE_BUCKET_MS) * USAGE_BUCKET_MS, condition, requests: 1, tokens }) } catch { /* a counter is never worth failing the work it counts */ } }
+  port.useCounter(countCondition)
+  board.useCounter(countCondition)
+  port.useBoard((agentID, line) => board.update(agentID, line, "auto"))
+  dispatch.usePort(port)
+  dispatch.onListener((id) => port.listenerArrived(id))
+  auth.usePort((bearer) => port.identify(bearer))
+  approvals.usePort(port, board)
   // LLD 15: the connector catalog. MainSpace keeps its own inventory of what each host has: at start, every five minutes
   // and at each share, for the user's entries and the projects of the Agents active now.
   const hostFiles = localHostFiles()
@@ -271,7 +288,7 @@ function serveForever(): number {
   // before serving, so no request waits behind the first read and a health check right after start is answered.
   if (existsSync(join(config.dataDir, DATA_FILES.secretKey))) cipher.encrypt("startup", "check", "")
   if (existsSync(join(config.dataDir, DATA_FILES.connectorKey))) connectorKeys()
-  const app = createApp({ registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const app = createApp({ port: config.ports.enabled ? port : undefined, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

@@ -32,19 +32,25 @@ export function patchOpenCode(text: string, options: HostConfigOptions): string 
   const rest = (parseConfig(out).plugins ?? []) as unknown[]
   return edit(out, ["plugins"], [...rest, entry])
 }
-export async function detectOpenCode(): Promise<HostEvidence> {
-  let bin = findExecutable("opencode", process.env.OPENCODE_BIN)
-  if (!bin && process.platform === "win32") {
-    const root = join(process.env.APPDATA ?? "", "ai.opencode.desktop", "cli")
-    if (existsSync(root)) for (const dir of readdirSync(root).sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
+// The OpenCode command line: `OPENCODE_BIN` or PATH, else the one the desktop app ships (on Windows the newest version
+// folder under %APPDATA%i.opencode.desktop\cli, on macOS inside the app). Setup and the Port worker both use it.
+export function openCodeBinary(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, explicit?: string): string | undefined {
+  let bin = findExecutable("opencode", explicit ?? env.OPENCODE_BIN)
+  if (!bin && platform === "win32") {
+    const root = join(env.APPDATA ?? "", "ai.opencode.desktop", "cli")
+    if (env.APPDATA && existsSync(root)) for (const dir of readdirSync(root).sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
       const candidate = join(root, dir, "opencode-cli.exe")
       if (existsSync(candidate)) { bin = candidate; break }
     }
   }
-  if (!bin && process.platform === "darwin") {
+  if (!bin && platform === "darwin") {
     const candidate = "/Applications/OpenCode.app/Contents/Resources/opencode-cli"
     if (existsSync(candidate)) bin = candidate
   }
+  return bin
+}
+export async function detectOpenCode(): Promise<HostEvidence> {
+  const bin = openCodeBinary()
   const registration = join(process.env.XDG_STATE_HOME ?? join(home(), ".local", "state"), "opencode", "service.json")
   if (existsSync(registration)) try {
     const reg = JSON.parse(readFileSync(registration, "utf8")) as { url: string; password: string }

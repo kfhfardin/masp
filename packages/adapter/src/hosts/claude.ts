@@ -10,7 +10,8 @@ export const claudeDirectory = () => claudeConfigDir()
 export const claudeSettings = () => join(claudeDirectory(), "settings.json")
 export const claudeMcp = () => process.env.CLAUDE_CONFIG_DIR ? join(claudeDirectory(), ".claude.json") : join(home(), ".claude.json")
 // LLD 13 §7.2: PreCompact is sync, because its stdout becomes the summary's instructions.
-const events = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse", "PreCompact"]
+// LLD 16 §7.3: PostToolUse runs in the background and prints nothing: it only tells MainSpace the step for the thread's trail.
+const events = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse", "PostToolUse", "PreCompact"]
 const sync = new Set(["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PreCompact"])
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const normalize = (value: string) => process.platform === "win32" ? value.replace(/\\/g, "/").toLowerCase() : value

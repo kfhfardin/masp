@@ -1,7 +1,8 @@
+import { PORT_NOTICE_REF } from "@masp/shared"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, claimAndDeliver, PORT_AGENT_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, PORT_SESSION_TITLE, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 // Types only: `Plugin.define` returns its argument, so the bundle imports nothing from OpenCode's SDK at run time and
 // masp-adapter needs no runtime dependency (the SDK pulls in about 270 packages).
 import type { Plugin } from "@opencode/plugin"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 import { Backfill, BackfillUnsupported } from "./backfill.js"
 import { RegistrationBuilder } from "./builder.js"
 import { appendText, buildSystemPart, repeatAnchor, userTurns } from "./context.js"
@@ -13,6 +14,8 @@ import { httpSessionLister, readServiceRegistration } from "./lister.js"
 import { parseOptions } from "./options.js"
 import { PluginStore } from "./store.js"
 import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./tools.js"
+import { StepSender } from "./steps.js"
+import { portAllows } from "./port.js"
 
 
 const log = consoleLogger("[masp]")
@@ -27,6 +30,22 @@ const plugin: Plugin.Plugin = {
     // ctx is OpenCode's full Context; PluginHost is the slice this plugin uses (types.ts).
     const host = ctx as unknown as PluginHost
     const options = parseOptions(host.options, log.warn)
+    // LLD 16 §7.2: inside a Port session (`opencode run` started by the adapter worker) this plugin is the Port's hands and
+    // nothing else. The session is not a thread: it is not registered, gets no context and no dispatch, and reports nothing.
+    // Its MASP tools act as the thread the Port serves, under the Port's own key; anything that could change a file or run a
+    // command is refused, not asked about.
+    const portKey = process.env[PORT_KEY_ENV], portAgent = process.env[PORT_AGENT_ENV]
+    if (process.env[PORT_SESSION_ENV]) {
+      // A Port session that cannot be held to reading and the MASP tools does not run at all.
+      if (!portKey || !portAgent || !host.tool || typeof host.permission?.hook !== "function") { log.warn("port session cannot be confined; ending it"); process.exit(3) }
+      const portClient = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, () => ({ authorization: `Bearer ${portKey}` }))
+      const portStore = { getAgent: async () => ({ agentID: portAgent, registeredAt: 0 }) } as unknown as PluginStore
+      const portRegistrations: Registration[] = []
+      portRegistrations.push(await host.permission.hook("evaluate", event => { event.effect = portAllows(event.action, event.resources ?? [], host.location.directory) ? "allow" : "deny" }))
+      portRegistrations.push(await host.tool.transform((editor) => registerTools(editor, discoveryTools({ client: portClient, store: portStore, log, host }))))
+      if (host.tool.reload) await host.tool.reload().catch(() => undefined)
+      return () => { for (const r of portRegistrations) void r.dispose().catch(() => {}) }
+    }
     const store = new PluginStore(host.storage)
     const authHeaders = adapterHeaders("opencode", options.dataDir ?? maspDataDir(), options.server)
     const client = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, authHeaders)
@@ -38,7 +57,7 @@ const plugin: Plugin.Plugin = {
       if (await store.getAgent(sessionID)) return
       if (await store.getPending(sessionID)) return
       const session = await host.session.get({ sessionID })
-      if (!filter.acceptsLive(session)) return
+      if (!filter.acceptsLive(session) || session.title === PORT_SESSION_TITLE) return
       await queue.enqueue(builder.build(session, "live"))
     }
 
@@ -83,8 +102,11 @@ const plugin: Plugin.Plugin = {
       : undefined
     // LLD 14 §13.4: sessions in a turn the deliverer started for a continuous room's message; its requests are `room`.
     const roomTurns = new Set<string>()
+    // LLD 16 §7.3: the turn's steps and text, for the session's trail. Out of band, in batches.
+    const steps = new StepSender({ server: options.server, headers: (agentID) => authHeaders(agentID), agentOf: (id) => store.getAgent(id).then(r => r?.agentID), log })
     watcher.start({
       onEvent: (sessionID, type, data) => {
+        steps.onEvent(sessionID, type, data as Record<string, unknown> | undefined)
         if (TURN_ENDS.has(type)) void (adding.get(sessionID) ?? Promise.resolve()).then(() => roomTurns.delete(sessionID))
         if (!idle) return
         // The plan reads the Agent's usage, so the turn that just ended is reported first, including a sample still waiting
@@ -135,7 +157,17 @@ const plugin: Plugin.Plugin = {
             return
           }
           const typed = parseTypedConfirmation(p.prompt?.text)
-          if (!typed) return
+          if (!typed) {
+            // LLD 16 §7.8: what its Port owes this thread and that starts no turn (the digest, a held work order) is given at
+            // the thread's own next prompt, after the user's words, as on Claude Code and Codex. It becomes part of that
+            // message, so every later request repeats it and nothing already in the context changes.
+            const rec = await store.getAgent(p.sessionID)
+            const owed = rec ? (await client.pending({ agentID: rec.agentID }) ?? []).filter((d) => d.kind === "system" && !d.subspace_id && d.wake === false && d.ref?.startsWith(PORT_NOTICE_REF) === true) : []
+            const parts: string[] = []
+            for (const d of owed) await claimAndDeliver(client, d, "opencode.steer", async (text) => { parts.push(text) }, log)
+            if (parts.length) p.prompt.text = [p.prompt.text, ...parts].join(String.fromCharCode(10, 10))
+            return
+          }
           const rec = await store.getAgent(p.sessionID)
           const result = rec ? await client.typedAnswer(rec.agentID, typed.code, typed.decision) : { status: "unknown_code" }
           p.prompt.text = `[MASP] Your user answered a MASP confirmation by typing a code. ${typedOutcome(result)} No reply is needed beyond acknowledging it in one line.`
@@ -232,6 +264,7 @@ const plugin: Plugin.Plugin = {
     log.info(`ready; server=${options.server} location=${host.location.directory}`)
     return () => {
       deliveryLifetime.abort()
+      steps.stop()
       idle?.stop()
       watcher.stop()
       void usage?.stop()

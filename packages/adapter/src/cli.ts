@@ -8,9 +8,10 @@ import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
 import { checkHeldMessages, checkInvitations, checkShareNotices, checkTypedCodes, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
 import { showNotice } from "./notify/desktop.js"
+import { portIdle, portRound } from "./port/worker.js"
 import { openDashboard } from "./dashboard.js"
 
-const usage = `masp-adapter [setup|upgrade|reconcile|doctor|dashboard|watch|enable <platform>|disable <platform>|notify [on|off]]
+const usage = `masp-adapter [setup|upgrade|reconcile|doctor|dashboard|watch|enable <platform>|disable <platform>|notify [on|off]|port]
   --server <origin> --platform opencode|claude-code|codex --plan --no-service --no-watch|--watch
   --claude-transport http|relay --codex-compact <percent|off> --permissions standing|ask --resume --json --no-open
 Installation and credentials use MASP_DATA_DIR (default ~/.masp).
@@ -18,7 +19,9 @@ dashboard opens the local dashboard already signed in (a one-time link; --no-ope
 setup or upgrade opens it when it finishes; --no-open skips that.
 Claude uses the local recovery relay by default; --claude-transport http retains direct HTTP.
 notify checks once for new subspace invitations and token-usage warnings and shows a local desktop notice; the watcher
-does this every few seconds. notify on|off turns the notices on or off. A notice never answers an invitation.`
+does this every few seconds. notify on|off turns the notices on or off. A notice never answers an invitation.
+port runs one round of the MASP Port: it starts the Port sessions and the wakes MainSpace has for this machine's hosts and
+waits for them to end; the watcher does this every two seconds.`
 
 class UsageError extends Error {}
 
@@ -48,7 +51,7 @@ async function main(args: string[]): Promise<number> {
   if (args[0] === "--version") { console.log(catalog.version); return 0 }
   const values = new Map<string, string>()
   const switches = new Set<string>()
-  const valueFlags = new Set(["--server", "--platform", "--claude-transport", "--codex-compact", "--permissions"])
+  const valueFlags = new Set(["--server", "--platform", "--claude-transport", "--codex-compact", "--permissions", "--wait"])
   const flagFlags = new Set(["--plan", "--no-service", "--no-watch", "--watch", "--resume", "--json", "--no-open"])
   const positional: string[] = []
   for (let i = 0; i < args.length; i++) {
@@ -88,6 +91,15 @@ async function main(args: string[]): Promise<number> {
     console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkInvitations(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkUsageWarnings(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkHeldMessages(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
     return 0
   }
+  if (command === "port") {
+    // LLD 16 §7.2: rounds until one starts nothing, each to its end (a Port session may leave a wake for the next round).
+    // `--wait <seconds>` lets MainSpace hold the first question open until a job comes.
+    let started = await portRound(data, options.server, process.env, undefined, Math.min(25, Math.max(0, Number(values.get("--wait") ?? 0) || 0)))
+    await portIdle()
+    for (let more = started, rounds = 0; more > 0 && rounds < 5; rounds++) { more = await portRound(data, options.server, process.env); await portIdle(); started += more }
+    console.log(JSON.stringify({ started }))
+    return 0
+  }
   if (command === "doctor") { const report = await doctor(data, catalog); console.log(JSON.stringify(report, null, 2)); return report.ok ? 0 : 3 }
   if (command === "dashboard") return openDashboard(data, options.server, { open: !switches.has("--no-open") })
   if (command === "enable" || command === "disable") {
@@ -120,6 +132,15 @@ async function main(args: string[]): Promise<number> {
       // LLD 11 §8 and LLD 12 §9.6: usage warnings and held-message notices travel the same path, in the same round.
       void checkTypedCodes(data, current.server).catch(() => 0).then(() => checkInvitations(data, current.server)).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).then(() => checkHeldMessages(data, current.server)).catch(() => 0).then(() => checkShareNotices(data, current.server)).catch(() => 0).finally(() => { checking = false })
     }, 5_000)
+    // LLD 16 §7.2: the Port. Every two seconds MainSpace is asked for the Port jobs and wakes of this machine's hosts; each is
+    // started at once and runs beside the others. Asking is also what tells MainSpace a Port can be started here.
+    let asking = false
+    const ports = setInterval(() => {
+      const current = readState(data)
+      if (asking || !current) return
+      asking = true
+      void portRound(data, current.server).catch(() => 0).finally(() => { asking = false })
+    }, 2_000)
     // LLD 11 §6.2: token usage written during long turns, read every 30 seconds, one pass at a time.
     let sweeping = false
     const sweeps = setInterval(() => {
@@ -143,6 +164,7 @@ async function main(args: string[]): Promise<number> {
       }
     } finally {
       clearInterval(notices)
+      clearInterval(ports)
       clearInterval(sweeps)
       rmSync(path, { force: true })
       const next = readState(data)

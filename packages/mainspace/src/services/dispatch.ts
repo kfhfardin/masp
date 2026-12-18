@@ -20,6 +20,7 @@ import {
   type AgentCache,
   type Delivery,
 } from "@masp/shared"
+import { PORT_NOTICE_REF } from "@masp/shared"
 import type { DispatchRow, MessageRow, Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import { addressedTo, budgetSince, cheapestMember, collectDue, continuousWake, paceSince } from "./rooms.js"
@@ -104,9 +105,30 @@ export class DispatchService {
     if (!row.subspace_id || row.kind === "invitation" || row.kind === "request") return true
     // Request decisions may be sent to nonmembers, but carry no room content.
     if (row.kind === "system" && row.ref?.startsWith("req_")) return true
+    // LLD 16 §7.9: a board has no members; a message addressed there reaches the Agent it names.
+    if (this.repo.getSubspace(row.subspace_id)?.kind === "board") return true
     return this.consent(row.subspace_id, row.agent_id)
   }
   private waiters = new Set<(row: DispatchRow) => void>()
+  // LLD 16: the Port. It is told of each new dispatch, says which ones it has (they start no turn), writes the text of
+  // its own notice when that is read, decides whether the notice wakes, and learns when it was given.
+  private port: { created(row: DispatchRow): void; handles(row: DispatchRow): boolean; noticeTextFor(row: DispatchRow): string | undefined; noticeWakes(row: DispatchRow): boolean; delivered(row: DispatchRow, via: string): void } | undefined
+  usePort(port: NonNullable<DispatchService["port"]>): void { this.port = port }
+  private readonly noticeGiven = new Map<string, string>()
+  private given(row: DispatchRow, via: string): void {
+    if (!this.port || row.kind !== "system" || row.subspace_id !== null || !row.ref?.startsWith(PORT_NOTICE_REF)) return
+    const text = this.port.noticeTextFor(row)
+    if (text) { this.noticeGiven.set(row.id, text); if (this.noticeGiven.size > 500) this.noticeGiven.delete(this.noticeGiven.keys().next().value!) }
+    this.port.delivered(row, via)
+  }
+  // An Agent whose host is waiting on MainSpace for it right now (a long-poll by its id): it can be handed a notice at once.
+  private readonly listeners = new Map<string, number>()
+  private readonly heard = new Map<string, number>()
+  // A waiter that just answered and is about to ask again still counts for a few seconds.
+  listening(agentID: string): boolean { return (this.listeners.get(agentID) ?? 0) > 0 || this.clock() - (this.heard.get(agentID) ?? -Infinity) < 20_000 }
+  private arrived: ((agentID: string) => void) | undefined
+  onListener(cb: (agentID: string) => void): void { this.arrived = cb }
+
 
   // LLD 14 Part B: the continuous-room rules. SubspaceService moves the room's pace when a delivery starts a turn.
   private roomTurn: ((room: string) => void) | undefined
@@ -197,7 +219,9 @@ export class DispatchService {
     queueMicrotask(() => {
       if (this.waiters.size === 0) return
       for (const id of agentIDs) {
-        const row = this.repo.listDispatches({ limit: 1, agent_id: id, state: "pending", order: "asc" })[0]
+        // The Agent's Port notice when it has one (a wake is for it), otherwise its oldest pending dispatch.
+        const pending = this.repo.listDispatches({ limit: 50, agent_id: id, state: "pending", order: "asc" })
+        const row = pending.find((r) => r.kind === "system" && r.subspace_id === null && r.ref?.startsWith(PORT_NOTICE_REF)) ?? pending[0]
         if (row) for (const w of [...this.waiters]) w(row)
       }
     })
@@ -248,6 +272,9 @@ export class DispatchService {
       })
       return { row: r, created: true }
     })
+    // LLD 16 §7.1: the Port is told in the caller's own transaction, so the receipt the caller gets already knows the route,
+    // and a fan-out that rolls back takes the route with it.
+    if (row.created) { try { this.port?.created(row.row) } catch { /* a Port that cannot take it leaves the dispatch to the rules below */ } }
     if (row.created) queueMicrotask(() => {
       if (this.waiters.size === 0) return
       // A subspace fan-out may be nested in an outer transaction which subsequently rolls back.
@@ -291,15 +318,23 @@ export class DispatchService {
 
   // Long-poll: whatever is pending now, or the first matching dispatch created within `waitMs`, or [].
   async waitForPending(f: PendingFilter, waitMs: number, signal?: AbortSignal): Promise<Dispatch[]> {
+    if (f.agent_id && waitMs >= 5_000) {
+      const first = !this.listening(f.agent_id)
+      this.heard.set(f.agent_id, this.clock())
+      if (this.heard.size > 5000) this.heard.delete(this.heard.keys().next().value!)
+      if (first) { try { this.arrived?.(f.agent_id) } catch { /* never worth failing a poll */ } }
+    }
     const now = this.pending(f)
     if (now.length > 0 || waitMs <= 0) return now
     return new Promise<Dispatch[]>((resolve) => {
       const done = (rows: Dispatch[]) => {
         this.waiters.delete(waiter)
+        if (f.agent_id) { const left = (this.listeners.get(f.agent_id) ?? 1) - 1; if (left > 0) this.listeners.set(f.agent_id, left); else this.listeners.delete(f.agent_id) }
         clearTimeout(timer)
         signal?.removeEventListener("abort", onAbort)
         resolve(rows)
       }
+      if (f.agent_id) this.listeners.set(f.agent_id, (this.listeners.get(f.agent_id) ?? 0) + 1)
       const waiter = (row: DispatchRow) => {
         if (f.agent_id && row.agent_id !== f.agent_id) return
         if (f.platform && this.repo.getAgent(row.agent_id)?.platform !== f.platform) return
@@ -322,6 +357,7 @@ export class DispatchService {
       if (!this.readable(row)) throw new DispatchNotYours()
       if (!this.repo.markDelivered(id, now, via)) throw new AlreadyDelivered(row.delivered_via, row.delivered_at)
       this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via } })
+      this.given(row, via)
       this.markRead(row, now)
       if (row.kind === "message" && row.subspace_id && TURN_CHANNELS.has(via) && this.isContinuous(row.subspace_id)) this.roomTurn?.(row.subspace_id)
       return this.toPublic(this.repo.getDispatch(id)!)
@@ -339,6 +375,7 @@ export class DispatchService {
       if (row.acknowledged_at) throw new AlreadyAcknowledged(row.acknowledged_at)
       if (this.repo.markDelivered(id, now, "tool.ack")) {
         this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: id, now, payload: { via: "tool.ack" } })
+        this.given(row, "tool.ack")
       }
       const clean = note === undefined ? null : note.replace(/\s+/g, " ").trim() || null
       this.repo.acknowledgeDispatch(id, now, clean)
@@ -373,6 +410,7 @@ export class DispatchService {
       rows.map((r) => {
         if (r.delivered_at === null && this.repo.markDelivered(r.id, now, "tool.inbox")) {
           this.ledger.append({ type: "dispatch.delivered", actor: agentID, subject_kind: "dispatch", subject_id: r.id, now, payload: { via: "tool.inbox" } })
+          this.given(r, "tool.inbox")
           return this.repo.getDispatch(r.id)!
         }
         return r
@@ -408,7 +446,11 @@ export class DispatchService {
   // Whether this dispatch may start or continue a model turn on its own (see ROOM_WAKE_LIMIT and LLD 12 §9.2).
   private wakes(r: DispatchRow, message: MessageRow | undefined): boolean {
     // MASP's own notices about an Agent's session (LLD 12 §7.2) never start a turn.
+    // LLD 16 §7.6: the Port's notice wakes only when the wake rule said so.
+    if (!r.subspace_id && r.kind === "system" && r.ref?.startsWith(PORT_NOTICE_REF)) return this.port?.noticeWakes(r) ?? false
     if (!r.subspace_id) return !(r.kind === "system" && (r.ref?.startsWith(OPT_NOTICE_REF) || r.ref?.startsWith(TOOL_NOTICE_REF)))
+    // LLD 16 §7.1: what a Port has, or a sweep, starts no turn of the thread.
+    if (this.port?.handles(r)) return false
     if (r.kind === "system") return false
     // LLD 14 §4.1: an invitation or a request to join follows the hold like a room message, and wakes an Agent at most once
     // per ROOM_WAKE_WINDOW_MS; the others wait for its next turn. The desktop notice still tells the user at once.
@@ -492,6 +534,8 @@ export class DispatchService {
     const hidden = viewer === "owner" && room !== undefined
     const member = !hidden && membership && membership.ended_at === null && this.consent(room!.id, r.agent_id)
     if (hidden) r = { ...r, text: ROOM_CONTENT_HIDDEN }
+    // LLD 16 §7.8: the Port's notice is written when it is read, so one notice carries everything owed.
+    if (!r.subspace_id && r.kind === "system" && r.ref?.startsWith(PORT_NOTICE_REF) && viewer === "agent") r = { ...r, text: this.noticeGiven.get(r.id) ?? this.port?.noticeTextFor(r) ?? r.text }
     const sender = this.repo.getAgent(r.sender)
     const message = room && r.ref ? this.repo.getMessage(r.ref) : undefined
     return {
@@ -508,7 +552,7 @@ export class DispatchService {
       ...(room ? { subspace: {
         purpose: room.purpose, seq: message?.seq ?? null,
         sender_handle: sender?.handle ?? (r.sender === LOCAL_PRINCIPAL_ID ? this.principalName() : r.sender),
-        sender_platform: sender?.platform ?? null, sender_space: sender?.directory ?? null,
+        sender_platform: sender?.platform ?? null, sender_space: sender?.directory ?? null, ...(message?.via ? { sender_via: message.via } : {}),
         members: this.repo.listMembers(room.id).filter((m) => m.ended_at === null).map((m) => this.repo.getAgent(m.member)?.handle ?? m.member),
         fields: member ? this.repo.listFields(room.id).map((f) => ({ name: f.name, value: JSON.parse(f.value) as unknown })) : [],
         secrets_waiting: member ? this.repo.listSecrets(room.id).filter((s) => s.taken_at === null && (s.for_member === r.agent_id || s.for_member === "*")).map((s) => s.name) : [],
@@ -520,6 +564,7 @@ export class DispatchService {
       acknowledged_at: r.acknowledged_at,
       ack_note: r.ack_note,
       ...(this.wakes(r, message) ? {} : { wake: false }),
+      ...(r.delivered_at === null && this.port?.handles(r) ? { port: true } : {}),
       ...(room && r.kind === "message" && this.isContinuous(room.id) ? { continuous: true } : {}),
       ...(r.kind === "message" && r.subspace_id && this.cacheOf ? cacheMark(this.cacheOf(r.agent_id)) : {}),
     }

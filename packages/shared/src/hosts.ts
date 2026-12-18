@@ -15,7 +15,7 @@ const parse = (version: string): [number, number, number] | undefined => {
 }
 const newestMajor = (tested: readonly string[]): number => Math.max(...tested.map(version => parse(version)![0]))
 
-const CODEX_TESTED = ["0.165.0-alpha.1.2", "0.166.0-alpha.5.1", "0.166.0"] as const
+const CODEX_TESTED = ["0.165.0-alpha.1.2", "0.166.0-alpha.5.1", "0.166.0", "0.177.1"] as const
 export const HOST_SUPPORT: Record<Platform, { minimum: string; tested: readonly string[]; maximumMajor?: number }> = {
   opencode: { minimum: "2.2.0", tested: ["2.2.0", "2.2.5"] },
   "claude-code": { minimum: "2.1.316", tested: ["2.1.316", "2.1.318"] },

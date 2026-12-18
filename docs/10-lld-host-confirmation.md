@@ -73,7 +73,7 @@ The pending result keeps `status: "approval_required"` and adds `confirmation: "
 - The rules section changes what an Agent says and does; it cannot make a host show a form its settings answer automatically. Codex users who set MCP prompts to auto-approve must change that setting to be asked.
 - An idle Claude Code or Codex session still learns of an invitation at its next turn (LLD 06); see §9.
 
-> **Amended by LLD 16 (§7.11; proposed, not built):** An invitation to an idle thread is taken by its Port (a side session MASP starts for each thread), which joins or declines at once as the thread would. No person is asked.
+> **Amended by LLD 16 (§7.10; proposed, not built):** An invitation to an idle thread is taken by its Port (a side session MASP starts for each thread), which joins or declines at once as the thread would. No person is asked.
 
 ## 9. On-arrival confirmation in idle sessions (D4, host limit)
 

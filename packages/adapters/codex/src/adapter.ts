@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, reportSteps, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
 import { findRollout, usageFromRollout } from "./usage.js"
-import { clientFor, dataDir, nativeThreads, threadDir, withThread, writeJson, type Enrollment } from "./state.js"
+import { turnFromRollout } from "./steps.js"
+import { clientFor, dataDir, nativeThreads, threadDir, threadStore, withThread, writeJson, type Enrollment } from "./state.js"
 
 // LLD 13 §7.2: the share of the window above which this Codex compacts after a turn (`config.toml`, set by the installer or by
 // the user), so the checkpoint comes just before that compaction. Undefined when the key is absent or unreadable.
@@ -55,7 +56,34 @@ export class CodexAdapter {
       }).catch((e: unknown) => { if (!(e instanceof Error && e.message === "CODEX_THREAD_BUSY")) throw e })
     }
   }
+  // LLD 16 §7.3, §7.7: the turn's start, and at its end what the rollout shows the thread did. Sent after the hook's answer is
+  // decided; nothing of it is returned to the model, and a failure only leaves the trail without this turn.
   async handle(value: unknown): Promise<Record<string, unknown>> {
+    const out = await this.handleEvent(value)
+    try { await this.reportTurn(value, out) } catch { /* the trail is never worth failing a hook */ }
+    return out
+  }
+  private async reportTurn(value: unknown, out: Record<string, unknown>): Promise<void> {
+    const parsed = Hook.safeParse(value)
+    if (!parsed.success || (parsed.data.hook_event_name !== "UserPromptSubmit" && parsed.data.hook_event_name !== "Stop")) return
+    const id = parsed.data.agent_id ?? parsed.data.session_id
+    const record = await threadStore(this.store, id).getAgent(hostID(this.store.id, id))
+    if (!record) return
+    const headers = adapterHeaders("codex", dataDir(), this.store.server)(record.agentID)
+    if (parsed.data.hook_event_name === "UserPromptSubmit") { await reportSteps(this.store.server, headers, record.agentID, { turn: "start" }, 1_500); return }
+    let created = Date.now()
+    try { created = Thread.parse(JSON.parse(readFileSync(join(threadDir(this.store, id), "native.json"), "utf8"))).createdAt * 1000 } catch { /* look near today */ }
+    const path = findRollout(this.store.home, id, created)
+    // Only what was written since the last report: a Stop that is held open and then ends reports each part once.
+    const mark = join(threadDir(this.store, id), "trail.json")
+    let after = -1
+    try { after = Number((JSON.parse(readFileSync(mark, "utf8")) as { offset?: unknown }).offset ?? -1) } catch { after = -1 }
+    const tail = path ? readTail(path, 256 * 1024) : []
+    const turn = turnFromRollout(tail.filter(line => line.offset > after))
+    if (tail.length) writeJson(mark, { offset: tail.at(-1)!.offset })
+    await reportSteps(this.store.server, headers, record.agentID, { ...(turn.steps.length ? { steps: turn.steps } : {}), ...(turn.texts.length ? { texts: turn.texts } : {}), ...(out.decision === "block" ? {} : { turn: "end" as const }) }, 1_500)
+  }
+  private async handleEvent(value: unknown): Promise<Record<string, unknown>> {
     const input = Hook.parse(value)
     const child = Boolean(input.agent_id) || input.hook_event_name === "SubagentStart" || input.hook_event_name === "SubagentStop"
     if (!["SessionStart", "UserPromptSubmit", "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Interrupt"].includes(input.hook_event_name)) return {}

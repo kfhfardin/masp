@@ -56,7 +56,7 @@ export const SubspaceSummary = z.object({
   relation: Relation,
   unread: z.number().int().nullable(),
   // LLD 09: "self" is an Agent's private self-space, visible to that Agent only.
-  kind: z.enum(["room", "self"]).optional(),
+  kind: z.enum(["room", "self", "board"]).optional(),
   // LLD 14 §13.2: the room's mode, and since when it is paused (metadata, as visible to the owner as the rest).
   mode: z.enum(["attended", "continuous"]).optional(),
   paused_at: z.number().int().nullable().optional(),
@@ -78,6 +78,8 @@ export const Message = z.object({
   kind: MessageKind,
   text: z.string(),
   to: z.array(z.string()).nullable(),
+  // LLD 16: "port" when the sender's Port wrote it, not the Agent itself.
+  via: z.string().optional(),
   created_at: z.number().int(),
   files: z.array(SharedFileReference).optional(),
 })
@@ -86,11 +88,18 @@ export type Message = z.infer<typeof Message>
 // What masp_subspace_say returns: the model wrote the text itself, so it is not sent back.
 // LLD 12 §9.5: where the message is now, per recipient. `delivered`: the recipient had a waiting read open; `will_wake`: its
 // host can start or continue a turn for it; `held`: it waits for the recipient's next turn, for the reason given.
-export const DeliveryState = z.enum(["delivered", "will_wake", "held"])
+// LLD 16 §7.7: `to_port` (a Port job is queued or running), `answered_via_port`, and for what a Port leaves to the thread
+// `ordered` (in a work order the thread has), `in_progress`, `replied` and `expired`.
+export const DeliveryState = z.enum(["delivered", "will_wake", "held", "to_port", "answered_via_port", "ordered", "in_progress", "replied", "expired"])
 // LLD 14 §13.2: `paused` (a continuous room paused, or the member's unattended budget spent), `not_addressed` (a continuous
 // room's message not for this member: it rides along with the member's next turn).
-export const HeldReason = z.enum(["idle_host", "cold", "wake_limit", "not_running", "paused", "not_addressed"])
-export const Delivery = z.object({ to: z.string(), state: DeliveryState, reason: HeldReason.optional() })
+// LLD 16 §7.6: `asker_limit` (this asker woke the thread 3 times in the last hour), `wake_guard` (the loop guard), `host_cannot_wake`, `host_offline` (no worker), `host_not_running`, `sweep` (a
+// message to everyone, read at the next turn).
+export const HeldReason = z.enum(["idle_host", "cold", "wake_limit", "not_running", "paused", "not_addressed", "asker_limit", "wake_guard", "host_cannot_wake", "host_offline", "host_not_running", "sweep"])
+// LLD 16 §7.7: what the hooks report of the turn that holds an item. Never a tool's arguments or output.
+export const ItemProgress = z.object({ since: z.number().int(), steps: z.number().int(), paths: z.array(z.string()), last: z.string().nullable(), doing: z.string().optional(), per_item: z.boolean() })
+export type ItemProgress = z.infer<typeof ItemProgress>
+export const Delivery = z.object({ to: z.string(), state: DeliveryState, reason: HeldReason.optional(), item: z.string().optional(), progress: ItemProgress.optional() })
 export type Delivery = z.infer<typeof Delivery>
 export const MessageReceipt = Message.pick({ message_id: true, subspace_id: true, seq: true, kind: true, created_at: true }).extend({ delivery: z.array(Delivery).optional() })
 export type MessageReceipt = z.infer<typeof MessageReceipt>
@@ -196,7 +205,12 @@ export const SubspaceReadCompact = z.object({
     text: z.string(),
     to: z.array(z.string()).optional(),
     files: z.array(SharedFileReference).optional(),
+    via: z.string().optional(),
   })),
+  // LLD 16 §7.7: what the caller asked of others in this room, and where each stands.
+  asks: z.array(Delivery).optional(),
+  // LLD 16 §7.9: a board's lines, one per Agent.
+  board: z.array(z.object({ agent: z.string(), source: z.string(), doing: z.string().optional(), done: z.string().optional(), needs: z.string().optional(), touches: z.array(z.string()).optional(), at: z.number().int() })).optional(),
   next_seq: z.number().int(),
   close_note: z.string().optional(),
   waiting_secrets: z.array(z.string()).optional(),
@@ -225,6 +239,8 @@ export const SayRequest = z.object({
   agent_id: z.string().min(1),
   text: z.string().min(1).max(MESSAGE_TEXT_MAX),
   to: z.array(agentRef).max(SUBSPACE_MAX_MEMBERS).optional(),
+  // LLD 16 §19.9: the asker needs the addressed thread itself, not its Port. Woken now, within the asker limit.
+  wake: z.boolean().optional(),
   idempotency_key: z.string().min(1).max(200).optional(),
 })
 export type SayRequest = z.infer<typeof SayRequest>

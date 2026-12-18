@@ -18,6 +18,8 @@ The watcher also shows local desktop notices (`src/notify/`): a subspace invitat
 - `planUsageNotices` (usage-warning notices, `src/notify/usage.ts`) → `test/planUsageNotices.test.ts`
 - `planHeldNotices` (held room-message notices, `src/notify/held.ts`) → `test/planHeldNotices.test.ts`
 - `planShareNotices` (common-tool share notices, `src/notify/shares.ts`) → `test/planShareNotices.test.ts`
+- `codexOthersOff` (the Codex Port's switches for the user's other MCP servers and plugins, `src/port/worker.ts`) → `test/codexOthersOff.test.ts`
+- `openCodeBinary` (the OpenCode command line for setup and the Port worker, `src/hosts/opencode.ts`) → `test/openCodeBinary.test.ts`
 - `newestCodexEngine` (the Codex engine setup records, `src/hosts/codex.ts`) → `test/planHost.test.ts`: by version, never file date; the Windows Store app's engine is found through the registry's package roots
 
 ## Boundaries
@@ -28,3 +30,7 @@ The watcher also shows local desktop notices (`src/notify/`): a subspace invitat
 
 ## Testing
 Unit tests in `test/`, listed in `TESTING.md`. Integration: I36 (includes the former I37), I38, I39 for install, upgrade/rollback and relay recovery; I40/I41 for Codex installation and the Codex relay binding; M6/M7 are human acceptance. No test files under `src/`.
+
+## LLD 16: the Port worker
+
+`src/port/` (its own `AGENTS.md`): the launchers that start a Port session and resume a closed thread on each host, `masp-adapter port`, and the round `watch` runs every two seconds. `src/relay/engine.ts`: in a Port session (`MASP_PORT_KEY_FILE`) the relay presents the Port's key, binds nothing to a thread and waits for its connection before the first call. `src/hosts/claude.ts`: `PostToolUse` is registered, in the background, for the trail.

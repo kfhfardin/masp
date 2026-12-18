@@ -47,12 +47,14 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
   // has no call route: connectors are used by Agents.
   r.post("/call", async (c) => {
     if (!calls) return c.json({ error: "NOT_ENABLED" }, 404)
-    const bound = auth.adapterAgent(c.req.raw)
+    // LLD 16 §7.4: a Port's own key stands for its thread here, for read-only tools.
+    const port = auth.port(c.req.raw)
+    const bound = port ? undefined : auth.adapterAgent(c.req.raw)
     const parsed = ConnectorCallRequest.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
-    const actor = catalog.actorOf(bound.actor.agentID)
-    if (!actor || actor.kind !== "agent" || actor.agent.platform !== bound.platform) return c.json({ error: "FORBIDDEN" }, 403)
-    const outcome = await calls.call(actor.agent, parsed.data)
+    const actor = catalog.actorOf(port ? port.agentID : bound!.actor.agentID)
+    if (!actor || actor.kind !== "agent" || (bound && actor.agent.platform !== bound.platform)) return c.json({ error: "FORBIDDEN" }, 403)
+    const outcome = await calls.call(actor.agent, parsed.data, port ? "port" : undefined)
     if (outcome.status === "ok") return c.json(outcome.result)
     const status = outcome.error === "CONNECTOR_NOT_AVAILABLE" || outcome.error === "TOOL_NOT_FOUND" ? 404 : outcome.error === "INVALID_ARGUMENTS" ? 400 : outcome.error === "TOOL_NOT_ALLOWED" || outcome.error === "RESTRICTED_BY_USER" ? 403 : outcome.error === "TOOL_TIMEOUT" ? 504 : 502
     return c.json({ error: outcome.error, ...(outcome.hint ? { hint: outcome.hint } : {}), ...(outcome.issues ? { issues: outcome.issues } : {}) }, status)
@@ -61,11 +63,12 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
   // §6.1: the operation behind masp_tool_find, for the Agent its own host's adapter is bound to. Starts no connector.
   r.post("/find", async (c) => {
     if (!finder) return c.json({ error: "NOT_ENABLED" }, 404)
-    const bound = auth.adapterAgent(c.req.raw)
+    const port = auth.port(c.req.raw)
+    const bound = port ? undefined : auth.adapterAgent(c.req.raw)
     const parsed = CONNECTOR_TOOLS.masp_tool_find.input.omit({ agent_id: true }).strict().safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
-    const actor = catalog.actorOf(bound.actor.agentID)
-    if (!actor || actor.kind !== "agent" || actor.agent.platform !== bound.platform) return c.json({ error: "FORBIDDEN" }, 403)
+    const actor = catalog.actorOf(port ? port.agentID : bound!.actor.agentID)
+    if (!actor || actor.kind !== "agent" || (bound && actor.agent.platform !== bound.platform)) return c.json({ error: "FORBIDDEN" }, 403)
     const answer = finder.find(actor.agent, parsed.data)
     return "error" in answer ? c.json(answer, 404) : c.json(answer)
   })

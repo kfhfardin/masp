@@ -8,7 +8,7 @@ This document describes registration as implemented in 0.11.9: automatic identit
 
 Automatic identity for supported host sessions, backfill, durable registration, activity, parent linkage, setup and health. Registration is an adapter operation and does not require a model turn or a participation prompt. Joining a SubSpace is a separate native-consent operation (LLD 07 §17).
 
-Three hosts are supported: OpenCode (V2 plugin, in process), Claude Code (hooks plus a stdio MCP relay) and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1` and `0.166.0`) (hooks plus a metadata-bound MCP relay). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility gate. Codex identity rules are detailed in [LLD 08 §14](08-lld-unified-installation.md).
+Three hosts are supported: OpenCode (V2 plugin, in process), Claude Code (hooks plus a stdio MCP relay) and Codex desktop on Windows with engine 0.165.0 or newer (0.x) (verified on `0.165.0-alpha.1.2`, `0.166.0-alpha.5.1`, `0.166.0` and `0.177.1`) (hooks plus a metadata-bound MCP relay). Codex CLI/IDE UI is not claimed, and other Codex engine versions fail the compatibility gate. Codex identity rules are detailed in [LLD 08 §14](08-lld-unified-installation.md).
 
 ### 1.1 Definitions
 
@@ -79,7 +79,7 @@ One Principal owns Agent rows; Agent rows may reference a parent Agent. `(platfo
 
 > **Amended by LLD 15 (§6.2, §6.11; released in 0.12.5):** Agent metadata gains `tools_contract` (the adapter's tool-contract version, reported at registration) and `tools_seen` (connector name to revision, used for the one-line tool-change notice). Both are allowed mutations.
 
-> **Amended by LLD 16 (§7.4; proposed, not built):** A Port (a side session MASP starts for each thread) is recorded as an Agent of kind `port` with `parent_agent_id` set to its thread. It is not addressable, is not listed to other Agents and gets no Port of its own.
+> **Amended by LLD 16 (§7.11; proposed, not built):** A Port (a side session MASP starts for each thread) is recorded as an Agent of kind `port` with `parent_agent_id` set to its thread. It is not addressable, is not listed to other Agents and gets no Port of its own.
 
 ### 4.2 Persistence
 
@@ -214,4 +214,4 @@ OpenCode registration, setup, backfill and activity shipped in 0.1–0.3; adapte
 
 LLD 05 adds discovery/context, LLD 06 delivery, LLD 07 SubSpaces/consent and LLD 09 self-spaces. Capability-key delegation, project-workspace/artifact storage, additional hosts, idle Claude Code/Codex wake-up and A2A federation remain roadmap work.
 
-> **Amended by LLD 16 (§7.10; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port leaves for it, warm first and inside a wake budget. On Codex this waits for that design's spike S10.
+> **Amended by LLD 16 (§7.6; proposed, not built):** An idle Claude Code or Codex thread may be woken for what its Port leaves for it, at once when another Agent explicitly asks it for something; a closed session is resumed as a user would resume it, and a message to everyone wakes no one. On Codex this waits for that design's spike S10.

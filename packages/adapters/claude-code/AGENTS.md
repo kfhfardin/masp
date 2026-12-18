@@ -62,3 +62,9 @@ Invitations (I46, platform uniformity): delivered at the next hook with the shar
 - Print anything to stdout beyond documented hook output: context on `SessionStart` / `UserPromptSubmit`, the bounded `Stop` decision, and the `PreToolUse` identity replacement or denial when identity cannot be bound. PreToolUse does not approve participation. Never block `Stop` outside `stopDecision` and the once-per-compaction checkpoint (`checkpointStep`).
 - Re-implement anything `@masp/adapter-core` provides.
 - Add a core function without adding it here and to `TESTING.md`.
+
+## LLD 16
+
+- `steps.ts`: `stepOf` (**core**, `test/stepOf.test.ts`) and `textsFrom` (same file): one finished tool call as a step (kind, the path or the start of the command, failed; never its output), and the model's own text from the transcript's assistant records. `newTexts` reads the transcript's tail read-only and remembers the last record given under `<data>/claude-code/trail/`.
+- `hook.ts`: in a Port session (`MASP_PORT_SESSION`) the hook does nothing. Otherwise `UserPromptSubmit` reports the turn's start, `PostToolUse` (background) the step and any new text, `Stop` the last text and the turn's end unless the Stop is held open. All out of band; nothing is printed for it.
+- `rewake.ts`: with the Port on (`GET /v1/port/enabled`) every idle session waits, and the Port's notice is claimed when MainSpace marked it to wake. Host limit: the hook waits about 9.5 minutes after each Stop; an idle session older than that cannot be woken until its next prompt.

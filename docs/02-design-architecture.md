@@ -135,7 +135,7 @@ flowchart TD
 
 An installed Stop hook is not a timer that wakes a completely idle Claude Code or Codex session; that session receives the item on its next turn. Approval outcomes and invitations use these same paths. Live result collection consumes its notice; uncollected results remain durable. Delivery is reported before injection, so a crash can lose the handoff after a successful claim.
 
-> **Amended by LLD 16 (§7.10; built on a branch, PR #24, not released):** An idle thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it: at once while its cache is warm, after a set wait when it is cold, with one wake for every item owed and a wake budget per thread. Claude Code uses LLD 14's rewake hook; Codex waits for that design's spike S10.
+> **Amended by LLD 16 (§7.6, §19.6; built, not released):** An idle thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it: at once when another Agent explicitly asks it for something or asks with `wake: true`, whether it is warm, cold or closed, with one wake for the whole work order; a message to everyone wakes no one unless it is marked `SEVERITY: high`. Claude Code uses LLD 14's rewake hook or the worker's message to the session's channel, Codex its thread queue, OpenCode its plugin.
 
 ## 8. Collaboration inside a SubSpace
 
@@ -293,7 +293,7 @@ The diagram expresses logical relationships, not a claim that every edge is a SQ
 
 > **Amended by LLD 15 (§6.2; released in 0.12.5):** Schema v11 adds ten connector tables (`connector`, `connector_revision`, `sealed_value`, `connector_slot`, `connector_token`, `connector_tools`, `connector_use`, `connector_health`, `connector_share`, `host_entry_seen`) and the `agent.tools_seen` and `agent.tools_contract` fields.
 
-> **Amended by LLD 16 (§7.4, §12; built on a branch, PR #24, not released):** Schema v13 adds `port_job`, `port_digest` and `message.via`, a Port recorded as an Agent of kind `port` under its thread, and `subspace.kind` gains `board` for the general space of each space and the one for all.
+> **Amended by LLD 16 (§12, §19.1; built, not released):** Schema v13 adds `port_job`, `port_session`, `port_route`, `port_item`, `port_wake`, `port_digest`, `agent_turn` and `board_update`; `subspace_message` gains `via`, `status_item` and `wake`, and `agent` gains `session_ended_at`. A Port is a `port_session` row under its thread, in no Agent list, and `subspace.kind` gains `board` for the general space of each space and the one for all.
 
 ## 15. Deployment views
 
