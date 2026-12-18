@@ -257,13 +257,13 @@ class OpenCodeRig implements Rig {
 
   // The worker starts `opencode run` with a private server of its own, so this rig's running OpenCode is not involved; both
   // reach the same loopback model through the same configuration.
-  async portRound(serverUrl: string): Promise<{ code: number; out: string }> {
-    const env = { ...this.env, XDG_DATA_HOME: join(this.home, ".local", "share"), XDG_CACHE_HOME: join(this.home, ".cache"), XDG_STATE_HOME: join(this.home, ".local", "state"), MASP_PORT_OPENCODE_BIN: findOpenCode() }
+  async portRound(serverUrl: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> {
+    const env = { ...this.env, ...more, XDG_DATA_HOME: join(this.home, ".local", "share"), XDG_CACHE_HOME: join(this.home, ".cache"), XDG_STATE_HOME: join(this.home, ".local", "state"), MASP_PORT_OPENCODE_BIN: findOpenCode() }
     const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], env, this.home)
     return { code: r.code, out: r.out + r.err }
   }
-  private readonly closedRuns: { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] = []
-  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] { return [...this.closedRuns, ...(this.oc?.portRuns() ?? [])] }
+  private readonly closedRuns: { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[] = []
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[] { return [...this.closedRuns, ...(this.oc?.portRuns() ?? [])] }
   // OpenCode reports no end of a session to a plugin; the host's own end is the session going idle for good. The adapter's
   // activity report says so, as its hooks would on a host that has the event.
   async endSession(s: HostSession): Promise<void> {

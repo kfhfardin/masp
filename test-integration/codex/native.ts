@@ -50,7 +50,7 @@ export class NativeHost {
   // LLD 16: what each Port session (`codex exec`) and each thread resumed with a work order was given and did. The loopback
   // model follows the plan the test wrote into the text (helpers/fake-host-port.mjs): one MASP tool call a request, then
   // the final message.
-  readonly portRuns: { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] = []
+  readonly portRuns: { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[] = []
   private portOutput(input: Json): Json[] | undefined {
     const items = input.input as Json[]
     const text = items.filter(item => item.role === "user").flatMap(item => Array.isArray(item.content) ? (item.content as Json[]).map(c => typeof c.text === "string" ? c.text : "") : [typeof item.content === "string" ? item.content : ""]).join("\n")
@@ -64,7 +64,7 @@ export class NativeHost {
     if (port && text.includes(ONE_STEP_MARK)) {
       // LLD 16 §19: a one-step Port has no tool: one object, or nothing.
       const answer = oneStepAnswer(text) as string | undefined
-      if (oneStepSettles(answer)) this.portRuns.push({ kind: "port", prompt: text, calls: [] })
+      if (oneStepSettles(answer)) this.portRuns.push({ kind: "port", prompt: text, calls: [], one_step: true })
       return [{ type: "message", id: `msg_answer_${this.modelInputs.length}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: answer ?? "I have no result.", annotations: [] }] }]
     }
     const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }

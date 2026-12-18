@@ -94,8 +94,8 @@ class CodexRig implements Rig {
     await this.host.call("thread/resume", { threadId: this.native(s) })
     return this.host.tool(this.native(s), name, input)
   }
-  async portRound(serverUrl: string): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], this.host.env, this.home); return { code: r.code, out: r.out + r.err } }
-  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] { return this.host.portRuns }
+  async portRound(serverUrl: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], { ...this.host.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[] { return this.host.portRuns }
   // Closed means no engine holds the thread: Codex itself refuses a second writer ("already has an active writer"), so the
   // rig's app-server is stopped; it comes back when the rig next needs it, and then holds only the threads it resumes.
   private stopped = false

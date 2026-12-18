@@ -675,7 +675,7 @@ Options A, B and E to H of §4, with the reasons given there. Two more:
 
 ## 13. Tests
 
-Every test below was approved by the owner and is written (the tests of phase 2 are proposals: §19.6); `TESTING.md` holds the registry and each run. The model inside a Port session is stood in for by `test-integration/helpers/fake-host-port.mjs`.
+Every test below was approved by the owner and is written (of the tests of phase 2, I108 and I109 are written and I110 and I111 are approved and wait for what they test: §19.6); `TESTING.md` holds the registry and each run. The model inside a Port session is stood in for by `test-integration/helpers/fake-host-port.mjs`.
 
 Unit: `routeFor`, `decideWake`, `buildWorkOrder`, `foldTrail` (MainSpace); `parsePortResult`, `parsePortAnswer`, `planPortAnswer` (shared); `renderBrief` (adapter-core); `outcomeOf`, `claudeSent`, `codexOthersOff` (the worker); `stepOf` (Claude Code); `stepFrom`, `portAllows` (OpenCode); `turnFromRollout` (Codex, in `usageFromRollout.test.ts`).
 
@@ -1067,7 +1067,7 @@ The decisions of phase 2 (D1 to D7) are in §19.7.
 |---|---|
 | 0. Spikes | Done for what phase 1 needed (§14.1). S12 and S15 were not run |
 | 1. The Port | **Built** in six steps, each on all three hosts together: routing, records, identity, launchers, brief, result, limits and the digest; the trail; items, the work order and status; the wake rule, the idle wakes and the resume of a closed thread; the board; the whole path with no person in it. Then the asker limit and the re-ask (2026-12-16) and `wake: true` (2026-12-17). Merged to `main` on 2026-12-18, on for every Agent with `MASP_PORTS=off` as the switch. Not released |
-| 2. One way on every host | Designed (§19). **Step 1 is built** (2026-12-18): the one-step Port (§7.2, §7.4), with its unit tests; its integration tests are proposed and wait for the owner's approval. The mid-turn hand-in is not built. The first design's phase 2, the fork mode and the standing subagent, is not built (§7.13) |
+| 2. One way on every host | Designed (§19). **Step 1 is built** (2026-12-18): the one-step Port (§7.2, §7.4), with its unit tests; with I108 and I109 passing on all three harnesses. The mid-turn hand-in is not built. The first design's phase 2, the fork mode and the standing subagent, is not built (§7.13) |
 
 **The gate before phase 2**, as the first design set it, and where it stands:
 
@@ -1179,14 +1179,14 @@ Only an explicit ask to that thread that needs the thread itself; never a messag
 | Codex: the hook when the thread's host is a remote or cloud environment | Not looked at |
 | Step 2 on a thread with a large context and on each host's largest model | Measured on small threads and on two Claude models |
 
-### 19.6 Tests proposed
+### 19.6 Tests
 
-Proposals only: none is written, and each needs the owner's approval and its row in `TESTING.md` first. The numbers follow I102 to I107, which LLD 17 proposes.
+The owner approved all four on 2026-12-18. I108 and I109 are written and pass on all three harnesses. I110 and I111 are written with the mid-turn hand-in. The numbers follow I102 to I107, which LLD 17 proposes.
 
 | # | Exercises | Proves |
 |---|---|---|
 | I108 | A question for a thread, answered by a one-step Port on each harness | One brief in and one object out; MainSpace posts the reply and makes the item under the Port's key with `via: "port"`; `look` falls back to the read tools; a malformed object fails the job and leaves the message for the thread |
-| I109 | A join, an acknowledgement and a system line reach a thread's Port routing | No Port job and no model call; nothing is posted on joining |
+| I109 | An invitation and a message that asks nothing reach an idle thread's Port | One session with no tool each; the invitation is joined or declined and nothing is posted; the message ends as a note with no reply and no item. A join notice reaching a thread in a turn is not covered yet |
 | I110 | An explicit ask reaches a thread in a turn, on each harness | It is handed in at the tail and answered inside that turn; the thread's earlier context is unchanged; on Codex the hook hands it in when it is trusted, and with the hook untrusted the ask is queued and runs when the turn ends |
 | I111 | The bounds of a mid-turn question | A message to everyone is never handed in; the asker limit counts it; one question for each step |
 
@@ -1254,7 +1254,7 @@ The owner asked for a seamless way to bring all of this into MASP. Seamless here
 | Step | Content | Tests |
 |---|---|---|
 | 0 | Spikes P1 to P6; the owner decides D1 to D6 | |
-| 1 | The one-step Port. **Built 2026-12-18**: the worker, all three hosts, `MASP_PORT_ONE_STEP`; unit tests pass (388 in all); the Port tests of phase 1 pass with it on all three harnesses (I81 to I85, I91, I92, I97, I99 to I101; I93, I94 and I98 were not run again). The one-step path itself, a reply the worker carries out, is proved by unit tests only until I108 is approved and written. Two of the three defects of §14.2 are fixed: a Port is told to post nothing about having joined, and a step report OpenCode sends again within ten seconds is counted once (several OpenCode processes each load the plugin and each reported the same turn). **Left in this step:** the join notice that makes an OpenCode thread spend a step (the plugin steers a room's system notice into a running turn; holding it for the next prompt changes when Agents learn of a join, so it waits for the owner), and the one-step measurement on OpenCode | I108, I109 (proposed, not approved, not written) |
+| 1 | The one-step Port. **Built 2026-12-18**: the worker, all three hosts, `MASP_PORT_ONE_STEP`; unit tests pass (388 in all); the Port tests of phase 1 pass with it on all three harnesses (I81 to I85, I91, I92, I97, I99 to I101; I93, I94 and I98 were not run again). I108 and I109 (approved 2026-12-18) prove the one-step path on all three harnesses. Two of the three defects of §14.2 are fixed: a Port is told to post nothing about having joined, and a step report OpenCode sends again within ten seconds is counted once (several OpenCode processes each load the plugin and each reported the same turn). **Left in this step:** the join notice that makes an OpenCode thread spend a step (the plugin steers a room's system notice into a running turn; holding it for the next prompt changes when Agents learn of a join, so it waits for the owner), and the one-step measurement on OpenCode | I108, I109: approved, written, pass on all three harnesses |
 | 2 | The pending hand-in in MainSpace, `steerable` by self-detection, the common wording and the rule line. OpenCode uses it at once | I110, I111 on OpenCode; the other two harnesses prove the fallback |
 | 3 | Claude Code: the hook returns the question. Codex: the eighth hook, the relay's hook call, `inspectStore`, the notice and the documents | I110, I111 on all three; a new test that an unapproved Codex hook changes nothing |
 | 4 | The answer taken as D2 decides; the counts on `/v1/port/overview` (handed in, answered in the turn, given at its end) | A new test of the answer's capture on all three |
