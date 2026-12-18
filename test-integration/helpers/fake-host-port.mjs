@@ -5,6 +5,8 @@
 //   [[port:item KIND|NEED]]     the Port leaves an item for the thread (answer, decide, do or review)
 //   [[port:digest TEXT]]        the one line the thread is told
 //   [[port:fail]]               the Port ends with no result
+//   [[port:reply TEXT]]         a one-step Port's reply to the question the directive stands in (LLD 16 §19)
+//   [[port:join yes|no]]        a one-step Port's answer to the invitation the directive stands in
 //   [[port:item-if HANDLE KIND|NEED]]  the same, only in the Port of that Agent
 //   <<thread:call TOOL {json}>> a woken or resumed thread calls that MASP tool
 //   <<thread:step KIND TARGET>> a woken or resumed thread takes one step (read, edit, command …)
@@ -17,7 +19,7 @@ import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
-const DIRECTIVE = /\[\[(port):(call|item-if|item|digest|fail)(?: ((?:[^\]]|\](?!\]))*?))?\]\]|<<(thread):(call|step)(?: ((?:[^>]|>(?!>))*?))?>>/g
+const DIRECTIVE = /\[\[(port):(call|item-if|item|digest|fail|reply|join)(?: ((?:[^\]]|\](?!\]))*?))?\]\]|<<(thread):(call|step)(?: ((?:[^>]|>(?!>))*?))?>>/g
 
 // The nearest room and message named before a position in the text (the brief names both with each question).
 function placeOf(text, at) {
@@ -35,7 +37,7 @@ export function plan(text, who = "port") {
   if (who === "port" && asked >= 0) text = text.slice(asked)
   // A work order carries a need as JSON text: its quotes are escaped there.
   if (who === "thread") text = text.replaceAll('\\"', '"')
-  const calls = [], items = [], steps = []
+  const calls = [], items = [], steps = [], replies = [], joins = []
   let digest, fail = false
   for (const found of text.matchAll(DIRECTIVE)) {
     const m = found[1] ? [found[0], found[1], found[2], found[3]] : [found[0], found[4], found[5], found[6]]
@@ -45,6 +47,8 @@ export function plan(text, who = "port") {
     if (m[2] === "item-if") { const space = body.indexOf(" "); if (body.slice(0, space) !== me) continue; body = body.slice(space + 1); m[2] = "item" }
     if (m[2] === "fail") fail = true
     else if (m[2] === "digest") digest = body
+    else if (m[2] === "reply") replies.push({ ...(place.message ? { message_id: place.message } : {}), ...(place.room ? { subspace_id: place.room } : {}), text: body })
+    else if (m[2] === "join") joins.push({ subspace_id: place.room ?? "", join: body !== "no" })
     else if (m[2] === "step") { const [kind, ...target] = body.split(" "); steps.push({ kind, target: target.join(" ") }) }
     else if (m[2] === "item") { const [kind, ...need] = body.split("|"); items.push({ kind, need: need.join("|").trim(), ...(place.message ? { message_ids: [place.message] } : {}), ...(place.room ? { subspace_id: place.room } : {}) }) }
     else {
@@ -56,8 +60,21 @@ export function plan(text, who = "port") {
   }
   const said = calls.some((c) => c.tool === "masp_subspace_say")
   const result = fail ? undefined : { outcome: items.length ? "defer" : calls.length ? "answer" : "note", text: items.length ? "left for the thread" : "", digest: digest ?? (said ? "answered what was asked" : calls.length ? "handled what was asked" : ""), ...(items.length ? { items } : {}) }
-  return { calls, items, steps, result, fail }
+  return { calls, items, steps, replies, joins, digest, result, fail }
 }
+
+// LLD 16 §19: what the stand-in returns for a one-step Port, which has no tool. A plan that calls a tool cannot be done in
+// one step, so it asks to look and the session with tools takes the job, as a model would. Undefined: no result.
+export const ONE_STEP_MARK = "You have no tools here"
+export function oneStepAnswer(text) {
+  const p = plan(text, "port")
+  if (p.fail) return undefined
+  if (p.calls.length) return JSON.stringify({ outcome: "look" })
+  const outcome = p.items.length ? "defer" : p.replies.length || p.joins.length ? "answer" : "note"
+  return JSON.stringify({ outcome, ...(p.replies.length ? { replies: p.replies } : {}), ...(p.joins.length ? { joins: p.joins } : {}), ...(p.items.length ? { items: p.items } : {}), digest: p.digest ?? "" })
+}
+// Whether that answer settles the job in its one step (anything but a look or no result).
+export const oneStepSettles = (answer) => answer !== undefined && JSON.parse(answer).outcome !== "look"
 
 async function mcp(url, headers) {
   const client = new Client({ name: "fake-host", version: "1.0.0" })

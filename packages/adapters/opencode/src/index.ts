@@ -1,5 +1,5 @@
 import { PORT_NOTICE_REF } from "@masp/shared"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, claimAndDeliver, PORT_AGENT_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, PORT_SESSION_TITLE, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
+import { ActivityReporter, DispatchPoller, MainSpaceClient, claimAndDeliver, PORT_AGENT_ENV, PORT_ANSWER_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, PORT_SESSION_TITLE, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 // Types only: `Plugin.define` returns its argument, so the bundle imports nothing from OpenCode's SDK at run time and
 // masp-adapter needs no runtime dependency (the SDK pulls in about 270 packages).
 import type { Plugin } from "@opencode/plugin"
@@ -37,6 +37,12 @@ const plugin: Plugin.Plugin = {
     const portKey = process.env[PORT_KEY_ENV], portAgent = process.env[PORT_AGENT_ENV]
     if (process.env[PORT_SESSION_ENV]) {
       // A Port session that cannot be held to reading and the MASP tools does not run at all.
+      // LLD 16 §19: a one-step Port only replies. It gets no MASP tool and every action is refused.
+      if (process.env[PORT_ANSWER_ENV]) {
+        if (typeof host.permission?.hook !== "function") { log.warn("port session cannot be confined; ending it"); process.exit(3) }
+        const refuse = await host.permission.hook("evaluate", event => { event.effect = "deny" })
+        return () => { void refuse.dispose().catch(() => {}) }
+      }
       if (!portKey || !portAgent || !host.tool || typeof host.permission?.hook !== "function") { log.warn("port session cannot be confined; ending it"); process.exit(3) }
       const portClient = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, () => ({ authorization: `Bearer ${portKey}` }))
       const portStore = { getAgent: async () => ({ agentID: portAgent, registeredAt: 0 }) } as unknown as PluginStore

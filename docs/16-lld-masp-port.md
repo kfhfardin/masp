@@ -211,6 +211,16 @@ A job covers every room that has something for the thread: questions that arrive
 | Result | The last JSON object in the output that has an `outcome` (`parsePortResult`) | The same, from the file `-o` names | The same, from the reply |
 | What the user sees of it | Nothing: the session is not persisted | Nothing: the run is ephemeral | The session stays in OpenCode's own list, titled `MASP port` |
 
+**One step first** (phase 2, built 2026-12-18; §19). A job whose questions are messages, sweeps and invitations is first given to a session with **no tool**: the same brief in, one object out (§7.4). The worker carries out what the object names, under the Port's own key, and reports the outcome. The session above, with the Port's tools, takes the job only when the one-step answer asks to look, names something the job did not ask about, or does not parse; it gets the time that is left, and both sessions' tokens are reported together. A request to join a room the thread owns and the thread's own lookup go straight to the session with tools.
+
+| | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| The one-step session | `claude -p --output-format json --model haiku --setting-sources project --strict-mcp-config --tools "" --disable-slash-commands --no-session-persistence --system-prompt-file <file>`: no tool and no MCP server | `codex exec --json --ephemeral … -c mcp_servers.masp.enabled=false … -o <file> -`: no MASP tool; Codex's own shell stays, held as a Port's is | `opencode run --standalone --format json --title "MASP port" --file <prompt>` with `MASP_PORT_ANSWER=1`: the plugin registers no MASP tool and refuses every action |
+| Where it runs | An empty directory under MASP's data, since it reads no file | The same | The same |
+| Time | 45 seconds | 45 seconds | 65 seconds |
+
+`MASP_PORT_ONE_STEP=off` in the worker's environment sends every job to the session with tools.
+
 **The thread's state does not matter:**
 
 | The thread | Can its Port be started |
@@ -315,6 +325,21 @@ A job's context is the fixed text, the brief and the question. The Port reads a 
 ```
 
 `outcome` closes the job. `digest` is what the thread is told. A `defer` carries at least one item. A result may also carry `trail_summary` (§7.3).
+
+**The one-step answer.** A session with no tool cannot post, so it names what is to be done and the worker does it:
+
+```json
+{ "outcome": "answer" | "defer" | "note" | "look",
+  "replies": [ { "message_id": "msg_…", "text": "the reply for that question's room" } ],
+  "joins": [ { "subspace_id": "sub_…", "join": true } ],
+  "items": [ … as above … ],
+  "digest": "one line for the main thread" }
+```
+
+- **What the worker carries out** (`planPortAnswer`): each reply as a message in the room its question came from, addressed to who asked; each invitation joined or declined. Both go through the room routes with the Port's key, so the rights, the limits and the `via: "port"` mark are those of the Port's own tool calls.
+- **What it does not carry out.** A reply to a room or a message the job did not ask about, an answer to an invitation that was not asked, an invitation left unanswered, an `answer` with nothing in it, and `look`: the session with tools takes the job instead.
+- **A reply that could not be posted** becomes an item for the thread (`settlePortAnswer`), so the asker is not left without an answer.
+- **Nothing unasked.** The one-step instructions tell the Port to reply nothing about having joined and to send no acknowledgement, greeting or status of its own.
 
 ### 7.5 Items and the work order
 
@@ -548,6 +573,7 @@ The owner sees an item's kind, state and times and a trail's size, never `need` 
 | A Port's reads | Pages of 4,000 characters, continued by cursor as far as the question needs | No count of reads; the per-job limit is the bound (§7.4) |
 | Switch | `MASP_PORTS`: `on` (default, every Agent) or `off` (`MASP_PORT` is MainSpace's TCP port) | With `off` there is no Port, no trail and no work order, and messages follow today's rules |
 | The worker | `MASP_PORT_CLAUDE_MODEL`, `MASP_PORT_CODEX_MODEL`, `MASP_PORT_OPENCODE_MODEL`; `MASP_PORT_CLAUDE_BIN`, `MASP_PORT_CODEX_BIN`, `MASP_PORT_OPENCODE_BIN` | The model and the binary of each host's Port session |
+| One step first | `MASP_PORT_ONE_STEP`: `on` (default) or `off`, in the worker's environment | With `off` every job goes to the session with tools (§7.2) |
 
 A continuous room's own budget and pace (LLD 14 Part B) count a Port answer like any message of that Agent.
 
@@ -637,8 +663,9 @@ Options A, B and E to H of §4, with the reasons given there. Two more:
 | Routing, jobs, the Port's key, items, the work order, the wake decision, steps and the trail, status, receipts | `packages/mainspace/src/services/port.ts` (`routeFor`, `decideWake`, `buildWorkOrder`, `closesItem`, `foldTrail`, `PortService`) |
 | The board | `packages/mainspace/src/services/board.ts` |
 | The worker's and adapters' routes, and the owner's overview | `packages/mainspace/src/routes/port.ts` (`/v1/port/jobs`, `/wakes`, `/steps`, `/board`, `/overview`, `/enabled`) |
-| The fixed instructions and the brief | `packages/adapter-core/src/port.ts` (`PORT_INSTRUCTIONS`, `renderBrief`) |
-| The worker: one launcher per host for a Port session, a live wake and the resume of a closed session | `packages/adapter/src/port/worker.ts`; `masp-adapter port`; a round every two seconds in `watch` |
+| The fixed instructions and the brief | `packages/adapter-core/src/port.ts` (`PORT_INSTRUCTIONS`, `PORT_ANSWER_INSTRUCTIONS`, `renderBrief`, `portAct`) |
+| The one-step answer: its shape, what the worker may carry out, what it reports | `packages/shared/src/port.ts` (`PortAnswer`, `parsePortAnswer`, `oneStepFits`, `planPortAnswer`, `settlePortAnswer`) |
+| The worker: one launcher per host for a one-step answer, a Port session with tools, a live wake and the resume of a closed session | `packages/adapter/src/port/worker.ts`; `masp-adapter port`; a round every two seconds in `watch` |
 | The turn's steps and text on each host | Claude Code `steps.ts` (PostToolUse, the transcript's tail); Codex `steps.ts` (the rollout at the turn's end); OpenCode `steps.ts` (the host's events) |
 | The dashboard's Ports panel | `packages/mainspace/src/routes/ui.ts` |
 
@@ -648,9 +675,9 @@ Options A, B and E to H of §4, with the reasons given there. Two more:
 
 ## 13. Tests
 
-Every test below was approved by the owner and is written; `TESTING.md` holds the registry and each run. The model inside a Port session is stood in for by `test-integration/helpers/fake-host-port.mjs`.
+Every test below was approved by the owner and is written (the tests of phase 2 are proposals: §19.6); `TESTING.md` holds the registry and each run. The model inside a Port session is stood in for by `test-integration/helpers/fake-host-port.mjs`.
 
-Unit: `routeFor`, `decideWake`, `buildWorkOrder`, `foldTrail` (MainSpace); `parsePortResult` (shared); `renderBrief` (adapter-core); `outcomeOf`, `claudeSent`, `codexOthersOff` (the worker); `stepOf` (Claude Code); `stepFrom`, `portAllows` (OpenCode); `turnFromRollout` (Codex, in `usageFromRollout.test.ts`).
+Unit: `routeFor`, `decideWake`, `buildWorkOrder`, `foldTrail` (MainSpace); `parsePortResult`, `parsePortAnswer`, `planPortAnswer` (shared); `renderBrief` (adapter-core); `outcomeOf`, `claudeSent`, `codexOthersOff` (the worker); `stepOf` (Claude Code); `stepFrom`, `portAllows` (OpenCode); `turnFromRollout` (Codex, in `usageFromRollout.test.ts`).
 
 Integration:
 
@@ -1040,7 +1067,7 @@ The decisions of phase 2 (D1 to D7) are in §19.7.
 |---|---|
 | 0. Spikes | Done for what phase 1 needed (§14.1). S12 and S15 were not run |
 | 1. The Port | **Built** in six steps, each on all three hosts together: routing, records, identity, launchers, brief, result, limits and the digest; the trail; items, the work order and status; the wake rule, the idle wakes and the resume of a closed thread; the board; the whole path with no person in it. Then the asker limit and the re-ask (2026-12-16) and `wake: true` (2026-12-17). Merged to `main` on 2026-12-18, on for every Agent with `MASP_PORTS=off` as the switch. Not released |
-| 2. One way on every host | Designed (§19). The first design's phase 2, the fork mode and the standing subagent, is not built (§7.13) |
+| 2. One way on every host | Designed (§19). **Step 1 is built** (2026-12-18): the one-step Port (§7.2, §7.4), with its unit tests; its integration tests are proposed and wait for the owner's approval. The mid-turn hand-in is not built. The first design's phase 2, the fork mode and the standing subagent, is not built (§7.13) |
 
 **The gate before phase 2**, as the first design set it, and where it stands:
 
@@ -1107,8 +1134,8 @@ The owner's direction of 2026-12-18 is one design on every host. The fork passes
 
 | Step | Who answers | What goes there | Cost measured |
 |---|---|---|---|
-| 0. A rule | MainSpace, with no model | A join, a notice, an acknowledgement, a message that asks nothing | None |
-| 1. The one-step Port | A side session with no tools: one brief in, one object out. MainSpace posts its replies and makes its items, under the Port's key. It gets today's read tools only when it answers `look` | A question the brief can answer | 3,376 tokens on Claude Code and 15,444 on Codex, against 23,000 to 294,000 today |
+| 0. No model at all | MainSpace | What needs no reading: a question settled while it waited is dropped, and a system notice (a join, a status entry) queues no job. Whether a message asks anything cannot be told without reading it, so that is the one-step Port's `note` | None |
+| 1. The one-step Port (**built**, §7.2) | A side session with no tools: one brief in, one object out. MainSpace posts its replies and makes its items, under the Port's key. It gets today's read tools only when it answers `look` | A question the brief can answer | 3,376 tokens on Claude Code and 15,444 on Codex, against 23,000 to 294,000 today |
 | 2. The thread itself | In its running turn when it is busy: the question is handed in at the tail, and it answers and carries on. By a wake when it is idle (§7.6) | What needs the thread: an item the Port deferred, `wake: true`, a re-ask | The question's own tokens when busy; one cached turn when idle |
 
 ### 19.2 How a question reaches a busy thread, host by host
@@ -1136,6 +1163,8 @@ The owner's direction of 2026-12-18 is one design on every host. The fork passes
 - **Three fixes to phase 1**: the repeated turn in OpenCode's trail, the Port's "joined" message, and a join notice that makes an OpenCode thread spend a step.
 
 ### 19.4 Bounds on a question handed in mid-turn
+
+**The asking Agent decides, and no person is asked (owner, 2026-12-18).** An Agent that needs something from another decides by itself, from what it needs, whether to send a message (the other thread's Port may answer it) or to ask for the thread itself with `wake: true`. Neither choice needs its user's approval, and the thread that is asked does not go to its user either. This is how `wake: true` is built (§7.1, §7.10, I101); the hand-in into a running turn keeps it.
 
 Only an explicit ask to that thread that needs the thread itself; never a message to everyone. It counts against the asker limit of §7.6 like a wake. One question for each step at most. What the asker wrote is marked as data. A thread in one long tool call gets it when that call returns; a turn that makes no further tool call gets it at its end, as today.
 
@@ -1225,7 +1254,7 @@ The owner asked for a seamless way to bring all of this into MASP. Seamless here
 | Step | Content | Tests |
 |---|---|---|
 | 0 | Spikes P1 to P6; the owner decides D1 to D6 | |
-| 1 | The rule tier and the one-step Port; the three fixes to phase 1 | I108, I109 |
+| 1 | The one-step Port. **Built 2026-12-18**: the worker, all three hosts, `MASP_PORT_ONE_STEP`; unit tests pass; the Port tests of phase 1 pass with it. Two of the three defects of §14.2 are fixed: a Port is told to post nothing about having joined, and a step report OpenCode sends again within ten seconds is counted once (several OpenCode processes each load the plugin and each reported the same turn). **Left in this step:** the join notice that makes an OpenCode thread spend a step (the plugin steers a room's system notice into a running turn; holding it for the next prompt changes when Agents learn of a join, so it waits for the owner), and the one-step measurement on OpenCode | I108, I109 (proposed, not approved, not written) |
 | 2 | The pending hand-in in MainSpace, `steerable` by self-detection, the common wording and the rule line. OpenCode uses it at once | I110, I111 on OpenCode; the other two harnesses prove the fallback |
 | 3 | Claude Code: the hook returns the question. Codex: the eighth hook, the relay's hook call, `inspectStore`, the notice and the documents | I110, I111 on all three; a new test that an unapproved Codex hook changes nothing |
 | 4 | The answer taken as D2 decides; the counts on `/v1/port/overview` (handed in, answered in the turn, given at its end) | A new test of the answer's capture on all three |

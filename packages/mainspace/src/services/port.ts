@@ -179,6 +179,9 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").replace(/\[MASP/gi, 
 const WAKE_LIVE_MS = 5 * 60_000, WAKE_RESUME_MS = 35 * 60_000
 // §9: one severe sweep an hour per Agent, and three a day (owner, 2026-12-16); more are ordinary sweeps.
 const SEVERE_PER_HOUR = 1, SEVERE_PER_DAY = 3
+// OpenCode can run several processes that each load the plugin and each report the same turn (five copies of one turn were
+// seen in a trail on 2026-12-18): the same report again within this time is counted once.
+const STEP_REPEAT_MS = 10_000
 // The questions one queued job collects before a new job is started.
 const JOB_QUESTIONS_MAX = 20
 
@@ -724,9 +727,16 @@ export class PortService {
   private turnOf(agentID: string, now: number): AgentTurnRow {
     return this.repo.getAgentTurn(agentID) ?? { agent_id: agentID, started_at: null, ended_at: null, steps: 0, work_steps: 0, paths: "[]", last_kind: null, doing: null, updated_at: now }
   }
+  private readonly lastSteps = new Map<string, { key: string; at: number }>()
   steps(agentID: string, report: StepReport): void {
     if (!this.config.enabled) return
     const now = this.clock()
+    if (this.repo.getAgent(agentID)?.platform === "opencode") {
+      const key = JSON.stringify(report), last = this.lastSteps.get(agentID)
+      if (last && last.key === key && now - last.at < STEP_REPEAT_MS) return
+      if (this.lastSteps.size > 2000) this.lastSteps.clear()
+      this.lastSteps.set(agentID, { key, at: now })
+    }
     const at = clock(now)
     let turn = this.turnOf(agentID, now)
     const lines: string[] = []

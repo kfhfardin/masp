@@ -19,6 +19,9 @@ The wire contract between MainSpace and every adapter, plus id helpers. Zod sche
 - `hostSupport` (`hosts.ts`): `test/hostSupport.test.ts`.
 - `connectorParts` (`connector.ts`, with `compareVersions`): `test/connectorParts.test.ts`.
 - `normalizeEntry` (`connector.ts`, with `connectorName`): `test/normalizeEntry.test.ts`.
+- `parsePortResult` (`port.ts`, with `stepKindOf`): `test/parsePortResult.test.ts`.
+- `parsePortAnswer` (`port.ts`, LLD 16 §19): `test/parsePortAnswer.test.ts`. A one-step Port's answer as its host printed it.
+- `planPortAnswer` (`port.ts`, with `oneStepFits` and `settlePortAnswer`): `test/planPortAnswer.test.ts`. What the worker does in MASP for a one-step answer and what it reports; the bounds on where a reply may go.
 
 The rest is schemas and short helpers, exercised by every server and adapter test that parses a request or response.
 

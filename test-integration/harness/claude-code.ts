@@ -55,7 +55,7 @@ const read = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : 
 const argv = process.argv.slice(2)
 if (argv.includes("-p")) {
   // LLD 16: a Port session (-p with an MCP config) or the thread's own session resumed with a work order (-p --resume).
-  const { runPort, runResume } = await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "test-integration", "helpers", "fake-host-port.mjs")).href)})
+  const { runPort, runResume, oneStepAnswer, oneStepSettles } = await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "test-integration", "helpers", "fake-host-port.mjs")).href)})
   const { appendFileSync } = await import("node:fs")
   let prompt = ""
   for await (const chunk of process.stdin) prompt += String(chunk)
@@ -77,6 +77,14 @@ if (argv.includes("-p")) {
     process.exit(0)
   }
   const resumed = argv.includes("--resume")
+  if (!resumed && !argv.includes("--mcp-config")) {
+    // LLD 16 §19: a one-step Port has no tool and no MCP server: the brief in, one object out.
+    const answer = oneStepAnswer(prompt)
+    if (oneStepSettles(answer)) log({ kind: "port", one_step: true, calls: [], answers: [], cwd: process.cwd(), prompt })
+    if (answer === undefined) process.exit(3)
+    console.log(JSON.stringify({ type: "result", result: answer, session_id: "port", usage: { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 3000, output_tokens: 40 } }))
+    process.exit(0)
+  }
   const text = resumed ? await runResume(value("--resume"), prompt, process.env, "", log) : await runPort(prompt, value("--mcp-config"), log)
   if (text === undefined) process.exit(3)
   console.log(JSON.stringify({ type: "result", result: text, session_id: resumed ? value("--resume") : "port", usage: { input_tokens: 900, cache_creation_input_tokens: 0, cache_read_input_tokens: 4100, output_tokens: 60 } }))

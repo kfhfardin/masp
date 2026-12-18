@@ -2,9 +2,9 @@ import { spawn } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
-  PORT_AGENT_ENV, PORT_INSTRUCTIONS, PORT_SESSION_TITLE, PORT_KEY_ENV, PORT_KEY_FILE_ENV, PORT_SESSION_ENV, adapterHeaders, home, portJobResult, portJobs, portWakeResult, portWakes, renderBrief,
+  PORT_AGENT_ENV, PORT_ANSWER_ENV, PORT_ANSWER_INSTRUCTIONS, PORT_INSTRUCTIONS, PORT_SESSION_TITLE, PORT_KEY_ENV, PORT_KEY_FILE_ENV, PORT_SESSION_ENV, adapterHeaders, home, portAct, portJobResult, portJobs, portWakeResult, portWakes, renderBrief,
 } from "@masp/adapter-core"
-import { Platform, TRAIL_SUMMARY_CHARS, parsePortResult, type PortJobClaim, type PortJobOutcome, type PortWakeClaim, type PortWakeOutcome } from "@masp/shared"
+import { Platform, TRAIL_SUMMARY_CHARS, oneStepFits, parsePortAnswer, parsePortResult, planPortAnswer, settlePortAnswer, type PortAct, type PortJobClaim, type PortJobOutcome, type PortWakeClaim, type PortWakeOutcome } from "@masp/shared"
 import { command, findExecutable } from "../install/process.js"
 import { openCodeBinary } from "../hosts/opencode.js"
 
@@ -18,6 +18,8 @@ export interface Run { output: string; input_tokens: number; output_tokens: numb
 export interface Host {
   // One Port session: the fixed instructions, then the brief with its questions. Returns the session's final text.
   port(claim: PortJobClaim, prompt: string, ctx: Ctx): Promise<Run>
+  // LLD 16 §19: the same brief answered in one step by a session with no tools, which returns one object (PortAnswer).
+  answer?(claim: PortJobClaim, prompt: string, ctx: Ctx): Promise<Run>
   // The thread's own closed session, resumed with `text` as the prompt.
   resume(wake: PortWakeClaim, ctx: Ctx): Promise<Run>
   // The thread's open, idle session, given `text` through the host so that it starts a turn by itself. Hosts whose own
@@ -64,6 +66,10 @@ function cwdOf(directory: string, scratch: string): string {
   mkdirSync(empty, { recursive: true, mode: 0o700 })
   return empty
 }
+// A one-step Port reads no file: it runs in the empty directory, so nothing of a project is loaded into it.
+const nowhere = (scratch: string) => cwdOf("", scratch)
+// A one-step answer is one model request. Past this it is given up and a session with tools takes the job.
+const ANSWER_MS = 45_000
 // Paths a Port never reads, wherever the thread's directory is: MASP's own keys and data, and the usual places of logins.
 function secretPaths(env: NodeJS.ProcessEnv, data: string, extra: string[] = []): string[] {
   const h = home(env)
@@ -158,6 +164,18 @@ const claude: Host = {
         "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", system]
       return claudeRun(await exec(bin, args, { cwd, env: portEnv(ctx, claim), input: prompt, timeoutMs: (claim.limits.seconds + 20) * 1000 }))
     } finally { rmSync(mcp, { force: true }); rmSync(system, { force: true }) }
+  },
+  async answer(claim, prompt, ctx) {
+    const bin = claudeBin(ctx.env)
+    if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "claude_not_found" }
+    const system = join(ctx.scratch, `${claim.job_id}.answer.txt`)
+    writeFileSync(system, PORT_ANSWER_INSTRUCTIONS, { mode: 0o600 })
+    try {
+      // No tool at all (`--tools ""`) and no MCP server: the session can only read the brief and reply.
+      const args = ["-p", "--output-format", "json", "--model", ctx.env.MASP_PORT_CLAUDE_MODEL ?? "haiku", "--setting-sources", "project", "--strict-mcp-config", "--tools", "",
+        "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", system]
+      return claudeRun(await exec(bin, args, { cwd: nowhere(ctx.scratch), env: portEnv(ctx, claim), input: prompt, timeoutMs: ANSWER_MS }))
+    } finally { rmSync(system, { force: true }) }
   },
   async resume(wake, ctx) {
     const bin = claudeBin(ctx.env)
@@ -314,6 +332,26 @@ const codex: Host = {
       return codexRun(ran, last)
     } finally { rmSync(key, { force: true }); rmSync(last, { force: true }) }
   },
+  async answer(claim, prompt, ctx) {
+    const store = codexStore(ctx.data, /^cx:([^:]+):/.exec(claim.host_session_id)?.[1])
+    const bin = ctx.env.MASP_PORT_CODEX_BIN ?? ctx.env.CODEX_BIN ?? store?.binary
+    if (!bin || !store) return { output: "", input_tokens: 0, output_tokens: 0, error: "codex_not_found" }
+    const last = join(ctx.scratch, `${claim.job_id}.answer.txt`)
+    try {
+      // The `masp` server is off, so the session has no MASP tool; Codex's own shell stays, held as a Port's is: it
+      // reads, never writes, and the same paths are denied. It runs in the empty directory.
+      const cwd = nowhere(ctx.scratch)
+      const argsWith = (sandbox: string[]) => ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-C", cwd, "-c", `approval_policy="never"`, ...sandbox, "-c", "mcp_servers.masp.enabled=false",
+        ...codexOthersOff((() => { try { return readFileSync(join(store.home, "config.toml"), "utf8") } catch { return "" } })()),
+        "--disable", "apps", "--disable", "browser_use", "--disable", "computer_use", "--disable", "image_generation",
+        ...(ctx.env.MASP_PORT_CODEX_MODEL ? ["-m", ctx.env.MASP_PORT_CODEX_MODEL] : []), "-o", last, "-"]
+      const env = { ...portEnv(ctx, claim), CODEX_HOME: store.home, CODEX_SQLITE_HOME: store.sqlite }
+      const run = (sandbox: string[]) => exec(bin, argsWith(sandbox), { cwd, env, input: `${PORT_ANSWER_INSTRUCTIONS}\n\n${prompt}`, timeoutMs: ANSWER_MS })
+      let ran = await run(codexPortProfile(secretPaths(ctx.env, ctx.data, [join(store.home, "auth.json")])))
+      if (ran.code !== 0 && !ran.timedOut && !ran.stdout.includes('"turn.started"')) ran = await run(["-s", "read-only"])
+      return codexRun(ran, last)
+    } finally { rmSync(last, { force: true }) }
+  },
   async resume(wake, ctx) {
     const [, storeID, thread] = /^cx:([^:]+):(.+)$/.exec(wake.host_session_id) ?? []
     const store = codexStore(ctx.data, storeID)
@@ -366,6 +404,17 @@ const opencode: Host = {
       return openCodeRun(await exec(bin, args, { cwd: cwdOf(claim.directory, ctx.scratch), env: portEnv(ctx, claim, claim.port_key), timeoutMs: (claim.limits.seconds + 40) * 1000 }))
     } finally { rmSync(file, { force: true }) }
   },
+  async answer(claim, prompt, ctx) {
+    const bin = openCodeBin(ctx.env)
+    if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "opencode_not_found" }
+    const file = join(ctx.scratch, `${claim.job_id}.answer.md`)
+    writeFileSync(file, `${PORT_ANSWER_INSTRUCTIONS}\n\n${prompt}`, { mode: 0o600 })
+    try {
+      // The plugin is in Port mode with the answer marker: it registers no MASP tool and refuses every action.
+      const args = ["run", "--standalone", "--format", "json", "--title", PORT_SESSION_TITLE, ...(ctx.env.MASP_PORT_OPENCODE_MODEL ? ["--model", ctx.env.MASP_PORT_OPENCODE_MODEL] : []), "--file", file, "Follow the attached MASP port instructions and brief. Reply with the one JSON object they ask for."]
+      return openCodeRun(await exec(bin, args, { cwd: nowhere(ctx.scratch), env: { ...portEnv(ctx, claim), [PORT_ANSWER_ENV]: "1" }, timeoutMs: ANSWER_MS + 20_000 }))
+    } finally { rmSync(file, { force: true }) }
+  },
   async resume(wake, ctx) {
     const bin = openCodeBin(ctx.env)
     if (!bin) return { output: "", input_tokens: 0, output_tokens: 0, error: "opencode_not_found" }
@@ -380,13 +429,14 @@ const opencode: Host = {
 export const HOSTS: Record<Platform, Host> = { "claude-code": claude, codex, opencode }
 
 // What the worker reports for one finished Port session. Pure.
+function trailOf(output: string): string | undefined {
+  const at = output.lastIndexOf('"trail_summary"')
+  if (at < 0) return undefined
+  try { const m = /"trail_summary"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(output.slice(at)); return m ? (JSON.parse(m[1]!) as string).slice(0, TRAIL_SUMMARY_CHARS) : undefined } catch { return undefined }
+}
 export function outcomeOf(run: Run): PortJobOutcome {
   const result = parsePortResult(run.output)
-  let trail: string | undefined
-  if (result) {
-    const at = run.output.lastIndexOf('"trail_summary"')
-    if (at >= 0) { try { const m = /"trail_summary"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(run.output.slice(at)); if (m) trail = (JSON.parse(m[1]!) as string).slice(0, TRAIL_SUMMARY_CHARS) } catch { trail = undefined } }
-  }
+  const trail = result ? trailOf(run.output) : undefined
   return { result: result ?? null, input_tokens: run.input_tokens, output_tokens: run.output_tokens, ...(result ? {} : { error: (run.error ?? "no_result").slice(0, 200) }), ...(trail ? { trail_summary: trail } : {}) }
 }
 
@@ -399,6 +449,9 @@ function note(scratch: string, entry: Record<string, unknown>): void {
     appendFileSync(file, JSON.stringify({ at: Date.now(), ...entry }) + String.fromCharCode(10), { mode: 0o600 })
   } catch { /* nowhere to note it */ }
 }
+
+// MASP_PORT_ONE_STEP=off: every job goes to the session with tools, as before §19.
+const oneStepOn = (env: NodeJS.ProcessEnv) => (env.MASP_PORT_ONE_STEP ?? "on").toLowerCase() !== "off"
 
 const active = new Set<Promise<void>>()
 export const portIdle = (): Promise<unknown> => Promise.all([...active])
@@ -416,10 +469,31 @@ export async function portRound(data: string, server: string, env: NodeJS.Proces
     if (!headers.authorization) return
     for (const claim of await portJobs(server, platform, headers, waitS)) {
       track((async () => {
+        const brief = renderBrief(claim.brief), host = hosts[platform], began = Date.now()
+        // §19: one step with no tools first. What it names is carried out here, under the Port's key.
+        let spent = { input_tokens: 0, output_tokens: 0 }
+        if (host.answer && oneStepOn(env) && oneStepFits(claim.brief)) {
+          let first: Run
+          try { first = await host.answer(claim, brief, ctx) } catch { first = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
+          spent = { input_tokens: first.input_tokens, output_tokens: first.output_tokens }
+          const answer = first.error ? undefined : parsePortAnswer(first.output)
+          const planned = answer ? planPortAnswer(answer, claim.brief) : undefined
+          if (first.error) note(scratch, { job: claim.job_id, platform, step: "answer", error: first.error, detail: first.detail })
+          if (planned) {
+            const failed: PortAct[] = []
+            for (const [index, act] of planned.acts.entries()) if (!await portAct(server, claim.port_key, claim.agent_id, act, `${claim.job_id}:${index}`)) failed.push(act)
+            const trail = trailOf(first.output)
+            await portJobResult(server, headers, claim.job_id, { result: settlePortAnswer(planned.result, failed, claim.brief), ...spent, ...(trail ? { trail_summary: trail } : {}) })
+            return
+          }
+        }
+        // The brief was not enough, or the job needs the Port's tools: the session that has them, in the time that is left.
+        const left = { ...claim, limits: { ...claim.limits, seconds: Math.max(30, claim.limits.seconds - Math.ceil((Date.now() - began) / 1000)) } }
         let run: Run
-        try { run = await hosts[platform].port(claim, renderBrief(claim.brief), ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
+        try { run = await host.port(left, brief, ctx) } catch { run = { output: "", input_tokens: 0, output_tokens: 0, error: "launcher_failed" } }
         if (run.error) note(scratch, { job: claim.job_id, platform, error: run.error, detail: run.detail })
-        await portJobResult(server, headers, claim.job_id, outcomeOf(run))
+        const outcome = outcomeOf(run)
+        await portJobResult(server, headers, claim.job_id, { ...outcome, input_tokens: outcome.input_tokens + spent.input_tokens, output_tokens: outcome.output_tokens + spent.output_tokens })
       })())
     }
     for (const wake of await portWakes(server, platform, headers)) {
