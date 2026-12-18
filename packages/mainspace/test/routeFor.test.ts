@@ -38,7 +38,7 @@ it("sends an ask again after the Port answered to the thread itself, but never o
   expect(routeFor({ ...idle, reask: true, via: "port" })).toBe("port")
   expect(routeFor({ ...idle, reask: true, explicit: false })).toBe("sweep")
   expect(routeFor({ ...idle, reask: true, waiting: true })).toBe("direct")
-  // §19.9: the sender asked for the thread itself (`wake: true`): no Port job; never from a Port, never without naming it.
+  // §7.1: the sender asked for the thread itself (`wake: true`): no Port job; never from a Port, never without naming it.
   expect(routeFor({ ...idle, wakeAsked: true })).toBe("thread")
   expect(routeFor({ ...idle, wakeAsked: true, via: "port" })).toBe("port")
   expect(routeFor({ ...idle, wakeAsked: true, explicit: false })).toBe("sweep")

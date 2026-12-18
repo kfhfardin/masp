@@ -5,7 +5,7 @@ import { waitFor } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
 import { openCase } from "../helpers/port-rig.js"
 
-// LLD 16 §19.9 (owner 2026-12-17, I101 approved), on every host. The asker decides that it needs a thread itself, not its
+// LLD 16 §7.1 (owner 2026-12-17, I101 approved), on every host. The asker decides that it needs a thread itself, not its
 // Port, and says so with `wake: true` and `to`: no Port job, an item at once, and the idle thread is woken. Without `to` the
 // message is a sweep and wakes no one. A Port's own message never carries the flag. The asker limit still holds (here 1 an
 // hour, so the test stays short; the default is 3). One room of three keeps the thread's Port within 6 jobs in 10 minutes.

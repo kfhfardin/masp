@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 import { claudeSent } from "../src/port/worker.js"
 
-// LLD 16 §19.6: whether the sender session of a live wake delivered the order: one SendMessage to the channel, with the
+// LLD 16 §7.6: whether the sender session of a live wake delivered the order: one SendMessage to the channel, with the
 // text unchanged, whose result is not an error. Pure.
 const NL = String.fromCharCode(10)
 const TO = "uds:\\.\pipe\LOCAL\cc-msg-1", TEXT = "[MASP work order]" + NL + "{\"items\":[]}"

@@ -66,7 +66,7 @@ export interface RouteFacts {
   // §7.1 (owner, 2026-12-16): the sender asked this thread here within the hour, the thread's Port answered, and the
   // sender asks again: the Port's answer was not enough, so this goes to the thread itself.
   reask: boolean
-  // §19.9 (owner, 2026-12-17): the sender sent this with `wake: true`, naming the thread: it needs the thread itself.
+  // §7.1 (owner, 2026-12-17): the sender sent this with `wake: true`, naming the thread: it needs the thread itself.
   wakeAsked: boolean
 }
 // §7.12: after this many messages between Ports alone, both stop; the next one waits for its thread.

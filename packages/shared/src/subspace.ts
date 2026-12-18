@@ -239,7 +239,7 @@ export const SayRequest = z.object({
   agent_id: z.string().min(1),
   text: z.string().min(1).max(MESSAGE_TEXT_MAX),
   to: z.array(agentRef).max(SUBSPACE_MAX_MEMBERS).optional(),
-  // LLD 16 §19.9: the asker needs the addressed thread itself, not its Port. Woken now, within the asker limit.
+  // LLD 16 §7.1: the asker needs the addressed thread itself, not its Port. Woken now, within the asker limit.
   wake: z.boolean().optional(),
   idempotency_key: z.string().min(1).max(200).optional(),
 })

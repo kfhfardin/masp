@@ -660,7 +660,7 @@ export interface MessageRow {
   // LLD 16: `port` on a message a Port wrote; the item a status entry belongs to.
   via?: string | null
   status_item?: string | null
-  // LLD 16 §19.9: 1 when the sender asked for the addressed thread itself (`wake: true`).
+  // LLD 16 §7.1: 1 when the sender asked for the addressed thread itself (`wake: true`).
   wake?: number | null
 }
 
