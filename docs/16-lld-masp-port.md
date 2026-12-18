@@ -1258,6 +1258,7 @@ The owner asked for a seamless way to bring all of this into MASP. Seamless here
 - **Nothing breaks before it.** The seven trusted hooks keep running; the new one is skipped silently; MASP notices only that no in-turn step reports arrive, and routes as today.
 - **MASP says so once, outside the model.** The watcher's desktop notice (LLD 10 §10) and `masp-adapter doctor` say that one MASP hook is waiting and what it adds. Nothing is put in a thread's context for it.
 - **The steps are written down exactly.** Where the approval is in the desktop app and in the terminal client, for the current versions, in `README.md`, `DEPLOY.md` and the notice. The owner could not find it in the app on 2026-12-18; finding it is spike P3, and the documents are not written before it.
+- **One command in place of the hunt (owner, 2026-12-18).** The approval can be the user's answer to MASP instead of a search through Codex's screens: `masp-adapter` shows the exact command of each MASP hook that is waiting and asks; on yes it records the approval the way Codex itself records it (the hook's hash under `hooks.state` in `config.toml`), reads it back through `hooks/list`, and says to restart Codex. This is what worked on 2026-12-18: the owner ran a script that wrote that entry, and after a restart the hook ran in the app. Four conditions keep it the user's act: it runs only at a terminal with a person typing the answer, never from an Agent or a script; it touches only entries whose command is MASP's own launcher; it never runs during an unattended install or upgrade; where the read-back does not say `trusted` (a Codex version that keeps this differently), it changes nothing and gives the steps for Codex's own screen. It replaces the rule that MASP never records hook trust with: never without the user's answer (decision D7).
 - **MASP sees the approval by itself.** The first in-turn step report from a Codex thread is the proof. No one runs `doctor` to find out.
 - **The hook's text never changes.** Its definition is fixed at the first release that has it, because a changed definition asks for approval again.
 
@@ -1271,6 +1272,7 @@ The owner asked for a seamless way to bring all of this into MASP. Seamless here
 | D4 | The rule of §6 and of `AGENTS.md`, "the hooks that feed the trail return nothing to the model" | Amend it: nothing, except one pending question at the tail |
 | D5 | Order of the work | The one-step Port and the rule tier first: they cut the most tokens and need no host change. The mid-turn hand-in second |
 | D6 | A switch | `MASP_MIDTURN=off`, beside `MASP_PORTS=off` |
+| D7 | MASP records the Codex approval itself when the user answers yes at a terminal, for MASP's own hooks only | Yes, with the four conditions of point 3. It would serve the first setup as well, where the same seven approvals are asked today. It changes LLD 08 §14 and the Codex adapter's boundary ("no hook auto-trust"), which were written for an installer that asks nobody |
 
 **5. Spikes that remain, before any code.**
 
@@ -1278,7 +1280,7 @@ The owner asked for a seamless way to bring all of this into MASP. Seamless here
 |---|---|---|
 | P1 | Claude Code: what a waited-for `PostToolUse` hook costs on each tool call on Windows, macOS and Linux when nothing is pending, and whether a cheaper kind of hook exists there | Whether the hook is always waited for, or the hand-in on Claude Code goes another way |
 | P2 | Codex: a hook that calls a tool of the relay. Whether it can reuse a tool the model already has, so the tool list of every thread stays as it is; what it costs; that a hook's call cannot be imitated by the model | Tool of the relay, or command |
-| P3 | Codex: where the approval is in the desktop app and the terminal client; whether an approval given there needs a restart (one written to the file did) | The notice and the documents |
+| P3 | Codex: where the approval is in the desktop app and the terminal client; whether an approval given there needs a restart (one written to the file did, for a thread that was already open; a thread started afterwards is not tested); whether the engine has a call of its own for recording it, which would be safer than editing a file Codex rewrites | The notice, the documents and how D7 writes |
 | P4 | The answer read from the thread's text on each host: the marked line is found every time, and nothing else is ever taken for an answer | D2 |
 | P5 | The one-step Port on OpenCode, and the answer-quality run (S4) on the one-step Port | The gate of §16 |
 | P6 | Mid-turn hand-in on a thread of 300,000 tokens and on each host's largest model | That the small-thread results hold |
