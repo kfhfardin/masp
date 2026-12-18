@@ -75,8 +75,13 @@ export type Route = "direct" | "port" | "sweep" | "thread"
 export function routeFor(f: RouteFacts): Route {
   if (!f.enabled || f.kind === "other" || f.continuous) return "direct"
   if (f.kind === "message" && f.messageKind !== "say") return "direct"
-  if (f.waiting || f.steerable || f.answering) return "direct"
+  if (f.waiting || f.steerable) return "direct"
   if (!f.workerAlive) return "direct"
+  // §7.1: the sender asked for the thread itself (`wake: true`). That holds also when the same message answers what the
+  // thread asked: an answer alone wakes nobody, so without this an idle thread got the message only at its own next prompt
+  // (seen on the owner's machine, 2026-12-18: two messages sent with wake: true stayed held as "not_running").
+  if (f.kind === "message" && f.explicit && f.wakeAsked && f.via !== "port") return "thread"
+  if (f.answering) return "direct"
   if (f.kind !== "message") return "port"
   if (f.via === "port" && f.portRun > PORT_EXCHANGE_MAX) return "sweep"
   if (f.explicit && (f.reask || f.wakeAsked) && f.via !== "port") return "thread"

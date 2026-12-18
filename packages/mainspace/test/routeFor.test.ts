@@ -43,4 +43,11 @@ it("sends an ask again after the Port answered to the thread itself, but never o
   expect(routeFor({ ...idle, wakeAsked: true, via: "port" })).toBe("port")
   expect(routeFor({ ...idle, wakeAsked: true, explicit: false })).toBe("sweep")
   expect(routeFor({ ...idle, wakeAsked: true, workerAlive: false })).toBe("direct")
+  // A message that answers what the thread asked and also says wake: true is still for the thread itself, now: an answer
+  // alone would wait for the thread's own next prompt.
+  expect(routeFor({ ...idle, answering: true, wakeAsked: true })).toBe("thread")
+  expect(routeFor({ ...idle, answering: true, wakeAsked: true, via: "port" })).toBe("direct")
+  expect(routeFor({ ...idle, answering: true, wakeAsked: true, explicit: false })).toBe("direct")
+  expect(routeFor({ ...idle, wakeAsked: true, waiting: true })).toBe("direct")
+  expect(routeFor({ ...idle, wakeAsked: true, steerable: true })).toBe("direct")
 })

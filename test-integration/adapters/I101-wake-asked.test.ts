@@ -58,13 +58,27 @@ for (const h of harnesses) it.skipIf(!h.available())(`I101 [${h.platform}]: wake
     expect((await overview()).items.filter((i) => i.agent === B.handle).length).toBe(items)
     expect(await woken()).toBe(1)
 
+    // A message that answers the thread's own question and says wake: true (seen on the owner's machine, 2026-12-18: such
+    // messages were left for the thread's next prompt, held as "not_running"). The thread asked a third agent, whose Port
+    // has the question; that agent's own next message here answers it and asks for the thread itself. The item is made at
+    // once and the thread is woken; an answer alone would wait.
+    await c.say(1, room, "which region is the staging database in?", [2])
+    const answering = await c.say(2, room, "eu-west; and I need you yourself to confirm the cutover time", [1], true)
+    expect(answering[0]).toMatchObject({ to: B.handle, item: "w2" })
+    expect(answering[0]!.state).not.toBe("to_port")
+    expect(answering[0]!.reason).toBeUndefined()
+    await c.round()
+    await waitFor(async () => (await woken()) === 2, 60_000, "wake: true waking the thread although the message answers its question")
+    await waitFor(async () => (await item(2, "w2"))?.state !== "in_progress", 60_000, "the second woken turn to end")
+    if (h.platform === "claude-code") await c.rig.finishTurn(c.sessions[1]!)
+
     // The asker limit still holds: the asker's next wake: true that hour is held for the thread's next turn.
     const again = await c.say(0, room, "and which date?", [1], true)
-    expect(again[0]!.item).toBe("w2")
+    expect(again[0]!.item).toBe("w3")
     await c.round()
-    await waitFor(async () => (await item(0, "w2"))?.state === "held", 30_000, "the item held by the asker limit")
-    expect(await item(0, "w2")).toMatchObject({ state: "held", reason: "asker_limit" })
+    await waitFor(async () => (await item(0, "w3"))?.state === "held", 30_000, "the item held by the asker limit")
+    expect(await item(0, "w3")).toMatchObject({ state: "held", reason: "asker_limit" })
     expect((await mine()).at(-1)).toMatchObject({ how: "none", state: "held", reason: "asker_limit" })
-    expect(await woken()).toBe(1)
+    expect(await woken()).toBe(2)
   } finally { await c.close() }
 }, 400_000)
