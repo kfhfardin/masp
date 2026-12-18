@@ -44,8 +44,13 @@ for (const h of harnesses) {
       await new Promise((r) => setTimeout(r, 1_100))
       // The first session in the project makes MainSpace read the project's files; a later session may share from them.
       await opened("First")
-      // MainSpace first sees the project's own entry when that session registers; the sharer must start after it, or its
-      // share of that entry counts as too new (TOO_NEW), the same race as above (seen on OpenCode, x64 parity, 2026-12-15).
+      // MainSpace first sees the project's own entry after that session registers; the sharer must start after it, or its
+      // share of that entry counts as too new (TOO_NEW), the same race as above (seen on OpenCode, x64 parity, 2026-12-15,
+      // and again on OpenCode CI 2026-12-18 under a fixed wait): wait for the sighting itself, then a second.
+      if (h.platform !== "codex") {
+        const seen = async () => ((await get(server.baseUrl, "/v1/connectors/inventory")).json?.entries as { name: string }[] | undefined)?.some((e) => e.name === `i79_repo_${p}`) ?? false
+        await waitFor(seen, 15_000, "the repository's entry seen by MainSpace")
+      }
       await new Promise((r) => setTimeout(r, 1_100))
       const s = await opened("Sharer")
       const share = (input: Record<string, unknown>) => rig.callTool(s, "masp_tool_share", input)
