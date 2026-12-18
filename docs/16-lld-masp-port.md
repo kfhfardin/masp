@@ -1231,6 +1231,71 @@ The owner's direction of 2026-12-18 is one design on every host. The fork passes
 | I110 | An explicit ask reaches a thread in a turn, on each harness | It is handed in at the tail and answered inside that turn; the thread's earlier context is unchanged; on Codex the hook hands it in when it is trusted, and with the hook untrusted the ask is queued and runs when the turn ends |
 | I111 | The bounds of a mid-turn question | A message to everyone is never handed in; the asker limit counts it; one question for each step |
 
+#### Integration plan (proposed 2026-12-18, not decided; nothing here is built)
+
+The owner asked for a seamless way to bring all of this into MASP. Seamless here means four things: a user who upgrades does nothing new on OpenCode and Claude Code, and one approval on Codex; nothing gets worse for a user who has not given that approval; no thread's cache is broken by the upgrade beyond what an upgrade already costs; and MASP finds out by itself which threads can take a question mid-turn, with no setting to keep right.
+
+**1. One mechanism in MainSpace, three ways in.**
+
+| Part | What it does | Where |
+|---|---|---|
+| A question for a thread in a turn is kept as a pending hand-in | An explicit ask that needs the thread itself (a deferred item, `wake: true`, a re-ask), for a thread MainSpace holds to be in a turn it can reach | `routeFor` and the dispatch records; OpenCode's plugin already decides between queueing and steering a dispatch |
+| The thread's own hook takes it | The first hook call of that thread after the hand-in claims it, once, and returns it as context at the tail | Each adapter |
+| A thread can be reached mid-turn when its in-turn hook has called during this turn | **Self-detected.** MainSpace marks a turn as reachable when a step report arrives from that turn's hook. Claude Code's PostToolUse already reports each step for the trail. Codex's will once its hook is trusted. No trust state is read, and nothing is configured | `steerable` in `routeFor`, in place of `platform === "opencode"` |
+| The turn ends before any hook call takes it | The `Stop` hook gives it, as a pending dispatch is given today; on Codex without the hook, the queue runs it as the next turn | Built |
+| The answer | See decision D2 | |
+
+**2. What each host needs.**
+
+| Host | Change | What the user does |
+|---|---|---|
+| OpenCode | None to the way in (the plugin steers already). The question takes the common wording | Nothing |
+| Claude Code | The `PostToolUse` hook, which runs in the background and prints nothing today, has to be able to return the question. A hook that can return something is waited for on every tool call, so its cost when nothing is pending must be measured first (spike P1) | Nothing: MASP's hooks are already installed, and a new session loads the changed one |
+| Codex | `PostToolUse` is added to MASP's hooks file. As a call of a tool of MASP's relay if spike P2 passes, since that starts no process; as a command otherwise. `inspectStore` treats the new entry as wanted, not required, so `doctor` keeps saying `trusted` for the seven and reports the eighth apart. The relay accepts a hook's call, which carries the thread's id and no turn metadata, for this one purpose only | **One approval of one new hook in Codex.** Until then everything works as it does today, and the question is answered at the end of the turn |
+
+**3. The Codex approval, made as light as Codex allows.** It cannot be removed: Codex runs no hook its user has not approved, and MASP never approves for the user.
+
+- **Nothing breaks before it.** The seven trusted hooks keep running; the new one is skipped silently; MASP notices only that no in-turn step reports arrive, and routes as today.
+- **MASP says so once, outside the model.** The watcher's desktop notice (LLD 10 §10) and `masp-adapter doctor` say that one MASP hook is waiting and what it adds. Nothing is put in a thread's context for it.
+- **The steps are written down exactly.** Where the approval is in the desktop app and in the terminal client, for the current versions, in `README.md`, `DEPLOY.md` and the notice. The owner could not find it in the app on 2026-12-18; finding it is spike P3, and the documents are not written before it.
+- **MASP sees the approval by itself.** The first in-turn step report from a Codex thread is the proof. No one runs `doctor` to find out.
+- **The hook's text never changes.** Its definition is fixed at the first release that has it, because a changed definition asks for approval again.
+
+**4. Decisions for the owner.**
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | Build this as LLD 16 phase 2, in place of the fork mode and the standing subagent | Yes |
+| D2 | How the thread's answer is taken: by a call of `masp_subspace_say`, or from the thread's own text | The thread's text, marked with the message it answers, read by the hook that already reads a turn's text, on every host. A tool call cost two more model requests on Codex, each a cached read of the whole thread. `masp_subspace_say` stays as what the thread may always do |
+| D3 | The question's wording, the same on every host | The wording of S19 that was answered 6 of 6 and 3 of 3 in the app, with the asker's handle, the message id and the room |
+| D4 | The rule of §6 and of `AGENTS.md`, "the hooks that feed the trail return nothing to the model" | Amend it: nothing, except one pending question at the tail |
+| D5 | Order of the work | The one-step Port and the rule tier first: they cut the most tokens and need no host change. The mid-turn hand-in second |
+| D6 | A switch | `MASP_MIDTURN=off`, beside `MASP_PORTS=off` |
+
+**5. Spikes that remain, before any code.**
+
+| # | Question | Decides |
+|---|---|---|
+| P1 | Claude Code: what a waited-for `PostToolUse` hook costs on each tool call on Windows, macOS and Linux when nothing is pending, and whether a cheaper kind of hook exists there | Whether the hook is always waited for, or the hand-in on Claude Code goes another way |
+| P2 | Codex: a hook that calls a tool of the relay. Whether it can reuse a tool the model already has, so the tool list of every thread stays as it is; what it costs; that a hook's call cannot be imitated by the model | Tool of the relay, or command |
+| P3 | Codex: where the approval is in the desktop app and the terminal client; whether an approval given there needs a restart (one written to the file did) | The notice and the documents |
+| P4 | The answer read from the thread's text on each host: the marked line is found every time, and nothing else is ever taken for an answer | D2 |
+| P5 | The one-step Port on OpenCode, and the answer-quality run (S4) on the one-step Port | The gate of §16 |
+| P6 | Mid-turn hand-in on a thread of 300,000 tokens and on each host's largest model | That the small-thread results hold |
+
+**6. Steps, each on all three hosts together, each with its tests approved first.**
+
+| Step | Content | Tests |
+|---|---|---|
+| 0 | Spikes P1 to P6; the owner decides D1 to D6 | |
+| 1 | The rule tier and the one-step Port; the three fixes to phase 1 | I108, I109 |
+| 2 | The pending hand-in in MainSpace, `steerable` by self-detection, the common wording and the rule line. OpenCode uses it at once | I110, I111 on OpenCode; the other two harnesses prove the fallback |
+| 3 | Claude Code: the hook returns the question. Codex: the eighth hook, the relay's hook call, `inspectStore`, the notice and the documents | I110, I111 on all three; a new test that an unapproved Codex hook changes nothing |
+| 4 | The answer taken as D2 decides; the counts on `/v1/port/overview` (handed in, answered in the turn, given at its end) | A new test of the answer's capture on all three |
+| 5 | On the owner's machine with real models, then the gate of §16 | M-test, as M13 was |
+
+**7. What an upgrade costs each thread.** No tool is added if P2 passes, so no thread's tool list changes. The rule line changes the MASP text a session is given at its start: a thread that is open keeps what it has and gets the new line at its next session start, as with every earlier change to the rules. `TOOLS_CONTRACT` stays.
+
 ### 19.12 The spike scripts of §19.10
 
 They are kept here so the results can be reproduced; none of them is product code, and each spends model tokens when run.
