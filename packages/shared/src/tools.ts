@@ -56,6 +56,9 @@ export const RosterView = z.object({
     // LLD 16 §7.9, §12: this MainSpace has the Port and the board; the block then names the board once and says what a
     // reply via port is. Fixed per MainSpace, so the block never changes for it.
     ports: z.boolean().optional(),
+    // LLD 16 §19: this Agent's mark for what MASP hands into a running turn. Present when hand-ins are on; the block then
+    // says what a hand-in looks like. Fixed per Agent, so the block never changes for it.
+    midturn_mark: z.string().optional(),
   }).optional(),
 })
 export type RosterView = z.infer<typeof RosterView>

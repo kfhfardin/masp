@@ -200,7 +200,7 @@ export function createApp({ port, board, registry, discovery, dispatch, subspace
   app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: (id, at) => { usage?.sessionEnded(id, at); port?.sessionEnded(id, at) }, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id); try { toolNotices?.forAgent(id) } catch { /* a notice is never worth failing a prompt */ } } }))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
   if (port) app.route("/v1/port", portRoutes(port, auth, (id) => registry.get(id)?.platform, board))
-  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined, connectorFind ? (id) => connectorFind.contextFor(id) : undefined, Boolean(port)))
+  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined, connectorFind ? (id) => connectorFind.contextFor(id) : undefined, Boolean(port), port ? (id) => port.midturnMark(id) : undefined))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))

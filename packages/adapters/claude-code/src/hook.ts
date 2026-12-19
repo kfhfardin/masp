@@ -5,7 +5,7 @@ import type { StepReport } from "@masp/shared"
 import { newTexts, stepOf, type ToolEvent } from "./steps.js"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, reportSteps, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome, CLIENT_TIMEOUT_MS, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
+import { ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, reportSteps, reportStepsTake, type ContextMark, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome, CLIENT_TIMEOUT_MS, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
 import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE, DEFAULT_SERVER } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { rewakeWait } from "./rewake.js"
@@ -125,7 +125,14 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     if ((input.hook_event_name as string) === "PostToolUse") {
       const step = stepOf(input as unknown as ToolEvent)
       const texts = newTexts(dir, input.session_id, input.transcript_path)
-      if (step || texts.length) await stepsOf({ ...(step ? { steps: [step] } : {}), ...(texts.length ? { texts } : {}) })
+      const report: StepReport = { ...(step ? { steps: [step] } : {}), ...(texts.length ? { texts } : {}) }
+      // LLD 16 §19: a session whose context told it its mark can be handed what another agent needs, inside this turn. The
+      // text goes to standard error with exit code 2 (this hook is asyncRewake), and Claude Code shows it to the model.
+      const rec = await store.getAgent((input as { agent_id?: string }).agent_id ?? input.session_id)
+      if (rec && (rec.meta?.contextMark as ContextMark | undefined)?.midturn) {
+        const handin = await reportStepsTake(server, authHeaders(rec.agentID), rec.agentID, report, 2_000)
+        if (handin) { process.stderr.write(handin + String.fromCharCode(10)); process.exitCode = 2 }
+      } else if (step || texts.length) await stepsOf(report)
       return
     }
     if (input.hook_event_name === "UserPromptSubmit") await stepsOf({ turn: "start" })

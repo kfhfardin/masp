@@ -11,6 +11,8 @@ export const claudeSettings = () => join(claudeDirectory(), "settings.json")
 export const claudeMcp = () => process.env.CLAUDE_CONFIG_DIR ? join(claudeDirectory(), ".claude.json") : join(home(), ".claude.json")
 // LLD 13 §7.2: PreCompact is sync, because its stdout becomes the summary's instructions.
 // LLD 16 §7.3: PostToolUse runs in the background and prints nothing: it only tells MainSpace the step for the thread's trail.
+// LLD 16 §19: it is also marked asyncRewake, like the waiting hook at Stop: when the thread is owed a hand-in, the hook exits
+// with code 2 and the text, and Claude Code shows it to the model in its running turn. No tool call waits for the hook.
 const events = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "PreToolUse", "PostToolUse", "PreCompact"]
 const sync = new Set(["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PreCompact"])
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -44,7 +46,7 @@ export function patchClaude(text: string, options: HostConfigOptions, kind: "set
       })
       return hooks.length ? [{ ...g, hooks }] : []
     })
-    if (!options.remove) cleaned.push({ hooks: [{ type: "command", command: options.node, args: [options.launcher, "hook"], timeout: 20, ...(sync.has(event) ? {} : { async: true }) }] })
+    if (!options.remove) cleaned.push({ hooks: [{ type: "command", command: options.node, args: [options.launcher, "hook"], timeout: 20, ...(sync.has(event) ? {} : { async: true, ...(event === "PostToolUse" ? { asyncRewake: true } : {}) }) }] })
     // LLD 14 §13.3 (spike S5): the background Stop hook that wakes an idle session for its continuous rooms' messages. Under
     // standing permission only; it exits at once for a session in no continuous room.
     if (!options.remove && event === "Stop" && options.permissions !== "ask") cleaned.push({ hooks: [{ type: "command", command: options.node, args: [options.launcher, "hook", "--rewake"], timeout: 600, async: true, asyncRewake: true }] })

@@ -171,6 +171,16 @@ export async function reportSteps(server: string, headers: Headers, agentID: str
     return (await fetch(`${server}/v1/port/steps`, { method: "POST", headers: json(headers), body: JSON.stringify({ agent_id: agentID, ...report }), signal: AbortSignal.timeout(timeoutMs) })).ok
   } catch { return false }
 }
+// LLD 16 §19: the same report from a hook that can hand text to its running turn. Returns what MainSpace hands in, if
+// anything is owed to the thread now. Never throws.
+export async function reportStepsTake(server: string, headers: Headers, agentID: string, report: StepReport, timeoutMs = 3000): Promise<string | undefined> {
+  try {
+    const res = await fetch(`${server}/v1/port/steps`, { method: "POST", headers: json(headers), body: JSON.stringify({ agent_id: agentID, ...report, take: true }), signal: AbortSignal.timeout(timeoutMs) })
+    if (!res.ok) return undefined
+    const body = (await res.json()) as { handin?: unknown }
+    return typeof body.handin === "string" && body.handin ? body.handin : undefined
+  } catch { return undefined }
+}
 export async function reportBoard(server: string, headers: Headers, agentID: string, update: BoardUpdate, timeoutMs = 3000): Promise<boolean> {
   try {
     return (await fetch(`${server}/v1/port/board`, { method: "POST", headers: json(headers), body: JSON.stringify({ agent_id: agentID, ...update }), signal: AbortSignal.timeout(timeoutMs) })).ok

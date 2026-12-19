@@ -11,8 +11,8 @@ async function main(): Promise<void> {
   const store = enrollment(), adapter = new CodexAdapter(store)
   // LLD 11 §6.2: the watcher's pass over rollouts written during long turns. No hook event, nothing printed.
   if (process.argv.includes("--usage-sweep")) { await sweepUsage(store); return }
-  await adapter.drain()
   if (process.argv.includes("--backfill")) {
+    await adapter.drain()
     const path = join(dataDir(), "codex/stores", store.id + ".backfill.json")
     try { await adapter.backfill(); writeJson(path, { at: Date.now(), status: "complete" }) }
     catch { writeJson(path, { at: Date.now(), status: "history_deferred" }); throw new Error("HISTORY_DEFERRED") }
@@ -21,6 +21,9 @@ async function main(): Promise<void> {
   let text = ""
   for await (const chunk of process.stdin) { text += String(chunk); if (text.length > 2_000_000) throw new Error("HOOK_TOO_LARGE") }
   const input = JSON.parse(text) as { hook_event_name: string; session_id: string; agent_id?: string }
+  // LLD 16 §19: inside a turn Codex waits for this hook on every tool call, so it does the one thing it is for and ends.
+  if (input.hook_event_name === "PostToolUse") { process.stdout.write(JSON.stringify(await adapter.handIn(input).catch(() => ({}))) + String.fromCharCode(10)); return }
+  await adapter.drain()
   const output = await adapter.handle(input)
   process.stdout.write(JSON.stringify(output) + "\n")
   // LLD 11: the turn's token counts, read from the rollout after the output above is written. Prints nothing; a failure

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import {
   LOCAL_PRINCIPAL_ID, PORT_DIGEST_FOOT, PORT_DIGEST_HEAD, PORT_ITEM_EXPIRES_MS, PORT_JOB_INPUT_TOKENS, PORT_JOB_SECONDS, PORT_JOB_TURNS,
-  PORT_KEY_PREFIX, PORT_NOTICE_REF, PORT_OPEN_ITEMS_MAX, PROGRESS_PATHS_MAX, SEVERITY_MARK, TRAIL_RECENT_CHARS, TRAIL_SUMMARY_CHARS,
+  PORT_KEY_PREFIX, PORT_NOTICE_REF, PORT_OPEN_ITEMS_MAX, PROGRESS_PATHS_MAX, SEVERITY_MARK, TRAIL_RECENT_CHARS, TRAIL_SUMMARY_CHARS, renderHandIn,
   TRAIL_TARGET_CHARS, TRAIL_TEXT_CHARS, USAGE_BUCKET_MS, WORK_ORDER_MAX_CHARS, WORK_ORDER_MAX_ITEMS, messageID, portItemID, portJobID,
   portSessionID, portWakeID, renderWorkOrder, uuidv7,
   type AgentCache, type Delivery, type ItemProgress, type Platform, type PortBrief, type PortJobClaim, type PortJobOutcome, type PortQuestion,
@@ -31,11 +31,13 @@ export interface PortConfig {
   concurrency: number
   // MASP_PORT_BUDGET_PCT: unset, the 2% mark is only reported (§8).
   budgetPct: number | null
+  // MASP_MIDTURN (§19): what needs a thread that is in a turn is handed into that turn by its host's own hook.
+  midturn: boolean
   // A worker that has not polled for this long is taken to be gone: messages then follow the rules without a Port.
   workerWindowMs: number
   activeWindowMs: number
 }
-export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, askerWakesPerHour: 3, resume: true, concurrency: 3, budgetPct: null, workerWindowMs: 45_000, activeWindowMs: DEFAULT_ACTIVE_WINDOW_MS }
+export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, askerWakesPerHour: 3, resume: true, concurrency: 3, budgetPct: null, midturn: true, workerWindowMs: 45_000, activeWindowMs: DEFAULT_ACTIVE_WINDOW_MS }
 
 const IN_TURN_MS = 2 * 60_000
 const HOUR = 60 * 60_000
@@ -590,7 +592,12 @@ export class PortService {
     const order = buildWorkOrder(this.orderItems(row.agent_id), this.repo.nextPortOrderNo(row.agent_id))
     if (this.rendered.size > 500) this.rendered.clear()
     this.rendered.set(row.id, { items: order.items.map(i => i.id), digests: this.repo.pendingPortDigests(row.agent_id).slice(0, 10).map(d => d.id) })
-    return this.noticeText(row.agent_id) || undefined
+    const text = this.noticeText(row.agent_id)
+    if (!text) return undefined
+    // §19: OpenCode's plugin steers a notice into a running turn itself; what it is given there is the hand-in.
+    const mark = this.midturnMark(row.agent_id), turn = this.repo.getAgentTurn(row.agent_id)
+    const running = turn?.started_at != null && (turn.ended_at === null || turn.ended_at < turn.started_at)
+    return mark && running && this.repo.getAgent(row.agent_id)?.platform === "opencode" && this.noticeWakes(row) ? renderHandIn(mark, text) : text
   }
   noticeWakes(row: DispatchRow): boolean {
     return this.repo.listPortWakes({ agent_id: row.agent_id, state: "queued", how: "idle" }, 1).length > 0
@@ -611,7 +618,8 @@ export class PortService {
     if (!agent) return
     const open = this.repo.listPortItems({ agent_id: agentID, states: ["open"] }, PORT_OPEN_ITEMS_MAX)
     if (open.length === 0 && this.repo.pendingPortDigests(agentID).length === 0) return
-    if (!this.pendingNotice(agentID)) this.dispatch.create(agentID, { text: "[MASP port] notice", mode: "queue" }, "system", { kind: "system", ref: `${PORT_NOTICE_REF}${uuidv7()}` })
+    // §19: on a host whose adapter takes a dispatch into a running turn (OpenCode), the notice is steered into it.
+    if (!this.pendingNotice(agentID)) this.dispatch.create(agentID, { text: "[MASP port] notice", mode: this.config.midturn ? "steer" : "queue" }, "system", { kind: "system", ref: `${PORT_NOTICE_REF}${uuidv7()}` })
     if (open.length === 0 || this.repo.listPortWakes({ agent_id: agentID, state: "queued" }, 1).length > 0 || this.repo.listPortWakes({ agent_id: agentID, state: "running" }, 1).length > 0) return
     const cache = this.cacheOf?.(agentID)
     const session = this.session(agent, now)
@@ -670,6 +678,30 @@ export class PortService {
       if (running) this.repo.movePortItem(item.id, ["ordered"], "in_progress", {}, now)
       this.status(this.repo.getPortItem(item.id)!, now)
     }
+  }
+
+  // ---- The hand-in into a running turn (§19) ----
+  // The mark this Agent is told with its context and every hand-in carries. From its key's hash, which no other Agent
+  // sees: a line in a file or a tool's output cannot carry it. Undefined: hand-ins are off.
+  midturnMark(agentID: string): string | undefined {
+    if (!this.config.enabled || !this.config.midturn) return undefined
+    const agent = this.repo.getAgent(agentID)
+    return agent ? sha256hex(`midturn:${agent.id}:${agent.agent_key_hash}`).slice(0, 6) : undefined
+  }
+  // The thread's host hook reports from inside a running turn and can hand text to it. When the thread is owed a notice
+  // that a wake was decided for (an explicit ask, within the asker limit and the hourly ceiling: never a sweep), it is
+  // given now, at the tail of that turn, and the wake is done. One hand-in a call. Undefined: nothing is handed in.
+  takeHandIn(agentID: string): string | undefined {
+    const mark = this.midturnMark(agentID)
+    if (!mark) return undefined
+    const turn = this.repo.getAgentTurn(agentID)
+    if (!turn?.started_at || (turn.ended_at !== null && turn.ended_at >= turn.started_at)) return undefined
+    const notice = this.pendingNotice(agentID)
+    if (!notice || !this.noticeWakes(notice)) return undefined
+    const text = this.noticeText(agentID)
+    if (!text) return undefined
+    try { this.dispatch.markDelivered(notice.id, agentID, "port.midturn") } catch { return undefined }
+    return renderHandIn(mark, text)
   }
 
   // ---- Wakes the worker carries out: resuming a closed session (§7.6) ----

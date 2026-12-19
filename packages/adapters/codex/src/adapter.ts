@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, reportSteps, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
+import { ActivityReporter, RegistrationQueue, reportSteps, reportStepsTake, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
 import { findRollout, usageFromRollout } from "./usage.js"
@@ -62,6 +62,18 @@ export class CodexAdapter {
     const out = await this.handleEvent(value)
     try { await this.reportTurn(value, out) } catch { /* the trail is never worth failing a hook */ }
     return out
+  }
+  // LLD 16 §19: the hook inside a turn. Nothing of the tool call is reported (a turn's steps are read from the rollout at
+  // Stop): it asks whether the thread is owed a hand-in and gives it to the running turn as context, at the tail. Only a
+  // thread whose context told it its mark is handed one.
+  async handIn(value: unknown): Promise<Record<string, unknown>> {
+    const input = value as { session_id?: unknown; agent_id?: unknown }
+    const id = typeof input.agent_id === "string" ? input.agent_id : typeof input.session_id === "string" ? input.session_id : undefined
+    if (!id) return {}
+    const record = await threadStore(this.store, id).getAgent(hostID(this.store.id, id))
+    if (!record || !(record.meta?.contextMark as ContextMark | undefined)?.midturn) return {}
+    const handin = await reportStepsTake(this.store.server, adapterHeaders("codex", dataDir(), this.store.server)(record.agentID), record.agentID, {}, 2_000)
+    return handin ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: handin } } : {}
   }
   private async reportTurn(value: unknown, out: Record<string, unknown>): Promise<void> {
     const parsed = Hook.safeParse(value)

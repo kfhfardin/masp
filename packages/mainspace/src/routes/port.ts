@@ -66,7 +66,9 @@ export function portRoutes(port: PortService, auth: AuthService, platformOf: (ag
     const parsed = StepReport.safeParse(body)
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
     port.steps(actor.agentID, parsed.data)
-    return c.json({ ok: true })
+    // §19: a hook that can hand text to its running turn asks for what the thread is owed now.
+    const handin = parsed.data.take ? port.takeHandIn(actor.agentID) : undefined
+    return c.json({ ok: true, ...(handin ? { handin } : {}) })
   })
   // The line MASP itself puts on the board for a thread, from what its host recorded (§7.9).
   r.post("/board", async (c) => {
