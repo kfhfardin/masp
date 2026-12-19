@@ -25,6 +25,9 @@ export const TRAIL_TARGET_CHARS = 120
 export const PROGRESS_PATHS_MAX = 20
 // §7.6: a sweep whose first line is this goes to each recipient's Port for a check.
 export const SEVERITY_MARK = "SEVERITY: high"
+// LLD 16 §7.6 (owner, 2026-12-18): the first line of an ask to one agent when the asker's own work cannot go on without that
+// agent, or core security or production is at risk. The asking agent decides it; no wake limit holds it (see `extremeOpen`).
+export const SEVERITY_EXTREME_MARK = "SEVERITY: extreme"
 export const BOARD = "board"
 export const BOARD_ALL = "board:all"
 export const BOARD_TEXT_MAX = 160

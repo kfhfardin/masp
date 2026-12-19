@@ -95,6 +95,9 @@ export const UsageCondition = z.enum(["large_context", "small_steps", "partial_c
 export type UsageCondition = z.infer<typeof UsageCondition>
 // The conditions that count MASP's own requests: the added tokens of the budget (LLD 13 §5.2).
 export const ADDED_CONDITIONS: readonly UsageCondition[] = ["keepalive", "closeout", "checkpoint"]
+// Everything MASP itself spends, as it is recorded: its own requests, its Ports, the turns it wakes by resuming a session,
+// work orders and the board. LLD 16 §7.6 holds the extreme wake against this.
+export const MASP_CONDITIONS: readonly UsageCondition[] = [...ADDED_CONDITIONS, "port", "port_wake", "work_order", "board_read", "board_say"]
 
 // GET /v1/usage/conditions (LLD 12 §12.3).
 export const UsageConditionGroup = z.enum(["agent", "condition", "model", "space"])

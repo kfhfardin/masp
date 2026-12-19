@@ -318,6 +318,7 @@ A Port is a small second session of a host that MASP's adapter worker starts for
 | `MASP_PORT_CONCURRENCY` | 3 | Port sessions at once on this machine |
 | `MASP_PORT_BUDGET_PCT` | unset | Set to a percentage to stop new Port jobs past that share of all tokens over 24 hours |
 | `MASP_MIDTURN` | on | `off`: nothing is handed into a running turn; what needs a thread in a turn waits for the turn's end |
+| `MASP_EXTREME_BUDGET_PCT` | 25 | The share of all tokens, over 24 hours, that MASP's own may reach before an ask marked `SEVERITY: extreme` is treated as an ordinary one. `0`: the extreme ask is off |
 
 | Setting (the worker's environment) | |
 |---|---|

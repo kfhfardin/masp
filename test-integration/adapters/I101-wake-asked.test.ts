@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { WORK_ORDER_MARK } from "@masp/shared"
+import { SEVERITY_EXTREME_MARK, SEVERITY_MARK, WORK_ORDER_MARK } from "@masp/shared"
 import { harnesses } from "../harness/index.js"
 import { waitFor } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
@@ -80,5 +80,67 @@ for (const h of harnesses) it.skipIf(!h.available())(`I101 [${h.platform}]: wake
     expect(await item(0, "w3")).toMatchObject({ state: "held", reason: "asker_limit" })
     expect((await mine()).at(-1)).toMatchObject({ how: "none", state: "held", reason: "asker_limit" })
     expect(await woken()).toBe(2)
+
+    // A severe ask sent with wake: true keeps its mark (seen on the owner's machine, 2026-12-18: it lost it on this route and
+    // was held by the asker limit). The same asker, past its limit: the item is made, is not held, and the thread is woken.
+    const severe = await c.say(0, room, `${SEVERITY_MARK}\nthe shared branch was force-pushed over your work`, [1], true)
+    expect(severe[0]).toMatchObject({ to: B.handle, item: "w4" })
+    expect(severe[0]!.reason).not.toBe("asker_limit")
+    await c.round()
+    await waitFor(async () => (await woken()) === 3, 60_000, "the severe wake: true ask waking the thread past the asker limit")
+    await waitFor(async () => (await item(0, "w4"))?.state !== "in_progress", 60_000, "the third woken turn to end")
+    if (h.platform === "claude-code") await c.rig.finishTurn(c.sessions[1]!)
+
+    // §7.6 (owner, 2026-12-18): an agent that cannot go on without this one says so with SEVERITY: extreme and its handle.
+    // The same asker, past its limit and with its severe ask of this hour spent: no Port job, the item at once, the thread
+    // woken. It needs no wake: true.
+    const jobsBefore = await jobsFor(B.handle)
+    const extreme = await c.say(0, room, `${SEVERITY_EXTREME_MARK}\nI cannot go on: only you hold the release key`, [1])
+    expect(extreme[0]).toMatchObject({ to: B.handle, item: "w5" })
+    expect(extreme[0]!.state).not.toBe("to_port")
+    await c.round()
+    expect(await jobsFor(B.handle)).toBe(jobsBefore)
+    await waitFor(async () => (await woken()) === 4, 60_000, "the extreme ask waking the thread past every limit")
+    await waitFor(async () => (await item(0, "w5"))?.state !== "in_progress", 60_000, "the fourth woken turn to end")
+    if (h.platform === "claude-code") await c.rig.finishTurn(c.sessions[1]!)
+
+    // It is for one agent: the same first line on a message to everyone makes no item and wakes no one.
+    const itemsNow = (await overview()).items.filter((i) => i.agent === B.handle).length
+    await c.say(0, room, `${SEVERITY_EXTREME_MARK}\neveryone: stop what you are doing`)
+    await c.round()
+    expect((await overview()).items.filter((i) => i.agent === B.handle).length).toBe(itemsNow)
+    expect(await woken()).toBe(4)
   } finally { await c.close() }
-}, 400_000)
+}, 500_000)
+
+// §7.6: the one bound on an extreme ask is what MASP itself spends (here the bound is set to 0, which turns it off). Past it
+// an extreme ask is an ordinary wake: true ask: the asker's one wake of the hour, and after that held, with the reason.
+for (const h of harnesses) it.skipIf(!h.available())(`I101 [${h.platform}]: past MASP's own bound an extreme ask is an ordinary ask, and the asker is told why it is held`, async () => {
+  const c = await openCase(h, ["I101 asker", "I101 thread"], { MASP_ASKER_WAKES_PER_HOUR: "1", MASP_EXTREME_BUDGET_PCT: "0" })
+  try {
+    const B = c.agents[1]!
+    const room = String((await c.rig.callTool(c.sessions[0]!, "masp_subspace_open", { purpose: "I101 bound", members: [B.handle] })).subspace_id)
+    await c.rig.callTool(c.sessions[1]!, "masp_subspace_accept", { subspace_id: room })
+    await c.rig.prompt(c.sessions[1]!, "read the room notice")
+    if (h.activeHookDelivery) await c.rig.finishTurn(c.sessions[1]!)
+    await c.rig.callTool(c.sessions[1]!, "masp_subspace_read", { subspace_id: room })
+    await c.round()
+    if (h.platform === "claude-code") await c.rig.finishTurn(c.sessions[1]!)
+    const woken = async () => ((await asOwner(c.base, "/v1/port/overview")).body as { wakes: { agent: string; how: string; state: string }[] }).wakes.filter((w) => w.agent === B.handle && w.how !== "none" && w.state === "done").length
+    const item = async (id: string) => (await c.asks(0, room)).find((d) => d.item === id)
+
+    const first = await c.say(0, room, `${SEVERITY_EXTREME_MARK}\nI cannot go on: only you hold the release key`, [1])
+    expect(first[0]).toMatchObject({ to: B.handle, item: "w1" })
+    await c.round()
+    await waitFor(async () => (await woken()) === 1, 60_000, "the asker's one wake of the hour")
+    await waitFor(async () => (await item("w1"))?.state !== "in_progress", 60_000, "the woken turn to end")
+    if (h.platform === "claude-code") await c.rig.finishTurn(c.sessions[1]!)
+
+    const second = await c.say(0, room, `${SEVERITY_EXTREME_MARK}\nstill blocked`, [1])
+    expect(second[0]!.item).toBe("w2")
+    await c.round()
+    await waitFor(async () => (await item("w2"))?.state === "held", 30_000, "the second extreme ask held")
+    expect(await item("w2")).toMatchObject({ state: "held", reason: "masp_budget" })
+    expect(await woken()).toBe(1)
+  } finally { await c.close() }
+}, 300_000)
