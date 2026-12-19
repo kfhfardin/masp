@@ -136,15 +136,16 @@ export function decideWake(f: WakeFacts): WakeDecision {
 
 // §7.6 (owner, 2026-12-18): the one bound on an extreme ask is what MASP itself spends. It is open unless MASP's own tokens
 // over the trailing 24 hours reach `pct` percent of all tokens (judged once they are over the floor, so a quiet machine
-// is not closed by a few keep-alives), or MASP's cost grows exponentially: its own tokens, or the number of extreme wakes,
-// at least doubled in each of the last two hours. Hours are [the last, the one before, the one before that]. Pure.
-export const EXTREME_FLOOR_TOKENS = 100_000, EXTREME_FLOOR_WAKES = 8
-export interface ExtremeFacts { pct: number; own: number; all: number; ownHours: readonly [number, number, number]; wakeHours: readonly [number, number, number] }
-const doubling = (h: readonly [number, number, number], floor: number) => h[0] >= floor && h[2] > 0 && h[1] >= 2 * h[2] && h[0] >= 2 * h[1]
+// is not closed by a few keep-alives), or MASP's token consumption grows exponentially: its own tokens at least
+// doubled in each of the last two hours. Token consumption only (owner, 2026-12-19): how many wakes were made is no part
+// of it. Hours are [the last, the one before, the one before that]. Pure.
+export const EXTREME_FLOOR_TOKENS = 100_000
+export interface ExtremeFacts { pct: number; own: number; all: number; ownHours: readonly [number, number, number] }
 export function extremeOpen(f: ExtremeFacts): boolean {
   if (f.pct <= 0) return false
   if (f.own >= EXTREME_FLOOR_TOKENS && f.all > 0 && f.own >= f.all * f.pct / 100) return false
-  return !doubling(f.ownHours, EXTREME_FLOOR_TOKENS) && !doubling(f.wakeHours, EXTREME_FLOOR_WAKES)
+  const h = f.ownHours
+  return !(h[0] >= EXTREME_FLOOR_TOKENS && h[2] > 0 && h[1] >= 2 * h[2] && h[0] >= 2 * h[1])
 }
 // What an item keeps of its ask's mark (`port_item.severe`): high, extreme, and extreme asked while MASP was past its bound.
 const SEVERE_HIGH = 1, SEVERE_EXTREME = 2, SEVERE_EXTREME_REFUSED = 3
@@ -342,7 +343,6 @@ export class PortService {
     const route = routeFor(facts)
     if (route === "direct") return
     if (route === "thread") {
-      if (facts.extreme) this.extremeWakes = [...this.extremeWakes.filter(t => now - t < 3 * HOUR), now]
       const need = extremeAsked ? "cannot go on without you (SEVERITY: extreme): see the room" : facts.wakeAsked ? "asked for you yourself, not your port: see the room" : undefined
       this.reasked(row, message!, agent, now, need, facts.extreme ? SEVERE_EXTREME : extremeAsked ? SEVERE_EXTREME_REFUSED : facts.severe ? SEVERE_HIGH : 0)
       return
@@ -466,16 +466,12 @@ export class PortService {
   }
   private totalTokens: ((since: number) => number) | undefined
   useTotals(total: (since: number) => number): void { this.totalTokens = total }
-  // §7.6: MASP's own recorded tokens between two times, and the extreme wakes of the last three hours (kept in memory: a
-  // restart forgets them, and the token share does not).
+  // §7.6: MASP's own recorded tokens between two times.
   private ownTokens: ((from: number, to: number) => number) | undefined
   useOwn(own: (from: number, to: number) => number): void { this.ownTokens = own }
-  private extremeWakes: number[] = []
   private extremeAllowed(now: number): boolean {
     const own = (from: number, to: number) => this.ownTokens?.(from, to) ?? 0
-    const wakes = (from: number, to: number) => this.extremeWakes.filter(t => t >= from && t < to).length
-    const hours = (n: (from: number, to: number) => number) => [n(now - HOUR, now + 1), n(now - 2 * HOUR, now - HOUR), n(now - 3 * HOUR, now - 2 * HOUR)] as const
-    return extremeOpen({ pct: this.config.extremePct, own: own(now - 24 * HOUR, now + 1), all: this.totalTokens?.(now - 24 * HOUR) ?? 0, ownHours: hours(own), wakeHours: hours(wakes) })
+    return extremeOpen({ pct: this.config.extremePct, own: own(now - 24 * HOUR, now + 1), all: this.totalTokens?.(now - 24 * HOUR) ?? 0, ownHours: [own(now - HOUR, now + 1), own(now - 2 * HOUR, now - HOUR), own(now - 3 * HOUR, now - 2 * HOUR)] })
   }
   // §8: Port tokens against everything consumed over the trailing 24 hours, for the owner's panel.
   share(): { port_tokens: number; all_tokens: number; mark_pct: number; over_mark: boolean } {
