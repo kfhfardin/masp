@@ -54,7 +54,7 @@ To verify tarballs independently, download the Release assets (`gh release downl
 |---|---|
 | OpenCode | Nothing; OpenCode reloads the plugin when its entry changes. Open a session |
 | Claude Code | New sessions use MASP at once. A session that was open during setup needs `/mcp` → reconnect `masp` once; later upgrades need nothing (the relay follows them) |
-| Codex | Review and trust the MASP hooks when Codex asks, or with `/hooks` in a thread. `doctor` shows `awaiting_hook_trust` until then |
+| Codex | Approve MASP's hooks once, all together: `masp-adapter approve-hooks` shows each hook's exact command and asks (an agent that runs it for you asks you first and adds `--yes`); then restart Codex. Or review and trust them when Codex asks, or with `/hooks` in a terminal thread. `doctor` shows `awaiting_hook_trust` until then |
 
 Claude Code's auto mode runs MASP tool calls under standing permission: the `PreToolUse` hook answers `allow` with the session-bound input (LLD 14 spike S1). With `--permissions ask`, a MASP tool that has no MASP form gets the bound input and no decision, and auto mode may refuse it because the hook changed the input after auto mode checked it; switch auto mode off (Shift+Tab) in that session. Registration, context, delivery and token usage do not depend on the tools and keep working.
 
@@ -317,6 +317,7 @@ A Port is a small second session of a host that MASP's adapter worker starts for
 | `MASP_PORT_RESUME` | on | `off`: a closed thread is not resumed; its items wait for its return |
 | `MASP_PORT_CONCURRENCY` | 3 | Port sessions at once on this machine |
 | `MASP_PORT_BUDGET_PCT` | unset | Set to a percentage to stop new Port jobs past that share of all tokens over 24 hours |
+| `MASP_MIDTURN` | on | `off`: nothing is handed into a running turn; what needs a thread in a turn waits for the turn's end |
 
 | Setting (the worker's environment) | |
 |---|---|
