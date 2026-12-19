@@ -118,6 +118,15 @@ class CodexRig implements Rig {
     // The real engine ends each turn with its Stop hook; the rig drives the hooks itself.
     await this.event(s, "Stop")
   }
+  // The rig drives MASP's hooks itself (the engine's own are off): the turn starts at UserPromptSubmit, and the hook after a
+  // tool call is what hands a work order in.
+  async midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string> {
+    await this.event(s, "UserPromptSubmit", { prompt: "go on with the task" })
+    await ask()
+    const out = await this.event(s, "PostToolUse", { tool_name: "Bash", tool_input: { command: "echo step" }, tool_response: {} })
+    const context = (out.hookSpecificOutput as Json | undefined)?.additionalContext
+    return typeof context === "string" ? context : ""
+  }
   async pauseDelivery(): Promise<void> {}
   async allowAllTools(): Promise<void> {}
   async consentPrompts(s: HostSession): Promise<{ id: string; text: string }[]> {

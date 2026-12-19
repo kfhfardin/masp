@@ -291,6 +291,22 @@ return await tools.masp.masp_whoami({});` } }] }, "Took the step."], true)
     await this.prompt(s, marker)
     await waitFor(async () => oc.modelRequests().slice(before).filter((b) => b.includes(marker)).length >= 2, 30000, "OpenCode turn with a step")
   }
+  // A real turn with its model request held open; the plugin steers what arrives into it, and the turn's next model
+  // request holds what was steered.
+  async midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string> {
+    const oc = await this.running()
+    // A hand-in stays in the session's history, so every later request of the session repeats it: only a request that
+    // holds more of them than any before is a new one.
+    const HEAD = "work order, arrived while you work]"
+    const count = (body: string) => body.split(HEAD).length - 1
+    const had = Math.max(0, ...oc.modelRequests().map(count))
+    const release = await this.holdTurn(s)
+    try { await ask(); await new Promise((r) => setTimeout(r, 6_000)) } finally { release() }
+    const handed = () => oc.modelRequests().find((body) => count(body) > had)
+    try { await waitFor(async () => handed() !== undefined, 25_000, "a hand-in in the running turn") } catch { return "" }
+    // The request body is JSON: the text inside it has its quotes and line ends escaped.
+    return handed()!.replaceAll('\\"', '"').replaceAll(String.fromCharCode(92) + "n", String.fromCharCode(10))
+  }
   private serverUrl = ""
   private adapterHeaders(): Record<string, string> {
     const auth = JSON.parse(readFileSync(join(this.home, ".masp", "opencode", "auth.json"), "utf8")) as { token: string }

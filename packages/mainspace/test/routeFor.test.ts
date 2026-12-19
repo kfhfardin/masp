@@ -49,5 +49,7 @@ it("sends an ask again after the Port answered to the thread itself, but never o
   expect(routeFor({ ...idle, answering: true, wakeAsked: true, via: "port" })).toBe("direct")
   expect(routeFor({ ...idle, answering: true, wakeAsked: true, explicit: false })).toBe("direct")
   expect(routeFor({ ...idle, wakeAsked: true, waiting: true })).toBe("direct")
-  expect(routeFor({ ...idle, wakeAsked: true, steerable: true })).toBe("direct")
+  // On a host that steers, wake: true still makes the item: the work order is what is handed into the running turn.
+  expect(routeFor({ ...idle, wakeAsked: true, steerable: true })).toBe("thread")
+  expect(routeFor({ ...idle, steerable: true, workerAlive: false, wakeAsked: true })).toBe("direct")
 })

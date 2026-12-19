@@ -1,7 +1,7 @@
 // The Claude Code harness: no Anthropic account needed. It drives the real built hook (dist/adapters/claude-code/
 // hook.js, installed by the real `masp setup`) with the documented hook payloads, and writes transcripts in the
 // record shapes verified on Claude Code 2.1.308 (LLD §8.4–8.5). A `claude` shim on PATH answers --version.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
@@ -290,6 +290,19 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     mkdirSync(dirname(this.transcriptPath(s)), { recursive: true })
     appendFileSync(this.transcriptPath(s), JSON.stringify({ type: "assistant", uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: s.id, message: { role: "assistant", content: [{ type: "text", text: "Took the step." }] } }) + String.fromCharCode(10))
     this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "PostToolUse", tool_name: kind === "edit" ? "Edit" : kind === "command" ? "Bash" : "Read", tool_input: kind === "command" ? { command: target } : { file_path: target }, tool_response: {} })
+  }
+
+  async midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string> {
+    this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "UserPromptSubmit", prompt: "go on with the task" })
+    await ask()
+    mkdirSync(dirname(this.transcriptPath(s)), { recursive: true })
+    appendFileSync(this.transcriptPath(s), JSON.stringify({ type: "assistant", uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: s.id, message: { role: "assistant", content: [{ type: "text", text: "Took the step." }] } }) + String.fromCharCode(10))
+    // The hook runs in the background with asyncRewake: its exit code 2 and its standard error are the hand-in.
+    const r = spawnSync(process.execPath, [join(this.home, ".masp", "runtime", "adapter-launcher.cjs"), "hook"], {
+      input: JSON.stringify({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { file_path: "notes.md" }, tool_response: {} }),
+      env: this.env, cwd: s.directory, timeout: 30_000, windowsHide: true, encoding: "utf8",
+    })
+    return r.status === 2 ? r.stderr : ""
   }
 
   async allowAllTools(): Promise<void> { /* PreToolUse uses the host's bypass mode; elicitation is still required. */ }
