@@ -1,6 +1,6 @@
 # MASP Low-Level Design — Universal Adapter and Installation
 
-**Document 8** · current design as of release 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.12.9 (schema v12, 25 tools on every host); later changes are specified in LLDs 11 to 15, all released, and marked by the amendment notes below
+**Document 8** · current design as of release 0.11.9 · Not re-reviewed since 0.11.9: the current release is 0.13.0 (schema v13, 25 tools on every host); later changes are specified in LLDs 11 to 16, all released, and marked by the amendment notes below
 
 This document specifies MASP's two-package distribution, the universal installer `masp-adapter`, the durable runtimes and relays it manages, the Codex extension (§14) and Linux/macOS parity (§15). Test status and release or deployment evidence live in [TESTING.md](../TESTING.md). Operational steps live in [DEPLOY.md](../DEPLOY.md).
 
@@ -19,7 +19,7 @@ The normal entry point is:
 npx --yes @masp-ai/adapter@<release> setup
 ```
 
-`<release>` is a published paired release, for example `0.12.9`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
+`<release>` is a published paired release, for example `0.13.0`. In the adapter CLI, omitting `setup` performs the same operation. There are no separate host packages to install. On a fresh local installation this command installs the matching MainSpace runtime, starts its service and configures every compatible detected host.
 
 ```text
 User runs one adapter command

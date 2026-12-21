@@ -1,6 +1,6 @@
 # Deploying MASP
 
-An operator guide for release **0.12.9**. Verification and deployment evidence lives in [TESTING.md](TESTING.md).
+An operator guide for release **0.13.0**. Verification and deployment evidence lives in [TESTING.md](TESTING.md).
 
 ## Supported operating model
 
@@ -34,7 +34,7 @@ npx --yes @masp-ai/adapter dashboard   # open the dashboard signed in at any tim
 
 Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim is not installed. Developers use the repository's `npm install` and build instead.
 
-To verify tarballs independently, download the Release assets (`gh release download v0.12.9 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. `npm view @masp-ai/adapter@<version> dist.integrity` shows the registry's digest, and the npm page links each version to the workflow run that built it (provenance).
+To verify tarballs independently, download the Release assets (`gh release download v0.13.0 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. `npm view @masp-ai/adapter@<version> dist.integrity` shows the registry's digest, and the npm page links each version to the workflow run that built it (provenance).
 
 **Installed 0.12.5 or earlier?** Those releases came from GitHub Packages under `@kfhfardin/*`. Upgrading needs nothing new: `npx --yes @masp-ai/adapter upgrade` installs the public packages into the same managed layout. The `@kfhfardin` registry lines in your npm configuration are no longer needed and can be removed. Upgrade to 0.12.9 or later rather than 0.12.8: with 0.12.8, a Claude Code or Codex session that was open during the upgrade keeps its old relay, which refuses the renamed package and answers `INCOMPATIBLE_RELEASE` until you run `/mcp` and reconnect `masp` (Claude Code) or start a new thread (Codex). From 0.12.9 such sessions move to the new release on their own within a minute.
 
@@ -244,7 +244,7 @@ The owner CLI sends `owner.key` only to the origin in `MASP_SERVER`, or the defa
 
 ## Container packaging
 
-Build a local image from the checkout, or use a published GHCR tag (`0.12.9`, `0.12` or `latest`; pin the version for reproducibility):
+Build a local image from the checkout, or use a published GHCR tag (`0.13.0`, `0.13` or `latest`; pin the version for reproducibility):
 
 ```sh
 docker build -t masp:local .
@@ -301,7 +301,7 @@ Update the lockfile, commit the release state, verify CI, then tag that reviewed
 
 `.github/workflows/ci.yml` runs five jobs on pushes to `main` and pull requests: checks, server integrations, the OpenCode and Claude Code harnesses, and a Docker health check. `.github/workflows/parity.yml` runs the native Linux lanes in full; the macOS lanes run only in the release workflow, on a `v*` tag (launchd lifecycle I17/I36/I38, Codex engine discovery I40, relay self-upgrade I47), and nothing is published unless they pass. The release workflow's verification does not replace these jobs or the recorded manual acceptance checks.
 
-## The MASP Port (LLD 16, on its branch; not released)
+## The MASP Port (LLD 16, since 0.13.0)
 
 A Port is a small second session of a host that MASP's adapter worker starts for a thread when another agent asks it something. It answers what it can verify, marked "via port", and leaves the rest for the thread as a work order. Nothing about it needs a person.
 

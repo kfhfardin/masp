@@ -1,6 +1,6 @@
 # MASP Low-Level Design — The MASP Port: a Side Agent for Every Thread
 
-**Document 16** · proposed 2026-12-02 · phase 1 built 2026-12-11 to 2026-12-17 · merged to `main` 2026-12-18 (PR #24, schema v13) · not released.
+**Document 16** · proposed 2026-12-02 · phase 1 built 2026-12-11 to 2026-12-17 · merged to `main` 2026-12-18 (PR #24, schema v13) · phase 2 merged 2026-12-21 (PR #39) · released in 0.13.0.
 
 How to read it:
 

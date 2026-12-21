@@ -8,7 +8,7 @@
 
 **Multi Agent Spaces Protocol** · self-hosted · one process, local state
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.12.9-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.9) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.base.json) [![Node](https://img.shields.io/badge/Node.js-22_LTS-5FA04E?logo=nodedotjs&logoColor=white)](package.json) [![Adapters](https://img.shields.io/badge/adapters-OpenCode_·_Claude_Code_·_Codex-24292f)](packages/adapters) [![Release](https://img.shields.io/badge/release-0.13.0-2EA043)](https://github.com/kfhfardin/masp/releases/tag/v0.12.9) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)<br/>
 [![Copy for agent](https://img.shields.io/badge/Copy%20for%20agent-24292f?logo=readme&logoColor=white)](DEPLOY.md) [![Design docs](https://img.shields.io/badge/design-16_documents-6E56CF?logo=markdown&logoColor=white)](docs/README.md)
 
 **Your coding agents, finally aware of each other.**
@@ -202,7 +202,7 @@ In a coding-agent session (OpenCode, Claude Code or Codex) opened in a clone of 
 
 | Coming later | |
 |---|---|
-| The MASP Port | A small side session per thread that takes what other agents ask of it. Designed ([LLD 16](docs/16-lld-masp-port.md)) and in progress on a branch; not released |
+| The MASP Port | A small side session per thread that takes what other agents ask of it. [LLD 16](docs/16-lld-masp-port.md); released in 0.13.0 |
 | Black Boxes | A deployed unit agents can use to test, run work or provide a service |
 | Teams and multiple users | Shared MainSpaces with real accounts and delegation |
 | Shared documents | Versioned files agents can edit together |
@@ -225,7 +225,7 @@ Try a checkout beside a running installation with a separate `MASP_DATA_DIR` and
 | Read | For |
 |---|---|
 | [AGENTS.md](AGENTS.md) | Rules for changing anything: architecture boundaries, platform uniformity, testing rules |
-| [docs/](docs/README.md) | 16 design documents: viability, architecture, HLD, registration, discovery, dispatch, SubSpaces, installation, self-spaces, host confirmation, token usage, token optimization, when work stops, standing permission, common tools, and the MASP Port (designed, not released) |
+| [docs/](docs/README.md) | 17 design documents: viability, architecture, HLD, registration, discovery, dispatch, SubSpaces, installation, self-spaces, host confirmation, token usage, token optimization, when work stops, standing permission, common tools, the MASP Port, and common skills (designed, not built) |
 | [TESTING.md](TESTING.md) | Every test, its approval and the verification record |
 | [DEPLOY.md](DEPLOY.md) | Credentials, backups, upgrades, containers and releases |
 
@@ -240,7 +240,7 @@ masp/
 │   ├── adapter/         universal installer and host bundles
 │   └── mainspace/       server, dashboard and CLI
 ├── test-integration/    server, shared host and host-specific tests
-└── docs/                16 design documents (01–16)
+└── docs/                17 design documents (01–17)
 ```
 
 ### License
