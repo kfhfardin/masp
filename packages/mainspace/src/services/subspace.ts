@@ -347,6 +347,8 @@ export class SubspaceService {
   private visible(id: string, callerID: string | undefined): SubspaceRow {
     const row = this.subspace(id)
     if (row.kind === "self" && row.self_agent_id !== callerID) throw err("NOT_FOUND", 404)
+    // A board (LLD 16 §7.9) has no members and is not a room: it is read and written by name, through ApprovalService.
+    if (row.kind === "board") throw err("VALIDATION", 400, { hint: 'This is a work board: use subspace_id "board" or "board:all".' })
     return row
   }
 

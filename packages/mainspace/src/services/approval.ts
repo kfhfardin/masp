@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto"
 import { z } from "zod"
 import { FIELD_NAME_PATTERN, SECRET_VALUE_MAX, LOCAL_PRINCIPAL_ID, SUBSPACE_TOOLS, type SubspaceToolName, type ApprovalRequired, type ApprovalView, type OpenSubspaceRequest, type SayRequest, type FieldSetRequest, type SecretPutRequest } from "@masp/shared"
-import type { ApprovalRow, ConsentBasis, Repository } from "../db/repository.js"
+import type { ApprovalRow, ConsentBasis, Repository, SubspaceRow } from "../db/repository.js"
 import { SubspaceError, type RoomWait, type SubspaceService } from "./subspace.js"
 import type { SecretKey } from "./secret.js"
 import type { Ledger } from "./ledger.js"
@@ -89,16 +89,17 @@ export class ApprovalService {
   private mark(actor: Agent, name: string, room: string | undefined): void {
     if (actor.via === "port") this.ledger.append({ type: "port.act", actor: actor.agentID, subject_kind: "agent", subject_id: actor.agentID, now: this.now(), payload: { tool: name, ...(room ? { subspace_id: room } : {}), via: "port" } })
   }
-  private boardCommand(actor: Agent, name: SubspaceToolName, input: Payload): unknown {
+  private boardCommand(actor: Agent, name: SubspaceToolName, input: Payload, named?: SubspaceRow): unknown {
     const board = this.board
     if (!board || !isBoardName(input.subspace_id)) throw new SubspaceError("NOT_ENABLED", 404, { hint: "The work board is not turned on in this MainSpace." })
     if (name !== "masp_subspace_read" && name !== "masp_subspace_say") throw new SubspaceError("VALIDATION", 400, { hint: "A board is read and written; it has no members, fields or secrets." })
     const which = input.subspace_id
-    const id = board.resolve(actor.agentID, which).id
+    const row = named ?? board.resolve(actor.agentID, which)
+    const id = row.id
     const payload = this.normalize(name, { ...input, subspace_id: id }, actor)
     this.mark(actor, name, id)
     if (name === "masp_subspace_read") {
-      const view = board.view(actor.agentID, which, payload.since_seq as number | undefined)
+      const view = board.view(actor.agentID, which, payload.since_seq as number | undefined, row)
       return {
         subspace_id: view.subspace_id, purpose: view.purpose, state: "open", relation: "member", message_count: view.messages.length,
         messages: [...view.status.map((s) => ({ seq: s.seq, from: "MASP", kind: "system" as const, text: s.text })), ...view.messages.map((m) => ({ seq: m.seq, from: m.from, kind: "say" as const, text: m.text, ...(m.to ? { to: m.to } : {}), ...(m.via ? { via: m.via } : {}) }))].sort((a, b) => a.seq - b.seq),
@@ -107,7 +108,7 @@ export class ApprovalService {
       }
     }
     const to = Array.isArray(payload.to) ? payload.to as string[] : undefined
-    const m = board.say(actor.agentID, which, payload.text as string, to, actor.via ?? null, payload.idempotency_key as string | undefined, payload.wake === true)
+    const m = board.say(actor.agentID, which, payload.text as string, to, actor.via ?? null, payload.idempotency_key as string | undefined, payload.wake === true, row)
     const receipt = { message_id: m.message_id, subspace_id: m.subspace_id, seq: m.seq, kind: m.kind, created_at: m.created_at }
     // A thread's own word on the board closes its items there, as in a room.
     this.port?.threadSaid(actor.agentID, id, m.message_id, actor.via ?? null)
@@ -140,7 +141,13 @@ export class ApprovalService {
       if (!take.success) throw new SubspaceError("VALIDATION", 400, { issues: take.error.issues })
       return this.globals.take(agent, take.data.name)
     }
-    // LLD 16 §7.9: "board" and "board:all" are the general space of the caller's space and the one for all.
+    // LLD 16 §7.9: "board" and "board:all" are the general space of the caller's space and the one for all. A board's own
+    // id (what a work order or a receipt names) is the same board; a board has no members, so the room path cannot take it.
+    if (typeof input.subspace_id === "string" && !isBoardName(input.subspace_id) && this.board?.isBoard(input.subspace_id)) {
+      const found = this.board.nameFor(actor.agentID, input.subspace_id)
+      if (!found) throw new SubspaceError("NOT_MEMBER", 403, { hint: 'That is the work board of another space. An agent reads its own space\'s board ("board") and the one for all ("board:all").' })
+      return this.boardCommand(actor, name, { ...input, subspace_id: found.name }, found.board)
+    }
     if (isBoardName(input.subspace_id)) return this.boardCommand(actor, name, input)
     if (input.subspace_id === "self") input = { ...input, subspace_id: this.rooms.resolveSelf(actor.agentID).id }
     const payload = this.normalize(name, input, actor)

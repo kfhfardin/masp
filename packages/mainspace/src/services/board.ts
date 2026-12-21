@@ -1,4 +1,4 @@
-import { BOARD, BOARD_ALL, BOARD_TEXT_MAX, BOARD_VIEW_LINES, LOCAL_PRINCIPAL_ID, PORT_PAGE_CHARS, SUBSPACE_MAX_MEMBERS, messageID, subspaceID, type BoardUpdate, type Message } from "@masp/shared"
+import { BOARD, BOARD_ALL, BOARD_TEXT_MAX, BOARD_VIEW_LINES, LOCAL_PRINCIPAL_ID, PORT_PAGE_CHARS, SUBSPACE_MAX_MEMBERS, messageID, spaceOf, subspaceID, type BoardUpdate, type Message } from "@masp/shared"
 import { RATE_LIMIT_PER_WINDOW, RATE_WINDOW_MS, SubspaceError } from "./subspace.js"
 import type { AgentRow, BoardUpdateRow, MessageRow, Repository, SubspaceRow } from "../db/repository.js"
 import type { DispatchService } from "./dispatch.js"
@@ -27,7 +27,10 @@ export class BoardService {
   constructor(private readonly repo: Repository, private readonly ledger: Ledger, private readonly dispatch: DispatchService, private readonly clock: () => number = Date.now) {}
   useCounter(count: NonNullable<BoardService["count"]>): void { this.count = count }
 
-  private keyOf(agent: AgentRow, name: typeof BOARD | typeof BOARD_ALL): string { return name === BOARD_ALL ? "all" : agent.project_id ?? agent.directory }
+  // The space is Box 2's (`spaceOf` the directory), the same on every host. Boards made before 2026-12-21 were keyed by
+  // OpenCode's project id or the raw directory, so one folder had a board per host; an Agent still reads those by their id.
+  private keyOf(agent: AgentRow, name: typeof BOARD | typeof BOARD_ALL): string { return name === BOARD_ALL ? "all" : spaceOf(agent.directory).key }
+  private keysOf(agent: AgentRow): string[] { return [spaceOf(agent.directory).key, agent.directory, ...(agent.project_id ? [agent.project_id] : [])] }
   // The board of an Agent's space, or the one for all, made on first use.
   resolve(agentID: string, name: typeof BOARD | typeof BOARD_ALL): SubspaceRow {
     const agent = this.repo.getAgent(agentID)
@@ -46,10 +49,17 @@ export class BoardService {
     })
   }
   isBoard(id: string): boolean { return this.repo.getSubspace(id)?.kind === "board" }
+  // A board's own id, as work orders, notices and receipts carry it, stands for "board:all" or the Agent's own "board".
+  // Undefined when it is another space's board, which this Agent does not read.
+  nameFor(agentID: string, id: string): { name: typeof BOARD | typeof BOARD_ALL; board: SubspaceRow } | undefined {
+    const row = this.repo.getSubspace(id)
+    if (!row || row.kind !== "board" || !this.reads(agentID, row)) return undefined
+    return { name: row.space_key === "all" ? BOARD_ALL : BOARD, board: row }
+  }
   // Whether this Agent reads this board: its own space's, or the one for all.
   reads(agentID: string, board: SubspaceRow): boolean {
     const agent = this.repo.getAgent(agentID)
-    return agent !== undefined && board.kind === "board" && (board.space_key === "all" || board.space_key === (agent.project_id ?? agent.directory))
+    return agent !== undefined && board.kind === "board" && (board.space_key === "all" || this.keysOf(agent).includes(board.space_key))
   }
 
   // One line per Agent and source, replaced in place. A faster update than one per ten minutes still replaces the line;
@@ -67,13 +77,12 @@ export class BoardService {
 
   // Talk on the board. With `to` it is an explicit ask and reaches those Agents like a room message; with none it is read
   // by whoever reads the board, and is also the sender's own line.
-  say(agentID: string, name: typeof BOARD | typeof BOARD_ALL, text: string, to: string[] | undefined, via: string | null, idempotencyKey?: string, wake = false): Message {
-    const board = this.resolve(agentID, name)
+  say(agentID: string, name: typeof BOARD | typeof BOARD_ALL, text: string, to: string[] | undefined, via: string | null, idempotencyKey?: string, wake = false, board = this.resolve(agentID, name)): Message {
     const now = this.clock()
     // The bounds of a room message: the rate per sender, at most a room's members named, and only Agents who read this board.
     if (this.repo.countRecentMessages(board.id, agentID, now - RATE_WINDOW_MS) >= RATE_LIMIT_PER_WINDOW) throw new SubspaceError("RATE", 429, { per: RATE_LIMIT_PER_WINDOW, window_min: RATE_WINDOW_MS / 60_000 })
     if (to && to.length > SUBSPACE_MAX_MEMBERS) throw new SubspaceError("VALIDATION", 400, { hint: `At most ${SUBSPACE_MAX_MEMBERS} agents in to.` })
-    for (const r of to ?? []) if (r !== LOCAL_PRINCIPAL_ID && !this.reads(r, board)) throw new SubspaceError("NOT_MEMBER", 400, { member: r, hint: "That agent does not read this board." })
+    for (const r of to ?? []) if (r !== LOCAL_PRINCIPAL_ID && !this.reads(r, board)) throw new SubspaceError("NOT_MEMBER", 400, { member: r, hint: `That agent does not read this board.${name === BOARD ? ' Every agent reads "board:all".' : ""}` })
     if (idempotencyKey) {
       const existing = this.repo.findMessageByIdempotency(agentID, idempotencyKey)
       if (existing) return this.message(existing)
@@ -92,8 +101,7 @@ export class BoardService {
 
   // The view: one line per Agent, newest first, the current status of each item, and the talk since `since`. At most
   // BOARD_VIEW_LINES lines and one page of characters; the rest by cursor (`since_seq`).
-  view(agentID: string, name: typeof BOARD | typeof BOARD_ALL, sinceSeq?: number): BoardView {
-    const board = this.resolve(agentID, name)
+  view(agentID: string, name: typeof BOARD | typeof BOARD_ALL, sinceSeq?: number, board = this.resolve(agentID, name)): BoardView {
     const handle = (id: string) => this.repo.getAgent(id)?.handle ?? id
     const newest = new Map<string, BoardUpdateRow>()
     for (const u of this.repo.listBoardUpdates(board.id)) if (!newest.has(u.agent_id)) newest.set(u.agent_id, u)

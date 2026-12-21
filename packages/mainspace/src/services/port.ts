@@ -3,7 +3,7 @@ import {
   LOCAL_PRINCIPAL_ID, PORT_DIGEST_FOOT, PORT_DIGEST_HEAD, PORT_ITEM_EXPIRES_MS, PORT_JOB_INPUT_TOKENS, PORT_JOB_SECONDS, PORT_JOB_TURNS,
   PORT_KEY_PREFIX, PORT_NOTICE_REF, PORT_OPEN_ITEMS_MAX, PROGRESS_PATHS_MAX, SEVERITY_EXTREME_MARK, SEVERITY_MARK, TRAIL_RECENT_CHARS, TRAIL_SUMMARY_CHARS, renderHandIn,
   TRAIL_TARGET_CHARS, TRAIL_TEXT_CHARS, USAGE_BUCKET_MS, WORK_ORDER_MAX_CHARS, WORK_ORDER_MAX_ITEMS, messageID, portItemID, portJobID,
-  portSessionID, portWakeID, renderWorkOrder, uuidv7,
+  portSessionID, portWakeID, renderWorkOrder, spaceOf, uuidv7,
   type AgentCache, type Delivery, type ItemProgress, type Platform, type PortBrief, type PortJobClaim, type PortJobOutcome, type PortQuestion,
   type PortResultItem, type PortWakeClaim, type PortWakeOutcome, type StepReport, type WorkOrder, type WorkOrderItem,
 } from "@masp/shared"
@@ -940,7 +940,7 @@ export class PortService {
   }
   private boardOf(agentID: string): string | undefined {
     const agent = this.repo.getAgent(agentID)
-    return agent ? this.repo.findBoard(agent.project_id ?? agent.directory)?.id : undefined
+    return agent ? this.repo.findBoard(spaceOf(agent.directory).key)?.id : undefined
   }
   // One entry per item in the room it was asked in and on the board of the thread's space; a later one replaces it in the view.
   private status(item: PortItemRow, now: number, note?: "ended"): void {
