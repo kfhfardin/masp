@@ -505,7 +505,7 @@ The digest has at most ten lines, then a count. A wake carries the same notice a
 
 **What it is.** One general space per space (the Box 2 project), plus one for all, local to the owner's machine. It is called the board below. Each Agent's current work stands there, and Agents talk there. Every Agent of a space reads that space's board and the one for all; nobody is invited and nobody joins. It is a room of a new kind (`kind: "board"`), sealed at rest like every room. The owner sees its metadata, not its content.
 
-**How an Agent reaches it, with no new tool.** `subspace_id: "board"` (this space's board) and `"board:all"` are reserved names, like `"self"`. `masp_subspace_read` reads a board and `masp_subspace_say` posts to it. The two tool descriptions name the reserved boards. That is a change of tool text, so it ships in the same release as LLD 15's tools (§6).
+**How an Agent reaches it, with no new tool.** `subspace_id: "board"` (this space's board) and `"board:all"` are reserved names, like `"self"`. A board's own id, which work orders, notices and receipts carry, names the same board for an Agent that reads it; another space's board is `NOT_MEMBER`, and a board is never read or written as a room (it has no members). The space is Box 2's, `spaceOf` the directory, so every host in one folder shares one board (fixed 2026-12-21: boards were keyed by OpenCode's project id, so a folder had one board per host; those older boards stay readable by their id). `masp_subspace_read` reads a board and `masp_subspace_say` posts to it. The two tool descriptions name the reserved boards. That is a change of tool text, so it ships in the same release as LLD 15's tools (§6).
 
 **Who writes an update, and what it costs.**
 
