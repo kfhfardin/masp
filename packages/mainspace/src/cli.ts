@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { DispatchMode, LOCAL_PRINCIPAL_ID, OPT_NOTICE_REF, PLATFORMS, Platform, USAGE_BUCKET_MS, UsageConditionGroup, UsageGroup, type UsageCondition, DATA_FILES, DEFAULT_PORT } from "@masp/shared"
+import { DispatchMode, LOCAL_PRINCIPAL_ID, MASP_CONDITIONS, OPT_NOTICE_REF, PLATFORMS, Platform, USAGE_BUCKET_MS, UsageConditionGroup, UsageGroup, type UsageCondition, DATA_FILES, DEFAULT_PORT } from "@masp/shared"
 import { PORT_DEFAULTS, PortService } from "./services/port.js"
 import { BoardService } from "./services/board.js"
 import { listConditions, listDispatches, listUsage, send } from "./send.js"
@@ -233,6 +233,7 @@ function serveForever(): number {
   port.useContinuous((room) => dispatch.isContinuous(room))
   port.useTotals((since) => repo.listUsage({ from: since, to: Date.now() }).reduce((n, r) => n + r.input + r.cache_write + r.cache_read + r.output, 0))
   const countCondition = (agentID: string, condition: UsageCondition, tokens: number) => { try { repo.addUsageCondition({ agent_id: agentID, bucket: Math.floor(Date.now() / USAGE_BUCKET_MS) * USAGE_BUCKET_MS, condition, requests: 1, tokens }) } catch { /* a counter is never worth failing the work it counts */ } }
+  port.useOwn((from, to) => repo.listUsageConditions({ from, to }).reduce((n, r) => (MASP_CONDITIONS as readonly string[]).includes(r.condition) ? n + r.tokens : n, 0))
   port.useCounter(countCondition)
   board.useCounter(countCondition)
   port.useBoard((agentID, line) => board.update(agentID, line, "auto"))

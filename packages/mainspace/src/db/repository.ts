@@ -272,7 +272,8 @@ export type PortItemStateRow = "open" | "ordered" | "in_progress" | "replied" | 
 export interface PortItemRow {
   id: string; no: number; agent_id: string; job_id: string | null; from_agent: string; subspace_id: string; message_ids: string; kind: string
   need: string; port_gave: string | null; due: number | null; state: PortItemStateRow; order_no: number | null; explicit: number
-  // §7.6: 1 when the ask was marked SEVERITY: high within the sender's budget; it is not held by the asker limit.
+  // §7.6: 1 when the ask was marked SEVERITY: high within the sender's budget; it is not held by the asker limit. 2: marked
+  // SEVERITY: extreme within MASP's bound, held by no wake limit. 3: marked extreme past that bound, an ordinary ask.
   severe: number
   reply_message_id: string | null; status_seq: number; created_at: number; updated_at: number; ordered_at: number | null
 }
@@ -660,7 +661,7 @@ export interface MessageRow {
   // LLD 16: `port` on a message a Port wrote; the item a status entry belongs to.
   via?: string | null
   status_item?: string | null
-  // LLD 16 §19.9: 1 when the sender asked for the addressed thread itself (`wake: true`).
+  // LLD 16 §7.1: 1 when the sender asked for the addressed thread itself (`wake: true`).
   wake?: number | null
 }
 

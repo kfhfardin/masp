@@ -61,3 +61,4 @@ Unit tests in `test/`, one per core function, with an in-memory `AdapterStore`, 
 - `portJobs`, `portJobResult`, `portWakes`, `portWakeResult` (the worker), `reportSteps`, `reportBoard` (a thread's own hooks): the calls to `/v1/port/*` under a platform's adapter credential. None throws.
 - `PORT_SESSION_ENV`, `PORT_KEY_ENV`, `PORT_KEY_FILE_ENV`, `PORT_AGENT_ENV`, `PORT_SESSION_TITLE`: how a host's MASP code knows it is inside a Port session.
 - `dispatch.ts`: the Port's notice (`PORT_NOTICE_REF`) goes to the model as MainSpace wrote it; a message a Port wrote is framed "via port". `roster.ts`: `BOARD_LINE` and `PORT_RULES`, for new contexts of a MainSpace with the Port on.
+- `roster.ts` `PORT_RULES` also tells every session the extreme ask (LLD 16 §7.6): `SEVERITY: extreme` with `to`, the agent's own decision, for one agent.

@@ -93,14 +93,19 @@ export interface Rig {
   // LLD 16. One round of the adapter worker's Port duty against this rig's HOME: the Port sessions and the resumes MainSpace
   // has for this host are started through the host's own command line and run to their end. What the model in them does
   // is written by the test into the text it sends (helpers/fake-host-port.mjs).
-  portRound(serverUrl: string): Promise<{ code: number; out: string }>
+  portRound(serverUrl: string, more?: Record<string, string>): Promise<{ code: number; out: string }>
   // What each Port session, and each thread given a work order as the prompt of a turn (resumed, or woken live), of this rig
   // was given and did, oldest first.
-  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[]
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[]
   // The host reports that the session ended (the user closed it).
   endSession(s: HostSession): Promise<void>
   // The thread takes one step of its own work in its turn (a read, an edit, a command), as the host's hooks see it.
   toolStep(s: HostSession, kind: "read" | "edit" | "command", target: string): Promise<void>
+  // LLD 16 §19. The thread is in a turn of its own; `ask` runs while it is; the thread then goes on with its turn (one tool
+  // step on a host whose hooks see tool calls). Returns what the host gave the thread's model inside that turn after
+  // `ask`, or "" when it gave nothing. Claude Code and Codex: what MASP's own hook returned for the tool call, through the
+  // installed launcher. OpenCode: what the real host put into the running turn's next model request.
+  midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string>
 
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup

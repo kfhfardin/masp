@@ -30,7 +30,7 @@ export interface Config {
   // connector has to come up and connect (§6.12).
   connectors: { minAgeS: number; startTimeoutS: number; idleS: number; callTimeoutS: number; resultMax: number; shareNotice: boolean; autoShare: boolean }
   // LLD 16: the MASP Port. `MASP_PORTS=off` turns it off; MASP_PORT itself is the TCP port.
-  ports: { enabled: boolean; wakesPerHour: number; askerWakesPerHour: number; resume: boolean; concurrency: number; budgetPct: number | null }
+  ports: { enabled: boolean; wakesPerHour: number; askerWakesPerHour: number; resume: boolean; concurrency: number; budgetPct: number | null; extremePct: number; midturn: boolean }
 }
 
 export interface UsageLimits {
@@ -192,6 +192,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     ports: {
       enabled: env.MASP_PORTS !== "off", wakesPerHour: positive("MASP_WAKES_PER_HOUR", 6), askerWakesPerHour: positive("MASP_ASKER_WAKES_PER_HOUR", 3), resume: env.MASP_PORT_RESUME !== "off", concurrency: positive("MASP_PORT_CONCURRENCY", 3),
       budgetPct: env.MASP_PORT_BUDGET_PCT !== undefined && Number(env.MASP_PORT_BUDGET_PCT) > 0 ? Number(env.MASP_PORT_BUDGET_PCT) : null,
+      extremePct: env.MASP_EXTREME_BUDGET_PCT !== undefined && Number(env.MASP_EXTREME_BUDGET_PCT) >= 0 ? Number(env.MASP_EXTREME_BUDGET_PCT) : 25,
+      midturn: env.MASP_MIDTURN !== "off",
     },
   }
 }

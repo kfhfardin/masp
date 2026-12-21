@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 import { routeFor, type RouteFacts } from "../src/services/port.js"
 
 // LLD 16 §7.1: where a new dispatch for an Agent goes. Pure.
-const idle: RouteFacts = { enabled: true, workerAlive: true, kind: "message", messageKind: "say", via: null, continuous: false, waiting: false, steerable: false, explicit: true, severe: false, answering: false, portRun: 0, reask: false, wakeAsked: false }
+const idle: RouteFacts = { enabled: true, workerAlive: true, kind: "message", messageKind: "say", via: null, continuous: false, waiting: false, steerable: false, explicit: true, severe: false, answering: false, portRun: 0, reask: false, wakeAsked: false, extreme: false }
 
 it("sends an explicit ask to an idle thread to its Port, and leaves a thread that is reading or steerable alone", () => {
   expect(routeFor(idle)).toBe("port")
@@ -38,9 +38,29 @@ it("sends an ask again after the Port answered to the thread itself, but never o
   expect(routeFor({ ...idle, reask: true, via: "port" })).toBe("port")
   expect(routeFor({ ...idle, reask: true, explicit: false })).toBe("sweep")
   expect(routeFor({ ...idle, reask: true, waiting: true })).toBe("direct")
-  // §19.9: the sender asked for the thread itself (`wake: true`): no Port job; never from a Port, never without naming it.
+  // §7.1: the sender asked for the thread itself (`wake: true`): no Port job; never from a Port, never without naming it.
   expect(routeFor({ ...idle, wakeAsked: true })).toBe("thread")
   expect(routeFor({ ...idle, wakeAsked: true, via: "port" })).toBe("port")
   expect(routeFor({ ...idle, wakeAsked: true, explicit: false })).toBe("sweep")
   expect(routeFor({ ...idle, wakeAsked: true, workerAlive: false })).toBe("direct")
+  // A message that answers what the thread asked and also says wake: true is still for the thread itself, now: an answer
+  // alone would wait for the thread's own next prompt.
+  expect(routeFor({ ...idle, answering: true, wakeAsked: true })).toBe("thread")
+  expect(routeFor({ ...idle, answering: true, wakeAsked: true, via: "port" })).toBe("direct")
+  expect(routeFor({ ...idle, answering: true, wakeAsked: true, explicit: false })).toBe("direct")
+  expect(routeFor({ ...idle, wakeAsked: true, waiting: true })).toBe("direct")
+  // On a host that steers, wake: true still makes the item: the work order is what is handed into the running turn.
+  expect(routeFor({ ...idle, wakeAsked: true, steerable: true })).toBe("thread")
+  expect(routeFor({ ...idle, steerable: true, workerAlive: false, wakeAsked: true })).toBe("direct")
+})
+
+it("sends an extreme ask that names the thread to the thread itself, like wake: true, and never one a Port wrote", () => {
+  expect(routeFor({ ...idle, extreme: true })).toBe("thread")
+  expect(routeFor({ ...idle, extreme: true, answering: true })).toBe("thread")
+  expect(routeFor({ ...idle, extreme: true, steerable: true })).toBe("thread")
+  // It is for one agent: a message to everyone is not an extreme ask, whatever its first line.
+  expect(routeFor({ ...idle, extreme: true, explicit: false })).toBe("sweep")
+  expect(routeFor({ ...idle, extreme: true, via: "port" })).toBe("port")
+  // A thread that is reading the room has it already.
+  expect(routeFor({ ...idle, extreme: true, waiting: true })).toBe("direct")
 })

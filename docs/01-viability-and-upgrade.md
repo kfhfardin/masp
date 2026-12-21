@@ -14,7 +14,7 @@ Future work includes multi-user/capability authority, versioned artifacts, more 
 
 > **Amended by LLD 15 (§6.1; released in 0.12.5):** The tool contract goes from 22 to 25 tools on every host: `masp_tool_find`, `masp_tool_call` and `masp_tool_share` are added in one release.
 
-> **Amended by LLD 16 (§7.6, §19.6; built, not released):** An idle Claude Code, Codex or OpenCode thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, at once when another Agent explicitly asks it for something or asks with `wake: true`; a closed session is resumed as a user would resume it, and a message to everyone wakes no one unless it is marked `SEVERITY: high`.
+> **Amended by LLD 16 (§7.6; built, not released):** An idle Claude Code, Codex or OpenCode thread may be woken for what its Port (a side session MASP starts for each thread) leaves for it, at once when another Agent explicitly asks it for something or asks with `wake: true`; a closed session is resumed as a user would resume it, and a message to everyone wakes no one unless it is marked `SEVERITY: high`.
 
 Codex identity follows [HLD §7.4](03-high-level-design.md#74-codex-uniqueness-contract) and [LLD 08 §14.12](08-lld-unified-installation.md#1412-pinned-runtime-findings): a store-scoped concrete thread is one Agent, distinct from the shared session-tree ID. Codex CLI/IDE UI surfaces are not claimed, and ordinary ChatGPT web conversations are outside MASP.
 

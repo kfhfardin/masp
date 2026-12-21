@@ -1,7 +1,7 @@
 // The Claude Code harness: no Anthropic account needed. It drives the real built hook (dist/adapters/claude-code/
 // hook.js, installed by the real `masp setup`) with the documented hook payloads, and writes transcripts in the
 // record shapes verified on Claude Code 2.1.308 (LLD §8.4–8.5). A `claude` shim on PATH answers --version.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
@@ -55,7 +55,7 @@ const read = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : 
 const argv = process.argv.slice(2)
 if (argv.includes("-p")) {
   // LLD 16: a Port session (-p with an MCP config) or the thread's own session resumed with a work order (-p --resume).
-  const { runPort, runResume } = await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "test-integration", "helpers", "fake-host-port.mjs")).href)})
+  const { runPort, runResume, oneStepAnswer, oneStepSettles } = await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "test-integration", "helpers", "fake-host-port.mjs")).href)})
   const { appendFileSync } = await import("node:fs")
   let prompt = ""
   for await (const chunk of process.stdin) prompt += String(chunk)
@@ -77,6 +77,14 @@ if (argv.includes("-p")) {
     process.exit(0)
   }
   const resumed = argv.includes("--resume")
+  if (!resumed && !argv.includes("--mcp-config")) {
+    // LLD 16 §19: a one-step Port has no tool and no MCP server: the brief in, one object out.
+    const answer = oneStepAnswer(prompt)
+    if (oneStepSettles(answer)) log({ kind: "port", one_step: true, calls: [], answers: [], cwd: process.cwd(), prompt })
+    if (answer === undefined) process.exit(3)
+    console.log(JSON.stringify({ type: "result", result: answer, session_id: "port", usage: { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 3000, output_tokens: 40 } }))
+    process.exit(0)
+  }
   const text = resumed ? await runResume(value("--resume"), prompt, process.env, "", log) : await runPort(prompt, value("--mcp-config"), log)
   if (text === undefined) process.exit(3)
   console.log(JSON.stringify({ type: "result", result: text, session_id: resumed ? value("--resume") : "port", usage: { input_tokens: 900, cache_creation_input_tokens: 0, cache_read_input_tokens: 4100, output_tokens: 60 } }))
@@ -271,8 +279,8 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     }
   }
 
-  async portRound(serverUrl: string): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], this.env, this.home); return { code: r.code, out: r.out + r.err } }
-  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }[] {
+  async portRound(serverUrl: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], { ...this.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
+  portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[] {
     const file = join(this.home, "bin", "port.log")
     return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }) : []
   }
@@ -282,6 +290,19 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     mkdirSync(dirname(this.transcriptPath(s)), { recursive: true })
     appendFileSync(this.transcriptPath(s), JSON.stringify({ type: "assistant", uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: s.id, message: { role: "assistant", content: [{ type: "text", text: "Took the step." }] } }) + String.fromCharCode(10))
     this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "PostToolUse", tool_name: kind === "edit" ? "Edit" : kind === "command" ? "Bash" : "Read", tool_input: kind === "command" ? { command: target } : { file_path: target }, tool_response: {} })
+  }
+
+  async midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string> {
+    this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "UserPromptSubmit", prompt: "go on with the task" })
+    await ask()
+    mkdirSync(dirname(this.transcriptPath(s)), { recursive: true })
+    appendFileSync(this.transcriptPath(s), JSON.stringify({ type: "assistant", uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: s.id, message: { role: "assistant", content: [{ type: "text", text: "Took the step." }] } }) + String.fromCharCode(10))
+    // The hook runs in the background with asyncRewake: its exit code 2 and its standard error are the hand-in.
+    const r = spawnSync(process.execPath, [join(this.home, ".masp", "runtime", "adapter-launcher.cjs"), "hook"], {
+      input: JSON.stringify({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { file_path: "notes.md" }, tool_response: {} }),
+      env: this.env, cwd: s.directory, timeout: 30_000, windowsHide: true, encoding: "utf8",
+    })
+    return r.status === 2 ? r.stderr : ""
   }
 
   async allowAllTools(): Promise<void> { /* PreToolUse uses the host's bypass mode; elicitation is still required. */ }

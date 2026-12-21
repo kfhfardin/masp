@@ -2,7 +2,7 @@
 // Test-only; nothing under src/ may import this. Skips cleanly when no OpenCode CLI is available.
 import { WORK_ORDER_MARK } from "@masp/shared"
 // @ts-expect-error a plain module shared with the fake claude of the Claude Code harness
-import { plan } from "./fake-host-port.mjs"
+import { ONE_STEP_MARK, oneStepAnswer, oneStepSettles, plan } from "./fake-host-port.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -89,7 +89,7 @@ export interface RunningOpenCode {
   setUsage(usage: ModelUsage | ((body: string) => ModelUsage | undefined) | undefined): void
 }
 
-export type PortRun = { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[] }
+export type PortRun = { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }
 export type ModelUsage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number }
 export type ModelReply =string | { tools: { name: string; args: Record<string, unknown> }[] }
 
@@ -116,6 +116,12 @@ export async function startOpenCode(homeDir: OpenCodeHome, extraEnv: NodeJS.Proc
     const text = messages.filter((m) => m.role === "user" || m.role === "system").map((m) => textOf(m.content)).join("\n")
     const port = text.includes("You are a MASP Port")
     if (!port && !(text.includes(WORK_ORDER_MARK) && text.includes("<<thread:"))) return undefined
+    if (port && text.includes(ONE_STEP_MARK)) {
+      // LLD 16 §19: a one-step Port has no tool: one object, or nothing.
+      const answer = oneStepAnswer(text) as string | undefined
+      if (oneStepSettles(answer)) portRuns.push({ kind: "port", prompt: text, calls: [], one_step: true })
+      return answer ?? "I have no result."
+    }
     const p = plan(text, port ? "port" : "thread") as { calls: { tool: string; args: Record<string, unknown> }[]; result?: unknown; fail: boolean }
     // Only what happened since the prompt that carries the plan counts: a resumed thread has earlier calls in its history.
     let from = 0

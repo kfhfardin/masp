@@ -3,7 +3,7 @@ import { DEFAULT_SERVER } from "@masp/shared"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { loadCatalog, Platform } from "./catalog.js"
-import { doctor, install, setEnabled, type Options } from "./install/coordinator.js"
+import { doctor, hostApprovals, install, setEnabled, type Options } from "./install/coordinator.js"
 import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
 import { checkHeldMessages, checkInvitations, checkShareNotices, checkTypedCodes, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
@@ -52,7 +52,7 @@ async function main(args: string[]): Promise<number> {
   const values = new Map<string, string>()
   const switches = new Set<string>()
   const valueFlags = new Set(["--server", "--platform", "--claude-transport", "--codex-compact", "--permissions", "--wait"])
-  const flagFlags = new Set(["--plan", "--no-service", "--no-watch", "--watch", "--resume", "--json", "--no-open"])
+  const flagFlags = new Set(["--plan", "--no-service", "--no-watch", "--watch", "--resume", "--json", "--no-open", "--yes"])
   const positional: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
@@ -101,6 +101,27 @@ async function main(args: string[]): Promise<number> {
     return 0
   }
   if (command === "doctor") { const report = await doctor(data, catalog); console.log(JSON.stringify(report, null, 2)); return report.ok ? 0 : 3 }
+  // LLD 16 §19.7 (D7): one question for every MASP command a host wants approved. `--yes` is the user's answer, passed on by
+  // whoever asked them (an agent asks its user first); with no answer and a terminal the question is put here; with neither,
+  // the group is shown and nothing is recorded.
+  if (command === "approve-hooks") {
+    const waiting = await hostApprovals(data, false)
+    if (!waiting || waiting.awaiting.length === 0) { console.log("No MASP hook is waiting for approval."); return 0 }
+    console.log(`Codex will not run these ${waiting.awaiting.length} MASP hooks until you approve them. They are MASP's own; nothing else is touched.`)
+    for (const hook of waiting.awaiting) console.log(`  ${hook.event} (${hook.status}): ${hook.command}`)
+    let yes = switches.has("--yes")
+    if (!yes && process.stdin.isTTY && process.stdout.isTTY) {
+      const { createInterface } = await import("node:readline/promises")
+      const rl = createInterface({ input: process.stdin, output: process.stdout })
+      try { yes = /^y(es)?$/i.test((await rl.question("Approve them all? [y/N] ")).trim()) } finally { rl.close() }
+    }
+    if (!yes) { console.log("Nothing was recorded. To approve: masp-adapter approve-hooks --yes (an agent asks its user first)."); return 3 }
+    const done = await hostApprovals(data, true)
+    console.log(`Approved ${done?.approved.length ?? 0} of ${waiting.awaiting.length}.${done?.backup ? " Codex's config was backed up to " + done.backup + "." : ""}`)
+    if (done?.still.length) { console.log(`Codex still reports ${done.still.length} as not trusted: approve them in Codex itself (its hooks review).`); return 3 }
+    console.log("Restart Codex so its running app loads the approval.")
+    return 0
+  }
   if (command === "dashboard") return openDashboard(data, options.server, { open: !switches.has("--no-open") })
   if (command === "enable" || command === "disable") {
     const target = parsePlatform(positional[1])

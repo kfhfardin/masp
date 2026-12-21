@@ -232,6 +232,21 @@ export async function setEnabled(data: string, catalog: Catalog, platform: Platf
   } finally { release() }
 }
 
+// LLD 16 §19.7 (D7): the hooks a host will not run until its user approves them, as one group, and the approval. Today the
+// host that asks is Codex. `approve` is the user's yes: this is never called with it for an install nobody answers.
+export interface AwaitingHook { event: string; command: string; key: string; hash: string; status: string }
+export async function hostApprovals(data: string, approve: boolean): Promise<{ host: "codex"; awaiting: AwaitingHook[]; approved: AwaitingHook[]; still: AwaitingHook[]; backup?: string } | undefined> {
+  const state = readState(data)
+  if (!state || state.hosts.codex?.status !== "configured_pending_activation" && state.hosts.codex?.status !== "ready_to_configure") return undefined
+  const module = await import(pathToFileURL(join(adapterRoot(state.runtime), "dist/adapters/codex/binding.js")).href) as {
+    hooksAwaiting: (store: unknown) => Promise<AwaitingHook[]>
+    approveHooks: (store: unknown) => Promise<{ approved: AwaitingHook[]; still: AwaitingHook[]; backup?: string }>
+  }
+  const store = prepareCodex(data, state.server)
+  const awaiting = await module.hooksAwaiting(store)
+  if (!approve || awaiting.length === 0) return { host: "codex", awaiting, approved: [], still: awaiting }
+  return { host: "codex", awaiting, ...(await module.approveHooks(store)) }
+}
 export async function doctor(data: string, catalog: Catalog): Promise<Record<string, unknown> & { ok: boolean }> {
   const state = readState(data)
   if (!state) return { ok: false, status: "not_installed", version: catalog.version }

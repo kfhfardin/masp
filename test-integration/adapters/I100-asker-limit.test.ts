@@ -5,7 +5,7 @@ import { waitFor } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
 import { openCase } from "../helpers/port-rig.js"
 
-// LLD 16 §7.1, §7.6, §19.8 (owner 2026-12-16, I100 approved), on every host. An asker not satisfied with the Port's answer
+// LLD 16 §7.1, §7.6 (owner 2026-12-16, I100 approved), on every host. An asker not satisfied with the Port's answer
 // asks again, and that goes to the thread itself with no Port job. One asker may wake a thread a limited number of times in
 // any hour (here 1, so the test stays short; the default is 3); past it the item waits (`held: asker_limit`), while another
 // asker still wakes the thread. An ask marked SEVERITY: high passes the asker limit, once an hour per sender.

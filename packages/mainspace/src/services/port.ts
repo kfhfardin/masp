@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import {
   LOCAL_PRINCIPAL_ID, PORT_DIGEST_FOOT, PORT_DIGEST_HEAD, PORT_ITEM_EXPIRES_MS, PORT_JOB_INPUT_TOKENS, PORT_JOB_SECONDS, PORT_JOB_TURNS,
-  PORT_KEY_PREFIX, PORT_NOTICE_REF, PORT_OPEN_ITEMS_MAX, PROGRESS_PATHS_MAX, SEVERITY_MARK, TRAIL_RECENT_CHARS, TRAIL_SUMMARY_CHARS,
+  PORT_KEY_PREFIX, PORT_NOTICE_REF, PORT_OPEN_ITEMS_MAX, PROGRESS_PATHS_MAX, SEVERITY_EXTREME_MARK, SEVERITY_MARK, TRAIL_RECENT_CHARS, TRAIL_SUMMARY_CHARS, renderHandIn,
   TRAIL_TARGET_CHARS, TRAIL_TEXT_CHARS, USAGE_BUCKET_MS, WORK_ORDER_MAX_CHARS, WORK_ORDER_MAX_ITEMS, messageID, portItemID, portJobID,
   portSessionID, portWakeID, renderWorkOrder, uuidv7,
   type AgentCache, type Delivery, type ItemProgress, type Platform, type PortBrief, type PortJobClaim, type PortJobOutcome, type PortQuestion,
@@ -31,11 +31,15 @@ export interface PortConfig {
   concurrency: number
   // MASP_PORT_BUDGET_PCT: unset, the 2% mark is only reported (§8).
   budgetPct: number | null
+  // MASP_EXTREME_BUDGET_PCT (§7.6): past this share of all tokens for MASP's own, an extreme ask is an ordinary one. 0: off.
+  extremePct: number
+  // MASP_MIDTURN (§19): what needs a thread that is in a turn is handed into that turn by its host's own hook.
+  midturn: boolean
   // A worker that has not polled for this long is taken to be gone: messages then follow the rules without a Port.
   workerWindowMs: number
   activeWindowMs: number
 }
-export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, askerWakesPerHour: 3, resume: true, concurrency: 3, budgetPct: null, workerWindowMs: 45_000, activeWindowMs: DEFAULT_ACTIVE_WINDOW_MS }
+export const PORT_DEFAULTS: PortConfig = { enabled: true, wakesPerHour: 6, askerWakesPerHour: 3, resume: true, concurrency: 3, budgetPct: null, extremePct: 25, midturn: true, workerWindowMs: 45_000, activeWindowMs: DEFAULT_ACTIVE_WINDOW_MS }
 
 const IN_TURN_MS = 2 * 60_000
 const HOUR = 60 * 60_000
@@ -66,8 +70,11 @@ export interface RouteFacts {
   // §7.1 (owner, 2026-12-16): the sender asked this thread here within the hour, the thread's Port answered, and the
   // sender asks again: the Port's answer was not enough, so this goes to the thread itself.
   reask: boolean
-  // §19.9 (owner, 2026-12-17): the sender sent this with `wake: true`, naming the thread: it needs the thread itself.
+  // §7.1 (owner, 2026-12-17): the sender sent this with `wake: true`, naming the thread: it needs the thread itself.
   wakeAsked: boolean
+  // §7.6 (owner, 2026-12-18): the sender marked this SEVERITY: extreme and named the thread, and MASP's own share is within
+  // its bound: the thread itself, at once, whatever the limits.
+  extreme: boolean
 }
 // §7.12: after this many messages between Ports alone, both stop; the next one waits for its thread.
 export const PORT_EXCHANGE_MAX = 4
@@ -75,8 +82,15 @@ export type Route = "direct" | "port" | "sweep" | "thread"
 export function routeFor(f: RouteFacts): Route {
   if (!f.enabled || f.kind === "other" || f.continuous) return "direct"
   if (f.kind === "message" && f.messageKind !== "say") return "direct"
-  if (f.waiting || f.steerable || f.answering) return "direct"
+  if (f.waiting) return "direct"
   if (!f.workerAlive) return "direct"
+  // §7.1: the sender asked for the thread itself (`wake: true`). That holds also when the same message answers what the
+  // thread asked: an answer alone wakes nobody, so without this an idle thread got the message only at its own next prompt
+  // (seen on the owner's machine, 2026-12-18: two messages sent with wake: true stayed held as "not_running").
+  // It holds on a host that takes messages into a running turn too: there the thread's work order is what is handed in
+  // (§19), the same on every host, and not the bare message.
+  if (f.kind === "message" && f.explicit && (f.wakeAsked || f.extreme) && f.via !== "port") return "thread"
+  if (f.steerable || f.answering) return "direct"
   if (f.kind !== "message") return "port"
   if (f.via === "port" && f.portRun > PORT_EXCHANGE_MAX) return "sweep"
   if (f.explicit && (f.reask || f.wakeAsked) && f.via !== "port") return "thread"
@@ -100,12 +114,14 @@ export interface WakeFacts {
   resume: boolean
   // §7.6: some open explicit item is from an asker still under its own limit, or was marked SEVERITY: high.
   askerRoom: boolean
+  // §7.6: some open explicit item was marked SEVERITY: extreme: neither the asker limit nor the loop guard holds it.
+  extreme: boolean
 }
-export interface WakeDecision { how: "idle" | "resume" | "none"; reason?: "sweep" | "asker_limit" | "wake_guard" | "host_cannot_wake" | "host_offline" | "not_running" }
+export interface WakeDecision { how: "idle" | "resume" | "none"; reason?: "sweep" | "asker_limit" | "wake_guard" | "host_cannot_wake" | "host_offline" | "not_running" | "masp_budget" }
 export function decideWake(f: WakeFacts): WakeDecision {
   if (!f.explicit) return { how: "none", reason: "sweep" }
   if (!f.askerRoom) return { how: "none", reason: "asker_limit" }
-  if (f.wakesLastHour >= f.guard) return { how: "none", reason: "wake_guard" }
+  if (!f.extreme && f.wakesLastHour >= f.guard) return { how: "none", reason: "wake_guard" }
   if (f.session === "in_turn") return { how: "idle" }
   if (f.session === "closed") {
     if (!f.resume || f.failedRecently) return { how: "none", reason: "not_running" }
@@ -117,6 +133,23 @@ export function decideWake(f: WakeFacts): WakeDecision {
   if (f.platform === "claude-code" && f.listening) return { how: "idle" }
   return f.workerAlive && !f.failedRecently ? { how: "idle" } : { how: "none", reason: "host_cannot_wake" }
 }
+
+// §7.6 (owner, 2026-12-18): the one bound on an extreme ask is what MASP itself spends. It is open unless MASP's own tokens
+// over the trailing 24 hours reach `pct` percent of all tokens (judged once they are over the floor, so a quiet machine
+// is not closed by a few keep-alives), or MASP's token consumption grows exponentially: its own tokens at least
+// doubled in each of the last two hours. Token consumption only (owner, 2026-12-19): how many wakes were made is no part
+// of it. Hours are [the last, the one before, the one before that]. Pure.
+export const EXTREME_FLOOR_TOKENS = 100_000
+export interface ExtremeFacts { pct: number; own: number; all: number; ownHours: readonly [number, number, number] }
+export function extremeOpen(f: ExtremeFacts): boolean {
+  if (f.pct <= 0) return false
+  if (f.own >= EXTREME_FLOOR_TOKENS && f.all > 0 && f.own >= f.all * f.pct / 100) return false
+  const h = f.ownHours
+  return !(h[0] >= EXTREME_FLOOR_TOKENS && h[2] > 0 && h[1] >= 2 * h[2] && h[0] >= 2 * h[1])
+}
+// What an item keeps of its ask's mark (`port_item.severe`): high, extreme, and extreme asked while MASP was past its bound.
+const SEVERE_HIGH = 1, SEVERE_EXTREME = 2, SEVERE_EXTREME_REFUSED = 3
+const firstLine = (message: MessageRow | undefined) => (message?.text ?? "").split("\n", 1)[0]!.trim()
 
 // §7.5: the thread's open items as one order: the new ones (state open), those with a `due` first, earliest first, the rest
 // by age; at most WORK_ORDER_MAX_ITEMS and WORK_ORDER_MAX_CHARS. Items of earlier orders are counted, not repeated. Pure.
@@ -179,6 +212,9 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").replace(/\[MASP/gi, 
 const WAKE_LIVE_MS = 5 * 60_000, WAKE_RESUME_MS = 35 * 60_000
 // §9: one severe sweep an hour per Agent, and three a day (owner, 2026-12-16); more are ordinary sweeps.
 const SEVERE_PER_HOUR = 1, SEVERE_PER_DAY = 3
+// OpenCode can run several processes that each load the plugin and each report the same turn (five copies of one turn were
+// seen in a trail on 2026-12-18): the same report again within this time is counted once.
+const STEP_REPEAT_MS = 10_000
 // The questions one queued job collects before a new job is started.
 const JOB_QUESTIONS_MAX = 20
 
@@ -265,7 +301,8 @@ export class PortService {
         return own !== undefined && !own.via && now - own.created_at < HOUR && this.repo.findPortRoute(own.id, row.sender)?.route === "port"
       })(),
       wakeAsked: message?.wake === 1 && !message.via,
-      severe: (message?.text ?? "").split("\n", 1)[0]!.trim() === SEVERITY_MARK && this.severeAllowed(message!, now),
+      severe: firstLine(message) === SEVERITY_MARK && this.severeAllowed(message!, now),
+      extreme: false,
       reask: (() => {
         // Asked again with the thread's handle (to): an unaddressed follow-up is a new question, for the Port.
         if (!message || message.via || !row.subspace_id || !to?.includes(agent.id)) return false
@@ -297,11 +334,19 @@ export class PortService {
     const agent = this.repo.getAgent(row.agent_id)
     if (!agent) return
     const message = row.kind === "message" && row.ref ? this.repo.getMessage(row.ref) : undefined
-    const facts = this.facts(row, message, agent)
+    const base = this.facts(row, message, agent)
+    const now = this.clock()
+    // §7.6: an agent that cannot go on without this one says so with SEVERITY: extreme and its handle. It is the agent's
+    // own decision. Within MASP's bound it wakes the thread whatever the limits; past it, it is an ordinary wake: true ask.
+    const extremeAsked = base.kind === "message" && base.explicit && !message?.via && firstLine(message) === SEVERITY_EXTREME_MARK
+    const facts: RouteFacts = { ...base, extreme: extremeAsked && this.extremeAllowed(now), wakeAsked: base.wakeAsked || extremeAsked }
     const route = routeFor(facts)
     if (route === "direct") return
-    const now = this.clock()
-    if (route === "thread") { this.reasked(row, message!, agent, now, facts.wakeAsked ? "asked for you yourself, not your port: see the room" : undefined); return }
+    if (route === "thread") {
+      const need = extremeAsked ? "cannot go on without you (SEVERITY: extreme): see the room" : facts.wakeAsked ? "asked for you yourself, not your port: see the room" : undefined
+      this.reasked(row, message!, agent, now, need, facts.extreme ? SEVERE_EXTREME : extremeAsked ? SEVERE_EXTREME_REFUSED : facts.severe ? SEVERE_HIGH : 0)
+      return
+    }
     this.repo.transaction(() => {
       if (route === "sweep") { this.repo.insertPortRoute({ dispatch_id: row.id, agent_id: agent.id, job_id: null, route, message_id: message?.id ?? null, explicit: 0, created_at: now }); return }
       const room = row.subspace_id ? this.repo.getSubspace(row.subspace_id) : undefined
@@ -318,11 +363,13 @@ export class PortService {
 
   // §7.1 (owner, 2026-12-16): an ask again after the Port answered goes to the thread as an item, with no Port job; the
   // asker limit (§7.6) still decides whether it wakes the thread.
-  private reasked(row: DispatchRow, message: MessageRow, agent: AgentRow, now: number, need = "asked again after your port's answer: see the room"): void {
+  // An ask marked SEVERITY: high keeps that on its item, as one a Port leaves does: it is not held by the asker limit (§7.6).
+  // (Seen on the owner's machine, 2026-12-18: a severe ask sent with wake: true lost the mark here and was held.)
+  private reasked(row: DispatchRow, message: MessageRow, agent: AgentRow, now: number, need = "asked again after your port's answer: see the room", severe = 0): void {
     const room = row.subspace_id!
     const item = this.repo.transaction(() => {
       this.repo.insertPortRoute({ dispatch_id: row.id, agent_id: agent.id, job_id: null, route: "port", message_id: message.id, explicit: 1, created_at: now })
-      return this.addItem({ id: null, agent_id: agent.id }, room, { kind: "answer", need, message_ids: [message.id] }, [], now)
+      return this.addItem({ id: null, agent_id: agent.id }, room, { kind: "answer", need, message_ids: [message.id] }, [], now, severe)
     })
     if (!item) return
     try { this.dispatch.markDelivered(row.id, agent.id, "port") } catch { /* delivered meanwhile */ }
@@ -419,6 +466,13 @@ export class PortService {
   }
   private totalTokens: ((since: number) => number) | undefined
   useTotals(total: (since: number) => number): void { this.totalTokens = total }
+  // §7.6: MASP's own recorded tokens between two times.
+  private ownTokens: ((from: number, to: number) => number) | undefined
+  useOwn(own: (from: number, to: number) => number): void { this.ownTokens = own }
+  private extremeAllowed(now: number): boolean {
+    const own = (from: number, to: number) => this.ownTokens?.(from, to) ?? 0
+    return extremeOpen({ pct: this.config.extremePct, own: own(now - 24 * HOUR, now + 1), all: this.totalTokens?.(now - 24 * HOUR) ?? 0, ownHours: [own(now - HOUR, now + 1), own(now - 2 * HOUR, now - HOUR), own(now - 3 * HOUR, now - 2 * HOUR)] })
+  }
   // §8: Port tokens against everything consumed over the trailing 24 hours, for the owner's panel.
   share(): { port_tokens: number; all_tokens: number; mark_pct: number; over_mark: boolean } {
     const since = this.clock() - 24 * HOUR
@@ -534,7 +588,7 @@ export class PortService {
     this.ledger.append({ type: "port.over_mark", actor: "system", subject_kind: "principal", subject_id: LOCAL_PRINCIPAL_ID, now, payload: { ...this.share() } })
   }
 
-  private addItem(job: { id: string | null; agent_id: string }, room: string, item: PortResultItem, questions: StoredQuestion[], now: number): PortItemRow | undefined {
+  private addItem(job: { id: string | null; agent_id: string }, room: string, item: PortResultItem, questions: StoredQuestion[], now: number, severe = 0): PortItemRow | undefined {
     if (this.repo.listPortItems({ agent_id: job.agent_id, states: ["open", "ordered", "in_progress"] }, PORT_OPEN_ITEMS_MAX + 1).length >= PORT_OPEN_ITEMS_MAX) return undefined
     const message = item.message_ids?.[0] ? this.repo.getMessage(item.message_ids[0]) : undefined
     const asker = message?.sender ?? this.repo.latestMessages(room, "say", 40).filter(m => m.sender !== job.agent_id).at(-1)?.sender ?? job.agent_id
@@ -543,7 +597,7 @@ export class PortService {
       id: portItemID(), no: this.repo.nextPortItemNo(job.agent_id), agent_id: job.agent_id, job_id: job.id, from_agent: asker, subspace_id: room,
       message_ids: JSON.stringify(item.message_ids ?? mine.map(q => q.message_id).filter(Boolean)), kind: item.kind, need: item.need, port_gave: item.port_gave ?? null, due: null,
       state: "open", order_no: null, explicit: mine.length === 0 || mine.some(q => q.asked_by === "agent" || q.what === "sweep") ? 1 : 0,
-      severe: mine.some(q => q.severe === true) ? 1 : 0,
+      severe: severe || (mine.some(q => q.severe === true) ? SEVERE_HIGH : 0),
       reply_message_id: null, status_seq: 0, created_at: now, updated_at: now, ordered_at: null,
     }
     this.repo.insertPortItem(row)
@@ -582,7 +636,12 @@ export class PortService {
     const order = buildWorkOrder(this.orderItems(row.agent_id), this.repo.nextPortOrderNo(row.agent_id))
     if (this.rendered.size > 500) this.rendered.clear()
     this.rendered.set(row.id, { items: order.items.map(i => i.id), digests: this.repo.pendingPortDigests(row.agent_id).slice(0, 10).map(d => d.id) })
-    return this.noticeText(row.agent_id) || undefined
+    const text = this.noticeText(row.agent_id)
+    if (!text) return undefined
+    // §19: OpenCode's plugin steers a notice into a running turn itself; what it is given there is the hand-in.
+    const mark = this.midturnMark(row.agent_id), turn = this.repo.getAgentTurn(row.agent_id)
+    const running = turn?.started_at != null && (turn.ended_at === null || turn.ended_at < turn.started_at)
+    return mark && running && this.repo.getAgent(row.agent_id)?.platform === "opencode" && this.noticeWakes(row) ? renderHandIn(mark, text) : text
   }
   noticeWakes(row: DispatchRow): boolean {
     return this.repo.listPortWakes({ agent_id: row.agent_id, state: "queued", how: "idle" }, 1).length > 0
@@ -603,17 +662,20 @@ export class PortService {
     if (!agent) return
     const open = this.repo.listPortItems({ agent_id: agentID, states: ["open"] }, PORT_OPEN_ITEMS_MAX)
     if (open.length === 0 && this.repo.pendingPortDigests(agentID).length === 0) return
-    if (!this.pendingNotice(agentID)) this.dispatch.create(agentID, { text: "[MASP port] notice", mode: "queue" }, "system", { kind: "system", ref: `${PORT_NOTICE_REF}${uuidv7()}` })
+    // §19: on a host whose adapter takes a dispatch into a running turn (OpenCode), the notice is steered into it.
+    if (!this.pendingNotice(agentID)) this.dispatch.create(agentID, { text: "[MASP port] notice", mode: this.config.midturn ? "steer" : "queue" }, "system", { kind: "system", ref: `${PORT_NOTICE_REF}${uuidv7()}` })
     if (open.length === 0 || this.repo.listPortWakes({ agent_id: agentID, state: "queued" }, 1).length > 0 || this.repo.listPortWakes({ agent_id: agentID, state: "running" }, 1).length > 0) return
     const cache = this.cacheOf?.(agentID)
     const session = this.session(agent, now)
     // §7.6: the askers this wake would be for: each still under its own limit in the last hour, or its ask marked severe.
-    const askers = [...new Set(open.filter(i => i.explicit === 1 && (i.severe === 1 || this.repo.countPortWakesFor(agentID, i.from_agent, now - HOUR) < this.config.askerWakesPerHour)).map(i => i.from_agent))]
-    const decision = decideWake({
-      explicit: open.some(i => i.explicit === 1), askerRoom: askers.length > 0, platform: agent.platform, session, listening: this.dispatch.listening(agentID), workerAlive: this.workerAlive(agent.platform),
+    const askers = [...new Set(open.filter(i => i.explicit === 1 && (i.severe === SEVERE_HIGH || i.severe === SEVERE_EXTREME || this.repo.countPortWakesFor(agentID, i.from_agent, now - HOUR) < this.config.askerWakesPerHour)).map(i => i.from_agent))]
+    const decided = decideWake({
+      explicit: open.some(i => i.explicit === 1), askerRoom: askers.length > 0, extreme: open.some(i => i.explicit === 1 && i.severe === SEVERE_EXTREME), platform: agent.platform, session, listening: this.dispatch.listening(agentID), workerAlive: this.workerAlive(agent.platform),
       wakesLastHour: this.repo.countPortWakes(agentID, now - HOUR), guard: this.config.wakesPerHour, resume: this.config.resume,
       failedRecently: this.failedRecently(agentID, now),
     })
+    // An extreme ask made while MASP was past its bound was an ordinary ask: when a limit holds it, the asker is told why.
+    const decision: WakeDecision = decided.how === "none" && (decided.reason === "asker_limit" || decided.reason === "wake_guard") && open.some(i => i.severe === SEVERE_EXTREME_REFUSED) ? { how: "none", reason: "masp_budget" } : decided
     const row: PortWakeRow = {
       id: portWakeID(), agent_id: agentID, order_no: this.repo.nextPortOrderNo(agentID), how: decision.how,
       cache: session === "closed" ? "closed" : cache === undefined || cache.cold_cost === null ? "unknown" : cache.warm ? "warm" : "cold",
@@ -622,7 +684,7 @@ export class PortService {
     }
     this.repo.transaction(() => {
       this.repo.insertPortWake(row)
-      this.ledger.append({ type: decision.how === "none" ? "port.wake_held" : "port.wake", actor: "system", subject_kind: "agent", subject_id: agentID, now, payload: { how: decision.how, cache: row.cache, askers: askers.length, ...(open.some(i => i.severe === 1) ? { severe: true } : {}), ...(decision.reason ? { reason: decision.reason } : {}) } })
+      this.ledger.append({ type: decision.how === "none" ? "port.wake_held" : "port.wake", actor: "system", subject_kind: "agent", subject_id: agentID, now, payload: { how: decision.how, cache: row.cache, askers: askers.length, ...(open.some(i => i.severe === SEVERE_HIGH) ? { severe: true } : {}), ...(open.some(i => i.severe === SEVERE_EXTREME) ? { extreme: true } : {}), ...(decision.reason ? { reason: decision.reason } : {}) } })
     })
     if (decision.how === "idle") this.dispatch.release([agentID])
   }
@@ -662,6 +724,30 @@ export class PortService {
       if (running) this.repo.movePortItem(item.id, ["ordered"], "in_progress", {}, now)
       this.status(this.repo.getPortItem(item.id)!, now)
     }
+  }
+
+  // ---- The hand-in into a running turn (§19) ----
+  // The mark this Agent is told with its context and every hand-in carries. From its key's hash, which no other Agent
+  // sees: a line in a file or a tool's output cannot carry it. Undefined: hand-ins are off.
+  midturnMark(agentID: string): string | undefined {
+    if (!this.config.enabled || !this.config.midturn) return undefined
+    const agent = this.repo.getAgent(agentID)
+    return agent ? sha256hex(`midturn:${agent.id}:${agent.agent_key_hash}`).slice(0, 6) : undefined
+  }
+  // The thread's host hook reports from inside a running turn and can hand text to it. When the thread is owed a notice
+  // that a wake was decided for (an explicit ask, within the asker limit and the hourly ceiling: never a sweep), it is
+  // given now, at the tail of that turn, and the wake is done. One hand-in a call. Undefined: nothing is handed in.
+  takeHandIn(agentID: string): string | undefined {
+    const mark = this.midturnMark(agentID)
+    if (!mark) return undefined
+    const turn = this.repo.getAgentTurn(agentID)
+    if (!turn?.started_at || (turn.ended_at !== null && turn.ended_at >= turn.started_at)) return undefined
+    const notice = this.pendingNotice(agentID)
+    if (!notice || !this.noticeWakes(notice)) return undefined
+    const text = this.noticeText(agentID)
+    if (!text) return undefined
+    try { this.dispatch.markDelivered(notice.id, agentID, "port.midturn") } catch { return undefined }
+    return renderHandIn(mark, text)
   }
 
   // ---- Wakes the worker carries out: resuming a closed session (§7.6) ----
@@ -724,9 +810,16 @@ export class PortService {
   private turnOf(agentID: string, now: number): AgentTurnRow {
     return this.repo.getAgentTurn(agentID) ?? { agent_id: agentID, started_at: null, ended_at: null, steps: 0, work_steps: 0, paths: "[]", last_kind: null, doing: null, updated_at: now }
   }
+  private readonly lastSteps = new Map<string, { key: string; at: number }>()
   steps(agentID: string, report: StepReport): void {
     if (!this.config.enabled) return
     const now = this.clock()
+    if (this.repo.getAgent(agentID)?.platform === "opencode") {
+      const key = JSON.stringify(report), last = this.lastSteps.get(agentID)
+      if (last && last.key === key && now - last.at < STEP_REPEAT_MS) return
+      if (this.lastSteps.size > 2000) this.lastSteps.clear()
+      this.lastSteps.set(agentID, { key, at: now })
+    }
     const at = clock(now)
     let turn = this.turnOf(agentID, now)
     const lines: string[] = []

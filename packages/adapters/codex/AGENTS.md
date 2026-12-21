@@ -15,12 +15,13 @@ LLD 14 §13.4: on `UserPromptSubmit`, a prompt that is exactly `approved` (`pars
 - `callerThread` (reserved native call metadata validation) → `test/callerThread.test.ts`
 - `staleLock` (`src/state.ts`, for `withThread`) → `test/staleLock.test.ts`: a lock whose holder ended, that stayed empty for 5 s, or older than 60 s, is removed; `drain` skips a busy thread rather than failing the hook's own event
 - `usageFromRollout` (with `findRollout`, `src/usage.ts`) → `test/usageFromRollout.test.ts` (LLD 12: `context_window` from the turn's `model_context_window`)
+- `withHookApprovals` (`src/binding.ts`) → `test/withHookApprovals.test.ts`: the approval of MASP's hooks as Codex's config.toml records it.
 - `CodexAdapter.handle` (lifecycle/context) is core but has no unit file; it is covered by I40/I41 and the shared `test-integration/adapters/` duties on the Codex harness.
 
 ## Boundaries
 - Never import MainSpace or another host adapter. Reuse adapter-core for registration, activity, context and dispatch.
 - Tokens exist only on the upstream relay request.
-- No transcript parsing beyond the token counts in the thread's own rollout (LLD 11, read-only, after the hook's output), no idle wake, hook auto-trust or permission synthesis. Native Codex hook trust is the human's step.
+- No transcript parsing beyond the token counts in the thread's own rollout (LLD 11, read-only, after the hook's output), no idle wake, hook auto-trust or permission synthesis. Codex's trust of MASP's hooks is the user's answer: `approveHooks` records it only when the user has said yes (LLD 16 §19.7, D7), for this store's own `codex-hook` entries and nothing else.
 
 ## Testing
 Unit tests in `test/`, listed in `TESTING.md`. Real I/O: I40 (onboarding), I41 (invocation and consent) and the shared adapter tests with `MASP_HARNESSES=codex`; M7 is human acceptance on the Windows desktop.
@@ -30,3 +31,8 @@ Unit tests in `test/`, listed in `TESTING.md`. Real I/O: I40 (onboarding), I41 (
 - `steps.ts`: `turnFromRollout` (**core**, `test/usageFromRollout.test.ts`): the steps and the text of the last turn from the rollout's tail. Host limit: Codex has no hook for a tool call, so a turn's steps are known at its end.
 - `adapter.ts`: `handle` reports the turn's start at `UserPromptSubmit` and, at `Stop`, what the rollout shows since the last report (`trail.json` in the thread's directory keeps the offset), with the turn's end unless the Stop is held open. `hook.ts`: in a Port session the hook answers `{}` and does nothing.
 - Host limit: an idle open Codex thread cannot be woken; its work order waits for its next prompt (`held: host_cannot_wake`). A closed thread is resumed by the worker. Codex itself refuses a second writer on a thread.
+
+## LLD 16 phase 2
+
+- `adapter.ts` `handIn`: the hook inside a turn (`PostToolUse`). It reports nothing of the tool call; it asks MainSpace whether the thread is owed a hand-in (`reportStepsTake`) and returns it as `additionalContext`. Only a thread whose context block told it its mark (`contextMark.midturn`). `hook.ts` takes this path before anything else, because Codex waits for the hook on every tool call.
+- `binding.ts`: `inspectStore` reports the hook inside a turn apart (`midturn`), so the seven others alone decide `lifecycle`. `hooksAwaiting` and `approveHooks` are the one approval (above).

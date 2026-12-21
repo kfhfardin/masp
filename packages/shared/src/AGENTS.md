@@ -5,6 +5,7 @@ The wire contract every MainSpace route and adapter validates against: the Zod s
 
 ## Core functions
 - `hostSupport` (`hosts.ts`) → `test/hostSupport.test.ts`
+- `parsePortAnswer`, `planPortAnswer` (`port.ts`, LLD 16 §19: the one-step Port) → `test/parsePortAnswer.test.ts`, `test/planPortAnswer.test.ts`
 - `connectorParts` (`connector.ts`, with `compareVersions`) → `test/connectorParts.test.ts`
 - `normalizeEntry` (`connector.ts`, with `connectorName`) → `test/normalizeEntry.test.ts`
 - `isLoopbackHost` (`defaults.ts`, with `isLoopbackUrl`) → `test/isLoopbackHost.test.ts`
