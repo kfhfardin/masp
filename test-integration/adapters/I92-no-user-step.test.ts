@@ -25,15 +25,20 @@ describe.skipIf(available.length < 2)(`[${available.map((h) => h.platform).join(
     const base = server.baseUrl
     const sessions: HostSession[] = []
     for (const [i, rig] of rigs.entries()) sessions.push(await rig.openSession(`I92 ${i}`))
+    // The worker is a thread of its own on the last host, so with two hosts it is not the answerer: a second ask of the
+    // answerer within the hour after its Port answered would be an ask again, which goes to the thread itself (§7.1).
+    const last = rigs.length - 1
+    sessions.push(await rigs[last]!.openSession("I92 worker"))
     await waitFor(async () => (await Promise.all(sessions.map((s) => agentOf(base, s)))).every(Boolean), 30_000, "sessions registered")
     const agents = (await Promise.all(sessions.map((s) => agentOf(base, s)))) as Agent[]
-    const round = async (...which: number[]) => { for (const i of which.length ? which : rigs.keys()) { const r = await rigs[i]!.portRound(base); expect(r.code, r.out).toBe(0) } }
+    const rigOf = (i: number) => rigs[Math.min(i, last)]!
+    const round = async (...which: number[]) => { for (const i of new Set((which.length ? which : [...rigs.keys()]).map((w) => Math.min(w, last)))) { const r = await rigs[i]!.portRound(base); expect(r.code, r.out).toBe(0) } }
     await round()
-    const asker = 0, answerer = 1, worker = rigs.length - 1
-    const others = [...rigs.keys()].filter((i) => i !== asker)
+    const asker = 0, answerer = 1, worker = sessions.length - 1
+    const others = [...sessions.keys()].filter((i) => i !== asker)
 
     // The worker's user closed its session before any of this.
-    await rigs[worker]!.endSession(sessions[worker]!)
+    await rigOf(worker).endSession(sessions[worker]!)
     await rigs[asker]!.callTool(sessions[asker]!, "masp_whoami", {})
     await round()
 
@@ -68,7 +73,7 @@ describe.skipIf(available.length < 2)(`[${available.map((h) => h.platform).join(
     // Every request reached a final state, and no host asked a person anything.
     const asks = ((await read()).asks ?? []) as Delivery[]
     expect(asks.filter((d) => d.to === agents[worker]!.handle).map((d) => d.state)).toEqual(["replied"])
-    for (const [i, rig] of rigs.entries()) expect(await rig.consentPrompts(sessions[i]!)).toEqual([])
+    for (const [i, session] of sessions.entries()) expect(await rigOf(i).consentPrompts(session)).toEqual([])
     const overview = (await asOwner(base, "/v1/port/overview")).body as { jobs: { state: string }[]; wakes: { how: string; state: string }[] }
     expect(overview.jobs.every((j) => ["answered", "deferred", "noted", "expired"].includes(j.state))).toBe(true)
     expect(overview.wakes.filter((w) => w.how === "resume").map((w) => w.state)).toEqual(["done"])
