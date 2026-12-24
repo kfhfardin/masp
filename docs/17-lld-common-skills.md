@@ -11,6 +11,8 @@ MASP already gives every agent on every host the same tools (LLD 15: one connect
 
 Skills cite rules instead of copying them, so each rule has one text.
 
+Before every action an agent takes, the registry is checked for a rule or a skill that applies. That check is what this design is built around and optimized for (§4.4). It runs on every action on every host, the agent cannot forget it, it costs no model request, and it adds nothing to a context when nothing applies.
+
 The registry has to be smart enough that an agent gets to the right point without reading around. It does that with exact keys first (the command, file, tool or task at hand), a tree of names second, and search last. It adds no tool, breaks no prompt cache, needs no person, and calls a model only when two entries contradict each other.
 
 ## 2. The problem
@@ -75,11 +77,53 @@ A space has 300 rules. One is `rules/release/owner-authorizes` (a `must`, trigge
 
 The same happens on Claude Code and OpenCode, with the same words. The cost was one extra call and under 2,000 tokens, and nobody had to remind the agent. The 296 rules for other cases cost it nothing.
 
+### 4.4 The check before every action
+
+Before every action, the registry is checked for any rule or skill that applies to it. Everything else in this document (the keys, the tree, the catalogue) exists to make that check complete, right, fast, and free when nothing applies.
+
+**Who runs it.** The agent's adapter, in the host's hook before a tool runs (§10). The model does not have to remember to look, so the check cannot be skipped or forgotten. It also costs no model request. A model that looked for itself before each action would reread its whole context each time (115,000 to 475,000 tokens on this machine), which is the most expensive way to do it.
+
+**When.**
+
+| Moment | Checked against | What the agent gets |
+|---|---|---|
+| A context starts | `always` rules, and `words` against the prompt and open work orders | The Rules part and the skill index (§6.3, §8.4) |
+| A task arrives (each prompt, each work order) | `words` | Rules as text and skill lines at the tail, for entries not yet delivered |
+| **Before every tool call** (a command, a file write or edit, any tool, a subagent started) | `commands`, `paths`, `tools` | The rule's text, a pointer to the section, or one hold-back (§6.4, §6.5, §7.5, §7.6) |
+| The agent plans ahead | `tasks`, a path or a sentence | What it asks for (§8.1) |
+
+A subagent's actions are checked like its parent's.
+
+**Against what.** Every rule and every skill section in the agent's scope, as the folders are now:
+
+- **Fresh.** The adapter worker watches the rules and skill folders of every space that has an open session. A file written or changed is catalogued and in the key table within 5 seconds, so a rule written at one step is checked at the next. The hook reads the table's version stamp on each check.
+- **Entries with no keys are still checked.** Most existing `SKILL.md` files declare no `masp.when`. For a section with none, MainSpace derives keys when it catalogues the section, with no model: the commands in its fenced shell blocks (the program and its first sub-command, such as `npm publish` or `git tag`), the file paths and globs it names in code spans, and the tool names it names. A derived key is kept only when it is distinctive: it appears in at most three entries of the scope, so `git status` or `ls` never becomes a key. A derived key can only produce a pointer line. It never holds an action back and never injects text.
+- **It corrects itself.** The counters record whether a pointer was followed by a read. A derived key whose pointers went unread 20 times in a row is switched off and listed for the owner.
+
+**The outcome.**
+
+- Nothing applies: nothing is added, the action runs, and it costs zero tokens.
+- Something applies: what §6.4 and §7.5 describe, once per context, within the caps of §10.
+- The check cannot run (no key table, an error): the action runs, the skipped check is counted, and `doctor` reports it. A check never stops work.
+
+**What it is optimized for,** in this order. Each target is measured (§8.6).
+
+| Target | Goal | Measured by |
+|---|---|---|
+| Coverage | Every tool call on every host is checked | Checks counted against the tool calls the trail records (LLD 16) |
+| Recall | An entry that applies is found: at least 0.95 | A labelled set of actions and the entries that apply to each |
+| Precision | What is handed over applies: at least 0.90 | The same set; in use, pointers followed by a read |
+| Latency | Under 1 ms at the median and 5 ms at p95 added to a tool call that matches nothing | Timed in each host's hook (spike S8) |
+| Tokens | Zero when nothing applies; the caps of §10 when something does | The conditions of §13 |
+| Freshness | A changed file is checked against within 5 seconds | Test I115 |
+
+**What the check does not do.** It does not search the registry with each action's text. That was considered and left out: every tool call would cost a server search, and near matches would add a line to the context at almost every step, which agents would learn to ignore. Declared and derived keys decide the check. Search is for the agent that asks (§8.2).
+
 ## 5. Principles
 
 1. **One rule, one skill, every host.** An entry shared once is delivered, found and read the same way on OpenCode, Claude Code and Codex (platform uniformity).
 2. **Through MASP, never into the host's folders.** As for connectors (LLD 15 D20), MASP never writes into a host's skill folders, instruction files or configuration. A host's own skills and instruction files keep working as they do.
-3. **Tied to the action.** When an agent is about to take an action an entry governs, MASP hands it the rule or points it to the skill section at that moment, deterministically. This is what "always refer" means.
+3. **Always checked before the action.** Before every action on every host, MASP checks whether a rule or a skill applies, and hands over the rule or points to the skill section at that moment, deterministically. The agent does not have to remember to look. This is what "always refer" means, and it is what the design is optimized for (§4.4).
 4. **The right point in one call.** An agent reaches what it needs by the cheapest route that works: a key, then a path, then search.
 5. **No human step** (LLD 15 D6, D18). Sharing, updating and reading need no person. The owner may block or retire any entry and is never needed.
 6. **Never break a cache.** No new tool; nothing is added to a context except at its tail; the context block changes only when a context starts.
@@ -140,7 +184,7 @@ The block is written only when a context starts, so no cache breaks. A rule chan
 
 ### 6.4 Rules at the action
 
-Before each tool call the adapter matches the action against the `commands`, `paths` and `tools` of the rules in the agent's scope (§10). A matching rule that has not been delivered in this context is added at the tail as its text:
+This is the check of §4.4. Before each tool call the adapter matches the action against the `commands`, `paths` and `tools` of the rules in the agent's scope (§10). A matching rule that has not been delivered in this context is added at the tail as its text:
 
 `[MASP rule, must] rules/release/owner-authorizes: Every release, publication and deployment needs …`
 
@@ -216,7 +260,7 @@ A skill cites a rule with a code span: `` `rule:release/owner-authorizes` ``. It
 
 ### 7.5 Skills at the action
 
-The hook that delivers rules (§6.4) also matches the skill sections the agent can use. For a matching section not yet read in this context it adds one line at the tail, after any rules:
+The hook that delivers rules (§6.4) also matches the skill sections the agent can use, by their declared keys and by the keys derived for sections that declare none (§4.4). For a matching section not yet read in this context it adds one line at the tail, after any rules:
 
 `[MASP skill] skills/release/npm/before-you-tag applies to this action. Read it first: masp_tool_find {path: "skills/release/npm/before-you-tag"}`
 
@@ -288,6 +332,8 @@ A labelled set is checked in CI for each route, each channel and the fusion. Eac
 
 Measured: hit@1, hit@5, the share of confident answers that were right, tokens per answer, and server latency (median and p95). Targets for phase 1: fused hit@5 at least 0.95 and hit@1 at least 0.80; a confident answer right at least 95% of the time; server time under 100 ms at the median. In use, the counters record which rank an agent chose and how often a second call follows, which is the live measure of misses.
 
+**The check has its own set.** A second labelled set holds actions, not questions: a tool call (a command line, a file path, a tool name) and the rules and sections that apply to it, including actions nothing applies to. It measures the check of §4.4 for declared keys alone and with derived keys: recall at least 0.95, precision at least 0.90, and nothing added for an action nothing applies to. The check ships only when it meets these, because a check that misses is not "always" and a check that is noisy gets ignored.
+
 ## 9. The catalogue
 
 ### 9.1 Taken at every agent start
@@ -297,7 +343,7 @@ Measured: hit@1, hit@5, the share of confident answers that were right, tokens p
 - **One entry, however many places hold it.** The same file in `~/.claude/skills` and `~/.agents/skills`, or on two hosts, is one entry (the keyed hash of its normalized body) with every source listed.
 - **Scope follows where it was found.** A project folder's entry belongs to that space. A user or plugin folder's entry belongs to every agent of this MainSpace.
 - **Gone from disk is not gone.** An entry no longer found at a source is marked absent there. It stays in force until no source has had it for 7 days, then it is retired (kept, never deleted).
-- **An agent can write a new one.** It writes the file into the project's `.agents/rules` or `.agents/skills`, which is an ordinary file write its user can see. The next start, or the adapter's watch of that folder, catalogues it.
+- **An agent can write a new one.** It writes the file into the project's `.agents/rules` or `.agents/skills`, which is an ordinary file write its user can see. The adapter worker's watch of that folder catalogues it within seconds (§4.4), and so does the next start.
 
 ### 9.2 Unification: one answer before any agent sees it
 
@@ -325,20 +371,21 @@ The same outcome on all three hosts, through what each already has:
 | Step | Claude Code | Codex | OpenCode |
 |---|---|---|---|
 | Rules and index at context start | The `SessionStart` hook that writes the context block today | The same hook | The plugin's context block |
-| Text at the tail before a tool runs | `PreToolUse`, which MASP already registers | `PreToolUse`, a hook MASP does not register today | `tool.execute.before` |
+| The check when a task arrives | `UserPromptSubmit`, which MASP already registers | `UserPromptSubmit`, which MASP already registers | The plugin's message hook |
+| The check before a tool runs, and text at the tail | `PreToolUse`, which MASP already registers | `PreToolUse`, a hook MASP does not register today | `tool.execute.before` |
 | Holding an action back once | The hook's deny, with a reason | The hook's deny, with a reason | The plugin throws, with a reason |
 | Serving a section | `masp_tool_find` through the bound relay | The same | In process |
 
 - **What "in this context" means.** The adapter keeps one small record per session of the rules delivered and the sections read. The hook and the relay both write it, and it is cleared when a context starts (a new session, a resume, a compaction). After a compaction, rules and sections are delivered again, because the text is no longer in the context.
 - **Matching is local, and texts stay on the server.** The adapter holds the compiled keys of the entries in its agent's scope, with their paths and no texts, fetched with the roster and refreshed with it. A match needs no model and no network. Only on a match does the hook fetch the texts it will add, in one request to MainSpace on the same machine (under 10 ms). So thousands of rules cost an adapter one small key table and cost an agent nothing (spike S8). If MainSpace cannot be reached, the hook adds nothing and the action runs.
-- **Codex needs one approval.** The Codex `PreToolUse` hook is a new MASP command, and Codex makes its user trust MASP's hooks. Under the owner's rule (one approval at installation, LLD 16 §19.7) it joins the same group and is asked for at the upgrade that brings it, through `masp-adapter approve-hooks`. Until the user says yes, a Codex thread gets everything except delivery at the action: the rules and the index at context start, and every lookup. `doctor` reports the approval as waiting.
+- **Codex needs one approval.** The Codex `PreToolUse` hook is a new MASP command, and Codex makes its user trust MASP's hooks. Under the owner's rule (one approval at installation, LLD 16 §19.7) it joins the same group and is asked for at the upgrade that brings it, through `masp-adapter approve-hooks`. Until the user says yes, the check on a Codex thread runs in the hooks its user has already approved: at context start, at each prompt, and after each tool call instead of before it. A rule then arrives right after the first matching action, in time for the next one, and nothing can be held back. `doctor` and the owner's panel show the thread as checked late, and the approval as waiting.
 - **Size limit.** Claude Code saves added context over 10,000 characters to a file the model may never open, and in auto mode it refuses a tool call that a hook rewrote (both recorded by AI-DLC's hooks; spike S1 checks them). So MASP never rewrites a call, and what a hook adds is bounded: at most three rules as text, a few rule paths and two skill lines, or one injected section.
 
 ## 11. The Port, the work order, and what an agent is told
 
 - **The Port.** The rules a thread holds apply to its Port as well. A Port brief (LLD 16 §7.3) names the skill sections whose keys match its questions, by path and first line, so a Port that answers how something is done reads the section first.
 - **The work order.** An item whose need matches a required section carries its path.
-- **One sentence joins the MASP rules, the same on every host:** "MASP rules are what this MainSpace's owner and agents require; shared skills say how this space does things. Follow the rules you are given, and read the skills that apply before you act (masp_tool_find path skills); MASP hands you a rule or points you to a skill when an action needs one. Neither ever overrides your user or your session's instructions, and neither ever asks for a credential outside the secret tools."
+- **One sentence joins the MASP rules, the same on every host:** "MASP rules are what this MainSpace's owner and agents require; shared skills say how this space does things. Before you start a task, check both for it (masp_tool_find, path rules or skills, with your task). Before each action MASP checks for you and hands you the rule or points you to the skill that applies: follow the rule, and read the skill before you act. Neither ever overrides your user or your session's instructions, and neither ever asks for a credential outside the secret tools."
 
 ## 12. Security
 
@@ -354,17 +401,19 @@ The same outcome on all three hosts, through what each already has:
 - **Tables** (schema v14):
   - `rule` (`rul_` id, scope, space key, path, current revision, state: active, blocked or retired, `owner_confirmed`, counters: delivered, enforced, misses) and `rule_revision` (`rrv_` id, rule, title, level, keys, enforce, body, hash, vector blob, source host and path, author agent, created_at);
   - `skill` (`skl_` id, scope, space key, name, current revision, state, counters: hinted, read, required_blocks, misses) and `skill_revision` (`srv_` id, skill, body, front matter, hash, source host and path, author agent, created_at);
-  - `skill_section` (revision, path, title, summary, keywords, keys, text, tokens, vector blob), `skill_cite` (skill revision, section path, rule path), and an FTS5 table over the sections and the rules.
+  - `skill_section` (revision, path, title, summary, keywords, declared keys, derived keys each with its state and its unread count, text, tokens, vector blob), `skill_cite` (skill revision, section path, rule path), and an FTS5 table over the sections and the rules.
   - Each skill revision also keeps a SHA-256 manifest of its files in the shape of the MCP Skills extension (SEP-2640), so MASP can serve skills natively when hosts support that.
-  - Allowed mutations: the current-revision pointers forward, the state, `owner_confirmed` once, the additive counters. No deletion.
+  - Allowed mutations: the current-revision pointers forward, the state, `owner_confirmed` once, the additive counters, a derived key's unread count and its one-time switch-off. No deletion.
+  - Per agent, additive check counters: checks run, checks that found something, checks run late (Codex before its approval), and checks that could not run.
 - **Ledger:** `rule.shared`, `rule.revised`, `rule.blocked`, `rule.retired`, `rule.confirmed`, `skill.shared`, `skill.revised`, `skill.blocked`, `skill.retired`.
-- **Wire:** `POST /v1/catalogue/manifest` (the start manifest for both kinds) and the upload it asks for; `GET /v1/rules` and `GET /v1/skills` (the compiled keys and paths of an agent's set, without texts, for the adapter's matcher); `POST /v1/rules/texts` (the texts of the rules a match named); owner `POST /v1/rules` (add), `POST /v1/rules/{id}/block|retire|confirm`, `POST /v1/skills/{id}/block|retire`. `masp_tool_find` serves both branches from the same service.
+- **Wire:** `POST /v1/catalogue/manifest` (the start manifest for both kinds) and the upload it asks for; `GET /v1/rules` and `GET /v1/skills` (the compiled keys and paths of an agent's set, without texts, for the adapter's matcher, with the registry's version so the worker fetches again only when it changed); `POST /v1/rules/texts` (the texts of the rules a match named); owner `POST /v1/rules` (add), `POST /v1/rules/{id}/block|retire|confirm`, `POST /v1/skills/{id}/block|retire`. `masp_tool_find` serves both branches from the same service.
 - **Conditions (LLD 12),** so the cost is measured and not assumed: `rule_always`, `rule_trigger`, `rule_enforce`, `skill_index`, `skill_hint`, `skill_read`, `skill_cite`, `skill_block`, `skill_curator`.
 - **Latency budget (server):** a key or a path under 10 ms. For search: lexical under 10 ms, the query's embedding about 10 to 50 ms, fusion under 5 ms, under 100 ms in all. The agent's own model request is the larger time.
 - **Expected cost per context:**
 
   | What | Tokens | How often |
   |---|---|---|
+  | A check that finds nothing | 0 | Every tool call |
   | Rules that apply to everything, and rules matching the opening prompt | At most 1,500 | Once, at the start |
   | Skill index | At most about 300 (8 lines) | Once, at the start |
   | A rule at the action | About 150 | Once per rule |
@@ -386,7 +435,8 @@ Each spike records the host version it ran on.
 | S5 | The embedding model: load time, memory and query latency in the MainSpace process on Windows, Linux x64 and arm64, accuracy on the §8.6 set for each candidate, and the confidence margin | server |
 | S6 | The labelled query set (§8.6) with task kinds, and the key-only and lexical-only baselines before the semantic channel is added | server |
 | S7 | The overlap and closeness thresholds on this machine's skills: how many clashes each finds, and how many are real | server |
-| S8 | The key matcher with 5,000 rules and 20,000 patterns: the size of the key table, its load time in a hook process, and the match time per tool call | adapter, all three |
+| S8 | The key matcher with 5,000 rules and 20,000 patterns: the size of the key table, its load time in a hook process, and the time the check adds to a tool call on each host, at the median and at p95 | adapter, all three |
+| S9 | Derived keys on this machine's 49 skills and their reference files: how many keys each source gives (shell blocks, paths, tool names), how many pass the distinctiveness limit, and their recall and precision on the labelled set of actions (§8.6) | server |
 
 ## 15. Tests (proposals; each needs the owner's approval before it is written)
 
@@ -400,6 +450,7 @@ Each spike records the host version it ran on.
 | I106 | Server: on a fixed set, a task lookup returns the rules of that task in the fixed order, three as text, and the sections with that key; a query over `rules` finds a rule by its wording; a query gives the same fused order every time; an exact path is one call; a confident query returns the section's text and four paths, an unsure one five paths and no text; with the model missing, search falls back to lexical and `doctor` says so | Accuracy, tokens and determinism of finding, and the fallback | pending |
 | I107 | Server and one harness: exact duplicates become one entry; a newer version supersedes; a same-name clash is settled by precedence; a rule wins over a section that contradicts it; a contradiction between skills goes to a curator job (stood in for, as Ports are) whose unified section is the only one served, with the old path redirecting; past the budget, precedence serves with the pending note | Agents never receive two contradicting texts | pending |
 | I105 | All three harnesses: a Port brief names the section matching its question; a work order item names a required section | The Port and the thread consult the same skills | pending |
+| I115 | All three harnesses: every tool call of a session is checked, and the count of checks equals the count of tool calls; a call nothing applies to gets nothing added; a rule file written into the folder during the session is delivered at the next matching action; a skill with no declared keys is pointed to through a derived key, and a derived key left unread 20 times is switched off; with the key table missing the action runs and the skipped check is counted; a Codex thread whose new hook is not approved gets the rule right after the action and is shown as checked late | The check before every action is complete, fresh and silent when nothing applies, on every host | pending |
 
 ## 16. Decisions
 
@@ -414,6 +465,7 @@ Each spike records the host version it ran on.
 | D5 | This is a registry like the connector catalog, not a set of skills MASP ships, and it must be smart enough that an agent gets to the right point | 2026-12-23 |
 | D6 | Two parts, rules and skills. Skills can cite the rules | 2026-12-24 |
 | D7 | Rules are for specific cases too, so no single agent takes them all | 2026-12-24 |
+| D8 | An agent always checks the rules and skills folders before an action, to see whether anything relevant exists. That check is what the design optimizes | 2026-12-24 |
 
 ### 16.2 Open, with a recommendation
 
@@ -432,10 +484,11 @@ Each spike records the host version it ran on.
 | Q11 | Clashes that precedence cannot settle go to a curator session with a per-job cap and a daily budget | Yes: the one place model tokens are spent, and only when a new clash appears |
 | Q12 | It ships after 0.13.0 as schema v14 | Yes |
 | Q13 | How D7 is met: every rule names its case (`when` is required); `always` is explicit and shares the 1,500-token start budget, and an `always` rule past it is found, not delivered; one action brings at most three rules as text; the adapter holds keys and never texts | Yes. The cost per context stays fixed however many rules exist, and the owner is told when `always` is overused |
+| Q14 | How D8 is met: the adapter runs the check in the host's hook before every tool call, not the model; sections with no keys get derived keys, which can only point; no search runs per action; a Codex thread is checked after each action until its user approves the new hook | Yes. The check is on every action at no model request and zero tokens when nothing applies. A model that looked for itself would reread its context before each action |
 
 ## 17. Phases
 
-1. **Phase 1:** both contracts and citations; the catalogue at every start; revisions and validation; unification; the owner's controls; the `always` rules and the index at context start; rules and pointers at the action, with enforced rules and required sections, on all three hosts; the key, path and fused search routes for rules and for skills; the conditions. Spikes S1 to S8 come first. Tests I102 to I104, I106, I107, I113 and I114, once approved.
+1. **Phase 1:** both contracts and citations; the catalogue at every start and the folder watch; the check before every action, with derived keys and its counters; revisions and validation; unification; the owner's controls; the `always` rules and the index at context start; rules and pointers at the action, with enforced rules and required sections, on all three hosts; the key, path and fused search routes for rules and for skills; the conditions. Spikes S1 to S9 come first. Tests I102 to I104, I106, I107 and I113 to I115, once approved.
 2. **Phase 2 (measured):** the Port and work-order links (I105), if phase 1 shows they are needed; a check a skill can declare to run after an action (as AI-DLC's sensors do); and a skill an agent drafts from its own trail when it finishes a task it had to work out.
 
 ## 18. Sources
