@@ -47,6 +47,73 @@ export interface RuleRevisionRow {
   confirmed_at: number | null
 }
 
+export type SkillRevisionState = "current" | "superseded" | "failed" | "waiting" | "reverted"
+
+export interface SkillRow {
+  id: string
+  scope: LibraryScope
+  space_key: string
+  name: string
+  // Its place under `skills/`: the ideas above it, then its own name (§7.3).
+  path: string
+  current_revision: string | null
+  state: RuleState
+  hinted: number
+  read: number
+  required_blocks: number
+  misses: number
+  created_at: number
+  updated_at: number
+}
+
+export interface SkillRevisionRow {
+  id: string
+  skill_id: string
+  // The revision this one was written from. A commit that follows anything but the current revision was changed apart.
+  follows: string | null
+  description: string
+  // JSON of the skill's `masp` block.
+  front_matter: string
+  body: string
+  hash: string
+  source_host: string | null
+  source_path: string | null
+  author_agent: string | null
+  // Why MASP's part of the regression check failed, or what a waiting revision waits for.
+  regression: string | null
+  state: SkillRevisionState
+  created_at: number
+}
+
+export interface SkillSectionRow {
+  revision_id: string
+  path: string
+  file: string
+  title: string
+  level: number
+  summary: string
+  keys: string | null
+  derived: string
+  required: number
+  inject: number
+  text: string
+  tokens: number
+}
+
+export interface CiteRow {
+  from_kind: "rule" | "skill"
+  from_revision: string
+  from_section: string
+  to_kind: "rule" | "skill" | "file"
+  to_path: string
+  to_id: string | null
+  state: "resolved" | "waiting" | "broken"
+}
+
+export interface FtsRow { kind: "skill" | "section"; entry_id: string; revision_id: string; section: string; path: string; title: string; keywords: string; summary: string; body: string }
+
+export interface FtsHit { kind: "skill" | "section"; entry_id: string; section: string; path: string; title: string; summary: string; score: number }
+
 export interface LibraryRepository {
   insertRule(row: RuleRow): void
   getRule(id: string): RuleRow | undefined
@@ -64,4 +131,26 @@ export interface LibraryRepository {
   setRuleState(ruleID: string, state: RuleState, now: number): void
   // The rules in force for an Agent of one space: active, confirmed, of that space or of every space.
   rulesInForce(spaceKey: string): { rule: RuleRow; revision: RuleRevisionRow }[]
+
+  insertSkill(row: SkillRow): void
+  getSkill(id: string): SkillRow | undefined
+  findSkill(scope: LibraryScope, spaceKey: string, name: string): SkillRow | undefined
+  // The skills an Agent of one space can use: active, with a current revision, its space's first.
+  skillsInForce(spaceKey: string): SkillRow[]
+  insertSkillRevision(row: SkillRevisionRow): void
+  getSkillRevision(id: string): SkillRevisionRow | undefined
+  // The newest revision of each skill that waits for something it cites.
+  waitingSkillRevisions(): SkillRevisionRow[]
+  setSkillRevisionState(id: string, state: SkillRevisionState, regression: string | null): void
+  // Makes one revision current: the one before it becomes `superseded` and the skill points to the new one.
+  setSkillCurrent(skillID: string, revisionID: string, now: number): void
+  insertSkillSections(rows: SkillSectionRow[]): void
+  skillSections(revisionID: string): SkillSectionRow[]
+  insertCites(rows: CiteRow[]): void
+  citesFrom(revisionID: string): CiteRow[]
+  resolveCite(row: CiteRow): void
+  insertFts(rows: FtsRow[]): void
+  // Lexical search over the current revisions of the skills one space can use, best first.
+  searchFts(spaceKey: string, match: string, limit: number): FtsHit[]
+  insertConflict(row: { id: string; a_kind: string; a_id: string; b_kind: string; b_id: string; found: "marked" | "met"; now: number }): void
 }

@@ -28,9 +28,9 @@ Use `:memory:` through service unit tests, or directly for `linkWaitingChildren`
 
 ## Schema v14 (LLD 17, common rules and skills; being built, not released)
 
-Additive (`migrateV14`), new tables only: `rule` and `rule_revision`; `skill`, `skill_revision`, `skill_section`, `skill_idea` and `skill_place`; `registry_cite`, `registry_conflict`, and the FTS5 table `registry_fts` (porter stemming). The row types and the store's contract for them are in `library.ts` (`LibraryRepository`, which `Repository` extends). So far only the rule methods exist; the skill, citation, conflict and search tables are created and not yet written.
+Additive (`migrateV14`), new tables only: `rule` and `rule_revision`; `skill`, `skill_revision`, `skill_section`, `skill_idea` and `skill_place`; `registry_cite`, `registry_conflict`, and the FTS5 table `registry_fts` (porter stemming). The row types and the store's contract for them are in `library.ts` (`LibraryRepository`, which `Repository` extends). The rule and skill methods exist, with citations, a conflict row for a skill changed apart, and the lexical index. `skill_idea` and `skill_place` are created and not yet written, and no vector is stored yet.
 
-Allowed UPDATEs: a rule revision's state (`proposed` to `confirmed` once with who confirmed it and who carried the answer, and `proposed` or `confirmed` to `superseded`), the rule's pointer to its confirmed revision, and the rule's state (`active` and `blocked` either way, `retired` for good). No deletion: every revision is kept.
+Allowed UPDATEs: a rule revision's state (`proposed` to `confirmed` once with who confirmed it and who carried the answer, and `proposed` or `confirmed` to `superseded`), the rule's pointer to its confirmed revision, and the rule's state (`active` and `blocked` either way, `retired` for good). For a skill: a revision's state (`waiting` to `current` or `failed`, `current` to `superseded`) with its `regression` note, the skill's pointer to its current revision, and a citation's `to_id` and state when it resolves. No deletion: every revision is kept, and the rows an earlier revision put in `registry_fts` stay there and are left out of a search by the join on the current revision.
 
 ## Schema v13 (LLD 16, the MASP Port)
 

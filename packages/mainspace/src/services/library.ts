@@ -1,9 +1,9 @@
 import { ENTRY_PATH, ID_PREFIX, LOCAL_PRINCIPAL_ID, uuidv7, type RuleKeys } from "@masp/shared"
 import { sha256hex } from "../crypto.js"
-import type { LibraryScope, RuleRevisionRow, RuleRow } from "../db/library.js"
+import type { CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, SkillRevisionRow, SkillRow, SkillSectionRow } from "../db/library.js"
 import type { Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import { parseRuleFile } from "./libraryParse.js"
+import { cutSections, normalizeText, parseRuleFile, parseSkillFile, slugOf, type Section } from "./libraryParse.js"
 
 // LLD 17: the registry of rules and skills in MainSpace. This file holds what happens to a rule: a rule file that is new
 // or changed is a proposal that binds nobody, and it takes force only when the owner confirms it, by hand or through
@@ -18,6 +18,17 @@ export type RuleSource = { scope: LibraryScope; space_key?: string; path: string
 export type ProposeOutcome =
   | { outcome: "refused"; reason: string }
   | { outcome: "proposed" | "waiting" | "unchanged"; rule_id: string; revision_id: string }
+
+// A skill folder as it was found: its SKILL.md and the Markdown files beside it. `follows` is the revision the writer
+// started from; a commit that follows anything but the current revision was changed apart (§9.5).
+export type SkillSource = { scope: LibraryScope; space_key?: string; text: string; files?: { path: string; text: string }[]; follows?: string; allow_loosening?: boolean; source_host?: string; source_path?: string; author_agent?: string }
+
+export type SkillOutcome =
+  | { outcome: "refused"; reason: string }
+  | { outcome: "current" | "unchanged"; skill_id: string; revision_id: string }
+  | { outcome: "waiting" | "failed" | "conflict"; skill_id: string; revision_id: string; reason: string }
+
+type Self = { id: string; path: string; sections: Set<string>; files: Set<string> }
 
 // A rule as an Agent is given it.
 export type RuleInForce = {
@@ -95,6 +106,7 @@ export class LibraryService {
       if (!proposal || (by.revision_id && by.revision_id !== proposal.id)) throw new LibraryError("NOTHING_TO_CONFIRM", "no proposal of this rule waits, or a newer one replaced the one named")
       this.repo.confirmRuleRevision(ruleID, proposal.id, LOCAL_PRINCIPAL_ID, by.carried_by ?? null, now)
       this.ledger.append({ type: "rule.confirmed", actor: LOCAL_PRINCIPAL_ID, subject_kind: "rule", subject_id: ruleID, payload: { path: rule.path, revision: proposal.id, carried_by: by.carried_by ?? null, replaced: rule.confirmed_revision }, now })
+      this.recheckWaiting()
       return this.repo.getRuleRevision(proposal.id)!
     })
   }
@@ -132,5 +144,180 @@ export class LibraryService {
       id: rule.id, path: `rules/${rule.path}`, scope: rule.scope, title: revision.title, when: JSON.parse(revision.keys) as RuleInForce["when"],
       verify: revision.verify, enforce: revision.enforce === 1, settles: revision.settles ? (JSON.parse(revision.settles) as string[]) : null, holds: revision.holds, text: revision.body, revision: revision.id,
     }))
+  }
+
+  // Where a citation leads, as the registry is now (§7.4). A space entry may cite an entry of every space; an entry of
+  // every space finds only entries of every space, so its citation of a space entry never resolves.
+  private resolve(kind: CiteRow["to_kind"], path: string, scope: LibraryScope, spaceKey: string, self: Self): string | null {
+    if (kind === "file") return self.files.has(path) ? self.id : null
+    if (kind === "rule") {
+      const inForce = (rule: RuleRow | undefined) => (rule?.confirmed_revision && rule.state === "active" ? rule.id : null)
+      return (scope === "space" ? inForce(this.repo.findRule("space", spaceKey, path)) : null) ?? inForce(this.repo.findRule("all", "", path))
+    }
+    const under = (base: string) => (path === base ? "" : path.startsWith(`${base}/`) ? path.slice(base.length + 1) : undefined)
+    const mine = under(self.path)
+    if (mine !== undefined) return mine === "" || self.sections.has(mine) ? self.id : null
+    for (const skill of this.repo.skillsInForce(scope === "space" ? spaceKey : "")) {
+      const rest = under(skill.path)
+      if (rest === undefined || skill.id === self.id) continue
+      if (rest === "" || this.repo.skillSections(skill.current_revision!).some((s) => s.path === rest)) return skill.id
+    }
+    return null
+  }
+
+  // MASP's part of the regression check (§7.7): what a program can see of a change that would loosen a skill.
+  private regression(current: SkillRevisionRow, masp: { update?: string[] | undefined; required?: boolean | undefined }, body: string, sections: (Section & { file: string })[]): string[] {
+    const reasons: string[] = []
+    const before = JSON.parse(current.front_matter) as { update?: string[]; required?: boolean }
+    const dropped = (before.update ?? []).filter((u) => !(masp.update ?? []).includes(u))
+    if (dropped.length) reasons.push(`it drops an update rule: ${dropped.join(", ")}`)
+    if (before.required && !masp.required) reasons.push("it drops the skill's required mark")
+    const now = new Map(sections.map((s) => [s.path, s]))
+    for (const old of this.repo.skillSections(current.id)) {
+      if (old.required && now.has(old.path) && !now.get(old.path)!.required) reasons.push(`it drops the required mark of "${old.path || "the opening section"}"`)
+    }
+    for (const cite of this.repo.citesFrom(current.id)) {
+      const section = now.get(cite.from_section)
+      if (cite.to_kind === "rule" && section && !section.cites.some((c) => c.kind === "rule" && c.path === cite.to_path)) reasons.push(`it drops the rule ${cite.to_path} that "${cite.from_section || "the opening section"}" cites`)
+    }
+    if (body.length * 2 < current.body.length) reasons.push("it removes more than half of the skill's text")
+    return reasons
+  }
+
+  // A skill folder becomes one revision, all of it or none of it (§9.5): the revision, its sections, what they cite and
+  // their search rows are written together, with the pointer that makes it current and the ledger event. A file that
+  // does not validate stores nothing. A change that fails MASP's part of the regression check, or that was changed apart
+  // from the current revision, is kept as a failed revision and the current one stays (§7.7, §9.3).
+  commitSkill(source: SkillSource): SkillOutcome {
+    const spaceKey = source.scope === "space" ? source.space_key ?? "" : ""
+    if (source.scope === "space" && !spaceKey) throw new LibraryError("INVALID_PATH", "a space skill names its space")
+    const parsed = parseSkillFile(source.text)
+    if (!parsed.ok) return { outcome: "refused", reason: parsed.reason }
+    const { name, description, masp, body } = parsed.value
+    const sections: (Section & { file: string })[] = parsed.value.sections.map((s) => ({ ...s, file: "SKILL.md" }))
+    const files = [...(source.files ?? [])].map((file) => ({ path: file.path.replace(/\\/g, "/").replace(/^\.\//, ""), text: normalizeText(file.text) })).filter((file) => /\.md$/i.test(file.path)).sort((a, b) => (a.path < b.path ? -1 : 1))
+    for (const file of files) {
+      const cut = cutSections(file.text)
+      if (!cut.ok) return { outcome: "refused", reason: `${file.path}: ${cut.reason}` }
+      const base = file.path.replace(/\.md$/i, "").split("/").map(slugOf).join("/")
+      for (const s of cut.value) sections.push({ ...s, path: s.path ? `${base}/${s.path}` : base, file: file.path })
+    }
+    const paths = new Set<string>()
+    for (const s of sections) {
+      if (paths.has(s.path)) return { outcome: "refused", reason: `two sections have the same place: "${s.path}"` }
+      paths.add(s.path)
+    }
+    const hash = `sha256:${sha256hex(JSON.stringify(canonical({ name, description, masp })) + "\n" + body + files.map((file) => `\n${file.path}\n${file.text}`).join(""))}`
+    const now = this.now()
+    return this.repo.transaction((): SkillOutcome => {
+      let skill = this.repo.findSkill(source.scope, spaceKey, name)
+      if (skill?.state === "retired") throw new LibraryError("RETIRED", "this skill was retired by the owner")
+      const fresh = !skill
+      if (!skill) {
+        skill = { id: ID_PREFIX.skill + uuidv7(now), scope: source.scope, space_key: spaceKey, name, path: masp.path ?? name, current_revision: null, state: "active", hinted: 0, read: 0, required_blocks: 0, misses: 0, created_at: now, updated_at: now }
+        this.repo.insertSkill(skill)
+      }
+      const current = skill.current_revision ? this.repo.getSkillRevision(skill.current_revision) : undefined
+      if (current?.hash === hash) return { outcome: "unchanged", skill_id: skill.id, revision_id: current.id }
+      const revision: SkillRevisionRow = {
+        id: ID_PREFIX.skillRevision + uuidv7(now), skill_id: skill.id, follows: source.follows ?? current?.id ?? null, description, front_matter: JSON.stringify(masp), body, hash,
+        source_host: source.source_host ?? null, source_path: source.source_path ?? null, author_agent: source.author_agent ?? null, regression: null, state: "waiting", created_at: now,
+      }
+      const actor = source.author_agent ?? LOCAL_PRINCIPAL_ID
+      if (current && source.follows !== undefined && source.follows !== current.id) {
+        const reason = "it was changed apart from the current revision: another change came first"
+        this.repo.insertSkillRevision({ ...revision, state: "failed", regression: reason })
+        this.repo.insertConflict({ id: ID_PREFIX.registryConflict + uuidv7(now), a_kind: "skill_revision", a_id: current.id, b_kind: "skill_revision", b_id: revision.id, found: "met", now })
+        this.ledger.append({ type: "conflict.found", actor, subject_kind: "skill", subject_id: skill.id, payload: { name, current: current.id, apart: revision.id }, now })
+        return { outcome: "conflict", skill_id: skill.id, revision_id: revision.id, reason }
+      }
+      const failed = current && !source.allow_loosening ? this.regression(current, masp, body, sections) : []
+      if (failed.length) {
+        const reason = failed.join("; ")
+        this.repo.insertSkillRevision({ ...revision, state: "failed", regression: reason })
+        this.ledger.append({ type: "skill.refused", actor, subject_kind: "skill", subject_id: skill.id, payload: { name, revision: revision.id, reason }, now })
+        return { outcome: "failed", skill_id: skill.id, revision_id: revision.id, reason }
+      }
+      const self: Self = { id: skill.id, path: skill.path, sections: paths, files: new Set(files.map((file) => file.path)) }
+      const cites: CiteRow[] = []
+      const cite = (section: string, kind: CiteRow["to_kind"], path: string) => {
+        if (cites.some((c) => c.from_section === section && c.to_kind === kind && c.to_path === path)) return
+        const to = this.resolve(kind, path, source.scope, spaceKey, self)
+        cites.push({ from_kind: "skill", from_revision: revision.id, from_section: section, to_kind: kind, to_path: path, to_id: to, state: to ? "resolved" : "waiting" })
+      }
+      for (const rule of masp.update ?? []) cite("", "rule", rule.slice("rule:".length))
+      for (const s of sections) for (const c of s.cites) cite(s.path, c.kind, c.path)
+      const missing = cites.filter((c) => c.state === "waiting").map((c) => `${c.to_kind}:${c.to_path}`)
+      const waits = missing.length ? `it cites what MASP does not hold yet: ${[...new Set(missing)].join(", ")}` : null
+      this.repo.insertSkillRevision({ ...revision, regression: waits })
+      this.repo.insertSkillSections(sections.map((s): SkillSectionRow => ({ revision_id: revision.id, path: s.path, file: s.file, title: s.title, level: s.level, summary: s.summary, keys: s.keys ? JSON.stringify(s.keys) : null, derived: JSON.stringify(s.derived), required: s.required ? 1 : 0, inject: s.inject ? 1 : 0, text: s.text, tokens: s.tokens })))
+      this.repo.insertCites(cites)
+      const keywords = (masp.keywords ?? []).join(" ")
+      const base = `skills/${skill.path}`
+      this.repo.insertFts([
+        { kind: "skill", entry_id: skill.id, revision_id: revision.id, section: "", path: base, title: name, keywords, summary: description, body: sections.map((s) => s.title).join("\n") },
+        ...sections.map((s): FtsRow => ({ kind: "section", entry_id: skill.id, revision_id: revision.id, section: s.path, path: s.path ? `${base}/${s.path}` : base, title: s.title, keywords, summary: s.summary, body: s.text })),
+      ])
+      if (waits) return { outcome: "waiting", skill_id: skill.id, revision_id: revision.id, reason: waits }
+      this.repo.setSkillCurrent(skill.id, revision.id, now)
+      this.ledger.append({ type: fresh ? "skill.shared" : "skill.revised", actor, subject_kind: "skill", subject_id: skill.id, payload: { name, path: skill.path, scope: source.scope, revision: revision.id, sections: sections.length }, now })
+      this.recheckWaiting()
+      return { outcome: "current", skill_id: skill.id, revision_id: revision.id }
+    })
+  }
+
+  // A revision that waits for what it cites becomes current the moment that arrives (§7.4). Run after every write that
+  // can make a citation resolve; it goes round again while it makes something current, because that can resolve more.
+  recheckWaiting(): number {
+    let made = 0
+    for (let again = true; again;) {
+      again = false
+      for (const revision of this.repo.waitingSkillRevisions()) {
+        const skill = this.repo.getSkill(revision.skill_id)
+        if (!skill || skill.state !== "active") continue
+        const sections = this.repo.skillSections(revision.id)
+        const self: Self = { id: skill.id, path: skill.path, sections: new Set(sections.map((s) => s.path)), files: new Set(sections.map((s) => s.file)) }
+        let open = 0
+        for (const cite of this.repo.citesFrom(revision.id)) {
+          if (cite.state !== "waiting") continue
+          const to = this.resolve(cite.to_kind, cite.to_path, skill.scope, skill.space_key, self)
+          if (to) this.repo.resolveCite({ ...cite, to_id: to, state: "resolved" })
+          else open++
+        }
+        if (open) continue
+        const now = this.now()
+        if (skill.current_revision && revision.follows !== skill.current_revision) {
+          this.repo.setSkillRevisionState(revision.id, "failed", "it was changed apart from the current revision: another change came first")
+          continue
+        }
+        this.repo.setSkillCurrent(skill.id, revision.id, now)
+        this.ledger.append({ type: skill.current_revision ? "skill.revised" : "skill.shared", actor: revision.author_agent ?? LOCAL_PRINCIPAL_ID, subject_kind: "skill", subject_id: skill.id, payload: { name: skill.name, path: skill.path, scope: skill.scope, revision: revision.id, sections: sections.length }, now })
+        made++
+        again = true
+      }
+    }
+    return made
+  }
+
+  skillsFor(spaceKey: string): SkillRow[] {
+    return this.repo.skillsInForce(spaceKey)
+  }
+
+  // One section of a skill's current revision, by its place in the tree (`skills/release/npm/before-you-tag`).
+  readSection(spaceKey: string, treePath: string): { skill: SkillRow; section: SkillSectionRow } | undefined {
+    for (const skill of this.repo.skillsInForce(spaceKey)) {
+      const base = `skills/${skill.path}`
+      if (treePath !== base && !treePath.startsWith(`${base}/`)) continue
+      const section = this.repo.skillSections(skill.current_revision!).find((s) => s.path === treePath.slice(base.length + 1))
+      if (section) return { skill, section }
+    }
+    return undefined
+  }
+
+  // The lexical channel of search (§8.2): the words of the query, any of them, ranked by BM25 with the path and the
+  // title weighing most. The same entries and the same query always give the same order.
+  searchLexical(spaceKey: string, query: string, limit = 10): FtsHit[] {
+    const words = [...new Set(query.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? [])].slice(0, 12)
+    return words.length ? this.repo.searchFts(spaceKey, words.map((w) => `"${w}"`).join(" OR "), limit) : []
   }
 }
