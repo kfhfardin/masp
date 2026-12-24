@@ -1,9 +1,9 @@
-import { ENTRY_PATH, ID_PREFIX, LOCAL_PRINCIPAL_ID, uuidv7, type RuleKeys } from "@masp/shared"
+import { ENTRY_PATH, ID_PREFIX, LOCAL_PRINCIPAL_ID, REGISTRY_LIMITS, uuidv7, type KeyTable, type RuleKeyEntry, type RuleKeys, type SectionKeyEntry, type SkillKeys, type SkillMasp } from "@masp/shared"
 import { sha256hex } from "../crypto.js"
 import type { CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, SkillRevisionRow, SkillRow, SkillSectionRow } from "../db/library.js"
 import type { Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import { cutSections, normalizeText, parseRuleFile, parseSkillFile, slugOf, type Section } from "./libraryParse.js"
+import { cutSections, normalizeText, parseRuleFile, parseSkillFile, slugOf, type DerivedKeys, type Section } from "./libraryParse.js"
 
 // LLD 17: the registry of rules and skills in MainSpace. This file holds what happens to a rule: a rule file that is new
 // or changed is a proposal that binds nobody, and it takes force only when the owner confirms it, by hand or through
@@ -140,7 +140,9 @@ export class LibraryService {
 
   // The rules that bind an Agent of one space: its space's first, then every space's, each by its path.
   rulesFor(spaceKey: string): RuleInForce[] {
-    return this.repo.rulesInForce(spaceKey).map(({ rule, revision }) => ({
+    const all = this.repo.rulesInForce(spaceKey)
+    const own = new Set(all.filter((r) => r.rule.scope === "space").map((r) => r.rule.path))
+    return all.filter((r) => r.rule.scope === "space" || !own.has(r.rule.path)).map(({ rule, revision }) => ({
       id: rule.id, path: `rules/${rule.path}`, scope: rule.scope, title: revision.title, when: JSON.parse(revision.keys) as RuleInForce["when"],
       verify: revision.verify, enforce: revision.enforce === 1, settles: revision.settles ? (JSON.parse(revision.settles) as string[]) : null, holds: revision.holds, text: revision.body, revision: revision.id,
     }))
@@ -299,13 +301,66 @@ export class LibraryService {
     return made
   }
 
+  // A space's own skill wins over the skill of every space with the same name, as a host's project skill wins over its
+  // user skill (§7.2).
   skillsFor(spaceKey: string): SkillRow[] {
-    return this.repo.skillsInForce(spaceKey)
+    const all = this.repo.skillsInForce(spaceKey)
+    const own = new Set(all.filter((s) => s.scope === "space").map((s) => s.name))
+    return all.filter((s) => s.scope === "space" || !own.has(s.name))
+  }
+
+  // What an adapter holds to run the check (§4.4, §10): the keys of every entry its Agent can use, with their paths and
+  // no texts. A section that declares no keys gets the derived ones that are distinctive, which only point. The version
+  // is a stamp of the table itself, so an adapter fetches it again only when something in it changed.
+  keyTable(spaceKey: string): KeyTable {
+    const rules = this.rulesFor(spaceKey).map((r): RuleKeyEntry => ({ id: r.id, path: r.path, scope: r.scope, when: r.when, enforce: r.enforce, verify: r.verify, ...(r.settles ? { settles: r.settles } : {}), ...(r.holds ? { holds: r.holds } : {}) }))
+    const sections: SectionKeyEntry[] = []
+    const derived: { entry: SectionKeyEntry; keys: DerivedKeys }[] = []
+    const carriers = new Map<string, Set<string>>()
+    for (const skill of this.skillsFor(spaceKey)) {
+      const revision = this.repo.getSkillRevision(skill.current_revision!)!
+      const masp = JSON.parse(revision.front_matter) as SkillMasp
+      const base = `skills/${skill.path}`
+      const entry = (path: string, keys: SkillKeys, more: Partial<SectionKeyEntry> = {}): SectionKeyEntry => ({ skill: skill.id, path, scope: skill.scope, keys, derived: false, required: false, inject: false, ...more })
+      if (masp.when) sections.push(entry(base, masp.when, { required: masp.required === true }))
+      for (const s of this.repo.skillSections(revision.id)) {
+        const path = s.path ? `${base}/${s.path}` : base
+        if (s.keys) { sections.push(entry(path, JSON.parse(s.keys) as SkillKeys, { required: s.required === 1, inject: s.inject === 1 })); continue }
+        const keys = JSON.parse(s.derived) as DerivedKeys
+        derived.push({ entry: entry(path, {}, { derived: true }), keys })
+        for (const kind of ["commands", "paths", "tools"] as const) for (const p of keys[kind]) {
+          const key = `${kind}:${p}`
+          carriers.set(key, (carriers.get(key) ?? new Set()).add(skill.id))
+        }
+      }
+    }
+    for (const { entry, keys } of derived) {
+      const kept: SkillKeys = {}
+      for (const kind of ["commands", "paths", "tools"] as const) {
+        const distinctive = keys[kind].filter((p) => carriers.get(`${kind}:${p}`)!.size <= REGISTRY_LIMITS.derivedSkills)
+        if (distinctive.length) kept[kind] = distinctive
+      }
+      if (Object.keys(kept).length) sections.push({ ...entry, keys: kept })
+    }
+    const body = { rules, sections }
+    return { version: sha256hex(JSON.stringify(body)).slice(0, 16), ...body }
+  }
+
+  // The texts a check asked for, fetched at the moment of the match so a stale key never delivers a stale text (§9.5):
+  // a rule's text by its path, and a section's for `inject`. Only what the Agent's space can see, and a few at a time.
+  texts(spaceKey: string, paths: readonly string[]): Record<string, string> {
+    const out: Record<string, string> = {}
+    const rules = new Map(this.rulesFor(spaceKey).map((r) => [r.path, r.text]))
+    for (const path of paths.slice(0, REGISTRY_LIMITS.textsPerRequest)) {
+      const text = path.startsWith("rules/") ? rules.get(path) : this.readSection(spaceKey, path)?.section.text
+      if (text !== undefined) out[path] = text
+    }
+    return out
   }
 
   // One section of a skill's current revision, by its place in the tree (`skills/release/npm/before-you-tag`).
   readSection(spaceKey: string, treePath: string): { skill: SkillRow; section: SkillSectionRow } | undefined {
-    for (const skill of this.repo.skillsInForce(spaceKey)) {
+    for (const skill of this.skillsFor(spaceKey)) {
       const base = `skills/${skill.path}`
       if (treePath !== base && !treePath.startsWith(`${base}/`)) continue
       const section = this.repo.skillSections(skill.current_revision!).find((s) => s.path === treePath.slice(base.length + 1))
