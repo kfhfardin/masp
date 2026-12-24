@@ -457,7 +457,7 @@ Above 8, one line says how many more there are and how to list them. Before them
 - **Local and small.** A pinned open model of about 30M to 300M parameters, run with ONNX Runtime inside the MainSpace process. Candidates: bge-small-en-v1.5, all-MiniLM-L6-v2, EmbeddingGemma-300M quantized. Spike S5 chooses by query latency, memory, and accuracy on the §8.6 set.
 - **Off the request path.** Skills, sections and rules are embedded in the background when they are shared or revised. A query embeds only its own sentence. Vectors are stored in SQLite as blobs and compared by a full scan: first the skill vectors, a few milliseconds for thousands of them, then only the sections of the best skills.
 - **Only the server carries it.** The adapter never depends on it. If the model is missing or fails to load, search runs on the lexical channel alone and `doctor` says so. Keys and paths are unaffected.
-- **Installed through npm, like the rest of MASP.** The runtime and the model's weights come as npm packages that `npm install` pulls with the server, as an optional dependency: no separate download, no Python and no compiler. The runtime is the WebAssembly build of ONNX Runtime first, because it needs no native binary and runs wherever Node runs. The native build is used where its prebuilt binary loads, for speed. npm checks each package's integrity. If the optional package cannot be installed, the server still installs and runs, search uses the lexical channel, and `doctor` says so. No query ever leaves the machine.
+- **Installed through npm, like the rest of MASP.** The runtime and the model's weights come as npm packages that `npm install` pulls with the server, as an optional install of their own (`masp embed install`): no Python and no compiler. The runtime is ONNX Runtime's Node build, whose npm package carries prebuilt binaries for Windows, Linux and macOS, so nothing is compiled. The WebAssembly build was meant to come first, but the library's Node build does not offer it (§14.1), so it stays a fallback to try only on a platform with no prebuilt binary. npm checks each package's integrity. If the optional package cannot be installed, the server still installs and runs, search uses the lexical channel, and `doctor` says so. No query ever leaves the machine.
 - **Checked before anything depends on it.** Spike S5 installs it with npm alone on Windows, Linux and macOS, x64 and arm64. If no existing npm package carries the pinned model, MASP publishes one beside its own two packages, which is a publication the owner authorizes like any release.
 
 ### 8.6 Measuring it: the gate before it ships
@@ -637,6 +637,28 @@ Each spike records the host version it ran on.
 | S9 | Derived keys on this machine's 49 skills and their reference files: how many keys each source gives (shell blocks, paths, tool names), how many pass the distinctiveness limit, and their recall and precision on the labelled set of actions (§8.6) | server |
 | S10 | A registry of 5,000 skills, gathered from public skill collections and this machine: the idea tree it gives (its depth, the children per idea, how many skills each of the three ways places, and how readable the names made from words are); skill and section accuracy, calls and tokens per discovery, and latency; and how many paths move when 500 more are added | server |
 | S11 | A hook at a turn's end can hold the end back once with text the model acts on, and lets the turn end the second time | all three |
+
+### 14.1 Spike results
+
+**S5, first part (2026-12-24; Windows 11 x64, Node 22.19.0, npm 10.9.3).** `npm install @huggingface/transformers` (4.3.2, with `onnxruntime-node` 1.30.0), then `Xenova/all-MiniLM-L6-v2`, 8-bit quantized, 384 dimensions.
+
+| Measured | Result |
+|---|---|
+| Install with npm alone | Works: 45 packages in 11 seconds, no compiler, no Python |
+| Size on disk | 480 MB: `onnxruntime-node` 288 MB (it carries the binaries of all three systems: Windows 134 MB, macOS 86 MB, Linux 69 MB), `onnxruntime-web` 141 MB, the rest 51 MB |
+| Model weights | 23 MB, fetched from the Hugging Face hub on first use, not from npm |
+| Load | 2.0 s the first time (with the download), 0.27 s after |
+| One query | 3 ms at the median, 4 to 7 ms at p95 |
+| Memory | About 140 MB for the process |
+| Sanity | A release question ranked the release text first of four (cosine 0.50 against 0.22, 0.08 and 0.02) |
+| WebAssembly runtime | Not offered by the library's Node build (`Unsupported device: "wasm"`; it offers `cpu`, `dml`, `webgpu`) |
+
+What this settles and what it leaves:
+
+- npm alone is enough to install and run it on this machine, and it is fast enough: a query costs 3 ms against the 10 to 50 ms budgeted in §13.
+- **The install is large.** 480 MB is far more than the server itself. So the embedding is not a default dependency of `@masp-ai/server`: it is its own optional install (`masp embed install`, which runs npm into MASP's data directory), and the server runs on the lexical channel until it is there. Leaving out `onnxruntime-web` and the other systems' binaries would cut it to about 150 MB, which needs a check that the library still loads.
+- **The weights do not come through npm today.** To meet D19 fully MASP has to publish the pinned weights as an npm package, which is a publication the owner authorizes, or fetch them once from the hub at `masp embed install`. That choice is the owner's.
+- Still to run: Linux and macOS, arm64, the other two candidate models, and accuracy on the §8.6 set.
 
 ## 15. Tests (proposals; each needs the owner's approval before it is written)
 
