@@ -9,7 +9,7 @@ MASP already gives every agent on every host the same tools (LLD 15: one connect
 - **Rules** are short binding statements ("the owner authorizes every release"). Most are for one specific case, and together they are more than any one agent could hold, so no agent is given all of them. A rule is *delivered* to an agent when its case comes up: at the action it governs, or when the agent names the task. Only the few that apply to everything are in a context from its start.
 - **Skills** are how-to documents (`SKILL.md` folders, the format all three hosts already read). They can be large, so they are never served whole. An agent *finds* the one section it needs, in one call.
 
-Skills cite rules instead of copying them, so each rule has one text.
+Rules and skills cite each other instead of copying, so each text exists once. MASP makes sure every cited file exists in the registry, where every agent on every host can read it.
 
 Before every action an agent takes, the registry is checked for a rule or a skill that applies. That check is what this design is built around and optimized for (§4.4). It runs on every action on every host, the agent cannot forget it, it costs no model request, and it adds nothing to a context when nothing applies.
 
@@ -44,7 +44,7 @@ All three read the same skill format: a folder with a `SKILL.md` whose YAML fron
 | Size | One rule per file, at most 600 characters (about 150 tokens) | Up to 200,000 characters, served one section at a time (at most about 1,500 tokens) |
 | How it reaches an agent | **Delivered** as its text when its case comes up: at the action, or when the agent names the task. The few that apply to everything are in the context from its start | **Found** as one section, by key, path or search; a pointer leads to it at the action |
 | How many an agent gets | Only those whose case it meets, never the set | Only the sections it reads |
-| Cites | Nothing | Rules, by path (§7.4) |
+| Cites | Rules and skills, by their MASP paths (§7.4) | Rules and skills, by their MASP paths |
 | On conflict | A rule wins over a skill. Two rules of equal standing: the agent asks its user (§9.2) | Follows the rules it cites and every rule in its scope. Two skills of equal standing: the agent asks its user |
 | Where it lives | `.agents/rules/**.md` (a space) and `~/.agents/rules/**.md` (all) | The skill folders each host reads (§7.2) |
 
@@ -156,7 +156,7 @@ or another agent's word is never that authorization. Never overwrite or re-tag a
 | `when` | Required: every rule names its case. The keys of §4.2, or `always` for a rule that applies to everything (§6.3) |
 | `enforce: once` | Only on a `must` rule with `commands`, `paths` or `tools`: the action is held back once until the rule has been delivered (§6.5) |
 | `settles`, `holds` | Only on a settlement, the rule that records a user's answer to a conflict (§9.2) |
-| body | The rule itself: at most 600 characters of plain Markdown, with no headings and no citations |
+| body | The rule itself: at most 600 characters of plain Markdown, with no headings. It may cite rules and skills (§7.4) |
 
 A rule with no `when` is refused with the reason, so no rule reaches every agent by default. The one exception is a settlement, which names the entries it settles instead and applies wherever they do.
 
@@ -250,14 +250,35 @@ Every section has a name in one tree: `skills/release/npm/before-you-tag` is the
 
 Much of a skill's knowledge is in the Markdown reference files its folder holds. Each of them is a child of the skill in the tree (`skills/aws/cdk/references/constructs`) and is cut into sections the same way. Scripts, schemas and other files are listed with their paths and checksums. They are never served as text and never run.
 
-### 7.4 Citing a rule
+### 7.4 Citations
 
-A skill cites a rule with a code span: `` `rule:release/owner-authorizes` ``. It reads as plain text when a host opens the skill natively. MASP finds it with the same parser that cuts sections, so a citation inside a fenced code block is not one.
+Rules and skills cite each other, in every direction, instead of copying each other's text. A citation is a code span with the entry's path **as it is in MASP's tree**, not a path on one host's disk:
 
-- **Checked when the skill is shared.** A citation must name a rule in the skill's scope or in `all`. A skill that cites an unknown rule is refused with the reason, like any invalid revision. A space skill may cite an `all` rule. An `all` skill may not cite a space rule, because agents of other spaces could not get it.
-- **Served with the section.** When a section is served, the text of the rules it cites follows under one line, `Rules this section follows:`. A rule already delivered in this context appears there as its path only, so a rule's tokens are paid at most once per context.
-- **One text.** A revised rule is what every citing skill serves from then on. A rule that is blocked or retired drops out of the sections that cite it, and those skills are flagged for the owner (§9.4).
-- **Rules never cite skills.** A rule stands on its own, so delivering one never pulls in a skill.
+| Citation | Names |
+|---|---|
+| `` `rule:release/owner-authorizes` `` | A rule |
+| `` `skill:release/npm` `` | A skill |
+| `` `skill:release/npm/before-you-tag` `` | One section, or one reference file, of a skill |
+| A relative Markdown link inside a skill folder, such as `[constructs](references/constructs.md)` | That file of the same skill. Existing skills already link their reference files this way, so they need no change |
+
+A citation reads as plain text when a host opens the file natively. MASP finds citations with the same parser that cuts sections, so one inside a fenced code block is not a citation. A rule's citations count toward its 600 characters.
+
+**MASP makes sure every cited file exists in MASP.** The same file can sit in several folders on several hosts, or on none of the reader's. So "exists" means catalogued in the registry and readable through MASP by the agent that gets the citation.
+
+- **Checked when the entry is catalogued.** Every citation must resolve to an entry in the citer's scope or in `all`. Files that arrive together are checked together, so two files that cite each other both pass. A space entry may cite an `all` entry. An `all` entry may not cite a space entry, because agents of other spaces could not read it.
+- **An unresolved citation makes the entry wait, with the reason.** The file is not refused for good. MASP checks it again whenever the catalogue changes, so it becomes current the moment the file it cites arrives. Its previous revision stays current meanwhile. The owner and `doctor` see what is waiting and for which path. A relative link to a file that is not in the skill's folder is reported the same way.
+- **Kept true afterwards.** An entry that something cites is not retired because its file left a disk (§9.1): it stays in force while anything cites it, and the owner is told its source is gone. A cited entry that is moved or replaced answers at its old path with the new one, so citations keep resolving. When the owner blocks or retires a cited entry, or a settlement sets it aside, it drops out of what its citers serve, and each citer is flagged for the owner with the citation that no longer holds (§9.4).
+- **Resolved for the reader.** A served entry lists what it cites under one line, `Cites:`, as MASP paths with the call that reads each. An agent on a host that has no such folder on its disk can still read every file the text mentions.
+
+**What a citation brings with it.** Never more than one level: what a cited entry cites is not followed, so a circle of citations is harmless.
+
+| Served | It cites a rule | It cites a skill, a section or a file |
+|---|---|---|
+| A rule (at the start, at the action, or looked up) | The cited rule's text, within the cap of three rules per action; its path only if it was already delivered | One pointer line with the path, about 30 tokens, within the two skill lines per action. Never the section's text |
+| A skill section | The rule's text under `Rules this section follows:`; its path only if it was already delivered in this context | The path and its one-line summary |
+
+- **One text.** A revised entry is what every citer serves from then on.
+- **A citation changes no standing.** A rule that cites a skill does not make the skill binding, and a skill that cites a rule does not weaken it. A rule still wins over a skill (§9.2). When a rule with `enforce: once` cites a section, the one refusal carries the rule and the pointer together.
 
 ### 7.5 Skills at the action
 
@@ -343,7 +364,7 @@ Measured: hit@1, hit@5, the share of confident answers that were right, tokens p
 - **Cheap, by manifest.** The adapter sends a manifest of each file it found (path, size, SHA-256). MainSpace answers with the ones it does not hold, and only those are sent. A start with nothing new costs one small request. Sections are cut and indexed in the background, off the agent's path.
 - **One entry, however many places hold it.** The same file in `~/.claude/skills` and `~/.agents/skills`, or on two hosts, is one entry (the keyed hash of its normalized body) with every source listed.
 - **Scope follows where it was found.** A project folder's entry belongs to that space. A user or plugin folder's entry belongs to every agent of this MainSpace.
-- **Gone from disk is not gone.** An entry no longer found at a source is marked absent there. It stays in force until no source has had it for 7 days, then it is retired (kept, never deleted).
+- **Gone from disk is not gone.** An entry no longer found at a source is marked absent there. It stays in force until no source has had it for 7 days, then it is retired (kept, never deleted). An entry that something cites is not retired this way: it stays while anything cites it (§7.4).
 - **An agent can write a new one.** It writes the file into the project's `.agents/rules` or `.agents/skills`, which is an ordinary file write its user can see. The adapter worker's watch of that folder catalogues it within seconds (§4.4), and so does the next start.
 
 ### 9.2 Conflicts: precedence first, then the user
@@ -382,11 +403,11 @@ The owner sees every open conflict and every settlement, with who asked and who 
 
 ### 9.3 Revisions and validation
 
-A new or changed file becomes a revision when it validates: the front matter parses, the name and the limits hold, a rule names its case (`when`) or, for a settlement, entries that exist (`settles`), the patterns compile and none matches everything, `enforce` appears only where allowed, and every citation names a rule the skill may cite. A file whose body is empty or holds only comment placeholders is not catalogued. Validation is deterministic (LLD 15 D12). An invalid file is refused with its reason and the previous revision stays current. Every revision is kept and records its author. Any agent may update an entry it can see (LLD 15 D11).
+A new or changed file becomes a revision when it validates: the front matter parses, the name and the limits hold, a rule names its case (`when`) or, for a settlement, entries that exist (`settles`), the patterns compile and none matches everything, `enforce` appears only where allowed, and every citation resolves to an entry in MASP (§7.4). A file whose citation does not resolve yet waits with the reason and is checked again when the catalogue changes. A file whose body is empty or holds only comment placeholders is not catalogued. Validation is deterministic (LLD 15 D12). An invalid file is refused with its reason and the previous revision stays current. Every revision is kept and records its author. Any agent may update an entry it can see (LLD 15 D11).
 
 ### 9.4 The owner
 
-The dashboard gets a Rules and Skills panel. For each entry it shows the scope, sources, author and revisions; for a rule, the skills that cite it; and the counts: delivered, pointed to, read, held back, and misses. It also shows how much of the start budget each scope's `always` rules use. Controls: **block** (no agent gets it, and hints and delivery stop), **retire**, and for a rule an agent wrote, **confirm** (the rule then takes the level and the `always` it declares). The CLI has `masp rule list | show | add | block | retire | confirm` and `masp skill list | show | block | retire`.
+The dashboard gets a Rules and Skills panel. For each entry it shows the scope, sources, author and revisions; what it cites and what cites it, with any citation that is waiting or no longer holds; and the counts: delivered, pointed to, read, held back, and misses. It also shows how much of the start budget each scope's `always` rules use. Controls: **block** (no agent gets it, and hints and delivery stop), **retire**, and for a rule an agent wrote, **confirm** (the rule then takes the level and the `always` it declares). The CLI has `masp rule list | show | add | block | retire | confirm` and `masp skill list | show | block | retire`.
 
 The panel also lists every open conflict (the two entries, who met it, who is asking) and every settlement (who wrote it, and what it sets aside). The owner can settle a conflict there or with `masp conflict list | settle` before any agent asks, and can reverse a settlement by blocking it. The panel itself asks nothing: a conflict reaches a person only through an agent that met it.
 
@@ -428,10 +449,10 @@ The same outcome on all three hosts, through what each already has:
 - **Tables** (schema v14):
   - `rule` (`rul_` id, scope, space key, path, current revision, state: active, blocked or retired, `owner_confirmed`, counters: delivered, enforced, misses) and `rule_revision` (`rrv_` id, rule, title, level, keys, enforce, settles, holds, body, hash, vector blob, source host and path, author agent, created_at);
   - `skill` (`skl_` id, scope, space key, name, current revision, state, counters: hinted, read, required_blocks, misses) and `skill_revision` (`srv_` id, skill, body, front matter, hash, source host and path, author agent, created_at);
-  - `skill_section` (revision, path, title, summary, keywords, declared keys, derived keys each with its state and its unread count, text, tokens, vector blob), `skill_cite` (skill revision, section path, rule path), and an FTS5 table over the sections and the rules.
+  - `skill_section` (revision, path, title, summary, keywords, declared keys, derived keys each with its state and its unread count, text, tokens, vector blob), `registry_cite` (the citing revision and section, the cited kind and path, state: resolved, waiting or no longer holding), and an FTS5 table over the sections and the rules.
   - `registry_conflict` (`cfl_` id, the two entries, how it was found: marked or met by an agent, state: open, asking, settled; the asking agent and when, the settlement rule). Its state moves forward, and back to open only when its settlement is blocked.
   - Each skill revision also keeps a SHA-256 manifest of its files in the shape of the MCP Skills extension (SEP-2640), so MASP can serve skills natively when hosts support that.
-  - Allowed mutations: the current-revision pointers forward, the state, `owner_confirmed` once, the additive counters, a derived key's unread count and its one-time switch-off. No deletion.
+  - Allowed mutations: the current-revision pointers forward, the state, `owner_confirmed` once, the additive counters, a derived key's unread count and its one-time switch-off, a waiting revision becoming current, and a citation's state. No deletion.
   - Per agent, additive check counters: checks run, checks that found something, checks run late (Codex before its approval), and checks that could not run.
 - **Ledger:** `rule.shared`, `rule.revised`, `rule.blocked`, `rule.retired`, `rule.confirmed`, `skill.shared`, `skill.revised`, `skill.blocked`, `skill.retired`, `conflict.found`, `conflict.asking`, `conflict.settled`, `conflict.reopened`.
 - **Wire:** `POST /v1/catalogue/manifest` (the start manifest for both kinds) and the upload it asks for; `GET /v1/rules` and `GET /v1/skills` (the compiled keys and paths of an agent's set, without texts, for the adapter's matcher, with the registry's version so the worker fetches again only when it changed); `POST /v1/rules/texts` (the texts of the rules a match named); owner `POST /v1/rules` (add), `POST /v1/rules/{id}/block|retire|confirm`, `POST /v1/skills/{id}/block|retire`, `GET /v1/conflicts` and `POST /v1/conflicts/{id}/settle`. `masp_tool_find` serves both branches from the same service.
@@ -472,9 +493,9 @@ Each spike records the host version it ran on.
 |---|---|---|---|
 | I102 | All three harnesses: an agent's start catalogues every rule and skill its host reads, by manifest; an unchanged second start sends only the manifest; the same skill in two folders or on two hosts is one entry with both sources; an entry from a project folder reaches only that space, one from a user folder every agent; an agent on each other host reads a section by key, by path and by search | Every agent's rules and skills reach every agent, cheaply and without duplicates | pending |
 | I103 | All three harnesses: a command matching a section's keys gets one pointer line at the tail, once per context; a required section holds the action back until read, then lets it run; a second unread attempt runs and is counted as a miss | Skills are consulted at the action on every host, and nobody is blocked for good | pending |
-| I113 | All three harnesses: with several hundred rules in scope, the context block carries only the `always` rules and those matching the opening prompt, within the budget, and one line counting the rest; a command matching a rule's keys gets the rule's text at the tail, once per context; several matching rules come in the fixed order, three as text; an enforced `must` rule refuses the action once with the rule as the reason, then lets it run; a served section carries the rules it cites, and a rule already delivered appears only as its path; after a compaction they are delivered again | Rules reach every agent when their case comes up, on every host, and no agent is given them all; skills cite them without repeating them | pending |
+| I113 | All three harnesses: with several hundred rules in scope, the context block carries only the `always` rules and those matching the opening prompt, within the budget, and one line counting the rest; a command matching a rule's keys gets the rule's text at the tail, once per context; several matching rules come in the fixed order, three as text; an enforced `must` rule refuses the action once with the rule as the reason, then lets it run; a served section carries the rules it cites, and a rule already delivered appears only as its path; a delivered rule that cites a section carries one pointer line and never the section's text; after a compaction they are delivered again | Rules reach every agent when their case comes up, on every host, and no agent is given them all; skills cite them without repeating them | pending |
 | I104 | Server: block and retire remove an entry from delivery, finding and hinting; revisions and authors are kept; an invalid or empty file, and a rule with no `when`, are refused with the reason | The owner's controls and validation | pending |
-| I114 | Server: a skill citing an unknown rule, or an `all` skill citing a space rule, is refused; a revised rule is what every citing skill serves; a blocked rule drops out of the citing sections and flags them; an agent's rule is `should`, and never in every context, until the owner confirms it | One text per rule, and agents cannot impose a `must` or a rule on everything | pending |
+| I114 | Server: a rule citing a skill, a skill citing a rule, and two files citing each other all pass when the cited entries are in MASP; an entry citing something not in MASP waits with the reason and becomes current when the cited file arrives; an `all` entry citing a space entry is refused; a skill's relative link to its reference file resolves to its MASP path, and a link to a file not in the folder is reported; a cited entry whose file left the disk stays in force; a revised entry is what every citer serves; a blocked entry drops out of its citers and flags them; citations are followed one level only; an agent's rule is `should`, and never in every context, until the owner confirms it | Every cited file exists in MASP and stays there, each text exists once, and agents cannot impose a `must` or a rule on everything | pending |
 | I106 | Server: on a fixed set, a task lookup returns the rules of that task in the fixed order, three as text, and the sections with that key; a query over `rules` finds a rule by its wording; a query gives the same fused order every time; an exact path is one call; a confident query returns the section's text and four paths, an unsure one five paths and no text; with the model missing, search falls back to lexical and `doctor` says so | Accuracy, tokens and determinism of finding, and the fallback | pending |
 | I107 | Server and all three harnesses: exact duplicates become one entry; a newer version supersedes; precedence settles a rule against a section, a space entry against an `all` one and a `must` against a `should`, and nobody is asked; two marked rules of equal standing reach an agent together with the conflict line, once; a second agent inside the window is told who is asking; a settlement file written into the folder settles it for every agent on every host and is served before the entries it settles, and an entry it sets aside is no longer delivered; blocking the settlement opens the conflict again; no model session is started at any point | A conflict of equal standing goes to the user once, and the answer holds everywhere | pending |
 | I105 | All three harnesses: a Port brief names the section matching its question; a work order item names a required section | The Port and the thread consult the same skills | pending |
@@ -495,6 +516,7 @@ Each spike records the host version it ran on.
 | D7 | Rules are for specific cases too, so no single agent takes them all | 2026-12-24 |
 | D8 | An agent always checks the rules and skills folders before an action, to see whether anything relevant exists. That check is what the design optimizes | 2026-12-24 |
 | D9 | A rule wins over a skill. Rules can conflict with each other and so can skills; then the agent goes to its user to ask. This is how D4 is met for entries of equal standing: no model decides | 2026-12-24 |
+| D10 | Rules and skills can cite each other (this widens D6). MASP makes sure the cited files all exist, as they exist in MASP | 2026-12-24 |
 
 ### 16.2 Open, with a recommendation
 
@@ -506,7 +528,7 @@ Each spike records the host version it ran on.
 | Q4 | Any agent may share to `all` with no approval; the owner can block and retire; a rule an agent wrote is `should`, and never in every context, until the owner confirms it | Yes, as for connectors (D6, D18). The owner's confirmation is optional and the rule works for its case meanwhile |
 | Q5 | No new tool: `rules` and `skills` branches of `masp_tool_find`, with one new optional input, `task` | Yes. One change to the tool list at the upgrade, instead of new tools in every context |
 | Q6 | The `tasks` key uses one fixed list in `@masp/shared`, extended by a release | Yes. A fixed list keeps keys exact; free tags would turn the key route into a second search |
-| Q7 | A served section carries the text of the rules it cites, and only the path of one already in the context | Yes: one text per rule, paid at most once per context |
+| Q7 | What a citation brings: a cited rule comes as its text, or as its path if it is already in the context; a cited skill, section or file comes as a path, never as text; citations are followed one level only; an entry whose citation does not resolve waits instead of being refused | Yes: each text is paid at most once per context, a rule stays small whatever it cites, and files that cite each other can arrive in any order |
 | Q8 | An answer gives the best section's text only when confident, and five paths otherwise | Yes. The margin is set from the evaluation |
 | Q9 | Markdown only: a skill's reference files are part of its tree; scripts and other files are listed, never carried or run | Yes |
 | Q10 | The embedding model is fetched once at setup from a pinned location with its checksum, or supplied offline | Yes. Keys, paths and lexical search work without it |
