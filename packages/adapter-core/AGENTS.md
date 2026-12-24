@@ -24,6 +24,7 @@ Reusable adapter mechanics shared by every host: durable registration queue, act
 
 ## Core functions (the only unit-test targets)
 - `RegistrationQueue.attempt` → `test/attempt.test.ts` (both retry modes)
+- `readLibrary` (`library.ts`, LLD 17 §9.1, being built: the rules folders and every host's skill folders of an Agent's project, from its directory up to the repository root, and of its user; each entry once however many folders hold it, with `manifestOf` and `projectDirs`) → `test/readLibrary.test.ts`. It reads and hashes; it writes nothing and follows no link.
 - `frameDispatch` (with `frameDispatches`) → `test/frameDispatch.test.ts`
 - `frameMessage` → `test/frameMessage.test.ts`: room messages carry peer provenance and a room reply path, never owner authority, with a short footer (the room rules are in the context block once per context); notices and invitations list at most `FRAME_LIST_MAX` (8) members and fields, each field value cut to `FRAME_VALUE_MAX` (80) characters. Invitations get one frame on every host: join with `masp_subspace_accept` or decline with `masp_subspace_decline`; joining needs no confirmation from the user (LLD 14 §4.8, I46).
 - `DispatchPoller.once` (with the loop and `claimAndDeliver`) → `test/pollerOnce.test.ts`
