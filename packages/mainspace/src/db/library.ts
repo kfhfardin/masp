@@ -118,7 +118,24 @@ export interface FtsHit { kind: "skill" | "section"; entry_id: string; section: 
 // (§9.3, one line of revisions per skill).
 export interface SourceRow { kind: "rule" | "skill"; entry_id: string; platform: string; path: string; hash: string; revision_id: string | null; seen_at: number; absent_at: number | null }
 
+export interface ConflictRow { id: string; a_kind: string; a_id: string; b_kind: string; b_id: string; found: "marked" | "met"; state: "open" | "asking" | "settled"; asker: string | null; asked_at: number | null; settlement: string | null; created_at: number; updated_at: number }
+
+export type RuleCounter = "delivered" | "verified" | "enforced" | "misses"
+export type SkillCounter = "hinted" | "read" | "required_blocks" | "misses"
+
 export interface LibraryRepository {
+  // Every rule and every skill, for the owner: by scope, space and path.
+  listRules(): RuleRow[]
+  listSkills(): SkillRow[]
+  ruleRevisions(ruleID: string): RuleRevisionRow[]
+  skillRevisions(skillID: string): SkillRevisionRow[]
+  setSkillState(skillID: string, state: RuleState, now: number): void
+  // The owner's revert (§9.3): the current revision becomes `reverted` and the skill points back to an earlier one.
+  revertSkill(skillID: string, revisionID: string, now: number): void
+  // Additive counters, written apart from the read that caused them (§9.5).
+  bumpRule(ruleID: string, counter: RuleCounter): void
+  bumpSkill(skillID: string, counter: SkillCounter): void
+  listConflicts(): ConflictRow[]
   insertRule(row: RuleRow): void
   getRule(id: string): RuleRow | undefined
   findRule(scope: LibraryScope, spaceKey: string, path: string): RuleRow | undefined

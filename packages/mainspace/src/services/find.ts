@@ -1,4 +1,4 @@
-import { TOOLS_CONTRACT, connectorParts, normalizeEntry, spaceOf, type Platform } from "@masp/shared"
+import { COMMON_TOOLS_CONTRACT, connectorParts, normalizeEntry, spaceOf, type Platform } from "@masp/shared"
 import type { AgentRow, ConnectorRow, Repository } from "../db/repository.js"
 import type { ConnectorService } from "./catalog.js"
 import { searchTools, wordsOf, type SearchEntry, type ToolInfo } from "./connectors.js"
@@ -8,8 +8,11 @@ import { readHostEntries, type HostFiles } from "./hostConfig.js"
 // connectors, groups and tools) and a keyword search over what the Agent can reach. Every rank, card and category is
 // computed from MainSpace's own counters and fixed tables; a find starts no connector.
 
-export type FindRequest = { path?: string | undefined; query?: string | undefined; limit?: number | undefined; cursor?: string | undefined }
-export type FindChild = { path: string; kind: "category" | "connector" | "group" | "tool" | "secrets"; summary: string; tools?: number; card?: Card }
+export type FindRequest = { path?: string | undefined; query?: string | undefined; task?: string | undefined; limit?: number | undefined; cursor?: string | undefined }
+export type FindChild = { path: string; kind: "category" | "connector" | "group" | "tool" | "secrets" | "rules" | "skills"; summary: string; tools?: number; card?: Card }
+// LLD 17 §8.1: the `rules` and `skills` branches of the same tree, served by the registry of rules and skills.
+export type LibraryAnswer = { kind: string }
+export type LibraryBranches = { top(agent: AgentRow): FindChild[]; find(agent: AgentRow, req: FindRequest): LibraryAnswer | { error: string; hint: string } }
 export type FindTool = { path: string; connector: string; tool: string; description: string; input_schema?: unknown }
 export type FindAnswer = { path: string; children: FindChild[]; tools: FindTool[]; next_cursor: string | null; note?: string }
 export type Card = {
@@ -37,6 +40,9 @@ export class ConnectorFind {
   constructor(private readonly repo: Repository, private readonly catalog: ConnectorService, private readonly files: HostFiles | undefined, private readonly now: () => number, private readonly cacheMs = 60_000) {
     catalog.onChange(() => this.cache.clear())
   }
+
+  private library: LibraryBranches | undefined
+  useLibrary(library: LibraryBranches): void { this.library = library }
 
   /** Drops the cached catalog: a change the catalog does not announce (an Agent's first call of a connector). */
   drop(): void { this.cache.clear() }
@@ -122,13 +128,15 @@ export class ConnectorFind {
   /** The context line's data for a session given the three tools; nothing for a session with the older tool list. */
   contextFor(agentID: string): { names: string[]; more: number; categories: number } | undefined {
     const agent = this.repo.getAgent(agentID)
-    if (!agent || (agent.tools_contract ?? 0) < TOOLS_CONTRACT) return undefined
+    if (!agent || (agent.tools_contract ?? 0) < COMMON_TOOLS_CONTRACT) return undefined
     return this.contextNames(agent)
   }
 
-  find(agent: AgentRow, req: FindRequest): FindAnswer | { error: string; hint: string } {
-    const listings = this.ranked(this.listings(agent))
+  find(agent: AgentRow, req: FindRequest): FindAnswer | { error: string; hint: string } | LibraryAnswer {
     const path = (req.path ?? "").replace(/^\/+|\/+$/g, "")
+    const branch = path.split("/")[0]
+    if (this.library && (branch === "rules" || branch === "skills" || (path === "" && req.task))) return this.library.find(agent, req)
+    const listings = this.ranked(this.listings(agent))
     const limit = Math.min(20, Math.max(1, req.limit ?? 5))
     const parts = path === "" ? [] : path.split("/")
     const byName = new Map(listings.map((l) => [l.connector.name, l]))
@@ -152,6 +160,7 @@ export class ConnectorFind {
           })
         : listings.map(childOf)
       const count = this.repo.listGlobalSecrets(true).length
+      if (this.library) children.push(...this.library.top(agent))
       children.push({ path: "secrets", kind: "secrets", summary: count ? `${count} global secret${count === 1 ? "" : "s"} every agent can take (names only; take one with masp_secret_take {subspace_id: "all", name})` : "No global secrets yet. Put one with masp_secret_put {subspace_id: \"all\", name, value}." })
     } else if (parts[0] === "secrets") {
       // §9.2: names only, never a value or a fingerprint.

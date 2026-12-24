@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
-import type { CiteRow, FtsHit, FtsRow, LibraryScope, SourceRow, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
+import type { ConflictRow, RuleCounter, SkillCounter, CiteRow, FtsHit, FtsRow, LibraryScope, SourceRow, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
 
 const SKILL_REVISION_COLUMNS = "id, skill_id, follows, description, front_matter, body, hash, source_host, source_path, author_agent, regression, state, created_at"
 // Every column of a rule revision but its vector, which only search reads.
@@ -1726,6 +1726,46 @@ export class SqliteRepository implements Repository {
   upsertSource(row: SourceRow): void {
     this.db.prepare(`INSERT INTO registry_source (kind, entry_id, platform, path, hash, revision_id, seen_at, absent_at) VALUES (@kind, @entry_id, @platform, @path, @hash, @revision_id, @seen_at, NULL)
       ON CONFLICT (kind, entry_id, platform, path) DO UPDATE SET hash = excluded.hash, revision_id = excluded.revision_id, seen_at = excluded.seen_at, absent_at = NULL`).run(row)
+  }
+
+  listRules(): RuleRow[] {
+    return this.db.prepare(`SELECT * FROM rule ORDER BY scope, space_key, path`).all() as RuleRow[]
+  }
+
+  listSkills(): SkillRow[] {
+    return this.db.prepare(`SELECT * FROM skill ORDER BY scope, space_key, path`).all() as SkillRow[]
+  }
+
+  ruleRevisions(ruleID: string): RuleRevisionRow[] {
+    return this.db.prepare(`SELECT ${RULE_REVISION_COLUMNS} FROM rule_revision WHERE rule_id = ? ORDER BY created_at, id`).all(ruleID) as RuleRevisionRow[]
+  }
+
+  skillRevisions(skillID: string): SkillRevisionRow[] {
+    return this.db.prepare(`SELECT ${SKILL_REVISION_COLUMNS} FROM skill_revision WHERE skill_id = ? ORDER BY created_at, id`).all(skillID) as SkillRevisionRow[]
+  }
+
+  setSkillState(skillID: string, state: RuleState, now: number): void {
+    this.db.prepare(`UPDATE skill SET state = ?, updated_at = ? WHERE id = ? AND state != 'retired'`).run(state, now, skillID)
+  }
+
+  revertSkill(skillID: string, revisionID: string, now: number): void {
+    this.db.prepare(`UPDATE skill_revision SET state = 'reverted' WHERE skill_id = ? AND state = 'current' AND id != ?`).run(skillID, revisionID)
+    this.db.prepare(`UPDATE skill_revision SET state = 'current', regression = NULL WHERE id = ? AND skill_id = ?`).run(revisionID, skillID)
+    this.db.prepare(`UPDATE skill SET current_revision = ?, updated_at = ? WHERE id = ?`).run(revisionID, now, skillID)
+  }
+
+  bumpRule(ruleID: string, counter: RuleCounter): void {
+    if (!["delivered", "verified", "enforced", "misses"].includes(counter)) return
+    this.db.prepare(`UPDATE rule SET ${counter} = ${counter} + 1 WHERE id = ?`).run(ruleID)
+  }
+
+  bumpSkill(skillID: string, counter: SkillCounter): void {
+    if (!["hinted", "read", "required_blocks", "misses"].includes(counter)) return
+    this.db.prepare(`UPDATE skill SET ${counter} = ${counter} + 1 WHERE id = ?`).run(skillID)
+  }
+
+  listConflicts(): ConflictRow[] {
+    return this.db.prepare(`SELECT * FROM registry_conflict ORDER BY created_at, id`).all() as ConflictRow[]
   }
 
   async backupTo(path: string): Promise<void> {
