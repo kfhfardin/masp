@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
-import type { CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
+import type { CiteRow, FtsHit, FtsRow, LibraryScope, SourceRow, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
 
 const SKILL_REVISION_COLUMNS = "id, skill_id, follows, description, front_matter, body, hash, source_host, source_path, author_agent, regression, state, created_at"
 // Every column of a rule revision but its vector, which only search reads.
@@ -403,6 +403,10 @@ export class SqliteRepository implements Repository {
         id TEXT PRIMARY KEY, a_kind TEXT NOT NULL, a_id TEXT NOT NULL, b_kind TEXT NOT NULL, b_id TEXT NOT NULL,
         found TEXT NOT NULL CHECK (found IN ('marked', 'met')), state TEXT NOT NULL CHECK (state IN ('open', 'asking', 'settled')),
         asker TEXT, asked_at INTEGER, settlement TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (a_id, b_id));
+      CREATE TABLE IF NOT EXISTS registry_source (
+        kind TEXT NOT NULL CHECK (kind IN ('rule', 'skill')), entry_id TEXT NOT NULL, platform TEXT NOT NULL, path TEXT NOT NULL,
+        hash TEXT NOT NULL, revision_id TEXT, seen_at INTEGER NOT NULL, absent_at INTEGER, PRIMARY KEY (kind, entry_id, platform, path));
+      CREATE INDEX IF NOT EXISTS registry_source_hash_idx ON registry_source(kind, entry_id, hash);
       CREATE VIRTUAL TABLE IF NOT EXISTS registry_fts USING fts5(
         kind UNINDEXED, entry_id UNINDEXED, revision_id UNINDEXED, section UNINDEXED, path, title, keywords, summary, body,
         tokenize = 'porter unicode61');
@@ -1709,6 +1713,20 @@ export class SqliteRepository implements Repository {
     this.db.prepare(`INSERT OR IGNORE INTO registry_conflict (id, a_kind, a_id, b_kind, b_id, found, state, created_at, updated_at) VALUES (@id, @a_kind, @a_id, @b_kind, @b_id, @found, 'open', @now, @now)`).run(row)
   }
 
+
+  findSource(kind: SourceRow["kind"], entryID: string, platform: string, path: string): SourceRow | undefined {
+    return this.db.prepare(`SELECT * FROM registry_source WHERE kind = ? AND entry_id = ? AND platform = ? AND path = ?`).get(kind, entryID, platform, path) as SourceRow | undefined
+  }
+
+  sourceWithHash(kind: SourceRow["kind"], entryID: string, hash: string): SourceRow | undefined {
+    return this.db.prepare(`SELECT * FROM registry_source WHERE kind = ? AND entry_id = ? AND hash = ? ORDER BY seen_at DESC LIMIT 1`).get(kind, entryID, hash) as SourceRow | undefined
+  }
+
+  // A sighting: where a copy of an entry is, which text it holds and which revision that text is.
+  upsertSource(row: SourceRow): void {
+    this.db.prepare(`INSERT INTO registry_source (kind, entry_id, platform, path, hash, revision_id, seen_at, absent_at) VALUES (@kind, @entry_id, @platform, @path, @hash, @revision_id, @seen_at, NULL)
+      ON CONFLICT (kind, entry_id, platform, path) DO UPDATE SET hash = excluded.hash, revision_id = excluded.revision_id, seen_at = excluded.seen_at, absent_at = NULL`).run(row)
+  }
 
   async backupTo(path: string): Promise<void> {
     await this.db.backup(path)

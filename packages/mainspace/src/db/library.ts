@@ -114,6 +114,10 @@ export interface FtsRow { kind: "skill" | "section"; entry_id: string; revision_
 
 export interface FtsHit { kind: "skill" | "section"; entry_id: string; section: string; path: string; title: string; summary: string; score: number }
 
+// One copy of an entry on one host: the text it holds, by the hash its adapter computed, and the revision that text is
+// (§9.3, one line of revisions per skill).
+export interface SourceRow { kind: "rule" | "skill"; entry_id: string; platform: string; path: string; hash: string; revision_id: string | null; seen_at: number; absent_at: number | null }
+
 export interface LibraryRepository {
   insertRule(row: RuleRow): void
   getRule(id: string): RuleRow | undefined
@@ -152,5 +156,8 @@ export interface LibraryRepository {
   insertFts(rows: FtsRow[]): void
   // Lexical search over the current revisions of the skills one space can use, best first.
   searchFts(spaceKey: string, match: string, limit: number): FtsHit[]
+  findSource(kind: SourceRow["kind"], entryID: string, platform: string, path: string): SourceRow | undefined
+  sourceWithHash(kind: SourceRow["kind"], entryID: string, hash: string): SourceRow | undefined
+  upsertSource(row: SourceRow): void
   insertConflict(row: { id: string; a_kind: string; a_id: string; b_kind: string; b_id: string; found: "marked" | "met"; now: number }): void
 }
