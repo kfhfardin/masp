@@ -19,6 +19,11 @@ export const ID_PREFIX = {
   portItem: "pit_",
   portWake: "pwk_",
   portSession: "pts_",
+  rule: "rul_",
+  ruleRevision: "rrv_",
+  skill: "skl_",
+  skillRevision: "srv_",
+  registryConflict: "cfl_",
 } as const
 
 // UUIDv7: 48-bit unix ms timestamp, version nibble 7, 74 random bits. Sorts by creation time.
