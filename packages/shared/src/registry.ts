@@ -26,6 +26,9 @@ export const REGISTRY_LIMITS = {
   startRulesTokens: 1500,
   startSkillLines: 8,
   ideaChildren: 20,
+  // A derived key is kept only while at most this many skills of a scope carry it (§4.4).
+  derivedSkills: 3,
+  textsPerRequest: 12,
 } as const
 
 // A place in MASP's tree, without its branch: `release/owner-authorizes`, `cloud/aws/cdk/bootstrapping`.
@@ -205,4 +208,137 @@ export function findCitations(markdown: string): FoundCitation[] {
     }
   }
   return found
+}
+
+// ---- The check (§4.4): what an Agent is handed before an action, when a task arrives and before its turn ends. ----
+// MainSpace gives an adapter the keys of the entries its Agent can use, with their paths and no texts (§10). Everything
+// below is a pure function of that table, so the three hosts decide the same thing with the same words.
+
+export type RuleKeyEntry = {
+  id: string
+  // `rules/release/owner-authorizes`
+  path: string
+  scope: "space" | "all"
+  // Null for a settlement, which applies wherever a rule it settles applies (§9.2).
+  when: "always" | RuleKeys | null
+  enforce: boolean
+  verify: string | null
+  settles?: string[]
+  holds?: string
+}
+
+export type SectionKeyEntry = {
+  skill: string
+  // `skills/release/npm/before-you-tag`
+  path: string
+  scope: "space" | "all"
+  keys: SkillKeys
+  // Keys MainSpace derived for a section that declares none: they can only point (§4.4).
+  derived: boolean
+  required: boolean
+  inject: boolean
+}
+
+export type KeyTable = { version: string; rules: RuleKeyEntry[]; sections: SectionKeyEntry[] }
+
+// What this context already holds: the rules delivered and the sections read, by path. Cleared when a context starts.
+export type Seen = { rules: ReadonlySet<string>; sections: ReadonlySet<string> }
+
+export type ActionCheck = {
+  // Handed over as text, at most three.
+  rules: RuleKeyEntry[]
+  // Named by path, at most five, and how many more there are.
+  rulePaths: string[]
+  moreRules: number
+  // One pointer line each (or the section's text, for `inject`), at most two.
+  sections: SectionKeyEntry[]
+  // The call is refused once, so the model reads what it was handed before it acts.
+  hold: boolean
+}
+
+const byScope = (a: { scope: string }, b: { scope: string }) => (a.scope === b.scope ? 0 : a.scope === "space" ? -1 : 1)
+const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+
+// A settlement stands in front of the rules it settles, and a rule it sets aside is not delivered (§9.2).
+function withSettlements<T extends { entry: RuleKeyEntry }>(table: KeyTable, matched: T[], make: (entry: RuleKeyEntry) => T): T[] {
+  let out = matched
+  for (const settlement of table.rules) {
+    if (!settlement.settles?.some((p) => matched.some((m) => m.entry.path === p))) continue
+    if (settlement.holds) out = out.filter((m) => !settlement.settles!.includes(m.entry.path) || m.entry.path === settlement.holds)
+    out = [make(settlement), ...out]
+  }
+  return out
+}
+
+function limit(matched: RuleKeyEntry[], seen: Seen, cap: number): Pick<ActionCheck, "rules" | "rulePaths" | "moreRules"> {
+  const fresh = matched.filter((r, i) => !seen.rules.has(r.path) && matched.findIndex((m) => m.path === r.path) === i)
+  const paths = fresh.slice(cap)
+  return { rules: fresh.slice(0, cap), rulePaths: paths.slice(0, REGISTRY_LIMITS.rulePathsPerAction).map((r) => r.path), moreRules: Math.max(0, paths.length - REGISTRY_LIMITS.rulePathsPerAction) }
+}
+
+// Before a tool call. A held-back rule comes first so it is always among the three; then a space's rule before a rule
+// of every space, then the narrower pattern (§6.4). A write to a skill is always held back once with its update rules
+// (§7.7). A derived key never holds a call back and never injects.
+export function checkAction(table: KeyTable, action: RegistryAction, seen: Seen): ActionCheck {
+  const matched = table.rules.flatMap((entry) => {
+    const pattern = entry.when && entry.when !== "always" ? matchAction(entry.when, action) : undefined
+    return pattern ? [{ entry, weight: specificity(pattern) }] : []
+  })
+  const holds = (r: RuleKeyEntry) => r.enforce || action.kind === "update"
+  matched.sort((a, b) => Number(holds(b.entry)) - Number(holds(a.entry)) || byScope(a.entry, b.entry) || b.weight - a.weight || byPath(a.entry, b.entry))
+  const rules = limit(withSettlements(table, matched, (entry) => ({ entry, weight: 0 })).map((m) => m.entry), seen, REGISTRY_LIMITS.rulesPerAction)
+  const sections = action.kind === "update" ? [] : table.sections.flatMap((entry) => {
+    if (seen.sections.has(entry.path)) return []
+    const pattern = matchAction(entry.keys, action)
+    return pattern ? [{ entry, weight: specificity(pattern) }] : []
+  }).sort((a, b) => Number(a.entry.derived) - Number(b.entry.derived) || Number(b.entry.required) - Number(a.entry.required) || byScope(a.entry, b.entry) || b.weight - a.weight || byPath(a.entry, b.entry))
+    .slice(0, REGISTRY_LIMITS.skillLinesPerAction).map((m) => m.entry)
+  return { ...rules, sections, hold: rules.rules.some(holds) || sections.some((s) => s.required && !s.derived) }
+}
+
+function wordsMeet(patterns: string[] | undefined, text: string): boolean {
+  return (patterns ?? []).some((p) => new RegExp(`(?<![a-z0-9])${p.trim().toLowerCase().split("*").map((part) => part.replace(/[.+^${}()|[\]\\?]/g, "\\$&")).join("[a-z0-9-]*")}(?![a-z0-9])`).test(text))
+}
+
+// When a task arrives (a prompt, a work order): the entries whose `words` it says, at most two rules and two skill
+// lines, and nothing is ever held back for a prompt.
+export function checkPrompt(table: KeyTable, prompt: string, seen: Seen): ActionCheck {
+  const text = prompt.toLowerCase()
+  const matched = table.rules.filter((r) => r.when && r.when !== "always" && wordsMeet(r.when.words, text)).sort((a, b) => byScope(a, b) || byPath(a, b))
+  const rules = limit(withSettlements(table, matched.map((entry) => ({ entry })), (entry) => ({ entry })).map((m) => m.entry), seen, REGISTRY_LIMITS.perPrompt)
+  const sections = table.sections.filter((s) => !s.derived && !seen.sections.has(s.path) && wordsMeet(s.keys.words, text)).sort((a, b) => byScope(a, b) || byPath(a, b)).slice(0, REGISTRY_LIMITS.perPrompt)
+  return { ...rules, sections, hold: false }
+}
+
+// Before a turn ends: what must be true of the work, for the rules whose case came up in that turn (§6.5).
+export function checkTurnEnd(table: KeyTable, deliveredThisTurn: ReadonlySet<string>): { verify: { path: string; verify: string }[]; more: string[] } {
+  const open = table.rules.filter((r) => r.verify && deliveredThisTurn.has(r.path)).sort((a, b) => byScope(a, b) || byPath(a, b))
+  return { verify: open.slice(0, REGISTRY_LIMITS.verifyPerTurnEnd).map((r) => ({ path: r.path, verify: r.verify! })), more: open.slice(REGISTRY_LIMITS.verifyPerTurnEnd).map((r) => r.path) }
+}
+
+const readCall = (path: string) => `masp_tool_find {path: "${path}"}`
+
+// The words an Agent reads, the same on every host. `texts` holds each rule's text, and a section's for `inject`, by
+// path; an entry whose text did not arrive is named by its path, never left out without a word.
+export function renderCheck(check: ActionCheck, texts: Readonly<Record<string, string>>): string {
+  const lines: string[] = []
+  const named: string[] = [...check.rulePaths]
+  for (const rule of check.rules) {
+    const text = texts[rule.path]
+    if (text) lines.push(`[MASP rule] ${rule.path}: ${text}`)
+    else named.unshift(rule.path)
+  }
+  if (named.length) lines.push(`[MASP] More rules apply to this: ${named.join(", ")}${check.moreRules ? ` and ${check.moreRules} more` : ""}. Read one: ${readCall(named[0]!)}`)
+  for (const section of check.sections) {
+    const text = section.inject ? texts[section.path] : undefined
+    lines.push(text ? `[MASP skill] ${section.path}:\n${text}` : `[MASP skill] ${section.path} applies to this action. Read it first: ${readCall(section.path)}`)
+  }
+  return lines.join("\n")
+}
+
+export function renderVerify(end: { verify: { path: string; verify: string }[]; more: string[] }): string {
+  if (!end.verify.length) return ""
+  const lines = end.verify.map((v) => `[MASP] Before you finish, verify: ${v.path}: ${v.verify}`)
+  if (end.more.length) lines.push(`[MASP] Also verify: ${end.more.join(", ")}. Read one: ${readCall(end.more[0]!)}`)
+  return lines.join("\n")
 }

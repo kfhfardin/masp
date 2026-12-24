@@ -12,6 +12,8 @@ The wire contract every MainSpace route and adapter validates against: the Zod s
 - `matchAction` (`registry.ts`, LLD 17 §4.4: the check before an action, with `specificity`, `globToRegExp` and `commandParts`) → `test/matchAction.test.ts`
 - `findCitations` (`registry.ts`, LLD 17 §7.4) → `test/findCitations.test.ts`
 - `checkRule` (`registry.ts`, LLD 17 §6.1 and §9.3, with `checkSkillMasp` and `unknownTasks`) → `test/checkRule.test.ts`
+- `checkAction` (`registry.ts`, LLD 17 §4.4, §6.4 and §7.5: what an Agent is handed before a tool call, with `checkPrompt` for a task that arrives and `checkTurnEnd` for the verifications of §6.5) → `test/checkAction.test.ts`
+- `renderCheck` (`registry.ts`, the words an Agent reads, the same on every host, with `renderVerify`) → `test/renderCheck.test.ts`
 
 `registry.ts` (LLD 17, being built, not released) is the contract of the registry of rules and skills: the front matter of a rule (`RuleMeta`) and the `masp` block of a skill (`SkillMasp`), the keys an entry applies to, the task list (which grows and never refuses an unknown task, D17) and the limits (`REGISTRY_LIMITS`). It parses no YAML and cuts no sections: that is the server's.
 
