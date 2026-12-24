@@ -3,6 +3,10 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
+import type { LibraryScope, RuleRevisionRow, RuleRow, RuleState } from "./library.js"
+
+// Every column of a rule revision but its vector, which only search reads.
+const RULE_REVISION_COLUMNS = "id, rule_id, title, keys, verify, enforce, settles, holds, body, hash, source_host, source_path, author_agent, state, confirmed_by, carried_by, created_at, confirmed_at"
 import {
   PLAIN_CONTENT,
   UniqueViolation,
@@ -349,6 +353,59 @@ export class SqliteRepository implements Repository {
     this.migrateV11()
     this.migrateV12()
     this.migrateV13()
+    this.migrateV14()
+  }
+
+  // Schema v14 (LLD 17, common rules and skills; owner 2026-12-24). New tables only; nothing existing is altered.
+  private migrateV14(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS rule (
+        id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK (scope IN ('space', 'all')), space_key TEXT NOT NULL DEFAULT '', path TEXT NOT NULL,
+        confirmed_revision TEXT, state TEXT NOT NULL CHECK (state IN ('active', 'blocked', 'retired')),
+        delivered INTEGER NOT NULL DEFAULT 0, verified INTEGER NOT NULL DEFAULT 0, enforced INTEGER NOT NULL DEFAULT 0, misses INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (scope, space_key, path));
+      CREATE TABLE IF NOT EXISTS rule_revision (
+        id TEXT PRIMARY KEY, rule_id TEXT NOT NULL REFERENCES rule(id), title TEXT NOT NULL, keys TEXT NOT NULL, verify TEXT,
+        enforce INTEGER NOT NULL DEFAULT 0, settles TEXT, holds TEXT, body TEXT NOT NULL, hash TEXT NOT NULL, vector BLOB,
+        source_host TEXT, source_path TEXT, author_agent TEXT,
+        state TEXT NOT NULL CHECK (state IN ('proposed', 'confirmed', 'superseded')), confirmed_by TEXT, carried_by TEXT,
+        created_at INTEGER NOT NULL, confirmed_at INTEGER);
+      CREATE INDEX IF NOT EXISTS rule_revision_rule_idx ON rule_revision(rule_id, state, created_at);
+      CREATE TABLE IF NOT EXISTS skill (
+        id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK (scope IN ('space', 'all')), space_key TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
+        path TEXT NOT NULL, current_revision TEXT, state TEXT NOT NULL CHECK (state IN ('active', 'blocked', 'retired')),
+        hinted INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0, required_blocks INTEGER NOT NULL DEFAULT 0, misses INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (scope, space_key, name));
+      CREATE TABLE IF NOT EXISTS skill_revision (
+        id TEXT PRIMARY KEY, skill_id TEXT NOT NULL REFERENCES skill(id), follows TEXT, description TEXT NOT NULL, front_matter TEXT NOT NULL,
+        body TEXT NOT NULL, hash TEXT NOT NULL, manifest TEXT NOT NULL DEFAULT '[]', vector BLOB, source_host TEXT, source_path TEXT, author_agent TEXT,
+        update_rules TEXT NOT NULL DEFAULT '[]', regression TEXT,
+        state TEXT NOT NULL CHECK (state IN ('current', 'superseded', 'failed', 'waiting', 'reverted')), created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS skill_revision_skill_idx ON skill_revision(skill_id, state, created_at);
+      CREATE TABLE IF NOT EXISTS skill_section (
+        revision_id TEXT NOT NULL REFERENCES skill_revision(id), path TEXT NOT NULL, file TEXT NOT NULL DEFAULT 'SKILL.md', title TEXT NOT NULL,
+        level INTEGER NOT NULL, summary TEXT NOT NULL, keys TEXT, derived TEXT NOT NULL DEFAULT '{}', required INTEGER NOT NULL DEFAULT 0,
+        inject INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, tokens INTEGER NOT NULL, vector BLOB, PRIMARY KEY (revision_id, path));
+      CREATE TABLE IF NOT EXISTS skill_idea (
+        scope TEXT NOT NULL CHECK (scope IN ('space', 'all')), space_key TEXT NOT NULL DEFAULT '', path TEXT NOT NULL, name TEXT NOT NULL,
+        line TEXT NOT NULL, parent TEXT, formed TEXT NOT NULL CHECK (formed IN ('declared', 'source', 'name', 'meaning')),
+        skills INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (scope, space_key, path));
+      CREATE TABLE IF NOT EXISTS skill_place (
+        skill_id TEXT NOT NULL REFERENCES skill(id), path TEXT NOT NULL, main INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (skill_id, path));
+      CREATE TABLE IF NOT EXISTS registry_cite (
+        from_kind TEXT NOT NULL CHECK (from_kind IN ('rule', 'skill')), from_revision TEXT NOT NULL, from_section TEXT NOT NULL DEFAULT '',
+        to_kind TEXT NOT NULL CHECK (to_kind IN ('rule', 'skill', 'file')), to_path TEXT NOT NULL, to_id TEXT,
+        state TEXT NOT NULL CHECK (state IN ('resolved', 'waiting', 'broken')), served INTEGER NOT NULL DEFAULT 0, followed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (from_revision, from_section, to_kind, to_path));
+      CREATE INDEX IF NOT EXISTS registry_cite_to_idx ON registry_cite(to_kind, to_id);
+      CREATE TABLE IF NOT EXISTS registry_conflict (
+        id TEXT PRIMARY KEY, a_kind TEXT NOT NULL, a_id TEXT NOT NULL, b_kind TEXT NOT NULL, b_id TEXT NOT NULL,
+        found TEXT NOT NULL CHECK (found IN ('marked', 'met')), state TEXT NOT NULL CHECK (state IN ('open', 'asking', 'settled')),
+        asker TEXT, asked_at INTEGER, settlement TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (a_id, b_id));
+      CREATE VIRTUAL TABLE IF NOT EXISTS registry_fts USING fts5(
+        kind UNINDEXED, entry_id UNINDEXED, revision_id UNINDEXED, section UNINDEXED, path, title, keywords, summary, body,
+        tokenize = 'porter unicode61');
+      UPDATE schema_version SET version = 14 WHERE version < 14;`)
   }
 
   // Schema v11 (LLD 15 §6.2): the connector catalog. New tables and two agent columns only; nothing rewritten.
@@ -1525,6 +1582,55 @@ export class SqliteRepository implements Repository {
   }
 
   // A consistent online copy (SQLite backup API); used by `masp protect-rooms` before it changes anything.
+  insertRule(row: RuleRow): void {
+    this.db.prepare(`INSERT INTO rule (id, scope, space_key, path, confirmed_revision, state, delivered, verified, enforced, misses, created_at, updated_at) VALUES (@id, @scope, @space_key, @path, @confirmed_revision, @state, @delivered, @verified, @enforced, @misses, @created_at, @updated_at)`).run(row)
+  }
+
+  getRule(id: string): RuleRow | undefined {
+    return this.db.prepare(`SELECT * FROM rule WHERE id = ?`).get(id) as RuleRow | undefined
+  }
+
+  findRule(scope: LibraryScope, spaceKey: string, path: string): RuleRow | undefined {
+    return this.db.prepare(`SELECT * FROM rule WHERE scope = ? AND space_key = ? AND path = ?`).get(scope, spaceKey, path) as RuleRow | undefined
+  }
+
+  insertRuleRevision(row: RuleRevisionRow): void {
+    this.db.prepare(`INSERT INTO rule_revision (id, rule_id, title, keys, verify, enforce, settles, holds, body, hash, source_host, source_path, author_agent, state, confirmed_by, carried_by, created_at, confirmed_at) VALUES (@id, @rule_id, @title, @keys, @verify, @enforce, @settles, @holds, @body, @hash, @source_host, @source_path, @author_agent, @state, @confirmed_by, @carried_by, @created_at, @confirmed_at)`).run(row)
+  }
+
+  getRuleRevision(id: string): RuleRevisionRow | undefined {
+    return this.db.prepare(`SELECT ${RULE_REVISION_COLUMNS} FROM rule_revision WHERE id = ?`).get(id) as RuleRevisionRow | undefined
+  }
+
+  ruleProposal(ruleID: string): RuleRevisionRow | undefined {
+    return this.db.prepare(`SELECT ${RULE_REVISION_COLUMNS} FROM rule_revision WHERE rule_id = ? AND state = 'proposed' ORDER BY created_at DESC, id DESC LIMIT 1`).get(ruleID) as RuleRevisionRow | undefined
+  }
+
+  listRuleProposals(): { rule: RuleRow; revision: RuleRevisionRow }[] {
+    const revisions = this.db.prepare(`SELECT ${RULE_REVISION_COLUMNS} FROM rule_revision WHERE state = 'proposed' ORDER BY created_at, id`).all() as RuleRevisionRow[]
+    return revisions.map(revision => ({ rule: this.getRule(revision.rule_id)!, revision })).filter(p => p.rule.state !== "retired")
+  }
+
+  supersedeRuleProposals(ruleID: string): void {
+    this.db.prepare(`UPDATE rule_revision SET state = 'superseded' WHERE rule_id = ? AND state = 'proposed'`).run(ruleID)
+  }
+
+  confirmRuleRevision(ruleID: string, revisionID: string, confirmedBy: string, carriedBy: string | null, now: number): void {
+    this.db.prepare(`UPDATE rule_revision SET state = 'superseded' WHERE rule_id = ? AND state = 'confirmed'`).run(ruleID)
+    this.db.prepare(`UPDATE rule_revision SET state = 'confirmed', confirmed_by = ?, carried_by = ?, confirmed_at = ? WHERE id = ? AND rule_id = ? AND state = 'proposed'`).run(confirmedBy, carriedBy, now, revisionID, ruleID)
+    this.db.prepare(`UPDATE rule SET confirmed_revision = ?, updated_at = ? WHERE id = ?`).run(revisionID, now, ruleID)
+  }
+
+  setRuleState(ruleID: string, state: RuleState, now: number): void {
+    this.db.prepare(`UPDATE rule SET state = ?, updated_at = ? WHERE id = ? AND state != 'retired'`).run(state, now, ruleID)
+  }
+
+  rulesInForce(spaceKey: string): { rule: RuleRow; revision: RuleRevisionRow }[] {
+    const rules = this.db.prepare(`SELECT * FROM rule WHERE state = 'active' AND confirmed_revision IS NOT NULL AND (scope = 'all' OR (scope = 'space' AND space_key = ?)) ORDER BY CASE scope WHEN 'space' THEN 0 ELSE 1 END, path`).all(spaceKey) as RuleRow[]
+    return rules.map(rule => ({ rule, revision: this.getRuleRevision(rule.confirmed_revision!)! }))
+  }
+
+
   async backupTo(path: string): Promise<void> {
     await this.db.backup(path)
   }
