@@ -13,7 +13,7 @@ Rules and skills cite each other instead of copying, so each text exists once. M
 
 Before every action an agent takes, the registry is checked for a rule or a skill that applies. That check is what this design is built around and optimized for (§4.4). It runs on every action on every host, the agent cannot forget it, it costs no model request, and it adds nothing to a context when nothing applies.
 
-The registry has to be smart enough that an agent gets to the right point without reading around. It does that with exact keys first (the command, file, tool or task at hand), a tree of names second, and search last. It adds no tool, breaks no prompt cache and calls no model. It needs a person for two things only. A rule changes only on the owner's word, because rules are the boundaries (§6.2). And when two rules, or two skills, of equal standing conflict, the agent that meets the conflict asks its user, and the answer holds for every agent (§9.2).
+The registry has to be smart enough that an agent gets to the right point without reading around. It does that with exact keys first (the command, file, tool or task at hand), a tree of ideas, skills and sections second, and search last. It adds no tool, breaks no prompt cache and calls no model. It needs a person for two things only. A rule changes only on the owner's word, because rules are the boundaries (§6.2). And when two rules, or two skills, of equal standing conflict, the agent that meets the conflict asks its user, and the answer holds for every agent (§9.2).
 
 ## 2. The problem
 
@@ -21,6 +21,7 @@ The registry has to be smart enough that an agent gets to the right point withou
 - **Rules live on one host too, and load whole.** What an owner says agents must always or never do sits in each host's instruction file: `CLAUDE.md` for Claude Code, `AGENTS.md` for Codex and OpenCode. A rule written in one reaches no session of another host. Each file loads whole into every context, whether or not anything in it applies. Most of what an owner requires is for one specific case (a release, a migration, one folder, one tool), so a registry that gave every rule to every agent would repeat that fault at a larger size.
 - **Nothing is tied to the action.** A host loads a skill's body only when the model decides its description matches the task. A model in the middle of a task often does not: it runs `npm publish` or `git push` without opening the release skill that says how, or remembering the rule that forbids it.
 - **Large files are read whole or not at all.** On this machine 49 `SKILL.md` files average about 14,000 characters, and their folders hold 491 more Markdown reference files. An agent that needs one paragraph pays for the file.
+- **A flat list does not scale.** Each host lists every skill's name and description at session start. That works for dozens. A registry that gathers every agent's skills can hold thousands, and no agent can read 5,000 descriptions to pick one.
 - **Skills restate rules, and drift.** A how-to that must respect a rule copies it. When the rule changes, the copies do not.
 - **Agents cannot share what they learned.** An agent that works out how a deploy is done in this repository has no way to leave that for the next agent on another host.
 
@@ -106,7 +107,7 @@ A subagent's actions are checked like its parent's.
 **Against what.** Every rule and every skill section in the agent's scope, as the folders are now:
 
 - **Fresh.** The adapter worker watches the rules and skill folders of every space that has an open session. A file written or changed is catalogued and in the key table within 5 seconds, so a rule written at one step is checked at the next. The hook reads the table's version stamp on each check.
-- **Entries with no keys are still checked.** Most existing `SKILL.md` files declare no `masp.when`. For a section with none, MainSpace derives keys when it catalogues the section, with no model: the commands in its fenced shell blocks (the program and its first sub-command, such as `npm publish` or `git tag`), the file paths and globs it names in code spans, and the tool names it names. A derived key is kept only when it is distinctive: it appears in at most three entries of the scope, so `git status` or `ls` never becomes a key. A derived key can only produce a pointer line. It never holds an action back and never injects text.
+- **Entries with no keys are still checked.** Most existing `SKILL.md` files declare no `masp.when`. For a section with none, MainSpace derives keys when it catalogues the section, with no model: the commands in its fenced shell blocks (the program and its first sub-command, such as `npm publish` or `git tag`), the file paths and globs it names in code spans, and the tool names it names. A derived key is kept only when it is distinctive: it appears in at most three entries of the scope, so `git status` or `ls` never becomes a key. Among thousands of skills few commands stay distinctive across all of them, so this is counted inside the agent's own space first, and spike S10 sets the limit for `all`. A derived key can only produce a pointer line. It never holds an action back and never injects text.
 - **It corrects itself.** The counters record whether a pointer was followed by a read. A derived key whose pointers went unread 20 times in a row is switched off and listed for the owner.
 
 **The outcome.**
@@ -245,7 +246,8 @@ This follows `rule:release/owner-authorizes`. …
 | Field | Meaning |
 |---|---|
 | `name`, `description` | As the hosts define them. `name` is unique in its scope. A keyed hash of the normalized body decides whether two skills are the same (as LLD 15 D10) |
-| `masp.path` | The skill's place in the tree of names (`release/npm`). Its headings continue the tree below it. Default: the folder name |
+| `masp.path` | The skill's place among the ideas (`release/npm`): the ideas above it, then its own name. Its headings continue the tree below it. Default: derived (§7.3) |
+| `masp.also` | Other ideas the skill belongs under as well (§7.3) |
 | `masp.when` | The keys of §4.2, for the skill as a whole. A comment under a heading gives keys to that section alone |
 | `masp.required` (or `required` on a section) | The action is held back once until the section has been read in this context (§7.6). Default false |
 | `masp.keywords` | Words the author expects agents to search with. They weigh more than the body in search (§8.2) |
@@ -260,13 +262,38 @@ This follows `rule:release/owner-authorizes`. …
 
 When a space skill and an `all` skill have the same name, the space one wins for that space, as a host's project skill wins over its user skill.
 
-### 7.3 Sections and the tree
+### 7.3 The tree: ideas above skills, sections below
 
-A skill is never served whole. It is cut into sections at its headings by a CommonMark parser (so a `#` line inside a code block is not a heading), and a section is the unit that is found and read. A section holds at most about 1,500 tokens; a longer one is split at its sub-headings, or else at paragraphs, and each part keeps its heading path.
+There is one tree, and a skill is in the middle of it, not at its top.
 
-Every section has a name in one tree: `skills/release/npm/before-you-tag` is the section "Before you tag" of the skill at `release/npm`. Each node has a one-line summary that is copied, never written by a model: the front matter `description` for the skill, the first sentence for a section.
+```
+skills
+└─ cloud                          an idea
+   └─ aws                         a narrower idea
+      └─ cdk                      a skill: a leaf of the ideas above it
+         ├─ bootstrapping         a section
+         └─ references/constructs a reference file, cut into sections too
+```
 
-Much of a skill's knowledge is in the Markdown reference files its folder holds. Each of them is a child of the skill in the tree (`skills/aws/cdk/references/constructs`) and is cut into sections the same way. Scripts, schemas and other files are listed with their paths and checksums. They are never served as text and never run.
+**Below a skill: sections.** A skill is never served whole. It is cut into sections at its headings by a CommonMark parser (so a `#` line inside a code block is not a heading), and a section is the unit that is found and read. A section holds at most about 1,500 tokens; a longer one is split at its sub-headings, or else at paragraphs, and each part keeps its heading path. Each section has a one-line summary that is copied, never written by a model: its first sentence.
+
+Much of a skill's knowledge is in the Markdown reference files its folder holds. Each of them is a child of the skill and is cut into sections the same way. Scripts, schemas and other files are listed with their paths and checksums. They are never served as text and never run.
+
+**Above a skill: ideas.** A skill is a leaf of broader ideas: `cdk` belongs to `aws`, which belongs to `cloud`. A registry that gathers every agent's skills can hold thousands, and the ideas are what take an agent from 5,000 skills to the right one without reading 5,000 descriptions (§8). An idea is a node with a name, one line saying what belongs under it, and the count of skills beneath it.
+
+A skill gets its place among the ideas in this order, with no model:
+
+1. **Declared.** `masp.path: cloud/aws/cdk`. A placement an author or an agent wrote wins. `masp.also` lists other ideas the skill belongs under (`deploy/aws`), because a skill is often a leaf of more than one idea.
+2. **From where it came.** The plugin or collection it ships in (`render:render-postgres` becomes `render/postgres`), the folders it sits in on disk, and a name prefix it shares with at least two other skills (`aws-cdk`, `aws-iam` and `aws-storage` become `aws/cdk`, `aws/iam` and `aws/storage`).
+3. **From its meaning,** for what is left and to group the top. Skills are clustered by their vectors (§8.5) with a fixed method, so the same skills always give the same ideas. An idea formed this way is named by the most distinctive words of its members' names and descriptions.
+
+What holds for the tree:
+
+- **No idea lists more than 20 children.** One that would is split into narrower ideas. So any listing is at most 20 lines, and 5,000 skills sit at most three ideas deep.
+- **Paths do not move.** A skill's path, once given, stays. A new skill joins the nearest existing idea. A split keeps the old idea as the parent. When a skill is moved, by an agent or by a split, its old path answers with the new one, so citations and pointers keep working (§7.4).
+- **Ideas are living, like skills.** A name made from distinctive words is serviceable, not good. Any agent can rename an idea, rewrite its one line or move a skill under a better idea, as a skill update under the update rules (§7.7).
+- **The task list is a second way in.** The fixed tasks of §4.2 cut across the ideas: `{path: "skills", task: "deploy"}` reaches the deploy skills of every idea.
+- **Rules have the same shape.** The `rules` branch is a tree of cases with the same limit of 20 children.
 
 ### 7.4 Citations
 
@@ -362,8 +389,8 @@ No tool is added. LLD 15's catalog tree gains `rules` and `skills` branches besi
 | Route | Call | Returns | Cost |
 |---|---|---|---|
 | **Key** | A pointer from a hook (§7.5), or `{path: "skills", task: "release"}` | For a task: the three highest-ranking rules with that task as text and the rest as paths (the order of §6.4), the best matching section as text, and the other matching sections as paths | One call, no search |
-| **Path** | `{path: "skills/release/npm/publishing"}`; on a node, `{path: "skills/release"}` | The section's text with its parent's and siblings' paths; on a node, the names under it with one line each | One call, no search |
-| **Search** | `{path: "skills", query: "<the task in one sentence>"}` | The best section and the next four paths (§8.3) | One call when confident, two when not |
+| **Path** | `{path: "skills/release/npm/publishing"}`; on a node, `{path: "skills/release"}` | The section's text with its parent's and siblings' paths; on an idea, the at most 20 names under it, each with one line and the count of skills beneath | One call, no search |
+| **Search** | `{path: "skills", query: "<the task in one sentence>"}`; inside one idea, `{path: "skills/cloud/aws", query: "…"}` | The best section and the next four paths (§8.3) | One call when confident, two when not |
 
 The `rules` branch is a tree of cases and is never listed in full:
 
@@ -385,12 +412,14 @@ Each skill section and each rule is indexed twice when it is shared or revised (
 
 A query runs both (top 20 each) and fuses them with reciprocal rank fusion (k = 60). Fixed boosts follow: an exact path or name match goes first; then a section whose `tasks` include a task named in the query; a skill of the agent's own space before an `all` skill; a required section whose keys match the agent's current action before others. Everything is deterministic: the same entries and the same query give the same answer.
 
+**Skills first, then sections.** With thousands of skills there are tens of thousands of sections, and one search over all of them confuses near-identical sections of different skills. So a query is answered in two steps inside one call. First it ranks skills: each skill has its own entry in both channels, made of its name, description, keywords, the ideas above it and its section titles. Then it ranks the sections of the best 20 skills only. The ideas above a skill are part of what is matched, so "deploy to aws" finds a skill under `cloud/aws` and `deploy` even when its own text never says "deploy". A query scoped to one idea searches that branch only.
+
 **Why this shape.** Each tool call is one more model request, and each request rereads the agent's whole context (115,000 to 475,000 tokens on this machine), so the number of calls costs far more than the size of an answer. In the research behind this design (`masp-research/reports/Large skill file retrieval for agents.md`), walking a tree level by level was the most expensive pattern measured, and search first, then the tree inside the chosen document, was the most accurate (VecTree-RAG). Small embedding models alone do not beat BM25 (ToolRet), but the two fused beat either alone (0.60 Recall@1 against 0.32 and 0.54 in Memento-Skills). Returning only the passage that answers cut answers by about two thirds (Context7). A query that states the task raised every retriever by 9 to 17 points (ToolRet), which is why the tool asks for one sentence about the task. An exact key skips all of this, which is why keys come first.
 
 ### 8.3 The answer adapts to confidence
 
 - **Confident** (the first result's fused score leads the second by a set margin, or an exact name or key matched): the first section's text comes back, with the rules it cites and the four next paths with their one-liners. One request is usually enough.
-- **Not confident:** five paths with one-liners and no text, about 150 tokens. The agent reads the one it chooses. That is two requests, but no wrong section pays its text into the context.
+- **Not confident:** no text. The answer is the ideas the best candidates fall under, each with its one line and its count (`skills/cloud/aws`, 41 skills), then five paths with one-liners: about 250 tokens. The agent reads the path it chooses, or searches again inside the idea that fits. That is two requests, but no wrong section pays its text into the context.
 
 The margin is set from the evaluation in §8.6, not guessed.
 
@@ -400,7 +429,7 @@ After the rules, the context block gains at most 8 skill lines: the skills whose
 
 `skill release/npm: How a MASP release is cut and published. Read: masp_tool_find {path: "skills/release/npm"}`
 
-Above 8, one line says how many more there are and how to list them. Nothing else in the registry reaches a context by being catalogued, so its size costs agents nothing.
+Above 8, one line says how many more there are and how to list them. Before them comes one line that is the top of the tree, so an agent knows from its first step what exists and can scope its first search: `skills: 5,012 under cloud, data, release, testing, web and 9 more. List: masp_tool_find {path: "skills"}`. Nothing else in the registry reaches a context by being catalogued, so its size costs agents nothing.
 
 ### 8.5 The embedding model
 
@@ -414,6 +443,8 @@ Above 8, one line says how many more there are and how to list them. Nothing els
 A labelled set is checked in CI for each route, each channel and the fusion. Each entry is the task sentence an agent would write, its task kind, and the section that answers it. The set is drawn from MASP's own docs and runbooks and from a public corpus: AI-DLC's knowledge files (MIT-0, about 60 files of engineering methodology) are a good one.
 
 Measured: hit@1, hit@5, the share of confident answers that were right, tokens per answer, and server latency (median and p95). Targets for phase 1: fused hit@5 at least 0.95 and hit@1 at least 0.80; a confident answer right at least 95% of the time; server time under 100 ms at the median. In use, the counters record which rank an agent chose and how often a second call follows, which is the live measure of misses.
+
+**At scale.** The same measures are taken with 5,000 skills in the registry (spike S10), because finding the right skill among thousands is where this has to be good. Four measures are added: the right skill in the first five (at least 0.95) and first (at least 0.80); calls per discovery, from an agent's first lookup to reading the right section (a median of one, and at most two for 95%); tokens per discovery (under 2,000); and how many existing paths move when 500 skills are added (none).
 
 **The check has its own set.** A second labelled set holds actions, not questions: a tool call (a command line, a file path, a tool name) and the rules and sections that apply to it, including actions nothing applies to. It measures the check of §4.4 for declared keys alone and with derived keys: recall at least 0.95, precision at least 0.90, and nothing added for an action nothing applies to. The check ships only when it meets these, because a check that misses is not "always" and a check that is noisy gets ignored.
 
@@ -517,6 +548,7 @@ The same outcome on all three hosts, through what each already has:
   - `rule` (`rul_` id, scope, space key, path, current revision, state: active, blocked or retired, the confirmed revision, counters: delivered, enforced, misses) and `rule_revision` (`rrv_` id, rule, title, keys, enforce, settles, holds, body, hash, vector blob, source host and path, author agent, state: proposed or confirmed, who confirmed it and which agent carried the answer if one did, created_at);
   - `skill` (`skl_` id, scope, space key, name, current revision, state, counters: hinted, read, required_blocks, misses) and `skill_revision` (`srv_` id, skill, body, front matter, hash, source host and path, author agent, the update rules delivered before the write, the regression result, state: current, superseded or failed, created_at);
   - `skill_section` (revision, path, title, summary, keywords, declared keys, derived keys each with its state and its unread count, text, tokens, vector blob), `registry_cite` (the citing revision and section, the cited kind and path, state: resolved, waiting or no longer holding), and an FTS5 table over the sections and the rules.
+  - `skill_idea` (path, name, one line, parent, how it was formed: declared, source, name or meaning; the count beneath it), each skill's places among the ideas, and one vector and one FTS row per skill for the first step of search.
   - `registry_conflict` (`cfl_` id, the two entries, how it was found: marked or met by an agent, state: open, asking, settled; the asking agent and when, the settlement rule). Its state moves forward, and back to open only when its settlement is blocked.
   - Each skill revision also keeps a SHA-256 manifest of its files in the shape of the MCP Skills extension (SEP-2640), so MASP can serve skills natively when hosts support that.
   - Allowed mutations: the current-revision pointers forward, the state, a rule revision's confirmation once, a skill's pointer back to an earlier revision when the owner reverts it, the additive counters, a derived key's unread count and its one-time switch-off, a waiting revision becoming current, and a citation's state. No deletion.
@@ -553,6 +585,7 @@ Each spike records the host version it ran on.
 | S7 | The overlap and closeness thresholds on this machine's skills: how many clashes each finds, and how many are real | server |
 | S8 | The key matcher with 5,000 rules and 20,000 patterns: the size of the key table, its load time in a hook process, and the time the check adds to a tool call on each host, at the median and at p95 | adapter, all three |
 | S9 | Derived keys on this machine's 49 skills and their reference files: how many keys each source gives (shell blocks, paths, tool names), how many pass the distinctiveness limit, and their recall and precision on the labelled set of actions (§8.6) | server |
+| S10 | A registry of 5,000 skills, gathered from public skill collections and this machine: the idea tree it gives (its depth, the children per idea, how many skills each of the three ways places, and how readable the names made from words are); skill and section accuracy, calls and tokens per discovery, and latency; and how many paths move when 500 more are added | server |
 
 ## 15. Tests (proposals; each needs the owner's approval before it is written)
 
@@ -563,7 +596,7 @@ Each spike records the host version it ran on.
 | I113 | All three harnesses: with several hundred rules in scope, the context block carries only the `always` rules and those matching the opening prompt, within the budget, and one line counting the rest; a command matching a rule's keys gets the rule's text at the tail, once per context; several matching rules come in the fixed order, three as text; an enforced rule refuses the action once with the rule as the reason, then lets it run; a served section carries the rules it cites, and a rule already delivered appears only as its path; a delivered rule that cites a section carries one pointer line and never the section's text; after a compaction they are delivered again | Rules reach every agent when their case comes up, on every host, and no agent is given them all; skills cite them without repeating them | pending |
 | I104 | Server: block and retire remove an entry from delivery, finding and hinting; revisions and authors are kept; an invalid or empty file, and a rule with no `when`, are refused with the reason | The owner's controls and validation | pending |
 | I114 | Server: a rule citing a skill, a skill citing a rule, and two files citing each other all pass when the cited entries are in MASP; an entry citing something not in MASP waits with the reason and becomes current when the cited file arrives; an `all` entry citing a space entry is refused; a skill's relative link to its reference file resolves to its MASP path, and a link to a file not in the folder is reported; a cited entry whose file left the disk stays in force; a revised entry is what every citer serves; a blocked entry drops out of its citers and flags them; citations are followed one level only; a rule file an agent writes or changes without its user's permission is a proposal that is delivered to nobody, and the confirmed revision stays in force meanwhile; a rule file an agent deletes stays in force; a skill an agent changes is current on every host once it passes the regression check, and the owner can revert it | Every cited file exists in MASP and stays there, each text exists once, agents change skills freely, and no agent can set, move or remove a rule | pending |
-| I106 | Server: on a fixed set, a task lookup returns the rules of that task in the fixed order, three as text, and the sections with that key; a query over `rules` finds a rule by its wording; a query gives the same fused order every time; an exact path is one call; a confident query returns the section's text and four paths, an unsure one five paths and no text; with the model missing, search falls back to lexical and `doctor` says so | Accuracy, tokens and determinism of finding, and the fallback | pending |
+| I106 | Server: on a fixed set, a task lookup returns the rules of that task in the fixed order, three as text, and the sections with that key; a query over `rules` finds a rule by its wording; a query gives the same fused order every time; an exact path is one call; a confident query returns the section's text and four paths, an unsure one the ideas its candidates fall under and five paths, with no text; with 5,000 skills catalogued, no idea lists more than 20 children, a query scoped to an idea searches only that branch, a skill placed under two ideas is found under both, and adding 500 skills moves no existing path; with the model missing, search falls back to lexical and `doctor` says so | Accuracy, tokens and determinism of finding, and the fallback | pending |
 | I107 | Server and all three harnesses: exact duplicates become one entry; a newer version supersedes; precedence settles a rule against a section and a space entry against an `all` one, and nobody is asked; two skills in conflict are settled by an agent changing them on its user's answer; two marked rules of equal standing reach an agent together with the conflict line, once; a second agent inside the window is told who is asking; a settlement file written into the folder and confirmed on the user's answer settles it for every agent on every host and is served before the entries it settles, and an entry it sets aside is no longer delivered; blocking the settlement opens the conflict again; no model session is started at any point | A conflict of equal standing goes to the user once, and the answer holds everywhere | pending |
 | I105 | All three harnesses: a Port brief names the section matching its question; a work order item names a required section | The Port and the thread consult the same skills | pending |
 | I115 | All three harnesses: every tool call of a session is checked, and the count of checks equals the count of tool calls; a call nothing applies to gets nothing added; a rule file written into the folder during the session is delivered at the next matching action; a skill with no declared keys is pointed to through a derived key, and a derived key left unread 20 times is switched off; with the key table missing the action runs and the skipped check is counted; a Codex thread whose new hook is not approved gets the rule right after the action and is shown as checked late | The check before every action is complete, fresh and silent when nothing applies, on every host | pending |
@@ -588,6 +621,7 @@ Each spike records the host version it ran on.
 | D11 | Rules and skills are fundamentally different. Rules are strict guidance that sets the core boundaries. Skills are the actual guide and the principles for the work, and each agent can change them | 2026-12-24 |
 | D12 | Skills are living documents that agents update automatically. Updates follow rules, including the regression check the agent has to perform. Each skill cites the rules that have to be followed for its updates, general and specific | 2026-12-24 |
 | D13 | Rules can be updated by agents only with the user's permission | 2026-12-24 |
+| D14 | The skill tree is more than the sections of a single skill. Skills themselves are leaves of broader ideas, and finding the correct one among thousands (5,000) is what has to be optimized | 2026-12-24 |
 
 ### 16.2 Open, with a recommendation
 
@@ -609,10 +643,11 @@ Each spike records the host version it ran on.
 | Q14 | How D8 is met: the adapter runs the check in the host's hook before every tool call, not the model; sections with no keys get derived keys, which can only point; no search runs per action; a Codex thread is checked after each action until its user approves the new hook | Yes. The check is on every action at no model request and zero tokens when nothing applies. A model that looked for itself would reread its context before each action |
 | Q15 | What precedence settles without asking anyone (D9): a rule over a skill; a space's entry over the `all` entry of the same path; a newer revision over an older one. Everything else of equal standing goes to the user | Yes. In each of these one entry plainly outranks the other, so asking would only repeat what the levels and scopes already say |
 | Q16 | How D12 is met: a write to a skill is held back once with its update rules; MASP's part of the regression check then decides whether the revision becomes current (the list in §7.7), and loosening a skill (dropping a cited rule, an update rule or a required mark) needs the user's permission. MASP ships no update rule: setup proposes one starter general update rule for the owner to confirm, as in the example of §7.7 | Yes. The agent's part of the check cannot be verified by a program, so the rules make the agent do it and MASP's part catches what a program can. A starter rule means the check exists from the first day |
+| Q17 | How the ideas above the skills are formed (D14): a declared path first, then the collection, the folders and a shared name prefix, then clustering by meaning with a fixed method; at most 20 children per idea; a path never moves without the old one answering; a skill may sit under several ideas; agents rename ideas and move skills as ordinary skill updates. Search ranks skills first and then the sections of the best ones, and an unsure answer names the ideas to narrow into | Yes. No model is needed to build the tree, agents improve its names over time, and the two-step search is what keeps one call enough among thousands |
 
 ## 17. Phases
 
-1. **Phase 1:** both contracts and citations; the catalogue at every start and the folder watch; the check before every action, with derived keys and its counters; revisions and validation; rule proposals and the owner's confirmation; skill updates by any agent under their update rules and the regression check, and revert; conflicts (precedence, the conflict line, settlements); the owner's controls; the `always` rules and the index at context start; rules and pointers at the action, with enforced rules and required sections, on all three hosts; the key, path and fused search routes for rules and for skills; the conditions. Spikes S1 to S9 come first. Tests I102 to I104, I106, I107 and I113 to I116, once approved.
+1. **Phase 1:** both contracts and citations; the tree of ideas above the skills; the catalogue at every start and the folder watch; the check before every action, with derived keys and its counters; revisions and validation; rule proposals and the owner's confirmation; skill updates by any agent under their update rules and the regression check, and revert; conflicts (precedence, the conflict line, settlements); the owner's controls; the `always` rules and the index at context start; rules and pointers at the action, with enforced rules and required sections, on all three hosts; the key, path and fused search routes for rules and for skills; the conditions. Spikes S1 to S10 come first. Tests I102 to I104, I106, I107 and I113 to I116, once approved.
 2. **Phase 2 (measured):** the Port and work-order links (I105), if phase 1 shows they are needed; a check a skill can declare to run after an action (as AI-DLC's sensors do); and a skill an agent drafts from its own trail when it finishes a task it had to work out.
 
 ## 18. Sources
