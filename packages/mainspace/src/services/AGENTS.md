@@ -4,6 +4,10 @@
 Business rules plus local identity, key, content-encryption and file-reference helpers. Routes call services; persistence uses the Repository interface. No SQL or outbound HTTP here. `AuthService` inspects Request headers at the caller-identity boundary.
 
 ## Core functions (the only unit-test targets)
+- LLD 17 (common rules and skills; being built, not released). `libraryParse.ts` is what MainSpace makes of a rule file and of a skill file before anything is stored: pure functions of the file's text, with no model, clock or network. "Library" is this server's name for LLD 17's registry of rules and skills, because `registry.ts` is the registry of Agents.
+  - `parseRuleFile` → `test/parseRuleFile.test.ts`: §6.1 and §9.3, a rule file's fields, text and citations; and with it `parseSkillFile`, `splitFrontMatter` and `normalizeText`.
+  - `cutSections` → `test/cutSections.test.ts`: §7.3 and §7.1, a skill's sections named by the headings above them, the marks under a heading, and the parts of an over-long section.
+  - `deriveKeys` → `test/deriveKeys.test.ts`: §4.4, the keys of a section that declares none.
 - LLD 15 (common tools): the catalog, its rules, `ConnectorRuntime` and the three tools. The pure rules are in `connectors.ts` unless named, with no model, clock or network:
   - `shareKind` → `test/shareKind.test.ts`: §6.10, what a share is (new, already, widen, update, second listing, refused) from the fixed parts of the candidate and of the listings with its identity.
   - `validateUpdate` → `test/validateUpdate.test.ts`: §6.12, the fixed comparisons before an update replaces a connector: no tool in use lost, no existing call broken.
