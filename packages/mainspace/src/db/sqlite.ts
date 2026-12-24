@@ -3,8 +3,9 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
-import type { LibraryScope, RuleRevisionRow, RuleRow, RuleState } from "./library.js"
+import type { CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
 
+const SKILL_REVISION_COLUMNS = "id, skill_id, follows, description, front_matter, body, hash, source_host, source_path, author_agent, regression, state, created_at"
 // Every column of a rule revision but its vector, which only search reads.
 const RULE_REVISION_COLUMNS = "id, rule_id, title, keys, verify, enforce, settles, holds, body, hash, source_host, source_path, author_agent, state, confirmed_by, carried_by, created_at, confirmed_at"
 import {
@@ -1628,6 +1629,84 @@ export class SqliteRepository implements Repository {
   rulesInForce(spaceKey: string): { rule: RuleRow; revision: RuleRevisionRow }[] {
     const rules = this.db.prepare(`SELECT * FROM rule WHERE state = 'active' AND confirmed_revision IS NOT NULL AND (scope = 'all' OR (scope = 'space' AND space_key = ?)) ORDER BY CASE scope WHEN 'space' THEN 0 ELSE 1 END, path`).all(spaceKey) as RuleRow[]
     return rules.map(rule => ({ rule, revision: this.getRuleRevision(rule.confirmed_revision!)! }))
+  }
+
+
+  insertSkill(row: SkillRow): void {
+    this.db.prepare(`INSERT INTO skill (id, scope, space_key, name, path, current_revision, state, hinted, read, required_blocks, misses, created_at, updated_at) VALUES (@id, @scope, @space_key, @name, @path, @current_revision, @state, @hinted, @read, @required_blocks, @misses, @created_at, @updated_at)`).run(row)
+  }
+
+  getSkill(id: string): SkillRow | undefined {
+    return this.db.prepare(`SELECT * FROM skill WHERE id = ?`).get(id) as SkillRow | undefined
+  }
+
+  findSkill(scope: LibraryScope, spaceKey: string, name: string): SkillRow | undefined {
+    return this.db.prepare(`SELECT * FROM skill WHERE scope = ? AND space_key = ? AND name = ?`).get(scope, spaceKey, name) as SkillRow | undefined
+  }
+
+  skillsInForce(spaceKey: string): SkillRow[] {
+    return this.db.prepare(`SELECT * FROM skill WHERE state = 'active' AND current_revision IS NOT NULL AND (scope = 'all' OR (scope = 'space' AND space_key = ?)) ORDER BY CASE scope WHEN 'space' THEN 0 ELSE 1 END, path`).all(spaceKey) as SkillRow[]
+  }
+
+  insertSkillRevision(row: SkillRevisionRow): void {
+    this.db.prepare(`INSERT INTO skill_revision (id, skill_id, follows, description, front_matter, body, hash, source_host, source_path, author_agent, regression, state, created_at) VALUES (@id, @skill_id, @follows, @description, @front_matter, @body, @hash, @source_host, @source_path, @author_agent, @regression, @state, @created_at)`).run(row)
+  }
+
+  getSkillRevision(id: string): SkillRevisionRow | undefined {
+    return this.db.prepare(`SELECT ${SKILL_REVISION_COLUMNS} FROM skill_revision WHERE id = ?`).get(id) as SkillRevisionRow | undefined
+  }
+
+  waitingSkillRevisions(): SkillRevisionRow[] {
+    return this.db.prepare(`SELECT ${SKILL_REVISION_COLUMNS} FROM skill_revision r WHERE state = 'waiting' AND NOT EXISTS (SELECT 1 FROM skill_revision n WHERE n.skill_id = r.skill_id AND n.state = 'waiting' AND (n.created_at > r.created_at OR (n.created_at = r.created_at AND n.id > r.id))) ORDER BY created_at, id`).all() as SkillRevisionRow[]
+  }
+
+  setSkillRevisionState(id: string, state: SkillRevisionState, regression: string | null): void {
+    this.db.prepare(`UPDATE skill_revision SET state = ?, regression = ? WHERE id = ?`).run(state, regression, id)
+  }
+
+  setSkillCurrent(skillID: string, revisionID: string, now: number): void {
+    this.db.prepare(`UPDATE skill_revision SET state = 'superseded' WHERE skill_id = ? AND state IN ('current', 'waiting') AND id != ?`).run(skillID, revisionID)
+    this.db.prepare(`UPDATE skill_revision SET state = 'current', regression = NULL WHERE id = ? AND skill_id = ?`).run(revisionID, skillID)
+    this.db.prepare(`UPDATE skill SET current_revision = ?, updated_at = ? WHERE id = ?`).run(revisionID, now, skillID)
+  }
+
+  insertSkillSections(rows: SkillSectionRow[]): void {
+    const insert = this.db.prepare(`INSERT INTO skill_section (revision_id, path, file, title, level, summary, keys, derived, required, inject, text, tokens) VALUES (@revision_id, @path, @file, @title, @level, @summary, @keys, @derived, @required, @inject, @text, @tokens)`)
+    for (const row of rows) insert.run(row)
+  }
+
+  skillSections(revisionID: string): SkillSectionRow[] {
+    return this.db.prepare(`SELECT revision_id, path, file, title, level, summary, keys, derived, required, inject, text, tokens FROM skill_section WHERE revision_id = ? ORDER BY rowid`).all(revisionID) as SkillSectionRow[]
+  }
+
+  insertCites(rows: CiteRow[]): void {
+    const insert = this.db.prepare(`INSERT OR IGNORE INTO registry_cite (from_kind, from_revision, from_section, to_kind, to_path, to_id, state) VALUES (@from_kind, @from_revision, @from_section, @to_kind, @to_path, @to_id, @state)`)
+    for (const row of rows) insert.run(row)
+  }
+
+  citesFrom(revisionID: string): CiteRow[] {
+    return this.db.prepare(`SELECT from_kind, from_revision, from_section, to_kind, to_path, to_id, state FROM registry_cite WHERE from_revision = ? ORDER BY rowid`).all(revisionID) as CiteRow[]
+  }
+
+  resolveCite(row: CiteRow): void {
+    this.db.prepare(`UPDATE registry_cite SET to_id = @to_id, state = @state WHERE from_revision = @from_revision AND from_section = @from_section AND to_kind = @to_kind AND to_path = @to_path`).run(row)
+  }
+
+  insertFts(rows: FtsRow[]): void {
+    const insert = this.db.prepare(`INSERT INTO registry_fts (kind, entry_id, revision_id, section, path, title, keywords, summary, body) VALUES (@kind, @entry_id, @revision_id, @section, @path, @title, @keywords, @summary, @body)`)
+    for (const row of rows) insert.run(row)
+  }
+
+  // Rows of earlier revisions stay in the index (no row is ever deleted) and are left out here by the join.
+  searchFts(spaceKey: string, match: string, limit: number): FtsHit[] {
+    return this.db.prepare(`SELECT f.kind, f.entry_id, f.section, f.path, f.title, f.summary, bm25(registry_fts, 0, 0, 0, 0, 4.0, 4.0, 3.0, 2.0, 1.0) AS score
+      FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id
+      WHERE registry_fts MATCH ? AND s.state = 'active' AND (s.scope = 'all' OR (s.scope = 'space' AND s.space_key = ?))
+      ORDER BY score, f.path LIMIT ?`).all(match, spaceKey, limit) as FtsHit[]
+  }
+
+  insertConflict(row: { id: string; a_kind: string; a_id: string; b_kind: string; b_id: string; found: "marked" | "met"; now: number }): void {
+    this.db.prepare(`INSERT OR IGNORE INTO registry_conflict (id, a_kind, a_id, b_kind, b_id, found, state, created_at, updated_at) VALUES (@id, @a_kind, @a_id, @b_kind, @b_id, @found, 'open', @now, @now)`).run(row)
   }
 
 
