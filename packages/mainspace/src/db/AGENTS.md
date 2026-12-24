@@ -26,6 +26,12 @@ Use `:memory:` through service unit tests, or directly for `linkWaitingChildren`
 - Add columns or tables for roadmap features.
 - Put SQL in services.
 
+## Schema v14 (LLD 17, common rules and skills; being built, not released)
+
+Additive (`migrateV14`), new tables only: `rule` and `rule_revision`; `skill`, `skill_revision`, `skill_section`, `skill_idea` and `skill_place`; `registry_cite`, `registry_conflict`, and the FTS5 table `registry_fts` (porter stemming). The row types and the store's contract for them are in `library.ts` (`LibraryRepository`, which `Repository` extends). So far only the rule methods exist; the skill, citation, conflict and search tables are created and not yet written.
+
+Allowed UPDATEs: a rule revision's state (`proposed` to `confirmed` once with who confirmed it and who carried the answer, and `proposed` or `confirmed` to `superseded`), the rule's pointer to its confirmed revision, and the rule's state (`active` and `blocked` either way, `retired` for good). No deletion: every revision is kept.
+
 ## Schema v13 (LLD 16, the MASP Port)
 
 Additive (`migrateV13`): `port_job` (questions sealed), `port_session` (a Port key's hash), `port_route` (where a dispatch went), `port_item` (`need` and `port_gave` sealed), `port_wake` (text sealed), `port_digest` (line sealed), `agent_turn` (what the hooks report of the current turn), `board_update` (body sealed); `subspace_message.via` and `status_item`; `agent.session_ended_at`; a unique index for `subspace.kind = 'board'` by `space_key`.
