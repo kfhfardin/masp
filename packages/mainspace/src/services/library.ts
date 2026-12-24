@@ -21,7 +21,7 @@ export type ProposeOutcome =
 
 // A skill folder as it was found: its SKILL.md and the Markdown files beside it. `follows` is the revision the writer
 // started from; a commit that follows anything but the current revision was changed apart (§9.5).
-export type SkillSource = { scope: LibraryScope; space_key?: string; text: string; files?: { path: string; text: string }[]; follows?: string; allow_loosening?: boolean; source_host?: string; source_path?: string; author_agent?: string }
+export type SkillSource = { scope: LibraryScope; space_key?: string; text: string; files?: { path: string; text: string }[]; follows?: string; apart?: boolean; allow_loosening?: boolean; source_host?: string; source_path?: string; author_agent?: string }
 
 export type SkillOutcome =
   | { outcome: "refused"; reason: string }
@@ -29,6 +29,16 @@ export type SkillOutcome =
   | { outcome: "waiting" | "failed" | "conflict"; skill_id: string; revision_id: string; reason: string }
 
 type Self = { id: string; path: string; sections: Set<string>; files: Set<string> }
+
+// The Agent whose adapter found the files: its host, its space, and itself as the author of what it wrote.
+export type Finder = { agent_id: string; platform: string; space_key: string }
+
+// One line of an adapter's manifest (§9.1), and one entry it then sends. `written` says the adapter saw its Agent write
+// the entry in this session, so a copy MainSpace has not seen before is that Agent's change and not a stranger's.
+export type ManifestLine = { kind: "rule" | "skill"; scope: LibraryScope; key: string; sha256: string }
+export type Upload = ManifestLine & { text: string; sources: string[]; files?: { path: string; text?: string | undefined }[]; written?: boolean }
+
+export type CatalogueResult = { kind: "rule" | "skill"; scope: LibraryScope; key: string; outcome: ProposeOutcome["outcome"] | SkillOutcome["outcome"]; reason?: string }
 
 // A rule as an Agent is given it.
 export type RuleInForce = {
@@ -226,7 +236,7 @@ export class LibraryService {
         source_host: source.source_host ?? null, source_path: source.source_path ?? null, author_agent: source.author_agent ?? null, regression: null, state: "waiting", created_at: now,
       }
       const actor = source.author_agent ?? LOCAL_PRINCIPAL_ID
-      if (current && source.follows !== undefined && source.follows !== current.id) {
+      if (current && (source.apart || (source.follows !== undefined && source.follows !== current.id))) {
         const reason = "it was changed apart from the current revision: another change came first"
         this.repo.insertSkillRevision({ ...revision, state: "failed", regression: reason })
         this.repo.insertConflict({ id: ID_PREFIX.registryConflict + uuidv7(now), a_kind: "skill_revision", a_id: current.id, b_kind: "skill_revision", b_id: revision.id, found: "met", now })
@@ -374,5 +384,59 @@ export class LibraryService {
   searchLexical(spaceKey: string, query: string, limit = 10): FtsHit[] {
     const words = [...new Set(query.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? [])].slice(0, 12)
     return words.length ? this.repo.searchFts(spaceKey, words.map((w) => `"${w}"`).join(" OR "), limit) : []
+  }
+
+  private entryOf(finder: Finder, line: ManifestLine): { id: string; revision: string | null } | undefined {
+    const spaceKey = line.scope === "space" ? finder.space_key : ""
+    if (line.kind === "rule") { const rule = this.repo.findRule(line.scope, spaceKey, line.key); return rule && { id: rule.id, revision: rule.confirmed_revision } }
+    const skill = this.repo.findSkill(line.scope, spaceKey, line.key)
+    return skill && { id: skill.id, revision: skill.current_revision }
+  }
+
+  // The first step of a start (§9.1): of what an adapter found, the entries MainSpace does not hold in that text. A text
+  // it has seen before, in any folder of any host, is not sent again: the copy is noted where it is, with the revision
+  // it holds, and nothing else changes. So a start with nothing new costs this one request, and a copy that is out of
+  // date changes nothing (§9.3).
+  wanted(finder: Finder, manifest: readonly ManifestLine[]): ManifestLine[] {
+    const now = this.now()
+    return this.repo.transaction(() => manifest.filter((line) => {
+      const entry = this.entryOf(finder, line)
+      const known = entry && this.repo.sourceWithHash(line.kind, entry.id, line.sha256)
+      if (!entry || !known) return true
+      this.repo.upsertSource({ kind: line.kind, entry_id: entry.id, platform: finder.platform, path: `manifest:${finder.space_key}`, hash: line.sha256, revision_id: known.revision_id, seen_at: now, absent_at: null })
+      return false
+    }))
+  }
+
+  // The second step: what MainSpace asked for. A rule file is a proposal (§6.2). A skill folder is the next revision
+  // when its copy held the current one or its Agent wrote it; a copy that held an older revision, or one MainSpace never
+  // saw, was changed apart and is a conflict that changes nothing (§9.3). Each entry is its own transaction.
+  catalogue(finder: Finder, uploads: readonly Upload[]): CatalogueResult[] {
+    return uploads.map((upload): CatalogueResult => {
+      const where = { kind: upload.kind, scope: upload.scope, key: upload.key }
+      const spaceKey = upload.scope === "space" ? finder.space_key : ""
+      const source = { scope: upload.scope, ...(upload.scope === "space" ? { space_key: spaceKey } : {}), text: upload.text, source_host: finder.platform, ...(upload.sources[0] ? { source_path: upload.sources[0] } : {}), author_agent: finder.agent_id }
+      return this.repo.transaction((): CatalogueResult => {
+        const now = this.now()
+        const note = (entryID: string, revision: string | null) => {
+          for (const path of [...upload.sources, `manifest:${finder.space_key}`]) this.repo.upsertSource({ kind: upload.kind, entry_id: entryID, platform: finder.platform, path, hash: upload.sha256, revision_id: revision, seen_at: now, absent_at: null })
+        }
+        if (upload.kind === "rule") {
+          const out = this.proposeRule({ ...source, path: upload.key })
+          if (out.outcome === "refused") return { ...where, outcome: "refused", reason: out.reason }
+          note(out.rule_id, out.revision_id)
+          return { ...where, outcome: out.outcome }
+        }
+        const entry = this.entryOf(finder, upload)
+        const held = entry && upload.sources.map((path) => this.repo.findSource("skill", entry.id, finder.platform, path)).find((row) => row?.revision_id)
+        const out = this.commitSkill({
+          ...source, files: (upload.files ?? []).flatMap((file) => (file.text === undefined ? [] : [{ path: file.path, text: file.text }])),
+          ...(held?.revision_id ? { follows: held.revision_id } : entry?.revision && !upload.written ? { apart: true } : {}),
+        })
+        if (out.outcome === "refused") return { ...where, outcome: "refused", reason: out.reason }
+        note(out.skill_id, out.revision_id)
+        return { ...where, outcome: out.outcome, ...("reason" in out ? { reason: out.reason } : {}) }
+      })
+    })
   }
 }
