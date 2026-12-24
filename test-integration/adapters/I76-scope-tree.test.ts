@@ -76,7 +76,7 @@ for (const [i, sharer] of available.entries()) {
       expect(await has(own, elsewhere, onHost)).toBe(true)
       expect(await call(other, reader, onHost)).toMatchObject({ error: "CONNECTOR_NOT_AVAILABLE" })
       const found = await other.callTool(reader, "masp_tool_find", {}) as { children: { path: string }[] }
-      expect(found.children.map((c) => c.path)).toEqual([inSpace, "secrets"])
+      expect(found.children.map((c) => c.path)).toEqual([inSpace, "rules", "skills", "secrets"])
     }, 180_000)
   })
 }

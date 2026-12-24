@@ -41,7 +41,7 @@ for (const [i, sharer] of available.entries()) {
       // The other host's session is open before anything is shared.
       const reader = await other.openSession("Reader", other.projectA)
       await waitFor(async () => Boolean(await agentOf(reader)), 15_000, "the reader registered")
-      expect(await other.callTool(reader, "masp_tool_find", {})).toMatchObject({ children: [{ path: "secrets" }] })
+      expect(await other.callTool(reader, "masp_tool_find", {})).toMatchObject({ children: [{ path: "rules" }, { path: "skills" }, { path: "secrets" }] })
 
       const sharing = await own.openSession("Sharer", own.projectA)
       await waitFor(async () => Boolean(await agentOf(sharing)), 15_000, "the sharer registered")

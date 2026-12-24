@@ -22,6 +22,9 @@ import { ConnectorRuntime, DEFAULT_RUNTIME, connectorProbe } from "./services/ru
 import { ConnectorCalls } from "./services/calls.js"
 import { ConnectorSignIns } from "./services/signin.js"
 import { ConnectorFind } from "./services/find.js"
+import { LibraryService } from "./services/library.js"
+import { LibraryFind } from "./services/libraryFind.js"
+import { LibraryCheck } from "./services/libraryCheck.js"
 import { ToolNotices } from "./services/toolNotices.js"
 import { lazyConnectorKeys } from "./services/seal.js"
 import { GlobalSecretService } from "./services/globalSecrets.js"
@@ -262,6 +265,10 @@ function serveForever(): number {
   connectors.useSignIns(signIns)
   connectorCalls.useSignIns(signIns)
   const connectorFind = new ConnectorFind(repo, connectors, hostFiles, Date.now)
+  // LLD 17: the registry of rules and skills. masp_tool_find serves its two branches from the same tree.
+  const library = new LibraryService(repo, ledger, Date.now)
+  const libraryCheck = new LibraryCheck(library, new LibraryFind(library, repo), repo)
+  connectorFind.useLibrary(libraryCheck)
   // LLD 15 §9 (owner 2026-12-10, before LLD 16): global secrets, sealed under the connector key. The other Agents active in
   // the last hour are told at their next request, as a queued system line that starts no turn.
   const globalSecrets = new GlobalSecretService(repo, ledger, connectorKeys, Date.now)
@@ -289,7 +296,7 @@ function serveForever(): number {
   // before serving, so no request waits behind the first read and a health check right after start is answered.
   if (existsSync(join(config.dataDir, DATA_FILES.secretKey))) cipher.encrypt("startup", "check", "")
   if (existsSync(join(config.dataDir, DATA_FILES.connectorKey))) connectorKeys()
-  const app = createApp({ port: config.ports.enabled ? port : undefined, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const app = createApp({ port: config.ports.enabled ? port : undefined, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, library, libraryCheck, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

@@ -1,4 +1,4 @@
-import { TOOLS_CONTRACT, TOOL_NOTICE_REF } from "@masp/shared"
+import { COMMON_TOOLS_CONTRACT, TOOL_NOTICE_REF } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { ConnectorService } from "./catalog.js"
 import { toolChangeNotice, type CurrentTool, type SeenTools } from "./connectors.js"
@@ -53,7 +53,7 @@ export class ToolNotices {
     const mark = `${this.generation}:${today}`
     if (this.checked.get(agentID) === mark) return undefined
     const agent = this.repo.getAgent(agentID)
-    if (!agent || (agent.tools_contract ?? 0) < TOOLS_CONTRACT) return undefined
+    if (!agent || (agent.tools_contract ?? 0) < COMMON_TOOLS_CONTRACT) return undefined
     const stored = agent.tools_seen ? (JSON.parse(agent.tools_seen) as Stored) : undefined
     const current = this.current(agent, memo)
     if (!stored) {
@@ -76,7 +76,7 @@ export class ToolNotices {
     const cutoff = this.now() - RECENT_MS
     const memo = new Map<string, Set<string>>()
     for (const agent of this.repo.listAgents({ limit: 1000, presence: "online", presence_cutoff: cutoff })) {
-      if ((agent.tools_contract ?? 0) >= TOOLS_CONTRACT) this.forAgent(agent.id, memo)
+      if ((agent.tools_contract ?? 0) >= COMMON_TOOLS_CONTRACT) this.forAgent(agent.id, memo)
     }
   }
 }
