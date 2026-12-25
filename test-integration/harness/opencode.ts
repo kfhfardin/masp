@@ -309,8 +309,10 @@ return await tools.masp.masp_whoami({});` } }] }, "Took the step."], true)
     const at = body.messages.findLastIndex((m) => m.role === "user" && JSON.stringify(m.content).includes(marker))
     const text = (m: { content: unknown }) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? (m.content as { text?: unknown }[]).map((p) => typeof p.text === "string" ? p.text : "").join("\n") : ""
     const after = body.messages.slice(at + 1)
-    const lines = after.filter((m) => m.role !== "tool").flatMap((m) => text(m).split("\n")).filter((l) => /^\[MASP (rule|skill)\]/.test(l) || /^\[MASP\] (More rules apply|Before you finish|Also verify|Your change to|rules\/)/.test(l))
-    return { held: after.some((m) => m.role === "tool" && text(m).includes("permission.rejected")), given: lines.join("\n") }
+    // What MASP steered in: each message from its first MASP line on (an injected section is several lines).
+    const mine = (l: string) => /^\[MASP (rule|skill)\]/.test(l) || /^\[MASP\] (More rules apply|Before you finish|Also verify|Your change to|rules\/)/.test(l)
+    const given = after.filter((m) => m.role !== "tool").map((m) => { const lines = text(m).split("\n"); const from = lines.findIndex(mine); return from < 0 ? "" : lines.slice(from).join("\n").trim() }).filter(Boolean)
+    return { held: after.some((m) => m.role === "tool" && text(m).includes("permission.rejected")), given: given.join("\n") }
   }
   // A real turn with its model request held open; the plugin steers what arrives into it, and the turn's next model
   // request holds what was steered.
