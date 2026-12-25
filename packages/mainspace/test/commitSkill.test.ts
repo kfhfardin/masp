@@ -91,9 +91,27 @@ it("makes a revision wait for what it cites, and current the moment that arrives
 it("lets a skill of every space cite only what every space has", () => {
   const { library, rule } = setup()
   rule("release/owner-authorizes")
-  expect(library.commitSkill({ scope: "all", text: skill(first), files })).toMatchObject({ outcome: "waiting" })
+  // The rule is one space's: a skill of every space that cites it is refused with the reason, and nothing is stored.
+  expect(library.commitSkill({ scope: "all", text: skill(first), files })).toEqual({ outcome: "refused", reason: "a skill of every space cannot cite rule:release/owner-authorizes, which belongs to one space" })
+  expect(library.skillsFor("c:/other")).toEqual([])
+  // Once every space has the rule, the skill is every agent's.
   rule("release/owner-authorizes", "all")
+  expect(library.commitSkill({ scope: "all", text: skill(first), files })).toMatchObject({ outcome: "current" })
   expect(library.skillsFor("c:/other").map((s) => s.name)).toEqual(["release-npm"])
+})
+
+it("lets two skills that cite each other both become current, and a moved skill answer at its old place", () => {
+  const { library } = setup()
+  const make = (name: string, body: string, masp = "") => library.commitSkill({ ...app, text: `---\nname: ${name}\ndescription: About ${name}.\n${masp}---\n${body}\n` })
+  expect(make("alpha", "# Alpha\nSee `skill:beta/notes`.")).toMatchObject({ outcome: "waiting", reason: "it cites what MASP does not hold yet: skill:beta/notes" })
+  expect(make("beta", "# Beta\nSee `skill:alpha`.\n\n## Notes\nThe notes.")).toMatchObject({ outcome: "current" })
+  expect(library.skillsFor("c:/app").map((s) => s.name)).toEqual(["alpha", "beta"])
+  // Beta moves under an idea: its old place still answers, and what cites the old place still resolves.
+  expect(make("beta", "# Beta\nSee `skill:alpha`.\n\n## Notes\nThe notes, moved.", "masp:\n  path: guides/beta\n")).toMatchObject({ outcome: "current" })
+  expect(library.skillsFor("c:/app").map((s) => s.path)).toEqual(["alpha", "guides/beta"])
+  expect(library.readSection("c:/app", "skills/beta/notes")?.section.text).toContain("moved")
+  expect(library.readSection("c:/app", "skills/guides/beta/notes")?.section.text).toContain("moved")
+  expect(make("alpha", "# Alpha\nSee `skill:beta/notes` again.")).toMatchObject({ outcome: "current" })
 })
 
 it("never mixes two writers: the second, written from an older revision, is a conflict and changes nothing", () => {

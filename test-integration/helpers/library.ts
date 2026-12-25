@@ -16,8 +16,8 @@ export const sha = (text: string) => createHash("sha256").update(text).digest("h
 export type Entry = { kind: "rule" | "skill"; scope: "space" | "all"; key: string; text: string; sources?: string[]; files?: { path: string; text?: string }[]; written?: boolean }
 const line = (e: Entry) => ({ kind: e.kind, scope: e.scope, key: e.key, sha256: sha(e.text + (e.files ?? []).map((f) => `\n${f.path}\n${f.text ?? ""}`).join("")) })
 
-/** The start manifest of what an adapter found, answered with what MainSpace wants. */
-export const manifest = (who: Who, entries: Entry[], fresh = false) => as(who, "/v1/catalogue/manifest", { entries: entries.map(line), ...(fresh ? { fresh: true } : {}) })
+/** The start manifest of what an adapter found (each entry with the folders that hold it, when given), answered with what MainSpace wants. */
+export const manifest = (who: Who, entries: Entry[], fresh = false) => as(who, "/v1/catalogue/manifest", { entries: entries.map((e) => ({ ...line(e), ...(e.sources ? { sources: e.sources } : {}) })), ...(fresh ? { fresh: true } : {}) })
 /** The entries MainSpace asked for, as the adapter then sends them. */
 export const upload = (who: Who, entries: Entry[]) => as(who, "/v1/catalogue/upload", { entries: entries.map((e) => ({ ...line(e), text: e.text, sources: e.sources ?? [`${who.platform}:/${e.kind}s/${e.key}`], ...(e.files ? { files: e.files } : {}), ...(e.written ? { written: true } : {}) })) })
 export const uploadRaw = (who: Who, body: string) => as(who, "/v1/catalogue/upload", body)

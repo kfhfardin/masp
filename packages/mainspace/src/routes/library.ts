@@ -10,7 +10,7 @@ import type { LibraryCheck } from "../services/libraryCheck.js"
 // text only at a match. Everything else is the owner's: the list, and the controls of §9.4. No route returns another
 // space's entry to an Agent, and no route lets an Agent put a rule in force.
 
-const STATUS: Record<LibraryError["code"], ContentfulStatusCode> = { NOT_FOUND: 404, INVALID_PATH: 400, NOTHING_TO_CONFIRM: 409, RETIRED: 409 }
+const STATUS: Record<LibraryError["code"], ContentfulStatusCode> = { NOT_FOUND: 404, INVALID_PATH: 400, NOTHING_TO_CONFIRM: 409, RETIRED: 409, WAITING: 409 }
 
 export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth: AuthService, agentOf: (id: string) => { directory: string; platform: Platform } | undefined): Hono {
   const r = new Hono()

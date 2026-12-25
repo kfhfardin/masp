@@ -62,7 +62,7 @@ it("adds up the checks an Agent's hooks ran, and switches a derived key off once
   const repo = SqliteRepository.open(":memory:")
   repo.migrate()
   repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, "ana", 0)
-  const library = new LibraryService(repo, new Ledger(repo), () => ++t.now, { derivedUnread: 3 })
+  const library = new LibraryService(repo, new Ledger(repo), () => ++t.now, { derivedUnread: 3, absentMs: 7 * 24 * 3_600_000 })
   const check = new LibraryCheck(library, new LibraryFind(library, repo), repo)
   library.commitSkill({ scope: "space", space_key: "c:/app", text: "---\nname: db\ndescription: The database.\n---\n# Database\n\n## Migrating\n```sh\ndbtool migrate --all\n```\n" })
   const derived = () => library.keyTable("c:/app").sections.filter((s) => s.derived).map((s) => s.path)

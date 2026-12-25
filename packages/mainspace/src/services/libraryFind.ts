@@ -87,7 +87,9 @@ export class LibraryFind {
     const found = this.library.readSection(spaceKey, path)
     if (!found) return undefined
     const rules = new Map(this.library.rulesFor(spaceKey).map((r) => [r.path, r]))
-    const out: SectionText = { path, title: found.section.title || found.skill.name, text: found.section.text, rules: [], rule_paths: [], cites: [] }
+    // The place it has now: a path that was asked for at a skill's old place answers with the new one.
+    const at = found.section.path ? `skills/${found.skill.path}/${found.section.path}` : `skills/${found.skill.path}`
+    const out: SectionText = { path: at, title: found.section.title || found.skill.name, text: found.section.text, rules: [], rule_paths: [], cites: [] }
     for (const cite of this.repo.citesFrom(found.section.revision_id)) {
       if (cite.from_section !== found.section.path || cite.state !== "resolved") continue
       if (cite.to_kind !== "rule") { out.cites.push(cite.to_kind === "skill" ? `skills/${cite.to_path}` : `skills/${found.skill.path}/${cite.to_path.replace(/\.md$/i, "")}`); continue }
@@ -108,8 +110,9 @@ export class LibraryFind {
       const skill = this.library.readSection(spaceKey, path)!.skill
       const base = `skills/${skill.path}`
       const all = this.repo.skillSections(skill.current_revision!).map((s) => ({ path: s.path ? `${base}/${s.path}` : base, line: s.summary }))
-      const parent = path === base ? base.slice(0, base.lastIndexOf("/")) : path.slice(0, path.lastIndexOf("/"))
-      return { kind: "section", section, parent, siblings: this.children(path === base ? base : parent, all).items.filter((s) => s.path !== path) }
+      const at = section.path
+      const parent = at === base ? base.slice(0, base.lastIndexOf("/")) : at.slice(0, at.lastIndexOf("/"))
+      return { kind: "section", section, parent, siblings: this.children(at === base ? base : parent, all).items.filter((s) => s.path !== at) }
     }
     const { items, more } = this.children(path, this.skillEntries(spaceKey))
     return items.length ? { kind: "list", path, items, more } : { kind: "none", path }
