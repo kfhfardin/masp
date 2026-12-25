@@ -308,7 +308,7 @@ A skill gets its place among the ideas in this order, with no language model:
 
 What holds for the tree:
 
-- **No idea lists more than 20 children.** One that would is split into narrower ideas. So any listing is at most 20 lines, and 5,000 skills sit at most three ideas deep.
+- **No idea lists more than 20 children.** One that would is split into narrower ideas. So any listing is at most 20 lines, and 5,000 skills sit at most three ideas deep. As built in phase 1, with no embedding: the ideas are the ones skills declare (`masp.path`, `masp.also`), and a place that would list more than 20 names lists them as at most 20 groups of names in order (`skills/[first:last]`). A group is a way to list, not a place, so no path holds one and none moves when skills are added (test I106). Ideas from where a skill came and from its meaning are still to build.
 - **Paths do not move.** A skill's path, once given, stays. A new skill joins the nearest existing idea. A split keeps the old idea as the parent. When a skill is moved, by an agent or by a split, its old path answers with the new one, so citations and pointers keep working (§7.4).
 - **Ideas are living, like skills.** A name made from distinctive words is serviceable, not good. Any agent can move a skill under a better idea by changing its `masp.path`, and can rename an idea or rewrite its one line in the idea's own file, `IDEA.md`, kept in a skill folder at the idea's path. Both are skill updates under the update rules (§7.7).
 - **The task list is a second way in.** The tasks of §4.2 cut across the ideas: `{path: "skills", task: "deploy"}` reaches the deploy skills of every idea.

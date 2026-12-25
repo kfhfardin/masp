@@ -69,3 +69,52 @@ it("gives a search's best section as text only when it clearly leads, and narrow
   expect(find("skills/release", { query: "deploy the stack and publish the package" })).toMatchObject({ confident: true, section: { path: "skills/release/npm/publishing" } })
   expect(find("skills", { query: "kubernetes" })).toEqual({ kind: "search", confident: false, rules: [], paths: [], ideas: [] })
 })
+
+it("never lists more than twenty lines: more names come as groups in order, down to the skills, and adding skills moves no path", () => {
+  const t = { now: 1_800_000_000_000 }
+  const repo = SqliteRepository.open(":memory:")
+  repo.migrate()
+  repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, "ana", 0)
+  const library = new LibraryService(repo, new Ledger(repo), () => ++t.now)
+  const add = (from: number, to: number) => { for (let i = from; i < to; i++) library.commitSkill({ scope: "space", space_key: "c:/app", text: `---\nname: tool-${String(i).padStart(4, "0")}\ndescription: Tool ${i}.\n---\n# Tool ${i}\nWhat tool ${i} does.\n` }) }
+  const find = (path: string) => new LibraryFind(library, repo).find("c:/app", { path })
+  add(0, 450)
+  const top = find("skills")
+  if (top.kind !== "list") throw new Error("a list")
+  expect(top.items).toHaveLength(20)
+  expect(top.items[0]).toEqual({ path: "skills/[tool-0000:tool-0022]", line: "tool-0000 to tool-0022", count: 23 })
+  expect(top.items.reduce((n, item) => n + (item.count ?? 1), 0)).toBe(450)
+  // A group is listed the same way, and the last level names the skills themselves.
+  const group = find("skills/[tool-0000:tool-0022]")
+  if (group.kind !== "list") throw new Error("a list")
+  expect(group.items.length).toBeLessThanOrEqual(20)
+  expect(group.items[0]).toEqual({ path: "skills/[tool-0000:tool-0001]", line: "tool-0000 to tool-0001", count: 2 })
+  expect(find("skills/[tool-0000:tool-0001]")).toEqual({ kind: "list", path: "skills/[tool-0000:tool-0001]", more: 0, items: [{ path: "skills/tool-0000", line: "Tool 0." }, { path: "skills/tool-0001", line: "Tool 1." }] })
+  // More skills: the groups change, no skill's path does.
+  add(450, 500)
+  expect(find("skills/tool-0007")).toMatchObject({ kind: "section", section: { path: "skills/tool-0007" } })
+  const after = find("skills")
+  expect(after.kind === "list" && after.items).toHaveLength(20)
+  expect(find("skills/[zz:zzz]")).toEqual({ kind: "none", path: "skills/[zz:zzz]" })
+})
+
+it("finds a skill under each idea it names, by listing, by path and by a search inside that idea", () => {
+  const t = { now: 1_800_000_000_000 }
+  const repo = SqliteRepository.open(":memory:")
+  repo.migrate()
+  repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, "ana", 0)
+  const library = new LibraryService(repo, new Ledger(repo), () => ++t.now)
+  library.commitSkill({ scope: "space", space_key: "c:/app", text: "---\nname: aws-cdk\ndescription: The CDK.\nmasp:\n  path: cloud/aws/cdk\n  also: [deploy/aws]\n---\n# CDK\n\n## Bootstrapping\nBootstrap the environment before the first deploy.\n" })
+  library.commitSkill({ scope: "space", space_key: "c:/app", text: "---\nname: notes\ndescription: Notes.\nmasp:\n  path: writing/notes\n---\n# Notes\nBootstrap your notes from the template.\n" })
+  const find = (path: string, query?: string) => new LibraryFind(library, repo).find("c:/app", { path, ...(query ? { query } : {}) })
+  expect(find("skills")).toMatchObject({ items: [{ path: "skills/cloud", count: 1 }, { path: "skills/deploy", count: 1 }, { path: "skills/writing", count: 1 }] })
+  expect(find("skills/deploy/aws")).toMatchObject({ kind: "list", items: [{ path: "skills/deploy/aws/cdk", line: "The CDK." }] })
+  // Read under the other idea, it answers with its own place; a search inside that idea finds it, and only it.
+  expect(find("skills/deploy/aws/cdk/bootstrapping")).toMatchObject({ kind: "section", section: { path: "skills/cloud/aws/cdk/bootstrapping" } })
+  expect(find("skills/deploy", "bootstrap")).toMatchObject({ kind: "search", confident: true, section: { path: "skills/cloud/aws/cdk/bootstrapping" }, paths: [] })
+  expect(find("skills/writing", "bootstrap")).toMatchObject({ kind: "search", confident: true, section: { path: "skills/writing/notes" } })
+  // The idea is dropped from the file: the skill is no longer listed there, and its old place still answers.
+  library.commitSkill({ scope: "space", space_key: "c:/app", text: "---\nname: aws-cdk\ndescription: The CDK.\nmasp:\n  path: cloud/aws/cdk\n---\n# CDK\n\n## Bootstrapping\nBootstrap the environment before the first deploy.\n" })
+  expect(find("skills/deploy")).toEqual({ kind: "none", path: "skills/deploy" })
+  expect(find("skills/deploy/aws/cdk/bootstrapping")).toMatchObject({ kind: "section" })
+})

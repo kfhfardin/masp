@@ -1801,15 +1801,25 @@ export class SqliteRepository implements Repository {
   }
 
   skillPlaces(skillID: string): string[] {
-    return (this.db.prepare(`SELECT path FROM skill_place WHERE skill_id = ? AND main = 0 ORDER BY path`).all(skillID) as { path: string }[]).map((r) => r.path)
+    return (this.db.prepare(`SELECT path FROM skill_place WHERE skill_id = ? AND main != 1 ORDER BY path`).all(skillID) as { path: string }[]).map((r) => r.path)
   }
 
   placesCovering(path: string): { skill_id: string; path: string }[] {
-    return this.db.prepare(`SELECT skill_id, path FROM skill_place WHERE main = 0 AND (path = @asked OR substr(@asked, 1, length(path) + 1) = path || '/')`).all({ asked: path }) as { skill_id: string; path: string }[]
+    return this.db.prepare(`SELECT skill_id, path FROM skill_place WHERE main != 1 AND (path = @asked OR substr(@asked, 1, length(path) + 1) = path || '/')`).all({ asked: path }) as { skill_id: string; path: string }[]
   }
 
   addSkillPlace(skillID: string, path: string): void {
     this.db.prepare(`INSERT OR IGNORE INTO skill_place (skill_id, path, main) VALUES (?, ?, 0)`).run(skillID, path)
+  }
+
+  setAlsoPlaces(skillID: string, paths: string[]): void {
+    this.db.prepare(`UPDATE skill_place SET main = 0 WHERE skill_id = ? AND main = 2`).run(skillID)
+    const put = this.db.prepare(`INSERT INTO skill_place (skill_id, path, main) VALUES (?, ?, 2) ON CONFLICT (skill_id, path) DO UPDATE SET main = 2`)
+    for (const path of paths) put.run(skillID, path)
+  }
+
+  listAlsoPlaces(): { skill_id: string; path: string }[] {
+    return this.db.prepare(`SELECT skill_id, path FROM skill_place WHERE main = 2 ORDER BY path`).all() as { skill_id: string; path: string }[]
   }
 
   moveSkill(skillID: string, path: string, now: number): void {
