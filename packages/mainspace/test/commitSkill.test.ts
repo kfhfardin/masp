@@ -108,3 +108,28 @@ it("never mixes two writers: the second, written from an older revision, is a co
   expect(repo.getSkillRevision(late.outcome === "conflict" ? late.revision_id : "")).toMatchObject({ state: "failed", body: expect.stringContaining("Second writer.") })
   expect(repo.listEvents({ since: 0, limit: 200 }).map((e) => e.type)).toContain("conflict.found")
 })
+
+it("keeps a section that another skill's current revision cites", () => {
+  const { library, rule } = setup()
+  rule("release/owner-authorizes")
+  ok(library.commitSkill({ ...app, text: skill(first), files }))
+  const guide = (body: string) => library.commitSkill({ ...app, text: `---\nname: guide\ndescription: A guide.\n---\n# Guide\n${body}\n` })
+  expect(guide("Before a release read `skill:release/npm/publishing`.")).toMatchObject({ outcome: "current" })
+  const without = first.replace("## Publishing", "## Shipping")
+  expect(library.commitSkill({ ...app, text: skill(without), files })).toMatchObject({ outcome: "failed", reason: 'it removes "publishing", which skills/guide cites' })
+  expect(library.readSection("c:/app", "skills/release/npm/publishing")).toBeDefined()
+  // Once the guide no longer cites it, the section may go.
+  expect(guide("Before a release read the release skill.")).toMatchObject({ outcome: "current" })
+  expect(library.commitSkill({ ...app, text: skill(without + " And more."), files })).toMatchObject({ outcome: "current" })
+})
+
+it("lets a skill that cites an update rule be changed, as long as it keeps citing it", () => {
+  // (a skill that cites an update rule can be changed: the citation is in its front matter, not in a section's text)
+  const { library, rule } = setup()
+  rule("release/owner-authorizes")
+  rule("skills/check-before-change")
+  const update = "  update: [\"rule:skills/check-before-change\"]\n"
+  ok(library.commitSkill({ ...app, text: skill(first, update), files }))
+  expect(library.commitSkill({ ...app, text: skill(first + " Then tag.", update), files })).toMatchObject({ outcome: "current" })
+  expect(library.readSection("c:/app", "skills/release/npm/publishing")?.section.text).toContain("Then tag.")
+})

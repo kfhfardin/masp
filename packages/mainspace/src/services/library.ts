@@ -178,7 +178,7 @@ export class LibraryService {
   }
 
   // MASP's part of the regression check (§7.7): what a program can see of a change that would loosen a skill.
-  private regression(current: SkillRevisionRow, masp: { update?: string[] | undefined; required?: boolean | undefined }, body: string, sections: (Section & { file: string })[]): string[] {
+  private regression(skill: SkillRow, current: SkillRevisionRow, masp: { update?: string[] | undefined; required?: boolean | undefined }, body: string, sections: (Section & { file: string })[]): string[] {
     const reasons: string[] = []
     const before = JSON.parse(current.front_matter) as { update?: string[]; required?: boolean }
     const dropped = (before.update ?? []).filter((u) => !(masp.update ?? []).includes(u))
@@ -188,9 +188,20 @@ export class LibraryService {
     for (const old of this.repo.skillSections(current.id)) {
       if (old.required && now.has(old.path) && !now.get(old.path)!.required) reasons.push(`it drops the required mark of "${old.path || "the opening section"}"`)
     }
+    // An update rule is cited by the front matter, not by a section's text: the check above is the one that keeps it.
+    const updateRules = new Set((before.update ?? []).map((u) => u.slice("rule:".length)))
     for (const cite of this.repo.citesFrom(current.id)) {
       const section = now.get(cite.from_section)
+      if (cite.from_section === "" && updateRules.has(cite.to_path) && !this.repo.skillSections(current.id).find((s) => s.path === "")?.text.includes(`rule:${cite.to_path}`)) continue
       if (cite.to_kind === "rule" && section && !section.cites.some((c) => c.kind === "rule" && c.path === cite.to_path)) reasons.push(`it drops the rule ${cite.to_path} that "${cite.from_section || "the opening section"}" cites`)
+    }
+    // A section another entry's current revision cites is kept, so nothing that points to it breaks.
+    for (const cite of this.repo.citesTo("skill", skill.id)) {
+      const from = cite.from_kind === "skill" ? this.repo.getSkillRevision(cite.from_revision) : undefined
+      const citing = from?.state === "current" ? this.repo.getSkill(from.skill_id) : undefined
+      if (!citing || citing.id === skill.id || citing.state !== "active" || !cite.to_path.startsWith(`${skill.path}/`)) continue
+      const section = cite.to_path.slice(skill.path.length + 1)
+      if (!now.has(section) && !reasons.some((r) => r.includes(`"${section}"`))) reasons.push(`it removes "${section}", which skills/${citing.path} cites`)
     }
     if (body.length * 2 < current.body.length) reasons.push("it removes more than half of the skill's text")
     return reasons
@@ -247,7 +258,7 @@ export class LibraryService {
       }
       // A change that fails MASP's part of the regression check is kept whole, so the user's permission can make that
       // very revision current (§7.7); until then the current one stays.
-      const failed = current && !source.allow_loosening ? this.regression(current, masp, body, sections) : []
+      const failed = current && !source.allow_loosening ? this.regression(skill, current, masp, body, sections) : []
       const loosens = failed.length ? failed.join("; ") : null
       const self: Self = { id: skill.id, path: skill.path, sections: paths, files: new Set(files.map((file) => file.path)) }
       const cites: CiteRow[] = []
