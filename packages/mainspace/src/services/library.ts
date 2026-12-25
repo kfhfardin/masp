@@ -63,7 +63,7 @@ function canonical(value: unknown): unknown {
 }
 
 export class LibraryService {
-  constructor(private readonly repo: Repository, private readonly ledger: Ledger, private readonly now: () => number) {}
+  constructor(private readonly repo: Repository, private readonly ledger: Ledger, private readonly now: () => number, private readonly limits: { derivedUnread: number } = { derivedUnread: REGISTRY_LIMITS.derivedUnread }) {}
 
   // A rule file as it was found: catalogued and shown, and in force for nobody (§6.2). The same text again changes
   // nothing. A file that does not validate is refused with its reason and nothing is stored (§9.3).
@@ -374,7 +374,7 @@ export class LibraryService {
   }
 
   // The owner's view: every rule and skill with where it stands, the proposals with their text, and the counts.
-  overview(): { rules: (RuleRow & { title: string | null; proposal: { revision: string; title: string; text: string; author_agent: string | null; source_path: string | null; created_at: number } | null })[]; skills: (SkillRow & { description: string | null; revisions: number; held: { revision: string; reason: string | null } | null })[] } {
+  overview(): { rules: (RuleRow & { title: string | null; proposal: { revision: string; title: string; text: string; author_agent: string | null; source_path: string | null; created_at: number } | null })[]; skills: (SkillRow & { switched_off: string[]; description: string | null; revisions: number; held: { revision: string; reason: string | null } | null })[] } {
     return {
       rules: this.repo.listRules().map((rule) => {
         const inForce = rule.confirmed_revision ? this.repo.getRuleRevision(rule.confirmed_revision) : undefined
@@ -384,7 +384,8 @@ export class LibraryService {
       skills: this.repo.listSkills().map((skill) => {
         const revisions = this.repo.skillRevisions(skill.id)
         const held = revisions.filter((r) => r.state === "failed" && r.follows === skill.current_revision).pop()
-        return { ...skill, description: revisions.find((r) => r.id === skill.current_revision)?.description ?? null, revisions: revisions.length, held: held ? { revision: held.id, reason: held.regression } : null }
+        const off = skill.current_revision ? this.repo.skillSections(skill.current_revision).filter((s) => !s.keys && (s.unread ?? 0) >= this.limits.derivedUnread).map((s) => (s.path ? `skills/${skill.path}/${s.path}` : `skills/${skill.path}`)) : []
+        return { ...skill, switched_off: off, description: revisions.find((r) => r.id === skill.current_revision)?.description ?? null, revisions: revisions.length, held: held ? { revision: held.id, reason: held.regression } : null }
       }),
     }
   }
@@ -431,6 +432,8 @@ export class LibraryService {
       for (const s of this.repo.skillSections(revision.id)) {
         const path = s.path ? `${base}/${s.path}` : base
         if (s.keys) { sections.push(entry(path, JSON.parse(s.keys) as SkillKeys, { required: s.required === 1, inject: s.inject === 1 })); continue }
+        // A derived key whose pointers kept going unread is switched off: it points nowhere until the section is read again.
+        if ((s.unread ?? 0) >= this.limits.derivedUnread) continue
         const keys = JSON.parse(s.derived) as DerivedKeys
         derived.push({ entry: entry(path, {}, { derived: true }), keys })
         for (const kind of ["commands", "paths", "tools"] as const) for (const p of keys[kind]) {

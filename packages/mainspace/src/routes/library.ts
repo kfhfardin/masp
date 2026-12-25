@@ -116,6 +116,9 @@ export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth
     })
   })
 
+  // How complete the check is: per Agent, the checks its hooks ran, those that found something, ran late or could not run.
+  r.get("/rules/checks", (c) => c.json({ agents: check.checks() }))
+
   r.get("/conflicts", (c) => c.json({ conflicts: library.conflicts() }))
 
   return r

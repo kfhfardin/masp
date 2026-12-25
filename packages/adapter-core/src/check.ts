@@ -36,6 +36,8 @@ export type CheckRecord = {
   // check before a tool call was for.
   late: number
   pre?: string | undefined
+  // The counts MainSpace was last told.
+  sent?: { run: number; found: number; late: number; skipped: number } | undefined
 }
 
 export const emptyRecord = (): CheckRecord => ({ rules: [], pointed: [], held: [], turn: [], missed: [], notes: [], run: 0, found: 0, skipped: 0, late: 0 })
@@ -162,7 +164,8 @@ export class LibraryHooks {
   // asks for. `fresh` says the context is new, so nothing handed over before is in it. `written` names files the Agent
   // itself just wrote. Returns what MainSpace made of the entries it took.
   async start(key: string, agentID: string, dir: string, fresh: boolean, written: string[] = []): Promise<CatalogueResult[]> {
-    if (fresh) this.deps.state.set(key, emptyRecord())
+    // A new context holds nothing that was handed over before; the counts of the checks go on.
+    if (fresh) { const old = this.record(key); this.deps.state.set(key, { ...emptyRecord(), run: old.run, found: old.found, late: old.late, skipped: old.skipped, sent: old.sent }) }
     try {
       const read = readLibrary({ dir, home: this.deps.home })
       const answer = await this.deps.client.catalogueManifest(agentID, manifestOf(read), fresh)
@@ -292,15 +295,18 @@ export class LibraryHooks {
   }
 
   // Before a turn ends (§6.5): what must be true of the work, for the rules whose case came up in it. Once per turn.
+  // It is also when MainSpace is told how many checks ran since it was last told: one request a turn, and none when
+  // nothing was checked.
   async end(key: string, agentID: string): Promise<string> {
     const record = this.record(key)
-    if (record.asked || !record.turn.length) return ""
-    const table = await this.table(agentID).catch(() => undefined)
-    if (!table) return ""
-    const end = checkTurnEnd(table, new Set(record.turn))
+    const table = !record.asked && record.turn.length ? await this.table(agentID).catch(() => undefined) : undefined
+    const end = table ? checkTurnEnd(table, new Set(record.turn)) : { verify: [], more: [] }
     const text = renderVerify(end)
-    this.deps.state.set(key, { ...record, asked: true })
-    if (text) void this.deps.client.checkTexts(agentID, { verified: end.verify.map((v) => v.path) }).catch(() => undefined)
+    const sent = record.sent ?? { run: 0, found: 0, late: 0, skipped: 0 }
+    const counts = { run: record.run - sent.run, found: record.found - sent.found, late: record.late - sent.late, skipped: record.skipped - sent.skipped }
+    const some = counts.run > 0 || counts.found > 0 || counts.late > 0 || counts.skipped > 0
+    const told = text || some ? await this.deps.client.checkTexts(agentID, { ...(text ? { verified: end.verify.map((v) => v.path) } : {}), ...(some ? { counts } : {}) }).catch(() => undefined) : undefined
+    this.deps.state.set(key, { ...record, asked: record.asked || Boolean(table), ...(told && some ? { sent: { run: record.run, found: record.found, late: record.late, skipped: record.skipped } } : {}) })
     return text
   }
 }

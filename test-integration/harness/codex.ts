@@ -130,6 +130,10 @@ class CodexRig implements Rig {
   // The rig drives MASP's hooks itself. A command is Codex's shell tool ("Bash" to a hook); an edit is `apply_patch`, whose
   // patch text names the file. `preToolUseApproved = false` stands for a user who has not approved the new hook yet.
   preToolUseApproved = true
+  async withoutCheckBefore(during: () => Promise<void>): Promise<void> {
+    this.preToolUseApproved = false
+    try { await during() } finally { this.preToolUseApproved = true }
+  }
   async toolAttempt(s: HostSession, kind: "read" | "edit" | "command", target: string, content?: string): Promise<{ held: boolean; given: string }> {
     const patch = ["*** Begin Patch", "*** Add File: " + target, ...(content ?? "").split("\n").map((l) => "+" + l), "*** End Patch"].join("\n")
     const call = { tool_name: kind === "edit" ? "apply_patch" : kind === "command" ? "Bash" : "read_file", tool_input: kind === "edit" ? { command: patch } : kind === "command" ? { command: target } : { path: target }, tool_use_id: "call_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8) }
