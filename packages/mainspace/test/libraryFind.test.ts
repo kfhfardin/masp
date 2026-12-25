@@ -20,7 +20,7 @@ function setup() {
   skill("release-npm", "release/npm", "# Release to npm\nThree steps.\n\n## Before you tag\n<!-- masp: when.tasks [\"release\"] -->\nThis follows `rule:release/owner-authorizes`. Then see `skill:release/npm/publishing`.\n\n## Publishing\nRun the dry run, then publish the package.")
   skill("aws-cdk", "cloud/aws/cdk", "# CDK\n\n## Bootstrapping\nBootstrap the environment before the first deploy.\n\n## Deploying\nDeploy the stack with the pipeline.")
   skill("aws-iam", "cloud/aws/iam", "# IAM\n\n## Roles\nCreate a role with a trust policy.")
-  return { find: (path: string, more: { task?: string; query?: string } = {}, seen?: string[]) => new LibraryFind(library, repo).find("c:/app", { path, ...more }, seen ? { rules: new Set(seen), sections: new Set() } : undefined) }
+  return { find: (path: string, more: { task?: string; query?: string; keywords?: string[]; asks?: boolean } = {}, seen?: string[]) => new LibraryFind(library, repo).find("c:/app", { path, ...more }, seen ? { rules: new Set(seen), sections: new Set() } : undefined) }
 }
 
 it("reads a rule by its path and lists a branch of rules, never the whole set", () => {
@@ -117,4 +117,21 @@ it("finds a skill under each idea it names, by listing, by path and by a search 
   library.commitSkill({ scope: "space", space_key: "c:/app", text: "---\nname: aws-cdk\ndescription: The CDK.\nmasp:\n  path: cloud/aws/cdk\n---\n# CDK\n\n## Bootstrapping\nBootstrap the environment before the first deploy.\n" })
   expect(find("skills/deploy")).toEqual({ kind: "none", path: "skills/deploy" })
   expect(find("skills/deploy/aws/cdk/bootstrapping")).toMatchObject({ kind: "section" })
+})
+
+it("searches by the caller's keywords beside its sentence, and asks for them when it is unsure and has none", () => {
+  const { find } = setup()
+  // The sentence shares no word with the section: nothing is found by it alone.
+  expect(find("skills", { query: "get things ready one time" })).toEqual({ kind: "search", confident: false, rules: [], paths: [], ideas: [] })
+  // The words the section would hold, from the caller, find it.
+  expect(find("skills", { query: "get things ready one time", keywords: ["bootstrap", "environment"] })).toMatchObject({ kind: "search", confident: true, section: { path: "skills/cloud/aws/cdk/bootstrapping" } })
+  // A rule is found the same way.
+  expect(find("rules", { query: "may I paste a password", keywords: ["credential", "secret"] })).toMatchObject({ kind: "search", rules: [{ path: "rules/secrets/never-in-messages" }] })
+  // Unsure with no keywords: a caller whose tool has the input is asked for them; one whose tool has not is not, and
+  // one that sent them is not asked again.
+  const unsure = find("skills", { query: "deploy the stack and publish the package", asks: true })
+  expect(unsure).toMatchObject({ kind: "search", confident: false })
+  expect((unsure as { hint?: string }).hint).toContain("search again with `keywords`")
+  expect((find("skills", { query: "deploy the stack and publish the package" }) as { hint?: string }).hint).toBeUndefined()
+  expect((find("skills", { query: "deploy the stack and publish the package", keywords: ["pipeline"], asks: true }) as { hint?: string }).hint).toBeUndefined()
 })

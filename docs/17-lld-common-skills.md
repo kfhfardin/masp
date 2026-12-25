@@ -433,6 +433,14 @@ Each skill section and each rule is indexed twice when it is shared or revised (
 
 A query runs both (top 20 each) and fuses them with reciprocal rank fusion (k = 60). Fixed boosts follow: an exact path or name match goes first; then a section whose `tasks` include a task named in the query; a skill of the agent's own space before an `all` skill; a required section whose keys match the agent's current action before others. Everything is deterministic: the same entries and the same query give the same answer.
 
+**As built and measured (§14.1, S5 third part).** Three things changed against the paragraph above, each because it was measured on real skills and on another project's questions:
+
+- **The caller sends keywords beside its sentence.** `masp_tool_find` takes `keywords`: 4 to 8 words or short phrases the wanted section would probably hold (the usual names for the thing and the operation, likely command, setting, API or error names, synonyms of the sentence's words). The caller is a language model that knows the vocabulary of what it is working on; the server calls no model. The word channel searches by the sentence's words and the keywords, and the question's vector is made of both. This is what makes search good: on real skills the first answer was right for 61% of questions by the sentence alone and 82% with keywords, with no embedding at all, and a paraphrased question went from 41% to 86%. An unsure answer to a caller that sent none asks for them.
+- **The channels are added by score, not by rank.** Each channel's scores are brought to one scale (the word channel by its best score, the meaning channel between its best and its last of fifty) and added with equal weight (`blend`). Rank fusion was never better on either corpus and was a few points worse, because it gives a weak match at rank one of one channel the same worth as a strong one.
+- **One vector an entry, of two texts.** The mean of the entry's short form (path, title, first sentence, keywords) and of its own text under its skill's name and description and its headings. The short form alone misses what only the body says; the body alone loses the name; the mean was the best of the three on both corpora.
+
+The fixed boosts of the paragraph above are not built: none was needed to reach the figures of §14.1, and each is one more constant to fit.
+
 **Skills first, then sections.** With thousands of skills there are tens of thousands of sections, and one search over all of them confuses near-identical sections of different skills. So a query is answered in two steps inside one call, each running both channels and fusing them. First it ranks skills: each skill has its own entry in both channels, made of its name, description, keywords, the ideas above it and its section titles. Then it ranks the sections of the best 20 skills only. The ideas above a skill are part of what is matched, so "deploy to aws" finds a skill under `cloud/aws` and `deploy` even when its own text never says "deploy". A query scoped to one idea searches that branch only.
 
 **Why this shape.** Each tool call is one more model request, and each request rereads the agent's whole context (115,000 to 475,000 tokens on this machine), so the number of calls costs far more than the size of an answer. In the research behind this design (`masp-research/reports/Large skill file retrieval for agents.md`), walking a tree level by level was the most expensive pattern measured, and search first, then the tree inside the chosen document, was the most accurate (VecTree-RAG). Small embedding models alone do not beat BM25 (ToolRet), but the two fused beat either alone (0.60 Recall@1 against 0.32 and 0.54 in Memento-Skills). Returning only the passage that answers cut answers by about two thirds (Context7). A query that states the task raised every retriever by 9 to 17 points (ToolRet), which is why the tool asks for one sentence about the task. An exact key skips all of this, which is why keys come first.
@@ -443,6 +451,8 @@ A query runs both (top 20 each) and fuses them with reciprocal rank fusion (k = 
 - **Not confident:** no text. The answer is the ideas the best candidates fall under, each with its one line and its count (`skills/cloud/aws`, 41 skills), then five paths with one-liners: about 250 tokens. The agent reads the path it chooses, or searches again inside the idea that fits. That is two requests, but no wrong section pays its text into the context.
 
 The margin is set from the evaluation in §8.6, not guessed.
+
+**As built.** The first section's text is served when both channels name the same first and it leads the next in the blended order by 0.15 (one whole first place is 1); with no embedding, when the word channel's first leads its second by 1.5; when no word matched at all, when the meaning channel's first is at least 0.3 alike and 0.1 ahead. That every word of a path was in the question is not a reason: measured, such answers were right as rarely as one time in two. On real skills, with keywords, the answers served as text were right 33 of 33 with no embedding (one answer in five is served) and 79 of 82 with it (one in two); on another project's docs 16 of 17 and 30 of 35, where most of the wrong ones are the section above, below or beside the labelled one (§14.1).
 
 ### 8.4 The index, at context start
 
@@ -459,7 +469,7 @@ Above 8, one line says how many more there are and how to list them. Before them
 - **Only the server carries it.** The adapter never depends on it. If the model is missing or fails to load, search runs on the lexical channel alone and `doctor` says so. Keys and paths are unaffected.
 - **Installed through npm, like the rest of MASP.** `masp embed install` installs the runtime with npm into MASP's data directory and fetches the model's weights once, with a checksum (D22): no Python and no compiler. The runtime is ONNX Runtime's Node build, whose npm package carries prebuilt binaries for Windows, Linux and macOS, so nothing is compiled. The WebAssembly build was meant to come first, but the library's Node build does not offer it (§14.1), so it stays a fallback to try only on a platform with no prebuilt binary. npm checks each package's integrity. If the optional package cannot be installed, the server still installs and runs, search uses the lexical channel, and `doctor` says so. No query ever leaves the machine.
 - **Checked before anything depends on it.** Spike S5 installs it with npm alone on Windows, Linux and macOS, x64 and arm64.
-- **As built (I119).** Neither the runtime nor the model is in MASP's repository or its npm package: the code holds a manifest (the package and its exact version, the model, its revision, and each file's SHA-256 and size), and `masp embed install` fetches both into `<data>/embed`. Every file is checked before any is written, the model has to load and answer before `installed.json` is written, and a running MainSpace looks for it every minute, so no restart is needed. `--manifest` names another model, `--weights <folder>` takes the files from disk with the same checks. Vectors sit in the insert-only table `registry_vector`, made in the background after each write. A question's own sentence is embedded before the lookup; skills are ranked by likeness and never cut, then the sections of the best twenty count when their likeness is at least 0.2. The fused first is served as text when its name was asked for, both channels name it first, a sure first of one channel is a candidate of the other, or its fused lead is at least half of what one first place is worth.
+- **As built (I119).** Neither the runtime nor the model is in MASP's repository or its npm package: the code holds a manifest (the package and its exact version, the model, its revision, and each file's SHA-256 and size), and `masp embed install` fetches both into `<data>/embed`. Every file is checked before any is written, the model has to load and answer before `installed.json` is written, and a running MainSpace looks for it every minute, so no restart is needed. `--manifest` names another model, `--weights <folder>` takes the files from disk with the same checks. Vectors sit in the insert-only table `registry_vector`, made in the background after each write. A question's own sentence is embedded before the lookup; skills are ranked by likeness and never cut, then the sections of the best twenty count when their likeness is at least 0.2. What a search runs on, how the two channels are added and when the first is served as text are in §8.2 and §8.3 as built; the vectors' form is part of their model name (`#2`), so vectors of an earlier form are never compared with these.
 
 ### 8.6 Measuring it: the gate before it ships
 
@@ -674,7 +684,53 @@ What this settles and what it leaves:
 
 The model by itself puts the right section first for 6 of the 10. Two faults of the first build were found by this run and fixed: a likeness floor on whole skills dropped the right skill before its sections were looked at (skills are now ranked and never cut), and the word channel ranked by filler words such as "the" (they are no longer searched by). What it leaves: the result is below the §8.6 targets, the set is small and not the §8.6 set, and fusion by rank lets one weak word match stand level with a strong match by meaning. The margins, a weight between the channels and the other two candidate models are for the rest of S5.
 
-- Still to run: Linux and macOS, arm64, the other two candidate models, and accuracy on the §8.6 set.
+**S5, third part (2026-12-25): what makes search good, measured on more than one case.** The second part's ten questions showed the first build was not usable, so the search was measured properly before anything else was changed.
+
+*The cases.* (1) The 101 skills of one real machine as MASP catalogues them (4,262 sections), with 160 labelled questions written by an agent that knew nothing of the search: 70 paraphrased (no word of the target's title), 50 in the usual terms, 40 describing a symptom, over 88 skills. They are split by skill into a dev half (90) and a held-out half (70) that no choice was made on. (2) The public search set of `arabold/docs-mcp-server` (MIT; React, FastAPI, Vite and Pydantic docs at pinned commits): 456 pages as 4,848 sections, 87 of its 120 questions whose passage lies in one section, written by that project and labelled by style. (3) Keywords for every question, written by an agent that saw only the questions, never a corpus or an answer, as a calling agent would write them.
+
+*What did not help.*
+
+| Tried | Result |
+|---|---|
+| The embedding as first built (path, title, first sentence; rank fusion) | No better than words alone: 57% first against 58% on the dev half, 56% against 64% on the held-out half |
+| Another small model: `mdbr-leaf-ir`, `bge-small-en-v1.5`, `granite-embedding-small-english-r2`, each fused with words, all 160 | 66 to 71% first, 88 to 92% within five, against MiniLM's 64 to 66% and 89%: inside the noise of 160 questions. `mdbr-leaf-ir` led by 4 to 8 points on the dev half and by none on the held-out half |
+| A model made for skill retrieval, `ThakiCloud/SKILLRET-Edge-22M` | Worse than MiniLM alone (46% against 52% on the dev half): it was trained on long requests over whole skills |
+| A small cross-encoder over the first ten or twenty (`ms-marco-MiniLM-L-6-v2`, `jina-reranker-v1-tiny-en`) | Worse alone (69% and 61% against 71%), +3 points blended with the first order, 700 ms and more a lookup on this CPU |
+| A prior for the skill, two vectors scored apart, the skill's name and description in the word index, other ways to pick the five | Within one or two questions of no change, or worse |
+
+*What did.* Offline, on the same sections and questions (first answer right / right section within five):
+
+| | Real skills, 160 | Public docs, 87 |
+|---|---|---|
+| Words, the sentence alone | 61% / 86% | 49% / 79% |
+| Words, the sentence and the caller's keywords | 83% / 98% | 64% / 97% |
+| The same with the embedding, one vector of two texts, added by score | 84% / 98% | 68% / 99% |
+| The same added by rank | 80% / 98% | 68% / 95% |
+
+With keywords the held-out half did as well as the dev half (89% / 100% against 78% / 97% by words alone), and paraphrased questions went from 41% first to 86%.
+
+*As built, on a real MainSpace over HTTP* (the questions asked as a host's adapter asks for `masp_tool_find`; the real model installed by `masp embed install`):
+
+| | First right | Within what is returned | Served as text, right | One lookup, median |
+|---|---|---|---|---|
+| Real skills: words, sentence alone | 61% | 86% | 27 of 27 | 10 ms |
+| Real skills: words and keywords | 82% | 98% | 33 of 33 | 13 ms |
+| Real skills: embedding, sentence alone | 64% | 89% | 56 of 62 | 50 ms |
+| Real skills: embedding and keywords | 86% | 98% | 79 of 82 | 52 ms |
+| Public docs: words, sentence alone | 49% | 79% | 10 of 11 | 18 ms |
+| Public docs: words and keywords | 64% | 95% | 16 of 17 | 21 ms |
+| Public docs: embedding, sentence alone | 61% | 91% | 23 of 28 | 50 ms |
+| Public docs: embedding and keywords | 68% | 99% | 30 of 35 | 60 ms |
+
+What this settles: the targets of §8.6 are met on real skills when the caller sends keywords (82% and 98% with no model, 86% and 98% with the embedding, answers served as text right 100% and 96%, 13 and 52 ms). What it leaves, said plainly:
+
+- On the public docs the right section is within what is returned 95% to 99% of the time, but it is first only 64% to 68% of the time, and answers served as text were right 86% to 94%. Most of those misses are the section above, below or beside the labelled one: docs pages nest deeply and say a thing in several places. Returning a section together with the small sections under it is the change that would address it, and it is not built.
+- A caller that sends no keywords gets the old quality (61% to 64% first). The tool's description asks for them and an unsure answer asks again; whether callers send them is seen only in use. With the embedding and no keywords, answers served as text were right 90% and 82%.
+- The embedding adds little to the order once keywords are there (+1 to +4 points). What it adds is certainty: with it one answer in two is served as text, without it one in five.
+- No model was trained and none needed to be. A larger model (110M to 150M parameters) was not measured. The misses were not judged blind, so an answer as good as the labelled one counts as wrong.
+- The keywords were written by one model family. Another host's model may write them differently.
+
+- Still to run: Linux and macOS, arm64, and accuracy on the §8.6 set.
 
 ## 15. Tests (proposals; each needs the owner's approval before it is written)
 

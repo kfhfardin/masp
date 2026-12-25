@@ -119,11 +119,25 @@ function sectionMarks(lines: Line[]): Checked<{ keys?: SkillKeys; required: bool
   return { ok: true, value: { keys: keys.data, required, inject } }
 }
 
+// Where a relative link leads (§7.4): it is read from the folder of the file that holds it, as every Markdown reader
+// does, so `references/a.md` linking `b.md` means `references/b.md`. A link that climbs out of the skill's folder is
+// left as written, and so resolves to nothing. Pure.
+export function linkedFile(from: string, target: string): string {
+  const parts = from.split("/").slice(0, -1)
+  for (const part of target.split("/")) {
+    if (part === "" || part === ".") continue
+    if (part === "..") { if (!parts.length) return target; parts.pop() } else parts.push(part)
+  }
+  return parts.join("/")
+}
+
 // The words a question is searched by (§8.2): its words of two letters or more, without the ones every text has. A
 // question made of those alone has no words to search by. Pure.
 const FILLER = new Set("a an and are as at be because been before but by can did do does for from had has have how i if in into is it its me my of on one or our out so some than that the their them then there these this those to up was we were what when where which who why will with would you your".split(" "))
-export function queryWords(query: string): string[] {
-  return [...new Set(query.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? [])].filter((word) => !FILLER.has(word)).slice(0, 12)
+export function queryWords(query: string, keywords: readonly string[] = []): string[] {
+  const of = (text: string) => (text.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? []).filter((word) => !FILLER.has(word))
+  // The sentence's own words first, then the words of the keywords its caller added: up to 12 and 28 more.
+  return [...new Set([...new Set(of(query))].slice(0, 12).concat(of(keywords.join(" "))))].slice(0, 40)
 }
 
 function summaryOf(lines: Line[]): string {

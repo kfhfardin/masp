@@ -8,7 +8,7 @@ import { readHostEntries, type HostFiles } from "./hostConfig.js"
 // connectors, groups and tools) and a keyword search over what the Agent can reach. Every rank, card and category is
 // computed from MainSpace's own counters and fixed tables; a find starts no connector.
 
-export type FindRequest = { path?: string | undefined; query?: string | undefined; task?: string | undefined; limit?: number | undefined; cursor?: string | undefined }
+export type FindRequest = { path?: string | undefined; query?: string | undefined; task?: string | undefined; keywords?: string[] | undefined; limit?: number | undefined; cursor?: string | undefined }
 export type FindChild = { path: string; kind: "category" | "connector" | "group" | "tool" | "secrets" | "rules" | "skills"; summary: string; tools?: number; card?: Card }
 // LLD 17 §8.1: the `rules` and `skills` branches of the same tree, served by the registry of rules and skills.
 export type LibraryAnswer = { kind: string }
@@ -137,7 +137,7 @@ export class ConnectorFind {
   async meaningOf(req: FindRequest): Promise<Float32Array | undefined> {
     const branch = (req.path ?? "").replace(/^\/+|\/+$/g, "").split("/")[0]
     if (!req.query || !this.library?.vectorOf || (branch !== "rules" && branch !== "skills")) return undefined
-    return this.library.vectorOf(req.query).catch(() => undefined)
+    return this.library.vectorOf(req.keywords?.length ? `${req.query} (${req.keywords.join(", ")})` : req.query).catch(() => undefined)
   }
 
   find(agent: AgentRow, req: FindRequest & { vector?: Float32Array | undefined }): FindAnswer | { error: string; hint: string } | LibraryAnswer {

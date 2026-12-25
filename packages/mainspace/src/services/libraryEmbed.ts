@@ -34,6 +34,17 @@ export function nearest(query: Float32Array, rows: readonly VectorHit[], limit: 
   return out.sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).slice(0, limit)
 }
 
+// One vector an entry (§8.5): the mean of its short form (path, title, first sentence) and of its own text in context,
+// each of unit length, brought back to unit length. Measured on two corpora (§14.1): the short form alone misses what
+// only the body says, the body alone loses the name, and the mean is the best of the three on both. Pure.
+export function mean(short: Float32Array, context?: Float32Array): Float32Array {
+  if (!context || context.length !== short.length) return unit(short)
+  const a = unit(short), b = unit(context)
+  return unit(a.map((x, i) => x + b[i]!))
+}
+// What the vectors are made of is part of their name, so vectors of an earlier form are never compared with these.
+const VECTOR_FORM = "#2"
+
 export class LibraryEmbed {
   private embedder: Embedder | undefined
   private loading: Promise<Embedder | undefined> | undefined
@@ -93,21 +104,25 @@ export class LibraryEmbed {
   async index(limit = 32): Promise<number> {
     const embedder = this.embedder
     if (!embedder) return 0
-    const rows = this.repo.textsWithoutVector(embedder.model, limit)
+    const model = embedder.model + VECTOR_FORM
+    const rows = this.repo.textsWithoutVector(model, limit)
     if (!rows.length) return 0
-    const vectors = await embedder.embed(rows.map((r) => r.text.slice(0, 2_000)))
-    this.repo.insertVectors(rows.map((r, i) => ({ kind: r.kind, entry_id: r.entry_id, revision_id: r.revision_id, section: r.section, model: embedder.model, path: r.path, title: r.title, summary: r.summary, vector: new Uint8Array(unit(vectors[i]!).buffer) })))
+    const short = await embedder.embed(rows.map((r) => r.text.slice(0, 2_000)))
+    const withContext = rows.filter((r) => r.context)
+    const long = withContext.length ? await embedder.embed(withContext.map((r) => r.context!)) : []
+    const contextOf = new Map(withContext.map((r, i) => [r, long[i]!]))
+    this.repo.insertVectors(rows.map((r, i) => ({ kind: r.kind, entry_id: r.entry_id, revision_id: r.revision_id, section: r.section, model, path: r.path, title: r.title, summary: r.summary, vector: new Uint8Array(mean(short[i]!, contextOf.get(r)).buffer) })))
     return rows.length
   }
 
   // Every skill of the space, most alike first. No floor: skills are ranked here and their sections are judged after.
   nearestSkills(spaceKey: string, query: Float32Array, limit = Infinity): MeaningHit[] {
-    return this.embedder ? nearest(query, this.repo.skillVectors(spaceKey, this.embedder.model), limit, -Infinity) : []
+    return this.embedder ? nearest(query, this.repo.skillVectors(spaceKey, this.embedder.model + VECTOR_FORM), limit, -Infinity) : []
   }
   nearestSections(skillIDs: readonly string[], query: Float32Array, limit = 20): MeaningHit[] {
-    return this.embedder && skillIDs.length ? nearest(query, this.repo.sectionVectors([...skillIDs], this.embedder.model), limit) : []
+    return this.embedder && skillIDs.length ? nearest(query, this.repo.sectionVectors([...skillIDs], this.embedder.model + VECTOR_FORM), limit) : []
   }
   nearestRules(spaceKey: string, query: Float32Array, limit = 20): MeaningHit[] {
-    return this.embedder ? nearest(query, this.repo.ruleVectors(spaceKey, this.embedder.model), limit) : []
+    return this.embedder ? nearest(query, this.repo.ruleVectors(spaceKey, this.embedder.model + VECTOR_FORM), limit) : []
   }
 }
