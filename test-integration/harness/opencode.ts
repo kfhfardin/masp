@@ -311,8 +311,13 @@ return await tools.masp.masp_whoami({});` } }] }, "Took the step."], true)
     const after = body.messages.slice(at + 1)
     // What MASP steered in: each message from its first MASP line on (an injected section is several lines).
     const mine = (l: string) => /^\[MASP (rule|skill)\]/.test(l) || /^\[MASP\] (More rules apply|Before you finish|Also verify|Your change to|rules\/)/.test(l)
-    const given = after.filter((m) => m.role !== "tool").map((m) => { const lines = text(m).split("\n"); const from = lines.findIndex(mine); return from < 0 ? "" : lines.slice(from).join("\n").trim() }).filter(Boolean)
-    return { held: after.some((m) => m.role === "tool" && text(m).includes("permission.rejected")), given: given.join("\n") }
+    // On this host the step starts with a prompt of the harness's own; what MASP added to that prompt is part of the step.
+    const prompted = text(body.messages[at]!).split("\n").filter(mine).join("\n")
+    const given = [prompted, ...after.filter((m) => m.role !== "tool").map((m) => { const lines = text(m).split("\n"); const from = lines.findIndex(mine); return from < 0 ? "" : lines.slice(from).join("\n").trim() })].filter(Boolean)
+    const held = after.some((m) => m.role === "tool" && text(m).includes("permission.rejected"))
+    // The plugin catalogues a write a moment after the host made it: the next step is taken once that is done.
+    if (kind === "edit" && !held) await new Promise((r) => setTimeout(r, 3_000))
+    return { held, given: given.join("\n") }
   }
   // A real turn with its model request held open; the plugin steers what arrives into it, and the turn's next model
   // request holds what was steered.

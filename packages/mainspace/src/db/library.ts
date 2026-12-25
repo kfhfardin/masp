@@ -171,6 +171,8 @@ export interface LibraryRepository {
   skillSections(revisionID: string): SkillSectionRow[]
   insertCites(rows: CiteRow[]): void
   citesFrom(revisionID: string): CiteRow[]
+  // Every citation that leads to one entry, from any revision of any other.
+  citesTo(kind: CiteRow["to_kind"], entryID: string): CiteRow[]
   resolveCite(row: CiteRow): void
   insertFts(rows: FtsRow[]): void
   // Lexical search over the current revisions of the skills one space can use, best first.

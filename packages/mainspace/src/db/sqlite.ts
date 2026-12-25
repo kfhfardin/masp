@@ -1692,6 +1692,10 @@ export class SqliteRepository implements Repository {
     return this.db.prepare(`SELECT from_kind, from_revision, from_section, to_kind, to_path, to_id, state FROM registry_cite WHERE from_revision = ? ORDER BY rowid`).all(revisionID) as CiteRow[]
   }
 
+  citesTo(kind: CiteRow["to_kind"], entryID: string): CiteRow[] {
+    return this.db.prepare(`SELECT from_kind, from_revision, from_section, to_kind, to_path, to_id, state FROM registry_cite WHERE to_kind = ? AND to_id = ? ORDER BY rowid`).all(kind, entryID) as CiteRow[]
+  }
+
   resolveCite(row: CiteRow): void {
     this.db.prepare(`UPDATE registry_cite SET to_id = @to_id, state = @state WHERE from_revision = @from_revision AND from_section = @from_section AND to_kind = @to_kind AND to_path = @to_path`).run(row)
   }
