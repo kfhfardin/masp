@@ -1764,6 +1764,10 @@ export class SqliteRepository implements Repository {
     this.db.prepare(`UPDATE skill SET ${counter} = ${counter} + 1 WHERE id = ?`).run(skillID)
   }
 
+  listSources(kind: SourceRow["kind"], entryID: string): SourceRow[] {
+    return this.db.prepare(`SELECT * FROM registry_source WHERE kind = ? AND entry_id = ? ORDER BY platform, path`).all(kind, entryID) as SourceRow[]
+  }
+
   listConflicts(): ConflictRow[] {
     return this.db.prepare(`SELECT * FROM registry_conflict ORDER BY created_at, id`).all() as ConflictRow[]
   }

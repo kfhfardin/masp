@@ -23,7 +23,7 @@ export type LibraryRead = {
   skipped: { source: string; reason: string }[]
 }
 
-export type ManifestEntry = { kind: "rule" | "skill"; scope: LibraryScope; key: string; sha256: string }
+export type ManifestEntry = { kind: "rule" | "skill"; scope: LibraryScope; key: string; sha256: string; sources: string[] }
 
 export const RULES_ROOT = ".agents/rules"
 // The project skill folders of the three hosts, and each one's user folder under the home directory (§3, §7.2).
@@ -155,5 +155,5 @@ export function readLibrary(options: { dir: string; home: string }): LibraryRead
 
 // What MainSpace is told first: one line per entry, so a start with nothing new costs one small request (§9.1).
 export function manifestOf(read: LibraryRead): ManifestEntry[] {
-  return read.entries.map((e) => ({ kind: e.kind, scope: e.scope, key: e.kind === "rule" ? e.path : e.name, sha256: e.sha256 }))
+  return read.entries.map((e) => ({ kind: e.kind, scope: e.scope, key: e.kind === "rule" ? e.path : e.name, sha256: e.sha256, sources: e.sources.slice(0, 20) }))
 }
