@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
-import type { ConflictRow, RuleCounter, SkillCounter, CiteRow, FtsHit, FtsRow, LibraryScope, SourceRow, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
+import type { ConflictRow, RuleCounter, SkillCounter, CiteRow, FtsHit, FtsRow, VectorHit, VectorRow, VectorText, LibraryScope, SourceRow, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
 
 const SKILL_REVISION_COLUMNS = "id, skill_id, follows, description, front_matter, body, hash, source_host, source_path, author_agent, regression, state, created_at"
 // Every column of a rule revision but its vector, which only search reads.
@@ -367,7 +367,7 @@ export class SqliteRepository implements Repository {
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (scope, space_key, path));
       CREATE TABLE IF NOT EXISTS rule_revision (
         id TEXT PRIMARY KEY, rule_id TEXT NOT NULL REFERENCES rule(id), title TEXT NOT NULL, keys TEXT NOT NULL, verify TEXT,
-        enforce INTEGER NOT NULL DEFAULT 0, settles TEXT, holds TEXT, body TEXT NOT NULL, hash TEXT NOT NULL, vector BLOB,
+        enforce INTEGER NOT NULL DEFAULT 0, settles TEXT, holds TEXT, body TEXT NOT NULL, hash TEXT NOT NULL,
         source_host TEXT, source_path TEXT, author_agent TEXT,
         state TEXT NOT NULL CHECK (state IN ('proposed', 'confirmed', 'superseded')), confirmed_by TEXT, carried_by TEXT,
         created_at INTEGER NOT NULL, confirmed_at INTEGER);
@@ -379,14 +379,14 @@ export class SqliteRepository implements Repository {
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (scope, space_key, name));
       CREATE TABLE IF NOT EXISTS skill_revision (
         id TEXT PRIMARY KEY, skill_id TEXT NOT NULL REFERENCES skill(id), follows TEXT, description TEXT NOT NULL, front_matter TEXT NOT NULL,
-        body TEXT NOT NULL, hash TEXT NOT NULL, manifest TEXT NOT NULL DEFAULT '[]', vector BLOB, source_host TEXT, source_path TEXT, author_agent TEXT,
+        body TEXT NOT NULL, hash TEXT NOT NULL, manifest TEXT NOT NULL DEFAULT '[]', source_host TEXT, source_path TEXT, author_agent TEXT,
         update_rules TEXT NOT NULL DEFAULT '[]', regression TEXT,
         state TEXT NOT NULL CHECK (state IN ('current', 'superseded', 'failed', 'waiting', 'reverted')), created_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS skill_revision_skill_idx ON skill_revision(skill_id, state, created_at);
       CREATE TABLE IF NOT EXISTS skill_section (
         revision_id TEXT NOT NULL REFERENCES skill_revision(id), path TEXT NOT NULL, file TEXT NOT NULL DEFAULT 'SKILL.md', title TEXT NOT NULL,
         level INTEGER NOT NULL, summary TEXT NOT NULL, keys TEXT, derived TEXT NOT NULL DEFAULT '{}', required INTEGER NOT NULL DEFAULT 0,
-        inject INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, tokens INTEGER NOT NULL, unread INTEGER NOT NULL DEFAULT 0, vector BLOB, PRIMARY KEY (revision_id, path));
+        inject INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, tokens INTEGER NOT NULL, unread INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (revision_id, path));
       CREATE TABLE IF NOT EXISTS registry_check (
         agent_id TEXT PRIMARY KEY, run INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0, late INTEGER NOT NULL DEFAULT 0,
         skipped INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
@@ -413,6 +413,11 @@ export class SqliteRepository implements Repository {
       CREATE VIRTUAL TABLE IF NOT EXISTS registry_fts USING fts5(
         kind UNINDEXED, entry_id UNINDEXED, revision_id UNINDEXED, section UNINDEXED, path, title, keywords, summary, body,
         tokenize = 'porter unicode61');
+      CREATE TABLE IF NOT EXISTS registry_vector (
+        kind TEXT NOT NULL CHECK (kind IN ('skill', 'section', 'rule')), entry_id TEXT NOT NULL, revision_id TEXT NOT NULL, section TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, vector BLOB NOT NULL,
+        PRIMARY KEY (kind, revision_id, section, model));
+      CREATE INDEX IF NOT EXISTS registry_vector_entry_idx ON registry_vector(kind, model, entry_id);
       UPDATE schema_version SET version = 14 WHERE version < 14;`)
   }
 
@@ -1714,6 +1719,44 @@ export class SqliteRepository implements Repository {
       FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id
       WHERE registry_fts MATCH ? AND s.state = 'active' AND (s.scope = 'all' OR (s.scope = 'space' AND s.space_key = ?))
       ORDER BY score, f.path LIMIT ?`).all(match, spaceKey, limit) as FtsHit[]
+  }
+
+  // LLD 17 §8.5: what has no vector under one model yet, of the current revisions of active skills and of the rules in
+  // force. A row is only ever added; those of earlier revisions stay and are left out by the joins below.
+  textsWithoutVector(model: string, limit: number): VectorText[] {
+    const skills = this.db.prepare(`SELECT f.kind AS kind, f.entry_id AS entry_id, f.revision_id AS revision_id, f.section AS section, f.path AS path, f.title AS title, f.summary AS summary, f.keywords AS keywords
+      FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id
+      WHERE s.state = 'active' AND NOT EXISTS (SELECT 1 FROM registry_vector v WHERE v.kind = f.kind AND v.revision_id = f.revision_id AND v.section = f.section AND v.model = ?)
+      LIMIT ?`).all(model, limit) as (Omit<VectorText, "text"> & { keywords: string })[]
+    const out: VectorText[] = skills.map(({ keywords, ...row }) => ({ ...row, text: [row.path, row.title, row.summary, keywords].filter(Boolean).join("\n") }))
+    if (out.length >= limit) return out
+    const rules = this.db.prepare(`SELECT r.id AS entry_id, r.confirmed_revision AS revision_id, r.path AS path, rev.title AS title, rev.body AS body
+      FROM rule r JOIN rule_revision rev ON rev.id = r.confirmed_revision
+      WHERE r.state = 'active' AND NOT EXISTS (SELECT 1 FROM registry_vector v WHERE v.kind = 'rule' AND v.revision_id = r.confirmed_revision AND v.section = '' AND v.model = ?)
+      ORDER BY r.id LIMIT ?`).all(model, limit - out.length) as { entry_id: string; revision_id: string; path: string; title: string; body: string }[]
+    for (const r of rules) out.push({ kind: "rule", entry_id: r.entry_id, revision_id: r.revision_id, section: "", path: `rules/${r.path}`, title: r.title, summary: "", text: `rules/${r.path}\n${r.title}\n${r.body}` })
+    return out
+  }
+
+  insertVectors(rows: VectorRow[]): void {
+    const insert = this.db.prepare(`INSERT OR IGNORE INTO registry_vector (kind, entry_id, revision_id, section, model, path, title, summary, vector) VALUES (@kind, @entry_id, @revision_id, @section, @model, @path, @title, @summary, @vector)`)
+    this.db.transaction(() => { for (const row of rows) insert.run({ ...row, vector: Buffer.from(row.vector) }) })()
+  }
+
+  skillVectors(spaceKey: string, model: string): VectorHit[] {
+    return this.db.prepare(`SELECT v.kind, v.entry_id, v.section, v.path, v.title, v.summary, v.vector FROM registry_vector v JOIN skill s ON s.id = v.entry_id AND s.current_revision = v.revision_id
+      WHERE v.kind = 'skill' AND v.model = ? AND s.state = 'active' AND (s.scope = 'all' OR (s.scope = 'space' AND s.space_key = ?))`).all(model, spaceKey) as VectorHit[]
+  }
+
+  sectionVectors(skillIDs: string[], model: string): VectorHit[] {
+    if (!skillIDs.length) return []
+    return this.db.prepare(`SELECT v.kind, v.entry_id, v.section, v.path, v.title, v.summary, v.vector FROM registry_vector v JOIN skill s ON s.id = v.entry_id AND s.current_revision = v.revision_id
+      WHERE v.kind = 'section' AND v.model = ? AND s.state = 'active' AND v.entry_id IN (${skillIDs.map(() => "?").join(", ")})`).all(model, ...skillIDs) as VectorHit[]
+  }
+
+  ruleVectors(spaceKey: string, model: string): VectorHit[] {
+    return this.db.prepare(`SELECT v.kind, v.entry_id, v.section, v.path, v.title, v.summary, v.vector FROM registry_vector v JOIN rule r ON r.id = v.entry_id AND r.confirmed_revision = v.revision_id
+      WHERE v.kind = 'rule' AND v.model = ? AND r.state = 'active' AND (r.scope = 'all' OR (r.scope = 'space' AND r.space_key = ?))`).all(model, spaceKey) as VectorHit[]
   }
 
   insertConflict(row: { id: string; a_kind: string; a_id: string; b_kind: string; b_id: string; found: "marked" | "met"; now: number }): void {

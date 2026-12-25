@@ -3,7 +3,7 @@ import { sha256hex } from "../crypto.js"
 import type { ConflictRow, CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, SkillRevisionRow, SkillRow, SkillSectionRow } from "../db/library.js"
 import type { Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import { cutSections, normalizeText, parseRuleFile, parseSkillFile, slugOf, textOverlap, type DerivedKeys, type Section } from "./libraryParse.js"
+import { cutSections, normalizeText, parseRuleFile, parseSkillFile, slugOf, textOverlap, type DerivedKeys, type Section, queryWords } from "./libraryParse.js"
 
 // §9.2: how long one Agent is the asker of a conflict before the next Agent that meets it asks, and how much two rules'
 // texts have to share to be marked as a possible conflict.
@@ -91,6 +91,11 @@ export class LibraryService {
 
   // Gone from disk is not gone (§9.1): a skill whose every folder copy has been gone for the whole waiting time is no
   // longer in force, unless something cites it. Derived at each read, never stored: it is back as soon as a copy is.
+  goneSkills(): Set<string> { return this.gone() }
+  // Every write drops the kept key tables and tells the semantic index, which makes its vectors in the background (§8.5).
+  private written: (() => void) | undefined
+  onWrite(run: () => void): void { this.written = run }
+  private wrote(): void { this.tables.clear(); try { this.written?.() } catch { /* the index is never worth failing a write */ } }
   private gone(): Set<string> {
     return new Set(this.repo.skillsAbsentSince(this.now() - this.limits.absentMs).filter((id) => !this.cited(id)))
   }
@@ -186,7 +191,7 @@ export class LibraryService {
     const also = (JSON.parse(this.repo.getSkillRevision(revisionID)!.front_matter) as SkillMasp).also ?? []
     const leaf = place.split("/").at(-1)!
     this.repo.setAlsoPlaces(skill.id, also.map((idea) => `${idea}/${leaf}`).filter((p) => p !== place))
-    this.tables.clear()
+    this.wrote()
     // Between two skills, the answer is applied by changing the skill (§9.2 step 4): the revision that follows settles it.
     for (const conflict of this.repo.openConflictsOfSkill(skill.id)) {
       if (conflict.a_id === revisionID || conflict.b_id === revisionID) continue
@@ -198,7 +203,7 @@ export class LibraryService {
   // A rule file as it was found: catalogued and shown, and in force for nobody (§6.2). The same text again changes
   // nothing. A file that does not validate is refused with its reason and nothing is stored (§9.3).
   proposeRule(source: RuleSource): ProposeOutcome {
-    this.tables.clear()
+    this.wrote()
     if (!ENTRY_PATH.test(source.path)) throw new LibraryError("INVALID_PATH", "a rule's path is lowercase names joined by `/`")
     const spaceKey = source.scope === "space" ? source.space_key ?? "" : ""
     if (source.scope === "space" && !spaceKey) throw new LibraryError("INVALID_PATH", "a space rule names its space")
@@ -243,7 +248,7 @@ export class LibraryService {
   // The owner's word puts a proposal in force. `carried_by` is the Agent that asked its user and passed the yes on: the
   // answer is the user's, and the record says who carried it.
   confirmRule(ruleID: string, by: { carried_by?: string; revision_id?: string } = {}): RuleRevisionRow {
-    this.tables.clear()
+    this.wrote()
     const now = this.now()
     return this.repo.transaction(() => {
       const rule = this.repo.getRule(ruleID)
@@ -284,7 +289,7 @@ export class LibraryService {
 
   // Block: no Agent gets the rule until the owner lets it back. Retire: for good; the rows stay.
   setRuleState(ruleID: string, state: "active" | "blocked" | "retired"): RuleRow {
-    this.tables.clear()
+    this.wrote()
     const now = this.now()
     return this.repo.transaction(() => {
       const rule = this.repo.getRule(ruleID)
@@ -380,7 +385,7 @@ export class LibraryService {
   // does not validate stores nothing. A change that fails MASP's part of the regression check, or that was changed apart
   // from the current revision, is kept as a failed revision and the current one stays (§7.7, §9.3).
   commitSkill(source: SkillSource): SkillOutcome {
-    this.tables.clear()
+    this.wrote()
     const spaceKey = source.scope === "space" ? source.space_key ?? "" : ""
     if (source.scope === "space" && !spaceKey) throw new LibraryError("INVALID_PATH", "a space skill names its space")
     const parsed = parseSkillFile(source.text)
@@ -503,7 +508,7 @@ export class LibraryService {
 
   // Block: no Agent is pointed to the skill or finds it until the owner lets it back. Retire: for good; the rows stay.
   setSkillState(skillID: string, state: "active" | "blocked" | "retired"): SkillRow {
-    this.tables.clear()
+    this.wrote()
     const now = this.now()
     return this.repo.transaction(() => {
       const skill = this.repo.getSkill(skillID)
@@ -519,7 +524,7 @@ export class LibraryService {
   // The owner reverts a skill to an earlier revision (§9.3). The text it replaces is kept as a reverted revision, which
   // the copies on disk that still hold it never make current again.
   revertSkill(skillID: string, revisionID: string): SkillRevisionRow {
-    this.tables.clear()
+    this.wrote()
     const now = this.now()
     return this.repo.transaction(() => {
       const skill = this.repo.getSkill(skillID)
@@ -539,7 +544,7 @@ export class LibraryService {
   // that asked (§7.7, D13). It is the revision that was held back, as it was written, and only while it still follows
   // the current one.
   confirmSkill(skillID: string, by: { carried_by?: string; revision_id?: string } = {}): SkillRevisionRow {
-    this.tables.clear()
+    this.wrote()
     const now = this.now()
     return this.repo.transaction(() => {
       const skill = this.repo.getSkill(skillID)
@@ -719,9 +724,10 @@ export class LibraryService {
   }
 
   // The lexical channel of search (§8.2): the words of the query, any of them, ranked by BM25 with the path and the
-  // title weighing most. The same entries and the same query always give the same order.
+  // title weighing most. Words every text has ("the", "of") are not searched by: they would rank by chance.
+  // The same entries and the same query always give the same order.
   searchLexical(spaceKey: string, query: string, limit = 10): FtsHit[] {
-    const words = [...new Set(query.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? [])].slice(0, 12)
+    const words = queryWords(query)
     if (!words.length) return []
     const gone = this.gone()
     return this.repo.searchFts(spaceKey, words.map((w) => `"${w}"`).join(" OR "), limit).filter((hit) => !gone.has(hit.entry_id))
@@ -739,7 +745,7 @@ export class LibraryService {
   // it holds, and nothing else changes. So a start with nothing new costs this one request, and a copy that is out of
   // date changes nothing (§9.3).
   wanted(finder: Finder, manifest: readonly ManifestLine[]): ManifestLine[] {
-    this.tables.clear()
+    this.wrote()
     const now = this.now()
     return this.repo.transaction(() => {
       const out = manifest.filter((line) => {

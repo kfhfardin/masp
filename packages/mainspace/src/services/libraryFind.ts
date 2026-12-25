@@ -1,6 +1,8 @@
 import { REGISTRY_LIMITS, type Seen } from "@masp/shared"
 import type { Repository } from "../db/repository.js"
 import type { LibraryService, RuleInForce } from "./library.js"
+import type { LibraryEmbed } from "./libraryEmbed.js"
+import { queryWords } from "./libraryParse.js"
 
 // LLD 17 §8: what `masp_tool_find` answers on the `rules` and `skills` branches. Three routes, cheapest first: a key (a
 // task), a path, then a search. Everything is read from the current revisions at the moment of the call (§9.5), and the
@@ -18,7 +20,7 @@ export type FindAnswer =
   | { kind: "search"; confident: boolean; section?: SectionText; rules: RuleText[]; paths: Named[]; ideas: Named[] }
   | { kind: "none"; path: string }
 
-export type FindInput = { path: string; task?: string | undefined; query?: string | undefined }
+export type FindInput = { path: string; task?: string | undefined; query?: string | undefined; vector?: Float32Array | undefined }
 
 const NO_SEEN: Seen = { rules: new Set(), sections: new Set() }
 const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? [])
@@ -26,6 +28,27 @@ const under = (path: string, base: string) => path === base || path.startsWith(`
 // The first result has to lead the second by this much before its text is given unasked. A placeholder until the
 // evaluation of §8.6 sets it.
 const CONFIDENT_LEAD = 1.5
+// §8.2: how many of each channel are fused, the constant of reciprocal rank fusion, and the lead the first fused result
+// needs over the second to be served as text when the channels do not name the same first: half of what one first
+// place is worth, so the first is in both channels and the second in one. Alone, the semantic channel is sure when its
+// first is clearly like the question and clearly ahead. The two margins are to be tuned on the §8.6 set (spike S5).
+const CHANNEL_TOP = 20
+const RRF_K = 60
+const FUSED_LEAD = 0.5 / (RRF_K + 1)
+const MEANING_SURE = 0.3
+const MEANING_LEAD = 0.1
+
+// Reciprocal rank fusion (§8.2): each list gives an entry 1 / (k + its rank), the sums rank the entries, and equal
+// sums stand in the order of their paths, so the same lists always give the same order. Pure.
+export function fuse<T extends { path: string }>(lists: readonly (readonly T[])[], k = RRF_K): (T & { fused: number })[] {
+  const sums = new Map<string, T & { fused: number }>()
+  for (const list of lists) list.forEach((item, i) => {
+    const held = sums.get(item.path)
+    if (held) held.fused += 1 / (k + i + 1)
+    else sums.set(item.path, { ...item, fused: 1 / (k + i + 1) })
+  })
+  return [...sums.values()].sort((a, b) => b.fused - a.fused || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+}
 // A place that holds more than twenty names is listed as at most twenty groups of names in order, `[first:last]`
 // (§7.3: no listing is longer than twenty lines). A group is a way to list, not a place: no entry's path holds one, so
 // adding entries moves none. `:` cannot be part of a name.
@@ -34,6 +57,9 @@ type Range = [first: string, last: string]
 
 export class LibraryFind {
   constructor(private readonly library: LibraryService, private readonly repo: Repository) {}
+  // The semantic channel, when the owner installed the embedding (§8.5). Without it every search runs on words.
+  private embed: LibraryEmbed | undefined
+  useEmbed(embed: LibraryEmbed): void { this.embed = embed }
 
   find(spaceKey: string, input: FindInput, seen: Seen = NO_SEEN): FindAnswer {
     const asked = input.path.replace(/\/+$/, "")
@@ -42,7 +68,7 @@ export class LibraryFind {
     const range: Range | undefined = group ? [group[2]!, group[3]!] : undefined
     const branch = path.split("/")[0]
     if (branch === "rules") return this.rules(spaceKey, path, input, range, asked)
-    if (branch === "skills") return input.task ? this.task(spaceKey, input.task, seen) : input.query ? this.search(spaceKey, path, input.query, seen, range) : this.skills(spaceKey, path, seen, range, asked)
+    if (branch === "skills") return input.task ? this.task(spaceKey, input.task, seen) : input.query ? this.search(spaceKey, path, input.query, seen, range, input.vector) : this.skills(spaceKey, path, seen, range, asked)
     return { kind: "none", path: asked }
   }
 
@@ -84,13 +110,19 @@ export class LibraryFind {
       return { kind: "task", task: input.task, rules: matched.slice(0, REGISTRY_LIMITS.rulesPerAction).map((r) => this.ruleText(r)), rule_paths: matched.slice(REGISTRY_LIMITS.rulesPerAction).map((r) => r.path), sections: [] }
     }
     if (input.query) {
-      const said = words(input.query)
+      const said = queryWords(input.query)
       const scored = all.filter((r) => under(r.path, path)).map((rule) => {
         const title = words(`${rule.path} ${rule.title}`), body = words(rule.text)
         let score = 0
         for (const w of said) score += (title.has(w) ? 4 : 0) + (body.has(w) ? 1 : 0)
         return { rule, score }
       }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score || (a.rule.path < b.rule.path ? -1 : 1))
+      const near = input.vector && this.embed ? this.embed.nearestRules(spaceKey, input.vector, CHANNEL_TOP) : []
+      if (near.length) {
+        const byPath = new Map(all.filter((r) => under(r.path, path)).map((r) => [r.path, r]))
+        const both = fuse([scored.slice(0, CHANNEL_TOP).map((s) => ({ path: s.rule.path })), near.filter((n) => byPath.has(n.path)).map((n) => ({ path: n.path }))]).map((f) => byPath.get(f.path)!)
+        return { kind: "search", confident: both.length > 0, rules: both.slice(0, REGISTRY_LIMITS.rulesPerAction).map((r) => this.ruleText(r)), paths: both.slice(REGISTRY_LIMITS.rulesPerAction, REGISTRY_LIMITS.rulesPerAction + 5).map((r) => ({ path: r.path, line: r.title })), ideas: [] }
+      }
       return { kind: "search", confident: scored.length > 0, rules: scored.slice(0, REGISTRY_LIMITS.rulesPerAction).map((s) => this.ruleText(s.rule)), paths: scored.slice(REGISTRY_LIMITS.rulesPerAction, REGISTRY_LIMITS.rulesPerAction + 5).map((s) => ({ path: s.rule.path, line: s.rule.title })), ideas: [] }
     }
     const exact = range ? undefined : all.find((r) => r.path === path)
@@ -155,18 +187,35 @@ export class LibraryFind {
   // The search route (§8.2, §8.3), on the lexical channel: the best section's text only when it clearly leads or its
   // name was asked for; otherwise no text, the ideas the candidates fall under and five paths. A search inside an idea
   // looks at that branch only, and finds a skill that names the idea as another of its own.
-  private search(spaceKey: string, path: string, query: string, seen: Seen, range?: Range): FindAnswer {
+  private search(spaceKey: string, path: string, query: string, seen: Seen, range?: Range, vector?: Float32Array): FindAnswer {
     const also = new Map<string, string[]>()
     for (const place of path === "skills" ? [] : this.library.alsoPlaces(spaceKey)) also.set(place.skill.id, [...(also.get(place.skill.id) ?? []), `skills/${place.path}`])
     const inRange = (at: string) => { if (!range) return true; const name = at.slice(path.length + 1).split("/")[0] ?? ""; return name >= range[0] && name <= range[1] }
     const inScope = (hit: { path: string; entry_id: string }) => (under(hit.path, path) && inRange(hit.path)) || (also.get(hit.entry_id) ?? []).some((place) => under(place, path) && inRange(place))
     const hits = this.library.searchLexical(spaceKey, query, path === "skills" && !range ? 40 : 400).filter(inScope)
-    const sections = hits.filter((h) => h.kind === "section")
+    const lexical = hits.filter((h) => h.kind === "section")
+    // The semantic channel, skills first and then only the sections of the best skills (§8.2), in the same scope.
+    let meaning: { path: string; summary: string; score: number }[] = []
+    if (vector && this.embed) {
+      const gone = this.library.goneSkills()
+      // The best skills by likeness, however alike: a skill's name and description are only loosely like one question.
+      const skills = this.embed.nearestSkills(spaceKey, vector).filter((s) => !gone.has(s.entry_id) && inScope(s)).slice(0, CHANNEL_TOP)
+      meaning = this.embed.nearestSections(skills.map((s) => s.entry_id), vector, 200).filter(inScope).slice(0, CHANNEL_TOP)
+    }
+    const sections = meaning.length ? fuse([lexical.slice(0, CHANNEL_TOP).map((h) => ({ path: h.path, summary: h.summary })), meaning.map((h) => ({ path: h.path, summary: h.summary }))]) : lexical
     const best = sections[0]
     if (!best) return { kind: "search", confident: false, rules: [], paths: [], ideas: [] }
     const said = words(query)
     const named = best.path.split("/").slice(1).every((part) => part.split(/[-~]/).some((w) => said.has(w)))
-    const confident = named || !sections[1] || Math.abs(best.score) >= Math.abs(sections[1].score) * CONFIDENT_LEAD
+    const wordsSure = !!lexical[0] && (!lexical[1] || Math.abs(lexical[0].score) >= Math.abs(lexical[1].score) * CONFIDENT_LEAD)
+    const meaningSure = !!meaning[0] && meaning[0].score >= MEANING_SURE && (!meaning[1] || meaning[0].score - meaning[1].score >= MEANING_LEAD)
+    const fused = meaning.length ? (sections as { fused: number }[]) : []
+    // Sure (§8.3): its name was asked for; or, with one channel alone, that channel's own lead; or, with both, they name
+    // the same first, or the first of one that is sure is also a candidate of the other, or the fused lead is clear.
+    const held = (list: readonly { path: string }[]) => list.some((h) => h.path === best.path)
+    const confident = named || (!meaning.length ? wordsSure : !lexical.length ? meaningSure
+      : lexical[0]!.path === meaning[0]!.path || (best.path === lexical[0]!.path && wordsSure && held(meaning)) || (best.path === meaning[0]!.path && meaningSure && held(lexical))
+        || !fused[1] || fused[0]!.fused - fused[1].fused >= FUSED_LEAD)
     const section = confident ? this.section(spaceKey, best.path, seen) : undefined
     const rest = sections.slice(section ? 1 : 0, 5).map((h): Named => ({ path: h.path, line: h.summary }))
     const ideas = new Map<string, number>()

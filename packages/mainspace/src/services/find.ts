@@ -12,7 +12,7 @@ export type FindRequest = { path?: string | undefined; query?: string | undefine
 export type FindChild = { path: string; kind: "category" | "connector" | "group" | "tool" | "secrets" | "rules" | "skills"; summary: string; tools?: number; card?: Card }
 // LLD 17 §8.1: the `rules` and `skills` branches of the same tree, served by the registry of rules and skills.
 export type LibraryAnswer = { kind: string }
-export type LibraryBranches = { top(agent: AgentRow): FindChild[]; find(agent: AgentRow, req: FindRequest): LibraryAnswer | { error: string; hint: string } }
+export type LibraryBranches = { top(agent: AgentRow): FindChild[]; find(agent: AgentRow, req: FindRequest & { vector?: Float32Array | undefined }): LibraryAnswer | { error: string; hint: string }; vectorOf?(query: string): Promise<Float32Array | undefined> }
 export type FindTool = { path: string; connector: string; tool: string; description: string; input_schema?: unknown }
 export type FindAnswer = { path: string; children: FindChild[]; tools: FindTool[]; next_cursor: string | null; note?: string }
 export type Card = {
@@ -132,7 +132,15 @@ export class ConnectorFind {
     return this.contextNames(agent)
   }
 
-  find(agent: AgentRow, req: FindRequest): FindAnswer | { error: string; hint: string } | LibraryAnswer {
+  // LLD 17 §8.5: a search of rules or skills is asked with the vector of its own sentence when the embedding is
+  // installed. It is the one step of a lookup that waits; the lookup itself reads only this database.
+  async meaningOf(req: FindRequest): Promise<Float32Array | undefined> {
+    const branch = (req.path ?? "").replace(/^\/+|\/+$/g, "").split("/")[0]
+    if (!req.query || !this.library?.vectorOf || (branch !== "rules" && branch !== "skills")) return undefined
+    return this.library.vectorOf(req.query).catch(() => undefined)
+  }
+
+  find(agent: AgentRow, req: FindRequest & { vector?: Float32Array | undefined }): FindAnswer | { error: string; hint: string } | LibraryAnswer {
     const path = (req.path ?? "").replace(/^\/+|\/+$/g, "")
     const branch = path.split("/")[0]
     if (this.library && (branch === "rules" || branch === "skills" || (path === "" && req.task))) return this.library.find(agent, req)

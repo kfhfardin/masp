@@ -32,6 +32,8 @@ import { connectorCommand } from "./connector-cli.js"
 import { exportKeys } from "./keys.js"
 import { secretsCommand } from "./secrets-cli.js"
 import { libraryCommand } from "./library-cli.js"
+import { embedCommand, loadEmbedder } from "./embed.js"
+import { LibraryEmbed } from "./services/libraryEmbed.js"
 import { protectRooms } from "./protect.js"
 import { RoomWait, SubspaceService } from "./services/subspace.js"
 import { UsageService } from "./services/usage.js"
@@ -94,6 +96,10 @@ const USAGE = `masp ${VERSION}
       The shared skills: revisions and copies, a change that waits for a permission, and going back to an earlier revision.
   masp conflict list | settle <id> --text "<the answer>" [--holds rules/<path>]
       Two rules or two skills that may conflict, who is asking, and your own answer as a settlement.
+  masp embed install [--manifest <file>] [--registry <url>] [--weights <url or folder>] | status
+      Optional search by meaning for rules and skills (LLD 17 §8.5): installs the embedding runtime with npm into the
+      data directory (about 480 MB) and fetches the model once, each file checked against its SHA-256. Without it search
+      runs on words. No query leaves the machine.
   masp secrets list | retire <name>
       The global secrets every agent can take (LLD 15 §9): names, who put and took each. Never a value.
   masp keys export --to <new or empty directory>
@@ -182,6 +188,8 @@ async function main(argv: string[]): Promise<number> {
       return connectorCommand(server, argv.slice(1))
     case "secrets":
       return secretsCommand(server, argv.slice(1))
+    case "embed":
+      return embedCommand(configFromEnv().dataDir, argv.slice(1), USAGE)
     case "rule":
     case "skill":
     case "conflict":
@@ -281,6 +289,12 @@ function serveForever(): number {
   const library = new LibraryService(repo, ledger, Date.now, { derivedUnread: config.library.derivedUnread, absentMs: config.library.absentS * 1000 })
   const libraryCheck = new LibraryCheck(library, new LibraryFind(library, repo), repo)
   connectorFind.useLibrary(libraryCheck)
+  // LLD 17 §8.5: the semantic channel, when the owner installed the embedding. It is looked for at the start and again
+  // every while; vectors are made in the background after each write.
+  const libraryEmbed = new LibraryEmbed(repo, () => loadEmbedder(config.dataDir), { retryMs: config.library.embedRetryS * 1000 })
+  libraryCheck.useEmbed(libraryEmbed)
+  library.onWrite(() => libraryEmbed.touch())
+  void libraryEmbed.ready()
   libraryCheck.useCounter(countCondition)
   // LLD 15 §9 (owner 2026-12-10, before LLD 16): global secrets, sealed under the connector key. The other Agents active in
   // the last hour are told at their next request, as a queued system line that starts no turn.
@@ -309,7 +323,7 @@ function serveForever(): number {
   // before serving, so no request waits behind the first read and a health check right after start is answered.
   if (existsSync(join(config.dataDir, DATA_FILES.secretKey))) cipher.encrypt("startup", "check", "")
   if (existsSync(join(config.dataDir, DATA_FILES.connectorKey))) connectorKeys()
-  const app = createApp({ port: config.ports.enabled ? port : undefined, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, library, libraryCheck, shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
+  const app = createApp({ port: config.ports.enabled ? port : undefined, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, library, libraryCheck, librarySearch: () => libraryEmbed.state(), shareNotices: config.connectors.shareNotice, roomWait, version: VERSION, log, mcp: config.mcp ? mcpRoutes(discovery, dispatch, approvals, auth, VERSION, { catalog: connectors, find: connectorFind, calls: connectorCalls }) : undefined, dispatchWaitMaxS: config.dispatchWaitMaxS, allowRemote: config.allowRemote })
 
   const httpServer = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     console.log(`MainSpace ${VERSION} listening on http://${config.host}:${config.port}  (data: ${dbPath})`)

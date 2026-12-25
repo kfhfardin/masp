@@ -459,6 +459,7 @@ Above 8, one line says how many more there are and how to list them. Before them
 - **Only the server carries it.** The adapter never depends on it. If the model is missing or fails to load, search runs on the lexical channel alone and `doctor` says so. Keys and paths are unaffected.
 - **Installed through npm, like the rest of MASP.** `masp embed install` installs the runtime with npm into MASP's data directory and fetches the model's weights once, with a checksum (D22): no Python and no compiler. The runtime is ONNX Runtime's Node build, whose npm package carries prebuilt binaries for Windows, Linux and macOS, so nothing is compiled. The WebAssembly build was meant to come first, but the library's Node build does not offer it (§14.1), so it stays a fallback to try only on a platform with no prebuilt binary. npm checks each package's integrity. If the optional package cannot be installed, the server still installs and runs, search uses the lexical channel, and `doctor` says so. No query ever leaves the machine.
 - **Checked before anything depends on it.** Spike S5 installs it with npm alone on Windows, Linux and macOS, x64 and arm64.
+- **As built (I119).** Neither the runtime nor the model is in MASP's repository or its npm package: the code holds a manifest (the package and its exact version, the model, its revision, and each file's SHA-256 and size), and `masp embed install` fetches both into `<data>/embed`. Every file is checked before any is written, the model has to load and answer before `installed.json` is written, and a running MainSpace looks for it every minute, so no restart is needed. `--manifest` names another model, `--weights <folder>` takes the files from disk with the same checks. Vectors sit in the insert-only table `registry_vector`, made in the background after each write. A question's own sentence is embedded before the lookup; skills are ranked by likeness and never cut, then the sections of the best twenty count when their likeness is at least 0.2. The fused first is served as text when its name was asked for, both channels name it first, a sure first of one channel is a candidate of the other, or its fused lead is at least half of what one first place is worth.
 
 ### 8.6 Measuring it: the gate before it ships
 
@@ -661,6 +662,18 @@ What this settles and what it leaves:
 - npm alone is enough to install and run it on this machine, and it is fast enough: a query costs 3 ms against the 10 to 50 ms budgeted in §13.
 - **The install is large.** 480 MB is far more than the server itself. So the embedding is not a default dependency of `@masp-ai/server`: it is its own optional install (`masp embed install`, which runs npm into MASP's data directory), and the server runs on the lexical channel until it is there. Leaving out `onnxruntime-web` and the other systems' binaries would cut it to about 150 MB, which needs a check that the library still loads.
 - **The weights are fetched by `masp embed install`** (owner, D22): once, from the model's pinned revision on the hub, with a checksum. The 480 MB is accepted (D22).
+**S5, second part (2026-12-24, the same machine): as built.** `masp embed install` into an empty data directory: 45 seconds, 502 MB, npm with install scripts off (the runtime's install script only fetches GPU extras; the CPU binaries are in the package), the four model files fetched from revision `751bff37182d` with every SHA-256 matching, the model loaded and answered with 384 dimensions. Then eight skills (sixteen sections) and ten questions worded without the entries' own names, on a scratch MainSpace:
+
+| Measured | Words alone | Words and meaning |
+|---|---|---|
+| First answer right | 3 of 10 | 4 of 10 |
+| Right section within the first five | 6 of 10 | 7 of 10 |
+| Served as text, and right | 3 | 4 |
+| Served as text, and wrong | 0 | 0 |
+| One lookup, median | 6 ms | 9 ms |
+
+The model by itself puts the right section first for 6 of the 10. Two faults of the first build were found by this run and fixed: a likeness floor on whole skills dropped the right skill before its sections were looked at (skills are now ranked and never cut), and the word channel ranked by filler words such as "the" (they are no longer searched by). What it leaves: the result is below the §8.6 targets, the set is small and not the §8.6 set, and fusion by rank lets one weak word match stand level with a strong match by meaning. The margins, a weight between the channels and the other two candidate models are for the rest of S5.
+
 - Still to run: Linux and macOS, arm64, the other two candidate models, and accuracy on the §8.6 set.
 
 ## 15. Tests (proposals; each needs the owner's approval before it is written)

@@ -178,9 +178,10 @@ function registerConnectorTools(server: McpServer, auth: AuthService, trusted: P
     if (!actor || actor.kind !== "agent") throw new AuthError("FORBIDDEN", 403)
     return actor
   }
-  server.registerTool("masp_tool_find", { ...extras("masp_tool_find"), description: CONNECTOR_TOOLS.masp_tool_find.description, inputSchema: { ...CONNECTOR_TOOLS.masp_tool_find.input.shape, agent_token: token } }, input => guarded(() => {
+  server.registerTool("masp_tool_find", { ...extras("masp_tool_find"), description: CONNECTOR_TOOLS.masp_tool_find.description, inputSchema: { ...CONNECTOR_TOOLS.masp_tool_find.input.shape, agent_token: token } }, input => guarded(async () => {
     const { agent_id: _a, agent_token: _t, ...req } = input
-    const answer = c.find.find(agentOf(input).agent, req)
+    const agent = agentOf(input).agent
+    const answer = c.find.find(agent, { ...req, vector: await c.find.meaningOf(req) })
     if ("error" in answer) throw new ConnectorToolError(answer)
     return answer
   }))

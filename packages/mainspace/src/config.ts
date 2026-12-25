@@ -30,7 +30,8 @@ export interface Config {
   // connector has to come up and connect (§6.12).
   // LLD 17 §4.4: how many unread pointers in a row switch a derived key off.
   // and how long a skill stays in force after its last folder copy is gone (seconds).
-  library: { derivedUnread: number; absentS: number }
+  // `embedRetryS`: how often a MainSpace with no embedding looks whether one was installed (LLD 17 §8.5).
+  library: { derivedUnread: number; absentS: number; embedRetryS: number }
   connectors: { minAgeS: number; startTimeoutS: number; idleS: number; callTimeoutS: number; resultMax: number; shareNotice: boolean; autoShare: boolean }
   // LLD 16: the MASP Port. `MASP_PORTS=off` turns it off; MASP_PORT itself is the TCP port.
   ports: { enabled: boolean; wakesPerHour: number; askerWakesPerHour: number; resume: boolean; concurrency: number; budgetPct: number | null; extremePct: number; midturn: boolean }
@@ -136,7 +137,7 @@ export const DEFAULTS = {
   messageMax: MESSAGE_TEXT_MAX,
   selfDigestMax: 4000,
   selfDigestNotes: 5,
-  library: { derivedUnread: 20, absentS: 7 * 24 * 3600 },
+  library: { derivedUnread: 20, absentS: 7 * 24 * 3600, embedRetryS: 60 },
   connectors: { minAgeS: 600, startTimeoutS: 30, idleS: 600, callTimeoutS: 120, resultMax: 40_000 },
 } as const
 
@@ -192,7 +193,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     usage,
     opt: optLimitsFromEnv(env),
     roomUnattendedTokens: positive("MASP_ROOM_UNATTENDED_TOKENS", ROOM_UNATTENDED_TOKENS),
-    library: { derivedUnread: positive("MASP_DERIVED_UNREAD", DEFAULTS.library.derivedUnread), absentS: positive("MASP_SKILL_ABSENT_S", DEFAULTS.library.absentS) },
+    library: { derivedUnread: positive("MASP_DERIVED_UNREAD", DEFAULTS.library.derivedUnread), absentS: positive("MASP_SKILL_ABSENT_S", DEFAULTS.library.absentS), embedRetryS: positive("MASP_EMBED_RETRY_S", DEFAULTS.library.embedRetryS) },
     connectors: { minAgeS: env.MASP_SHARE_MIN_AGE_S !== undefined && /^\d+$/.test(env.MASP_SHARE_MIN_AGE_S) ? Number(env.MASP_SHARE_MIN_AGE_S) : DEFAULTS.connectors.minAgeS, startTimeoutS: positive("MASP_CONNECTOR_START_TIMEOUT_S", DEFAULTS.connectors.startTimeoutS), idleS: positive("MASP_CONNECTOR_IDLE_S", DEFAULTS.connectors.idleS), callTimeoutS: Math.min(CONNECTOR_CALL_MAX_S, positive("MASP_CONNECTOR_CALL_TIMEOUT_S", DEFAULTS.connectors.callTimeoutS)), resultMax: positive("MASP_CONNECTOR_RESULT_MAX", DEFAULTS.connectors.resultMax), shareNotice: env.MASP_SHARE_NOTICE !== "off", autoShare: env.MASP_AUTO_SHARE !== "off" },
     ports: {
       enabled: env.MASP_PORTS !== "off", wakesPerHour: positive("MASP_WAKES_PER_HOUR", 6), askerWakesPerHour: positive("MASP_ASKER_WAKES_PER_HOUR", 3), resume: env.MASP_PORT_RESUME !== "off", concurrency: positive("MASP_PORT_CONCURRENCY", 3),
