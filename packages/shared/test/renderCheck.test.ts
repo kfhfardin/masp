@@ -30,7 +30,7 @@ it("renders what a new context is told: the rules for everything, how many more 
   expect(renderRegistryStart({ rules: [{ path: "rules/secrets/never-in-messages", title: "No credentials\nin messages", text: "Never put a credential\nin a message." }], more_rules: 312, skills: 5012, ideas: ["cloud", "data", "release", "testing", "web"], more_ideas: 9, lines: [{ path: "skills/release/npm", line: "How a MASP release is cut and published." }], more_lines: 2 })).toEqual([
     "Rules that apply to everything you do here (MASP rules, set by this MainSpace's owner):",
     "- rules/secrets/never-in-messages (No credentials in messages): Never put a credential in a message.",
-    '312 more rules apply to specific cases. MASP gives you each one when its case comes up. Before you plan a task, get its rules: masp_tool_find {path: "rules", task: "<task>"}',
+    '312 more rules apply to specific cases. MASP gives you each one when its case comes up. At the start of each new task: masp_tool_find {task: "<the task in one sentence>", keywords: [<words its skills would hold>]}',
     'skills: 5,012 under cloud, data, release, testing, web and 9 more. List: masp_tool_find {path: "skills"}',
     'skill release/npm: How a MASP release is cut and published. Read: masp_tool_find {path: "skills/release/npm"}',
     '2 more required skills: masp_tool_find {path: "skills"}',

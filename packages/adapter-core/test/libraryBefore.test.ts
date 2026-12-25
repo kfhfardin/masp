@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import type { CheckTextsRequest, KeyTable } from "@masp/shared"
+import { TASK_STEP, type CheckTextsRequest, type KeyTable } from "@masp/shared"
 import { LibraryHooks, memoryCheckState, toolCallOf, type LibraryClient } from "../src/check.js"
 
 // LibraryHooks.before (LLD 17 §4.4, §6.4 to §7.7), with prompt, end and table: the check as every host's hooks run it.
@@ -41,12 +41,13 @@ function setup(over: Partial<LibraryClient> = {}) {
 
 it("hands a rule over once in a context and points to a section once, and asks MainSpace nothing when nothing applies", async () => {
   const { run, asked, tables, t } = setup()
+  // A context's first command asks only whether a task was stated (MainSpace says nothing of it here, so no line).
   expect(await run("ls -la")).toEqual({ text: "", hold: false })
-  expect(asked).toEqual([])
+  expect(asked).toEqual([{ stated: true }])
   expect(await run("git tag v1.2.3")).toEqual({ hold: false, text: '[MASP rule] rules/release/tag-check: A tag is the version.\n[MASP skill] skills/release/npm/before-you-tag applies to this action. Read it first: masp_tool_find {path: "skills/release/npm/before-you-tag"}' })
-  expect(asked).toEqual([{ rules: ["rules/release/tag-check"], sections: ["skills/release/npm/before-you-tag"] }])
+  expect(asked.at(-1)).toEqual({ rules: ["rules/release/tag-check"], sections: ["skills/release/npm/before-you-tag"] })
   expect(await run("git tag v1.2.4")).toEqual({ text: "", hold: false })
-  expect(asked).toHaveLength(1)
+  expect(asked).toHaveLength(2)
   // The keys are used as they are for a few seconds, then MainSpace is asked whether they changed.
   expect(tables).toEqual([undefined])
   t.now = 6_000
@@ -60,7 +61,7 @@ it("holds an action back once for an enforced rule and a required section, and c
   expect(first.hold).toBe(true)
   expect(first.text).toContain("[MASP rule] rules/release/owner-authorizes: The owner authorizes.")
   expect(first.text).toContain("[MASP skill] skills/release/npm/publishing applies to this action.")
-  expect(asked[0]).toEqual({ rules: ["rules/release/owner-authorizes"], sections: ["skills/release/npm/publishing"], enforced: ["rules/release/owner-authorizes"], blocked: ["skills/release/npm/publishing"] })
+  expect(asked[0]).toEqual({ stated: true, rules: ["rules/release/owner-authorizes"], sections: ["skills/release/npm/publishing"], enforced: ["rules/release/owner-authorizes"], blocked: ["skills/release/npm/publishing"] })
   // The second attempt runs. The section was not read: MainSpace is told once, and then never asked about it again.
   expect(await run("npm publish --tag next")).toEqual({ text: "", hold: false })
   expect(asked[1]).toEqual({ missed: ["skills/release/npm/publishing"] })
@@ -144,9 +145,28 @@ it("hands two rules marked as a possible conflict over together, with the one li
     "[MASP rule] rules/tools/use-pnpm: Text of rules/tools/use-pnpm.",
     '[MASP] rules/tools/use-npm and rules/tools/use-pnpm may conflict. If they do for what you are about to do, do not choose: ask your user which holds, then write the answer as a rule in .agents/rules/settled/ with "settles: [rules/tools/use-npm, rules/tools/use-pnpm]".',
   ])
-  expect(asked[0]).toEqual({ rules: ["rules/tools/use-npm", "rules/tools/use-pnpm"], conflicts: ["cfl_1"] })
+  expect(asked[0]).toEqual({ stated: true, rules: ["rules/tools/use-npm", "rules/tools/use-pnpm"], conflicts: ["cfl_1"] })
   expect((await first.before("ses", "agt", "/repo", toolCallOf("Bash", { command: "pnpm install" }))).text).toBe("")
   // Another Agent, while the first is asking, is told who is.
   const second = new LibraryHooks({ client: answer("@claude-aaaa"), state: memoryCheckState(), home: "/home/ana" })
   expect((await second.before("ses2", "agt2", "/repo", toolCallOf("Bash", { command: "pnpm install" }))).text).toContain("@claude-aaaa is asking its user about this; until it is settled, do what both allow.")
+})
+
+it("asks once a context, at its first edit or command, whether a task was stated, and gives the one task line when none was", async () => {
+  let stated = false
+  const { hooks, run, asked } = setup({ checkTexts: async (_agent, request) => { asked.push(request); return { texts: {}, read: [], ...(request.stated ? { stated } : {}) } } })
+  // A read and MASP's own tools are no action: nothing is asked.
+  await hooks.before("ses", "agt", "/repo", toolCallOf("Read", { file_path: "/repo/a.ts" }))
+  await hooks.before("ses", "agt", "/repo", toolCallOf("mcp__masp__masp_tool_find", { task: "cut the release" }))
+  expect(asked).toEqual([])
+  expect(await run("ls")).toEqual({ text: TASK_STEP, hold: false })
+  expect(asked).toEqual([{ stated: true }])
+  // Once a context, never held back and never repeated.
+  expect(await run("ls")).toEqual({ text: "", hold: false })
+  expect(asked).toHaveLength(1)
+  // A new context (a compaction) asks again; a context that stated its task is told nothing.
+  await hooks.start("ses", "agt", "/repo", true)
+  stated = true
+  expect(await hooks.before("ses", "agt", "/repo", toolCallOf("Write", { file_path: "/repo/a.ts" }))).toEqual({ text: "", hold: false })
+  expect(asked.at(-1)).toEqual({ stated: true })
 })

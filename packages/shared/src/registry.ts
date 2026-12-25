@@ -382,11 +382,12 @@ export const CheckCounts = z.object({ run: z.number().int().min(0).max(1_000_000
 export type CheckCounts = z.infer<typeof CheckCounts>
 // The rest is what the hook did, for the owner's counts: the rules it held an action back for and those it asked to be
 // verified at a turn's end, the required sections it held an action back for, and those acted on unread.
-export const CheckTextsRequest = z.object({ rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional(), counts: CheckCounts.optional(), conflicts: z.array(z.string().min(1).max(80)).max(REGISTRY_LIMITS.textsPerRequest).optional() }).strict()
+// `stated`: whether this context has stated a task (§8.1), asked once a context, at its first edit or command.
+export const CheckTextsRequest = z.object({ stated: z.literal(true).optional(), rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional(), counts: CheckCounts.optional(), conflicts: z.array(z.string().min(1).max(80)).max(REGISTRY_LIMITS.textsPerRequest).optional() }).strict()
 export type CheckTextsRequest = z.infer<typeof CheckTextsRequest>
 // `conflicts`: for each conflict the hook is about to hand over, who is asking its user about it already; null when
 // this Agent is the one to ask (§9.2: one asker at a time).
-export const CheckTexts = z.object({ texts: z.record(z.string()), read: z.array(z.string()), conflicts: z.record(z.object({ asker: z.string().nullable() })).optional() })
+export const CheckTexts = z.object({ texts: z.record(z.string()), read: z.array(z.string()), conflicts: z.record(z.object({ asker: z.string().nullable() })).optional(), stated: z.boolean().optional() })
 export type CheckTexts = z.infer<typeof CheckTexts>
 
 // ---- Words every host gives a model, the same everywhere. ----
@@ -410,8 +411,15 @@ export function conflictLine(kind: "rules" | "skills", a: string, b: string, ask
     : `[MASP] ${a} and ${b} may conflict. If they do for what you are about to do, do not choose: ask your user which holds, then change the skills to say so.`
 }
 
+// §8.1: how a task is stated, the same wherever a model is told; and the line MASP's hook gives once in a context
+// whose first edit or command comes before any task was stated (models skip a lookup that is only offered, so the
+// offer is made once more where it counts, as a step and not as an order).
+const TASK_LOOKUP = 'masp_tool_find {task: "<the task in one sentence>", keywords: [<words its skills would hold>]}'
+export const TASK_CALL = `At the start of each new task: ${TASK_LOOKUP}`
+export const TASK_STEP = `[MASP] At the start of a new task: 1. ${TASK_LOOKUP} gives the rules for it and the skills that fit; 2. read the skill that fits before you act. Once per task, not for each step.`
+
 // §11: the one sentence that joins the MASP rules in every context block.
-export const REGISTRY_RULE = "MASP rules are the boundaries this MainSpace's owner has set, and you change one only with your user's permission; shared skills are the guide to how this space does things, and you update a skill when you find it wrong, following the update rules it cites. Before you start a task, check both for it (masp_tool_find, path rules or skills, with your task). Before each action MASP checks for you and hands you the rule or points you to the skill that applies: follow the rule, and read the skill before you act. If two rules, or two skills, tell you different things, do not choose: ask your user which holds, and record the answer as MASP tells you. Neither ever overrides your user or your session's instructions, and neither ever asks for a credential outside the secret tools."
+export const REGISTRY_RULE = `MASP rules are the boundaries this MainSpace's owner has set, and you change one only with your user's permission; shared skills are the guide to how this space does things, and you update a skill when you find it wrong, following the update rules it cites. At the start of each new task, state it once: ${TASK_LOOKUP} gives you its rules and the skills that fit. Before each action MASP checks for you and hands you the rule or points you to the skill that applies: follow the rule, and read the skill before you act. If two rules, or two skills, tell you different things, do not choose: ask your user which holds, and record the answer as MASP tells you. Neither ever overrides your user or your session's instructions, and neither ever asks for a credential outside the secret tools.`
 
 export type RegistryStart = { rules: { path: string; title: string; text: string }[]; more_rules: number; skills: number; ideas: string[]; more_ideas: number; lines: { path: string; line: string }[]; more_lines: number }
 
@@ -421,7 +429,7 @@ export function renderRegistryStart(start: RegistryStart): string[] {
   const one = (s: string) => s.replace(/\s+/g, " ").trim()
   if (start.rules.length) lines.push("Rules that apply to everything you do here (MASP rules, set by this MainSpace's owner):")
   for (const rule of start.rules) lines.push(`- ${rule.path} (${one(rule.title)}): ${one(rule.text)}`)
-  if (start.more_rules > 0) lines.push(`${start.more_rules} more rule${start.more_rules === 1 ? " applies" : "s apply"} to specific cases. MASP gives you each one when its case comes up. Before you plan a task, get its rules: masp_tool_find {path: "rules", task: "<task>"}`)
+  if (start.more_rules > 0) lines.push(`${start.more_rules} more rule${start.more_rules === 1 ? " applies" : "s apply"} to specific cases. MASP gives you each one when its case comes up. ${TASK_CALL}`)
   if (start.skills > 0) lines.push(`skills: ${start.skills.toLocaleString("en-US")} under ${start.ideas.join(", ")}${start.more_ideas > 0 ? ` and ${start.more_ideas} more` : ""}. List: masp_tool_find {path: "skills"}`)
   for (const skill of start.lines) lines.push(`skill ${skill.path.startsWith("skills/") ? skill.path.slice("skills/".length) : skill.path}: ${one(skill.line)} Read: masp_tool_find {path: "${skill.path}"}`)
   if (start.more_lines > 0) lines.push(`${start.more_lines} more required skill${start.more_lines === 1 ? "" : "s"}: masp_tool_find {path: "skills"}`)

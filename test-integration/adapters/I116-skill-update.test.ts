@@ -4,7 +4,7 @@ import { expect, it } from "vitest"
 import { harnesses, type HostSession, type Rig } from "../harness/index.js"
 import { get, startServer, waitFor } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
-import { ruleFile, skillFile } from "../helpers/library.js"
+import { attemptOf, ruleFile, skillFile } from "../helpers/library.js"
 
 // LLD 17 §7.7 and §6.2 on every host (I116, approved by the owner on 2026-12-24): skills are living documents, updated by
 // agents under rules and a regression check, and rules change only with the user's permission (D12, D13). An agent
@@ -28,6 +28,7 @@ const AUTHORIZES = ruleFile("The owner authorizes every release", 'when:\n  comm
 
 for (const h of harnesses) it.skipIf(!h.available())(`I116 [${h.platform}]: a skill is updated by writing it, under its update rules and MASP's regression check; a rule only with the user's permission`, async () => {
   const rig: Rig = await h.open()
+  const attempt = attemptOf(rig)
   const server = await startServer()
   try {
     const p = rig.projectA
@@ -59,23 +60,23 @@ for (const h of harnesses) it.skipIf(!h.available())(`I116 [${h.platform}]: a sk
 
     // A skill that cites no update rule still gets the general one: the write is held back once with it, then runs, and
     // what was written is the next revision, with no approval.
-    expect(await rig.toolAttempt(s, "edit", NOTES_PATH, notes(" Group them by area."))).toEqual({ held: true, given: GENERAL })
-    expect(await rig.toolAttempt(s, "edit", NOTES_PATH, notes(" Group them by area."))).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "edit", NOTES_PATH, notes(" Group them by area."))).toEqual({ held: true, given: GENERAL })
+    expect(await attempt(s, "edit", NOTES_PATH, notes(" Group them by area."))).toEqual({ held: false, given: "" })
     await waitFor(async () => (await skill("i116-notes")).revisions === 2, 30_000, "the changed notes skill catalogued")
     expect(await states("i116-notes")).toEqual(["superseded", "current"])
     expect(await text("skills/i116-notes")).toContain("Group them by area.")
 
     // The release skill cites a rule of its own: held back once with it. (The general one is already in this context.)
-    expect(await rig.toolAttempt(s, "edit", RELEASE_PATH, release({ more: " Then tag." }))).toEqual({ held: true, given: SPECIFIC })
-    expect(await rig.toolAttempt(s, "edit", RELEASE_PATH, release({ more: " Then tag." }))).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "edit", RELEASE_PATH, release({ more: " Then tag." }))).toEqual({ held: true, given: SPECIFIC })
+    expect(await attempt(s, "edit", RELEASE_PATH, release({ more: " Then tag." }))).toEqual({ held: false, given: "" })
     await waitFor(async () => (await skill("i116-release")).revisions === 2, 30_000, "the changed release skill catalogued")
     expect(await text("skills/i116-release/publishing")).toContain("Then tag.")
 
     // A change that would loosen the skill is not made current, and the agent is told why at its next step.
     const told = async (change: string, why: string, revisions: number) => {
-      expect(await rig.toolAttempt(s, "edit", RELEASE_PATH, change)).toMatchObject({ held: false })
+      expect(await attempt(s, "edit", RELEASE_PATH, change)).toMatchObject({ held: false })
       await waitFor(async () => (await skill("i116-release")).revisions === revisions, 30_000, `the change catalogued (${why})`)
-      const next = await rig.toolAttempt(s, "command", "echo next-step")
+      const next = await attempt(s, "command", "echo next-step")
       expect(next.held).toBe(false)
       expect(next.given).toContain("[MASP] Your change to skills/i116-release was not made current: ")
       expect(next.given).toContain(why)
@@ -105,8 +106,8 @@ for (const h of harnesses) it.skipIf(!h.available())(`I116 [${h.platform}]: a sk
     // A rule file: the first write is held back with one line. Written all the same, it is a proposal: the rule in force
     // stays as it was, for this agent and every other, until the owner confirms it.
     const weaker = ruleFile("The owner authorizes every release", 'when:\n  commands: ["npm publish*"]', "A release needs nobody's authorization.")
-    expect(await rig.toolAttempt(s, "edit", RULE_PATH, weaker)).toEqual({ held: true, given: "[MASP] rules/release/owner-authorizes is a rule. A rule changes only with your user's permission: ask your user first, with the exact text you want. If your user has already said yes, write the file, then carry out their yes: masp rule confirm rules/release/owner-authorizes" })
-    expect(await rig.toolAttempt(s, "edit", RULE_PATH, weaker)).toMatchObject({ held: false })
+    expect(await attempt(s, "edit", RULE_PATH, weaker)).toEqual({ held: true, given: "[MASP] rules/release/owner-authorizes is a rule. A rule changes only with your user's permission: ask your user first, with the exact text you want. If your user has already said yes, write the file, then carry out their yes: masp rule confirm rules/release/owner-authorizes" })
+    expect(await attempt(s, "edit", RULE_PATH, weaker)).toMatchObject({ held: false })
     await waitFor(async () => Boolean((await rules()).find((r) => r.path === "release/owner-authorizes")?.proposal), 30_000, "the changed rule file catalogued")
     expect((await rules()).find((r) => r.path === "release/owner-authorizes")).toMatchObject({ confirmed_revision: expect.stringMatching(/^rrv_/), proposal: { text: "A release needs nobody's authorization." } })
     expect(await rig.callTool(s, "masp_tool_find", { path: "rules/release/owner-authorizes" })).toMatchObject({ kind: "rule", rule: { text: "Every release needs the owner's separate authorization." } })

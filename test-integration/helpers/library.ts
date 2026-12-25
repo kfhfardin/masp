@@ -1,7 +1,8 @@
 // Fixtures for the registry of rules and skills (LLD 17): requests as an Agent's own host adapter sends them, and the
 // text of a rule or skill file. Test-only; nothing under src/ may import this.
 import { createHash } from "node:crypto"
-import type { Platform } from "@masp/shared"
+import { TASK_STEP, type Platform } from "@masp/shared"
+import type { Rig } from "../harness/index.js"
 import { authHeaders } from "./server.js"
 
 export type Answer = { status: number; body: Record<string, any> }
@@ -33,3 +34,13 @@ export const find = (who: Who, body: Record<string, unknown>) => as(who, "/v1/co
 
 export const ruleFile = (title: string, when: string, body: string, more = "") => `---\ntitle: ${title}\n${when}\n${more}---\n${body}\n`
 export const skillFile = (name: string, body: string, masp = "") => `---\nname: ${name}\ndescription: About ${name}.\n${masp ? `masp:\n${masp}` : ""}---\n${body}\n`
+
+/**
+ * A tool attempt as a test of what one rule or skill gives reads it: without the one task line that a context's first
+ * edit or command gets while no task was stated (LLD 17 §8.1). Which attempt is a context's first differs by harness;
+ * the line itself is proved by the check's unit tests and I121.
+ */
+export const attemptOf = (rig: Rig) => async (...args: Parameters<Rig["toolAttempt"]>): ReturnType<Rig["toolAttempt"]> => {
+  const out = await rig.toolAttempt(...args)
+  return { ...out, given: out.given.split("\n").filter((line) => line !== TASK_STEP).join("\n") }
+}

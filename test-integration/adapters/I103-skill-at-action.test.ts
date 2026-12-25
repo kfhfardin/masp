@@ -4,7 +4,7 @@ import { expect, it } from "vitest"
 import { harnesses, type HostSession, type Rig } from "../harness/index.js"
 import { get, startServer, waitFor } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
-import { skillFile } from "../helpers/library.js"
+import { attemptOf, skillFile } from "../helpers/library.js"
 
 // LLD 17 §7.5 and §7.6 on every host (I103, approved by the owner on 2026-12-24): skills are consulted at the action,
 // and nobody is blocked for good. The skill is an ordinary SKILL.md folder in the project. Its sections say which
@@ -21,6 +21,7 @@ const pointer = (path: string) => `[MASP skill] ${path} applies to this action. 
 
 for (const h of harnesses) it.skipIf(!h.available())(`I103 [${h.platform}]: a skill section is pointed to at the action, once; a required one holds the call back once`, async () => {
   const rig: Rig = await h.open()
+  const attempt = attemptOf(rig)
   const server = await startServer()
   try {
     const file = join(rig.projectA, ".agents", "skills", "i103-release", "SKILL.md")
@@ -36,27 +37,27 @@ for (const h of harnesses) it.skipIf(!h.available())(`I103 [${h.platform}]: a sk
     await waitFor(async () => Boolean(await skill()), 30_000, "the skill catalogued")
 
     // The command a section is for: one line at the tail, once in this context. Another command: nothing.
-    expect(await rig.toolAttempt(s, "command", "git tag v1.0.0")).toEqual({ held: false, given: pointer("skills/i103-release/before-you-tag") })
-    expect(await rig.toolAttempt(s, "command", "git tag v1.0.1")).toEqual({ held: false, given: "" })
-    expect(await rig.toolAttempt(s, "command", "git status")).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "command", "git tag v1.0.0")).toEqual({ held: false, given: pointer("skills/i103-release/before-you-tag") })
+    expect(await attempt(s, "command", "git tag v1.0.1")).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "command", "git status")).toEqual({ held: false, given: "" })
 
     // A required section: the first call is refused with the pointer as the reason. Read, and the call runs.
-    expect(await rig.toolAttempt(s, "command", "npm publish --provenance")).toEqual({ held: true, given: pointer("skills/i103-release/publishing") })
+    expect(await attempt(s, "command", "npm publish --provenance")).toEqual({ held: true, given: pointer("skills/i103-release/publishing") })
     const section = await rig.callTool(s, "masp_tool_find", { path: "skills/i103-release/publishing" }) as { kind: string; section: { text: string } }
     expect(section).toMatchObject({ kind: "section", section: { text: expect.stringContaining("Run the dry run first") } })
-    expect(await rig.toolAttempt(s, "command", "npm publish --provenance")).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "command", "npm publish --provenance")).toEqual({ held: false, given: "" })
 
     // Another required section, not read: the second attempt runs all the same, and the miss is counted for the owner.
-    expect(await rig.toolAttempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: true, given: pointer("skills/i103-release/taking-a-release-back") })
-    expect(await rig.toolAttempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: false, given: "" })
-    expect(await rig.toolAttempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: true, given: pointer("skills/i103-release/taking-a-release-back") })
+    expect(await attempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: false, given: "" })
 
     // `inject`: the section's own text instead of a pointer, so the model needs no call at all.
-    const injected = await rig.toolAttempt(s, "command", "npm version patch")
+    const injected = await attempt(s, "command", "npm version patch")
     expect(injected.held).toBe(false)
     expect(injected.given).toContain("[MASP skill] skills/i103-release/version-numbers:")
     expect(injected.given).toContain("Patch for fixes, minor for features, never major without the owner.")
-    expect((await rig.toolAttempt(s, "command", "npm version minor")).given).toBe("")
+    expect((await attempt(s, "command", "npm version minor")).given).toBe("")
 
     // What the owner sees: two calls held back, one of them acted on unread; one section read through the tool and one by injection.
     await waitFor(async () => (await skill())?.misses === 1, 20_000, "the miss counted")
@@ -65,7 +66,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I103 [${h.platform}]: a sk
     // After a compaction the context holds none of it: the pointer comes again.
     await rig.compact(s)
     await rig.prompt(s, "tag the next one")
-    expect(await rig.toolAttempt(s, "command", "git tag v1.1.0")).toEqual({ held: false, given: pointer("skills/i103-release/before-you-tag") })
+    expect(await attempt(s, "command", "git tag v1.1.0")).toEqual({ held: false, given: pointer("skills/i103-release/before-you-tag") })
   } finally {
     await rig.close()
     await server.stop()
