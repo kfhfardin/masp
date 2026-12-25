@@ -94,6 +94,9 @@ export interface Rig {
   // has for this host are started through the host's own command line and run to their end. What the model in them does
   // is written by the test into the text it sends (helpers/fake-host-port.mjs).
   portRound(serverUrl: string, more?: Record<string, string>): Promise<{ code: number; out: string }>
+  // LLD 17 §4.4. The adapter worker's folder watch against this rig's HOME, for that many seconds: the rounds the watcher
+  // runs all the time. No session of the host takes part.
+  watchFolders(serverUrl: string, seconds: number, more?: Record<string, string>): Promise<{ code: number; out: string }>
   // What each Port session, and each thread given a work order as the prompt of a turn (resumed, or woken live), of this rig
   // was given and did, oldest first.
   portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[]

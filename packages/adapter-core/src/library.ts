@@ -153,6 +153,32 @@ export function readLibrary(options: { dir: string; home: string }): LibraryRead
   return read
 }
 
+// LLD 17 §4.4: what the same folders look like without a file being read: every path with its size and its time of
+// change. Two equal stamps mean nothing was written, changed, added or removed between them.
+export function libraryStamp(options: { dir: string; home: string }): string {
+  const home = resolve(options.home)
+  const roots = [
+    ...projectDirs(options.dir).filter((dir) => dir !== home).flatMap((dir) => [join(dir, RULES_ROOT), ...PROJECT_SKILL_ROOTS.map((root) => join(dir, root))]),
+    join(home, RULES_ROOT), ...USER_SKILL_ROOTS.map((root) => join(home, root)),
+  ]
+  const hash = createHash("sha256")
+  for (const root of roots) for (const rel of walk(root)) {
+    try { const stat = lstatSync(join(root, rel)); hash.update(`${slash(join(root, rel))}\n${stat.size}\n${stat.mtimeMs}\n`) } catch { /* gone meanwhile: the next stamp differs */ }
+  }
+  return hash.digest("hex")
+}
+
+// What the folder watch remembers of one Agent's folders: their last stamp, since when they have had it, and the stamp
+// that was last catalogued.
+export type WatchedFolders = { stamp: string; since: number; sent?: string }
+
+// The folder watch's decision (§4.4, §9.5): folders are catalogued once they have been quiet for two seconds and are
+// not as they were when last catalogued. Folders seen for the first time are catalogued once, the same way. Pure.
+export function planWatch(prev: WatchedFolders | undefined, stamp: string, now: number, quietMs = 2_000): { next: WatchedFolders; send: boolean } {
+  if (!prev || prev.stamp !== stamp) return { next: { stamp, since: now, ...(prev?.sent !== undefined ? { sent: prev.sent } : {}) }, send: false }
+  return { next: prev, send: prev.sent !== stamp && now - prev.since >= quietMs }
+}
+
 // What MainSpace is told first: one line per entry, so a start with nothing new costs one small request (§9.1).
 export function manifestOf(read: LibraryRead): ManifestEntry[] {
   return read.entries.map((e) => ({ kind: e.kind, scope: e.scope, key: e.kind === "rule" ? e.path : e.name, sha256: e.sha256, sources: e.sources.slice(0, 20) }))

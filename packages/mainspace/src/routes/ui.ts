@@ -550,7 +550,7 @@ function registryPanel(d) {
   };
 }
 function registryDetail(skill, d) {
-  return "<h3>Revisions and copies of skills/" + esc(skill.path) + "</h3><div class='tbl'><table><tbody>" + d.revisions.map(r => "<tr><td>" + esc(r.id) + "</td><td>" + esc(r.state) + "</td><td>" + esc(full(r.created_at)) + "</td><td>" + esc(r.author_agent || "owner") + "</td><td>" + esc(r.regression || "") + "</td><td>" + (r.state === "superseded" || r.state === "reverted" ? '<button class="btn" data-registry-act="' + esc("skill:revert:" + skill.id + ":" + r.id) + '">Go back to this</button>' : "") + "</td></tr>").join("") + d.sources.map(s => "<tr><td colspan='6' class='muted'>copy on " + esc(s.platform) + ": " + esc(s.path) + (s.revision_id ? " holds " + esc(s.revision_id) : "") + "</td></tr>").join("") + "</tbody></table></div>";
+  return "<h3>Revisions and copies of skills/" + esc(skill.path) + "</h3><div class='tbl'><table><tbody>" + d.revisions.map(r => "<tr><td>" + esc(r.id) + "</td><td>" + esc(r.state) + "</td><td>" + esc(full(r.created_at)) + "</td><td>" + esc(r.author_agent || "owner") + "</td><td>" + esc(r.regression || "") + "</td><td>" + (r.state === "superseded" || r.state === "reverted" ? '<button class="btn" data-registry-act="' + esc("skill:revert:" + skill.id + ":" + r.id) + '">Go back to this</button>' : "") + "</td></tr>").join("") + d.sources.map(s => "<tr><td colspan='6' class='muted'>copy on " + esc(s.platform) + ": " + esc(s.path) + (s.revision_id ? " holds " + esc(s.revision_id) : "") + (s.absent_at ? ", gone since " + esc(full(s.absent_at)) : "") + "</td></tr>").join("") + "</tbody></table></div>";
 }
 // What a control asks MainSpace: one of the owner's routes, never anything else.
 function registryAction(act, text) {

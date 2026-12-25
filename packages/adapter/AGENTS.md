@@ -33,4 +33,6 @@ Unit tests in `test/`, listed in `TESTING.md`. Integration: I36 (includes the fo
 
 ## LLD 16: the Port worker
 
+`src/library/` (its own `AGENTS.md`): the folder watch of LLD 17 §4.4, `masp-adapter folders` and the round `watch` runs twice a second.
+
 `src/port/` (its own `AGENTS.md`): the launchers that start a Port session and resume a closed thread on each host, `masp-adapter port`, and the round `watch` runs every two seconds. `src/relay/engine.ts`: in a Port session (`MASP_PORT_KEY_FILE`) the relay presents the Port's key, binds nothing to a thread and waits for its connection before the first call. `src/hosts/claude.ts`: `PostToolUse` is registered, in the background, for the trail.

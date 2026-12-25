@@ -257,6 +257,7 @@ class OpenCodeRig implements Rig {
 
   // The worker starts `opencode run` with a private server of its own, so this rig's running OpenCode is not involved; both
   // reach the same loopback model through the same configuration.
+  async watchFolders(serverUrl: string, seconds: number, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["folders", "--for", String(seconds), "--server", serverUrl], { ...this.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
   async portRound(serverUrl: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> {
     const env = { ...this.env, ...more, XDG_DATA_HOME: join(this.home, ".local", "share"), XDG_CACHE_HOME: join(this.home, ".cache"), XDG_STATE_HOME: join(this.home, ".local", "state"), MASP_PORT_OPENCODE_BIN: findOpenCode() }
     const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], env, this.home)
