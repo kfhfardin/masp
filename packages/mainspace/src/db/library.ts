@@ -154,6 +154,10 @@ export interface LibraryRepository {
   skillPlaces(skillID: string): string[]
   placesCovering(path: string): { skill_id: string; path: string }[]
   addSkillPlace(skillID: string, path: string): void
+  // The other ideas a skill is a leaf of (`masp.also`): these places are listed and searched like its own. One that is
+  // no longer named becomes an old place, which still answers.
+  setAlsoPlaces(skillID: string, paths: string[]): void
+  listAlsoPlaces(): { skill_id: string; path: string }[]
   moveSkill(skillID: string, path: string, now: number): void
   // Whether some space has a rule at this path, and the places of every space's own skills.
   anySpaceRule(path: string): boolean

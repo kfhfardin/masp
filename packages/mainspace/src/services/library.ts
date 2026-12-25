@@ -178,10 +178,15 @@ export class LibraryService {
     })
   }
 
-  // A revision becomes current at the place its file names; a skill that moved keeps answering at its old place (§7.3).
+  // A revision becomes current at the place its file names; a skill that moved keeps answering at its old place, and
+  // the other ideas it names (`masp.also`) list it too (§7.3).
   private makeCurrent(skill: SkillRow, place: string, revisionID: string, now: number): void {
     if (skill.path !== place) { this.repo.addSkillPlace(skill.id, skill.path); this.repo.moveSkill(skill.id, place, now) }
     this.repo.setSkillCurrent(skill.id, revisionID, now)
+    const also = (JSON.parse(this.repo.getSkillRevision(revisionID)!.front_matter) as SkillMasp).also ?? []
+    const leaf = place.split("/").at(-1)!
+    this.repo.setAlsoPlaces(skill.id, also.map((idea) => `${idea}/${leaf}`).filter((p) => p !== place))
+    this.tables.clear()
     // Between two skills, the answer is applied by changing the skill (§9.2 step 4): the revision that follows settles it.
     for (const conflict of this.repo.openConflictsOfSkill(skill.id)) {
       if (conflict.a_id === revisionID || conflict.b_id === revisionID) continue
@@ -193,6 +198,7 @@ export class LibraryService {
   // A rule file as it was found: catalogued and shown, and in force for nobody (§6.2). The same text again changes
   // nothing. A file that does not validate is refused with its reason and nothing is stored (§9.3).
   proposeRule(source: RuleSource): ProposeOutcome {
+    this.tables.clear()
     if (!ENTRY_PATH.test(source.path)) throw new LibraryError("INVALID_PATH", "a rule's path is lowercase names joined by `/`")
     const spaceKey = source.scope === "space" ? source.space_key ?? "" : ""
     if (source.scope === "space" && !spaceKey) throw new LibraryError("INVALID_PATH", "a space rule names its space")
@@ -237,6 +243,7 @@ export class LibraryService {
   // The owner's word puts a proposal in force. `carried_by` is the Agent that asked its user and passed the yes on: the
   // answer is the user's, and the record says who carried it.
   confirmRule(ruleID: string, by: { carried_by?: string; revision_id?: string } = {}): RuleRevisionRow {
+    this.tables.clear()
     const now = this.now()
     return this.repo.transaction(() => {
       const rule = this.repo.getRule(ruleID)
@@ -277,6 +284,7 @@ export class LibraryService {
 
   // Block: no Agent gets the rule until the owner lets it back. Retire: for good; the rows stay.
   setRuleState(ruleID: string, state: "active" | "blocked" | "retired"): RuleRow {
+    this.tables.clear()
     const now = this.now()
     return this.repo.transaction(() => {
       const rule = this.repo.getRule(ruleID)
@@ -372,6 +380,7 @@ export class LibraryService {
   // does not validate stores nothing. A change that fails MASP's part of the regression check, or that was changed apart
   // from the current revision, is kept as a failed revision and the current one stays (§7.7, §9.3).
   commitSkill(source: SkillSource): SkillOutcome {
+    this.tables.clear()
     const spaceKey = source.scope === "space" ? source.space_key ?? "" : ""
     if (source.scope === "space" && !spaceKey) throw new LibraryError("INVALID_PATH", "a space skill names its space")
     const parsed = parseSkillFile(source.text)
@@ -494,6 +503,7 @@ export class LibraryService {
 
   // Block: no Agent is pointed to the skill or finds it until the owner lets it back. Retire: for good; the rows stay.
   setSkillState(skillID: string, state: "active" | "blocked" | "retired"): SkillRow {
+    this.tables.clear()
     const now = this.now()
     return this.repo.transaction(() => {
       const skill = this.repo.getSkill(skillID)
@@ -509,6 +519,7 @@ export class LibraryService {
   // The owner reverts a skill to an earlier revision (§9.3). The text it replaces is kept as a reverted revision, which
   // the copies on disk that still hold it never make current again.
   revertSkill(skillID: string, revisionID: string): SkillRevisionRow {
+    this.tables.clear()
     const now = this.now()
     return this.repo.transaction(() => {
       const skill = this.repo.getSkill(skillID)
@@ -528,6 +539,7 @@ export class LibraryService {
   // that asked (§7.7, D13). It is the revision that was held back, as it was written, and only while it still follows
   // the current one.
   confirmSkill(skillID: string, by: { carried_by?: string; revision_id?: string } = {}): SkillRevisionRow {
+    this.tables.clear()
     const now = this.now()
     return this.repo.transaction(() => {
       const skill = this.repo.getSkill(skillID)
@@ -589,7 +601,27 @@ export class LibraryService {
   // What an adapter holds to run the check (§4.4, §10): the keys of every entry its Agent can use, with their paths and
   // no texts. A section that declares no keys gets the derived ones that are distinctive, which only point. The version
   // is a stamp of the table itself, so an adapter fetches it again only when something in it changed.
+  // Kept for a moment between requests and dropped at every write, so an adapter that asks whether its keys changed does
+  // not make MainSpace read every skill again.
+  private readonly tables = new Map<string, { at: number; table: KeyTable }>()
+  invalidate(): void { this.tables.clear() }
+
   keyTable(spaceKey: string): KeyTable {
+    const held = this.tables.get(spaceKey)
+    if (held && Date.now() - held.at < 2_000) return held.table
+    const table = this.buildKeyTable(spaceKey)
+    if (this.tables.size > 500) this.tables.clear()
+    this.tables.set(spaceKey, { at: Date.now(), table })
+    return table
+  }
+
+  // The places a skill is listed at besides its own: the other ideas it names.
+  alsoPlaces(spaceKey: string): { skill: SkillRow; path: string }[] {
+    const mine = new Map(this.skillsFor(spaceKey).map((s) => [s.id, s]))
+    return this.repo.listAlsoPlaces().flatMap((p) => (mine.has(p.skill_id) ? [{ skill: mine.get(p.skill_id)!, path: p.path }] : []))
+  }
+
+  private buildKeyTable(spaceKey: string): KeyTable {
     const rules = this.rulesFor(spaceKey).map((r): RuleKeyEntry => ({ id: r.id, path: r.path, scope: r.scope, when: r.when, enforce: r.enforce, verify: r.verify, ...(r.settles ? { settles: r.settles } : {}), ...(r.holds ? { holds: r.holds } : {}) }))
     const sections: SectionKeyEntry[] = []
     const derived: { entry: SectionKeyEntry; keys: DerivedKeys }[] = []
@@ -707,6 +739,7 @@ export class LibraryService {
   // it holds, and nothing else changes. So a start with nothing new costs this one request, and a copy that is out of
   // date changes nothing (§9.3).
   wanted(finder: Finder, manifest: readonly ManifestLine[]): ManifestLine[] {
+    this.tables.clear()
     const now = this.now()
     return this.repo.transaction(() => {
       const out = manifest.filter((line) => {

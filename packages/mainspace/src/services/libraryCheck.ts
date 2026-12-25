@@ -70,7 +70,7 @@ export class LibraryCheck {
       if (!found) continue
       this.count(() => { this.repo.bumpSkill(found.skill.id, "hinted") })
       // A pointer through a derived key: one more that has not been followed by a read (§4.4).
-      if (!found.section.keys) this.count(() => { this.repo.bumpSectionUnread(found.section.revision_id, found.section.path) })
+      if (!found.section.keys) this.count(() => { this.repo.bumpSectionUnread(found.section.revision_id, found.section.path); this.library.invalidate() })
     }
     if (request.counts) this.count(() => { this.repo.addChecks(agentID, request.counts!, Date.now()) })
     // What the hook did with them, for the owner's counts.
@@ -126,7 +126,7 @@ export class LibraryCheck {
           held.served.set(skill.id, skill.current_revision)
           const base = `skills/${skill.path}`
           const own = section.path === base ? "" : section.path.slice(base.length + 1)
-          this.count(() => { this.repo.resetSectionUnread(skill.current_revision!, own) })
+          this.count(() => { this.repo.resetSectionUnread(skill.current_revision!, own); this.library.invalidate() })
         }
         this.count(() => { this.repo.bumpSkill(skill.id, "read") })
       }

@@ -38,7 +38,7 @@ export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth
     const parsed = CatalogueManifest.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
     if (parsed.data.fresh) check.started(finder.agent_id)
-    return c.json({ wanted: library.wanted(finder, parsed.data.entries), version: library.keyTable(finder.space_key).version })
+    return c.json({ wanted: library.wanted(finder, parsed.data.entries) })
   })
 
   // What MainSpace asked for. Each entry is its own transaction: all of it, or none of it (§9.5).
@@ -48,7 +48,7 @@ export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
     const entries = parsed.data.entries.map((e) => ({ kind: e.kind, scope: e.scope, key: e.key, sha256: e.sha256, text: e.text, sources: e.sources, ...(e.files ? { files: e.files.map((f) => ({ path: f.path, text: f.text })) } : {}), ...(e.written ? { written: true } : {}) }))
     if (entries.some((e) => e.kind === "rule" && !ENTRY_PATH.test(e.key))) return c.json({ error: "VALIDATION", issues: [{ path: ["entries", "key"] }] }, 400)
-    return guarded(c, () => ({ results: library.catalogue(finder, entries, check.servedTo(finder.agent_id)), version: library.keyTable(finder.space_key).version }))
+    return guarded(c, () => ({ results: library.catalogue(finder, entries, check.servedTo(finder.agent_id)) }))
   })
 
   // §10: the keys of an Agent's set, with their paths and no text, and the stamp that says whether they changed. The

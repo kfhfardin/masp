@@ -225,7 +225,8 @@ export function createApp({ port, board, registry, discovery, dispatch, subspace
   app.route("/v1/directory", directoryRoutes(discovery, auth))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
-  app.route("/healthz", healthRoutes(registry, version))
+  // LLD 17 §8.5: no embedding is installed by this build, so search runs on words alone, and `doctor` says so.
+  app.route("/healthz", healthRoutes(registry, version, library ? () => "words" : undefined))
   if (mcp) app.route("/mcp", mcp)
   app.route("/", uiRoutes())
 
