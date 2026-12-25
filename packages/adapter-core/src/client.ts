@@ -48,9 +48,9 @@ export class MainSpaceClient implements RegisterClient, ActivityClient, Describe
       const [rules, skills] = await Promise.all([get("/v1/rules"), get("/v1/skills")])
       if (rules.status === 304 && skills.status === 304) return "same"
       if (!rules.ok || !skills.ok) return undefined
-      const r = await rules.json() as { version: string; rules: KeyTable["rules"] }, s = await skills.json() as { version: string; sections: KeyTable["sections"]; skills?: KeyTable["skills"] }
+      const r = await rules.json() as { version: string; rules: KeyTable["rules"]; conflicts?: KeyTable["conflicts"] }, s = await skills.json() as { version: string; sections: KeyTable["sections"]; skills?: KeyTable["skills"] }
       // Two answers of one table: when it changed between them, the next check asks again.
-      return { version: r.version === s.version ? r.version : "", rules: r.rules, sections: s.sections, skills: s.skills ?? [] }
+      return { version: r.version === s.version ? r.version : "", rules: r.rules, sections: s.sections, skills: s.skills ?? [], conflicts: r.conflicts ?? [] }
     } catch { return undefined }
   }
   async checkTexts(agentID: string, request: CheckTextsRequest): Promise<CheckTexts | undefined> {

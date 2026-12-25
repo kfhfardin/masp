@@ -138,6 +138,15 @@ export interface LibraryRepository {
   bumpRule(ruleID: string, counter: RuleCounter): void
   bumpSkill(skillID: string, counter: SkillCounter): void
   listConflicts(): ConflictRow[]
+  getConflict(id: string): ConflictRow | undefined
+  findConflict(aID: string, bID: string): ConflictRow | undefined
+  // A conflict's state moves forward (open, asking, settled), and back to open only when its settlement is blocked.
+  setConflictAsking(id: string, asker: string, now: number): void
+  setConflictSettled(id: string, settlement: string, now: number): void
+  reopenConflict(id: string, now: number): void
+  conflictsSettledBy(settlement: string): ConflictRow[]
+  // The conflicts not settled yet between two revisions of one skill.
+  openConflictsOfSkill(skillID: string): ConflictRow[]
   // Every active skill an entry of one space may cite, with or without a current revision yet.
   skillsCiteable(spaceKey: string): SkillRow[]
   newestWaitingRevision(skillID: string): SkillRevisionRow | undefined

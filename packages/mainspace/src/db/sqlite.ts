@@ -1838,6 +1838,35 @@ export class SqliteRepository implements Repository {
       AND NOT EXISTS (SELECT 1 FROM registry_source r WHERE r.kind = 'skill' AND r.entry_id = s.id AND r.path NOT LIKE 'manifest:%' AND (r.absent_at IS NULL OR r.absent_at > ?))`).all(cutoff) as { id: string }[]).map((r) => r.id)
   }
 
+  getConflict(id: string): ConflictRow | undefined {
+    return this.db.prepare(`SELECT * FROM registry_conflict WHERE id = ?`).get(id) as ConflictRow | undefined
+  }
+
+  findConflict(aID: string, bID: string): ConflictRow | undefined {
+    return this.db.prepare(`SELECT * FROM registry_conflict WHERE (a_id = @a AND b_id = @b) OR (a_id = @b AND b_id = @a)`).get({ a: aID, b: bID }) as ConflictRow | undefined
+  }
+
+  setConflictAsking(id: string, asker: string, now: number): void {
+    this.db.prepare(`UPDATE registry_conflict SET state = 'asking', asker = ?, asked_at = ?, updated_at = ? WHERE id = ? AND state != 'settled'`).run(asker, now, now, id)
+  }
+
+  setConflictSettled(id: string, settlement: string, now: number): void {
+    this.db.prepare(`UPDATE registry_conflict SET state = 'settled', settlement = ?, updated_at = ? WHERE id = ?`).run(settlement, now, id)
+  }
+
+  reopenConflict(id: string, now: number): void {
+    this.db.prepare(`UPDATE registry_conflict SET state = 'open', asker = NULL, asked_at = NULL, settlement = NULL, updated_at = ? WHERE id = ? AND state = 'settled'`).run(now, id)
+  }
+
+  conflictsSettledBy(settlement: string): ConflictRow[] {
+    return this.db.prepare(`SELECT * FROM registry_conflict WHERE settlement = ? ORDER BY created_at, id`).all(settlement) as ConflictRow[]
+  }
+
+  openConflictsOfSkill(skillID: string): ConflictRow[] {
+    return this.db.prepare(`SELECT * FROM registry_conflict WHERE state != 'settled' AND a_kind = 'skill_revision'
+      AND (a_id IN (SELECT id FROM skill_revision WHERE skill_id = @skill) OR b_id IN (SELECT id FROM skill_revision WHERE skill_id = @skill))`).all({ skill: skillID }) as ConflictRow[]
+  }
+
   listConflicts(): ConflictRow[] {
     return this.db.prepare(`SELECT * FROM registry_conflict ORDER BY created_at, id`).all() as ConflictRow[]
   }

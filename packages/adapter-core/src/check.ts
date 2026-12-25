@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { isAbsolute, join, relative, resolve } from "node:path"
 import {
-  REGISTRY_LIMITS, checkAction, checkPrompt, checkTurnEnd, renderCheck, renderVerify, ruleWriteLine, skillNotCurrentLine, stepKindOf,
+  REGISTRY_LIMITS, checkAction, checkPrompt, checkTurnEnd, conflictLine, renderCheck, renderVerify, ruleWriteLine, skillNotCurrentLine, stepKindOf,
   type CatalogueEntry, type CatalogueResult, type CheckTexts, type CheckTextsRequest, type KeyTable, type ManifestLine, type RegistryAction, type RuleKeyEntry, type SectionKeyEntry,
 } from "@masp/shared"
 import { PROJECT_SKILL_ROOTS, RULES_ROOT, USER_SKILL_ROOTS, manifestOf, projectDirs, readLibrary, type FoundEntry } from "./library.js"
@@ -36,6 +36,8 @@ export type CheckRecord = {
   // check before a tool call was for.
   late: number
   pre?: string | undefined
+  // The conflicts whose line this context was given.
+  conflicts?: string[] | undefined
   // The counts MainSpace was last told.
   sent?: { run: number; found: number; late: number; skipped: number } | undefined
 }
@@ -229,6 +231,12 @@ export class LibraryHooks {
     named = named.slice(0, REGISTRY_LIMITS.rulePathsPerAction)
     rules = rules.slice(0, REGISTRY_LIMITS.rulesPerAction)
     sections = sections.slice(0, REGISTRY_LIMITS.skillLinesPerAction)
+    // Two rules marked as a possible conflict come together, with one line, once in a context (§9.2).
+    const met = (table.conflicts ?? []).filter((c) => !(record.conflicts ?? []).includes(c.id) && rules.some((r) => r.path === c.a || r.path === c.b))
+    for (const c of met) for (const path of [c.a, c.b]) {
+      const other = rules.some((r) => r.path === path) || record.rules.includes(path) ? undefined : table.rules.find((r) => r.path === path)
+      if (other) rules.push(other)
+    }
     const ruleWrites = ruleFiles.filter((p) => !p.startsWith("rules/settled/") && !record.held.includes(`rulefile:${p}`))
     // A required section this context was already held back for: acted on again, read or not.
     const again = table.sections.filter((s) => s.required && record.held.includes(s.path) && !record.missed.includes(s.path) && !sections.some((x) => x.path === s.path) && actions.some((a) => checkAction({ ...table, rules: [], sections: [s] }, a, { rules: new Set(), sections: new Set() }).sections.length))
@@ -246,6 +254,7 @@ export class LibraryHooks {
       ...(holdRules.some((r) => r.enforce) ? { enforced: holdRules.filter((r) => r.enforce).map((r) => r.path) } : {}),
       ...(holdSections.length ? { blocked: holdSections.map((s) => s.path) } : {}),
       ...(again.length ? { missed: again.map((s) => s.path) } : {}),
+      ...(met.length ? { conflicts: met.map((c) => c.id) } : {}),
     }).catch(() => undefined) : { texts: {}, read: [] }
     if (!texts) { this.deps.state.set(key, { ...record, skipped: record.skipped + 1 }); return NOTHING }
     // A section this context has already read is neither pointed to nor held back for.
@@ -255,11 +264,12 @@ export class LibraryHooks {
     holdSections = holdSections.filter((s) => !read.has(s.path))
     record.missed.push(...again.map((s) => s.path))
 
-    const lines = [renderCheck({ rules, rulePaths: named, moreRules: more, sections, hold: false }, texts.texts), ...ruleWrites.map(ruleWriteLine), ...notes].filter(Boolean)
+    const told = met.filter((c) => texts.conflicts?.[c.id])
+    const lines = [renderCheck({ rules, rulePaths: named, moreRules: more, sections, hold: false }, texts.texts), ...told.map((c) => conflictLine("rules", c.a, c.b, texts.conflicts![c.id]!.asker)), ...ruleWrites.map(ruleWriteLine), ...notes].filter(Boolean)
     const delivered = rules.filter((r) => texts.texts[r.path]).map((r) => r.path)
     const hold = canHold && (holdRules.some((r) => texts.texts[r.path]) || holdSections.length > 0 || ruleWrites.length > 0)
     this.deps.state.set(key, {
-      ...record, notes: [], found: record.found + (lines.length ? 1 : 0),
+      ...record, notes: [], found: record.found + (lines.length ? 1 : 0), conflicts: [...(record.conflicts ?? []), ...told.map((c) => c.id)],
       rules: [...record.rules, ...delivered], turn: [...record.turn, ...delivered], pointed: [...record.pointed, ...sections.map((s) => s.path)],
       held: [...record.held, ...(hold ? [...holdRules.map((r) => r.path), ...holdSections.map((s) => s.path), ...ruleWrites.map((p) => `rulefile:${p}`), ...(updating ? skills.map((s) => `update:${s}`) : [])] : [])],
     })
