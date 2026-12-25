@@ -31,6 +31,7 @@ import { GlobalSecretService } from "./services/globalSecrets.js"
 import { connectorCommand } from "./connector-cli.js"
 import { exportKeys } from "./keys.js"
 import { secretsCommand } from "./secrets-cli.js"
+import { libraryCommand } from "./library-cli.js"
 import { protectRooms } from "./protect.js"
 import { RoomWait, SubspaceService } from "./services/subspace.js"
 import { UsageService } from "./services/usage.js"
@@ -86,6 +87,13 @@ const USAGE = `masp ${VERSION}
       Refuse a connector or one tool to a host or space, or lift that restriction; with no option, list the restrictions.
   masp connector secret <name> <slot>
       Replace one sealed value of a connector (a rotated key) without sharing again. Prompted for, never shown.
+  masp rule list | show <rule> | add <path> --file <file> [--space <dir>] | confirm [<rule>] [--carried-by <agent id>] [--yes] | block|unblock|retire <rule>
+      The rules of this MainSpace (LLD 17). A rule file is a proposal until you confirm it: "confirm" alone shows every
+      waiting proposal with its exact text and takes one answer. An agent that carries its user's yes names itself.
+  masp skill list | show <skill> | confirm <skill> [--carried-by <agent id>] | revert <skill> <revision> | block|unblock|retire <skill>
+      The shared skills: revisions and copies, a change that waits for a permission, and going back to an earlier revision.
+  masp conflict list | settle <id> --text "<the answer>" [--holds rules/<path>]
+      Two rules or two skills that may conflict, who is asking, and your own answer as a settlement.
   masp secrets list | retire <name>
       The global secrets every agent can take (LLD 15 §9): names, who put and took each. Never a value.
   masp keys export --to <new or empty directory>
@@ -174,6 +182,10 @@ async function main(argv: string[]): Promise<number> {
       return connectorCommand(server, argv.slice(1))
     case "secrets":
       return secretsCommand(server, argv.slice(1))
+    case "rule":
+    case "skill":
+    case "conflict":
+      return libraryCommand(command, server, argv.slice(1))
     case "dispatches":
       return listDispatches({ server, pending: argv.includes("--pending"), agent: flag(argv, "--agent"), limit: Number(flag(argv, "--limit") ?? 50) || 50 })
     default:
