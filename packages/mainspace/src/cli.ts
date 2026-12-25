@@ -281,6 +281,7 @@ function serveForever(): number {
   const library = new LibraryService(repo, ledger, Date.now, { derivedUnread: config.library.derivedUnread, absentMs: config.library.absentS * 1000 })
   const libraryCheck = new LibraryCheck(library, new LibraryFind(library, repo), repo)
   connectorFind.useLibrary(libraryCheck)
+  libraryCheck.useCounter(countCondition)
   // LLD 15 §9 (owner 2026-12-10, before LLD 16): global secrets, sealed under the connector key. The other Agents active in
   // the last hour are told at their next request, as a queued system line that starts no turn.
   const globalSecrets = new GlobalSecretService(repo, ledger, connectorKeys, Date.now)
