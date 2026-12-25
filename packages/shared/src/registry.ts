@@ -28,6 +28,8 @@ export const REGISTRY_LIMITS = {
   ideaChildren: 20,
   // A derived key is kept only while at most this many skills of a scope carry it (§4.4).
   derivedSkills: 3,
+  // A derived key whose pointers went unread this many times in a row is switched off (§4.4).
+  derivedUnread: 20,
   textsPerRequest: 12,
 } as const
 
@@ -368,9 +370,13 @@ export type CatalogueResult = z.infer<typeof CatalogueResult>
 const TreePaths = z.array(TreePath).max(REGISTRY_LIMITS.textsPerRequest)
 // What a check asks for at the moment of a match: the texts of the rules it will hand over and of the sections it will
 // inject, and for the sections it will point to, whether this context has read them.
+// How many checks an Agent's hooks ran since they last said: all of them, those that found something, those that ran
+// after their tool call (§10) and those that could not run. Additive.
+export const CheckCounts = z.object({ run: z.number().int().min(0).max(1_000_000), found: z.number().int().min(0).max(1_000_000), late: z.number().int().min(0).max(1_000_000), skipped: z.number().int().min(0).max(1_000_000) }).strict()
+export type CheckCounts = z.infer<typeof CheckCounts>
 // The rest is what the hook did, for the owner's counts: the rules it held an action back for and those it asked to be
 // verified at a turn's end, the required sections it held an action back for, and those acted on unread.
-export const CheckTextsRequest = z.object({ rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional() }).strict()
+export const CheckTextsRequest = z.object({ rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional(), counts: CheckCounts.optional() }).strict()
 export type CheckTextsRequest = z.infer<typeof CheckTextsRequest>
 export const CheckTexts = z.object({ texts: z.record(z.string()), read: z.array(z.string()) })
 export type CheckTexts = z.infer<typeof CheckTexts>

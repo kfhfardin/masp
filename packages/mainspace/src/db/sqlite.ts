@@ -386,7 +386,10 @@ export class SqliteRepository implements Repository {
       CREATE TABLE IF NOT EXISTS skill_section (
         revision_id TEXT NOT NULL REFERENCES skill_revision(id), path TEXT NOT NULL, file TEXT NOT NULL DEFAULT 'SKILL.md', title TEXT NOT NULL,
         level INTEGER NOT NULL, summary TEXT NOT NULL, keys TEXT, derived TEXT NOT NULL DEFAULT '{}', required INTEGER NOT NULL DEFAULT 0,
-        inject INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, tokens INTEGER NOT NULL, vector BLOB, PRIMARY KEY (revision_id, path));
+        inject INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, tokens INTEGER NOT NULL, unread INTEGER NOT NULL DEFAULT 0, vector BLOB, PRIMARY KEY (revision_id, path));
+      CREATE TABLE IF NOT EXISTS registry_check (
+        agent_id TEXT PRIMARY KEY, run INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0, late INTEGER NOT NULL DEFAULT 0,
+        skipped INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS skill_idea (
         scope TEXT NOT NULL CHECK (scope IN ('space', 'all')), space_key TEXT NOT NULL DEFAULT '', path TEXT NOT NULL, name TEXT NOT NULL,
         line TEXT NOT NULL, parent TEXT, formed TEXT NOT NULL CHECK (formed IN ('declared', 'source', 'name', 'meaning')),
@@ -1680,7 +1683,7 @@ export class SqliteRepository implements Repository {
   }
 
   skillSections(revisionID: string): SkillSectionRow[] {
-    return this.db.prepare(`SELECT revision_id, path, file, title, level, summary, keys, derived, required, inject, text, tokens FROM skill_section WHERE revision_id = ? ORDER BY rowid`).all(revisionID) as SkillSectionRow[]
+    return this.db.prepare(`SELECT revision_id, path, file, title, level, summary, keys, derived, required, inject, text, tokens, unread FROM skill_section WHERE revision_id = ? ORDER BY rowid`).all(revisionID) as SkillSectionRow[]
   }
 
   insertCites(rows: CiteRow[]): void {
@@ -1770,6 +1773,23 @@ export class SqliteRepository implements Repository {
 
   listSources(kind: SourceRow["kind"], entryID: string): SourceRow[] {
     return this.db.prepare(`SELECT * FROM registry_source WHERE kind = ? AND entry_id = ? ORDER BY platform, path`).all(kind, entryID) as SourceRow[]
+  }
+
+  bumpSectionUnread(revisionID: string, path: string): void {
+    this.db.prepare(`UPDATE skill_section SET unread = unread + 1 WHERE revision_id = ? AND path = ?`).run(revisionID, path)
+  }
+
+  resetSectionUnread(revisionID: string, path: string): void {
+    this.db.prepare(`UPDATE skill_section SET unread = 0 WHERE revision_id = ? AND path = ? AND unread != 0`).run(revisionID, path)
+  }
+
+  addChecks(agentID: string, counts: { run: number; found: number; late: number; skipped: number }, now: number): void {
+    this.db.prepare(`INSERT INTO registry_check (agent_id, run, found, late, skipped, updated_at) VALUES (@agent_id, @run, @found, @late, @skipped, @now)
+      ON CONFLICT (agent_id) DO UPDATE SET run = run + excluded.run, found = found + excluded.found, late = late + excluded.late, skipped = skipped + excluded.skipped, updated_at = excluded.updated_at`).run({ agent_id: agentID, ...counts, now })
+  }
+
+  listChecks(): { agent_id: string; run: number; found: number; late: number; skipped: number; updated_at: number }[] {
+    return this.db.prepare(`SELECT agent_id, run, found, late, skipped, updated_at FROM registry_check ORDER BY updated_at DESC, agent_id`).all() as { agent_id: string; run: number; found: number; late: number; skipped: number; updated_at: number }[]
   }
 
   listConflicts(): ConflictRow[] {

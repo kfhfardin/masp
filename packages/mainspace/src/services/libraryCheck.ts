@@ -66,9 +66,13 @@ export class LibraryCheck {
     }
     for (const path of (request.sections ?? []).slice(0, REGISTRY_LIMITS.textsPerRequest)) {
       if (held.sections.has(path)) { read.push(path); continue }
-      const skill = this.library.readSection(spaceKey, path)?.skill
-      if (skill) this.count(() => { this.repo.bumpSkill(skill.id, "hinted") })
+      const found = this.library.readSection(spaceKey, path)
+      if (!found) continue
+      this.count(() => { this.repo.bumpSkill(found.skill.id, "hinted") })
+      // A pointer through a derived key: one more that has not been followed by a read (§4.4).
+      if (!found.section.keys) this.count(() => { this.repo.bumpSectionUnread(found.section.revision_id, found.section.path) })
     }
+    if (request.counts) this.count(() => { this.repo.addChecks(agentID, request.counts!, Date.now()) })
     // What the hook did with them, for the owner's counts.
     for (const path of request.enforced ?? []) if (inForce.has(path)) this.count(() => { this.repo.bumpRule(inForce.get(path)!, "enforced") })
     for (const path of request.verified ?? []) if (inForce.has(path)) this.count(() => { this.repo.bumpRule(inForce.get(path)!, "verified") })
@@ -80,6 +84,12 @@ export class LibraryCheck {
       }
     }
     return { texts, read: [...new Set(read)] }
+  }
+
+  // The owner's view of the check itself: how many checks each Agent's hooks ran, found something in, ran late or could
+  // not run.
+  checks(): { agent_id: string; handle: string | null; platform: string | null; run: number; found: number; late: number; skipped: number }[] {
+    return this.repo.listChecks().map(({ agent_id, run, found, late, skipped }) => { const agent = this.repo.getAgent(agent_id); return { agent_id, handle: agent?.handle ?? null, platform: agent?.platform ?? null, run, found, late, skipped } })
   }
 
   // What a new context of this Agent is told of the registry, for a session whose tool list has `task`.
@@ -109,7 +119,12 @@ export class LibraryCheck {
       held.sections.add(section.path)
       const skill = this.library.readSection(spaceKey, section.path)?.skill
       if (skill) {
-        if (skill.current_revision) held.served.set(skill.id, skill.current_revision)
+        if (skill.current_revision) {
+          held.served.set(skill.id, skill.current_revision)
+          const base = `skills/${skill.path}`
+          const own = section.path === base ? "" : section.path.slice(base.length + 1)
+          this.count(() => { this.repo.resetSectionUnread(skill.current_revision!, own) })
+        }
         this.count(() => { this.repo.bumpSkill(skill.id, "read") })
       }
     }

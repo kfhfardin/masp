@@ -102,10 +102,22 @@ it("gives a prompt the rules whose words it says, and a turn's end the verificat
   expect(await hooks.end("ses", "agt")).toBe("")
   await run("git tag v2")
   expect(await hooks.end("ses", "agt")).toBe("[MASP] Before you finish, verify: rules/release/tag-check: The tag matches package.json.")
-  expect(asked.at(-1)).toEqual({ verified: ["rules/release/tag-check"] })
+  // The same request says how many checks ran since MainSpace was last told.
+  expect(asked.at(-1)).toEqual({ verified: ["rules/release/tag-check"], counts: { run: 1, found: 1, late: 0, skipped: 0 } })
   expect(await hooks.end("ses", "agt")).toBe("")
   // A new turn starts with nothing to verify, and a rule already in the context is not given again.
   await hooks.prompt("ses", "agt", "next")
   await run("git tag v3")
+  await run("ls")
   expect(await hooks.end("ses", "agt")).toBe("")
+  expect(asked.at(-1)).toEqual({ counts: { run: 2, found: 0, late: 0, skipped: 0 } })
+  // Nothing checked since: nothing is said.
+  const before = asked.length
+  await hooks.end("ses", "agt")
+  expect(asked).toHaveLength(before)
+  // A new context keeps the counts and forgets what was handed over; a check that ran after its call is counted late.
+  await hooks.start("ses", "agt", "/repo", true)
+  await hooks.before("ses", "agt", "/repo", toolCallOf("Bash", { command: "git tag v4" }), false)
+  await hooks.end("ses", "agt")
+  expect(asked.at(-1)).toMatchObject({ counts: { run: 1, found: 1, late: 1, skipped: 0 } })
 })

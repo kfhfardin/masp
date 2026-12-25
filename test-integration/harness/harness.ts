@@ -114,6 +114,10 @@ export interface Rig {
   // real host's permission step and what the plugin steered into the running turn.
   toolAttempt(s: HostSession, kind: "read" | "edit" | "command", target: string, content?: string): Promise<{ held: boolean; given: string }>
 
+  // Where the check before a tool call is a command the host's user has to approve first (Codex): runs `during` as on a
+  // machine whose user has not approved it yet. Absent on a host with no such step.
+  withoutCheckBefore?(during: () => Promise<void>): Promise<void>
+
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup
   configText(): string                                                     // the platform's config file as it is now

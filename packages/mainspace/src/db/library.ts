@@ -98,6 +98,8 @@ export interface SkillSectionRow {
   inject: number
   text: string
   tokens: number
+  // How many times in a row a pointer through this section's derived keys was not followed by a read (§4.4).
+  unread?: number | undefined
 }
 
 export interface CiteRow {
@@ -136,6 +138,12 @@ export interface LibraryRepository {
   bumpRule(ruleID: string, counter: RuleCounter): void
   bumpSkill(skillID: string, counter: SkillCounter): void
   listConflicts(): ConflictRow[]
+  // A derived key's pointer went out, or the section was read.
+  bumpSectionUnread(revisionID: string, path: string): void
+  resetSectionUnread(revisionID: string, path: string): void
+  // Additive check counters per Agent (§13).
+  addChecks(agentID: string, counts: { run: number; found: number; late: number; skipped: number }, now: number): void
+  listChecks(): { agent_id: string; run: number; found: number; late: number; skipped: number; updated_at: number }[]
   // Every copy of one entry, on every host, with the revision it holds.
   listSources(kind: SourceRow["kind"], entryID: string): SourceRow[]
   insertRule(row: RuleRow): void

@@ -56,3 +56,30 @@ it("answers a place that holds nothing with how to look, and names both branches
   ])
   expect(check.top({ id: "agt_b", directory: "c:/empty" } as AgentRow).map((c) => c.summary)).toEqual(["No rules yet.", "No skills yet."])
 })
+
+it("adds up the checks an Agent's hooks ran, and switches a derived key off once its pointers keep going unread", () => {
+  const t = { now: 1_800_000_000_000 }
+  const repo = SqliteRepository.open(":memory:")
+  repo.migrate()
+  repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, "ana", 0)
+  const library = new LibraryService(repo, new Ledger(repo), () => ++t.now, { derivedUnread: 3 })
+  const check = new LibraryCheck(library, new LibraryFind(library, repo), repo)
+  library.commitSkill({ scope: "space", space_key: "c:/app", text: "---\nname: db\ndescription: The database.\n---\n# Database\n\n## Migrating\n```sh\ndbtool migrate --all\n```\n" })
+  const derived = () => library.keyTable("c:/app").sections.filter((s) => s.derived).map((s) => s.path)
+  expect(derived()).toEqual(["skills/db/migrating"])
+  check.deliver("agt_a", "c:/app", { counts: { run: 5, found: 2, late: 1, skipped: 0 } })
+  check.deliver("agt_a", "c:/app", { counts: { run: 3, found: 0, late: 0, skipped: 1 } })
+  expect(check.checks()).toEqual([{ agent_id: "agt_a", handle: null, platform: null, run: 8, found: 2, late: 1, skipped: 1 }])
+  // Two pointers unread, then a read: the count starts again. Three in a row: the key is switched off and listed.
+  const point = () => { check.started("agt_a"); check.deliver("agt_a", "c:/app", { sections: ["skills/db/migrating"] }) }
+  point(); point()
+  check.find({ id: "agt_a", directory: "c:/app" } as AgentRow, { path: "skills/db/migrating" })
+  point(); point()
+  expect(derived()).toEqual(["skills/db/migrating"])
+  point()
+  expect(derived()).toEqual([])
+  expect(library.overview().skills[0]).toMatchObject({ name: "db", switched_off: ["skills/db/migrating"] })
+  // Read again (found by search or by its path), it points again.
+  check.find({ id: "agt_a", directory: "c:/app" } as AgentRow, { path: "skills/db/migrating" })
+  expect(derived()).toEqual(["skills/db/migrating"])
+})

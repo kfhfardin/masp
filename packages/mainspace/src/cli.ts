@@ -266,7 +266,7 @@ function serveForever(): number {
   connectorCalls.useSignIns(signIns)
   const connectorFind = new ConnectorFind(repo, connectors, hostFiles, Date.now)
   // LLD 17: the registry of rules and skills. masp_tool_find serves its two branches from the same tree.
-  const library = new LibraryService(repo, ledger, Date.now)
+  const library = new LibraryService(repo, ledger, Date.now, config.library)
   const libraryCheck = new LibraryCheck(library, new LibraryFind(library, repo), repo)
   connectorFind.useLibrary(libraryCheck)
   // LLD 15 §9 (owner 2026-12-10, before LLD 16): global secrets, sealed under the connector key. The other Agents active in
