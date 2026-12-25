@@ -244,7 +244,10 @@ export type SectionKeyEntry = {
 // A skill by the name its folder gives it: where it is in the tree, and the update rules it cites (§7.7).
 export type SkillName = { name: string; path: string; update: string[] }
 
-export type KeyTable = { version: string; rules: RuleKeyEntry[]; sections: SectionKeyEntry[]; skills?: SkillName[] }
+// Two rules of an Agent's set that are marked as a possible conflict and not settled (§9.2).
+export type OpenConflict = { id: string; a: string; b: string }
+
+export type KeyTable = { version: string; rules: RuleKeyEntry[]; sections: SectionKeyEntry[]; skills?: SkillName[]; conflicts?: OpenConflict[] }
 
 // What this context already holds: the rules delivered and the sections read, by path. Cleared when a context starts.
 export type Seen = { rules: ReadonlySet<string>; sections: ReadonlySet<string> }
@@ -376,9 +379,11 @@ export const CheckCounts = z.object({ run: z.number().int().min(0).max(1_000_000
 export type CheckCounts = z.infer<typeof CheckCounts>
 // The rest is what the hook did, for the owner's counts: the rules it held an action back for and those it asked to be
 // verified at a turn's end, the required sections it held an action back for, and those acted on unread.
-export const CheckTextsRequest = z.object({ rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional(), counts: CheckCounts.optional() }).strict()
+export const CheckTextsRequest = z.object({ rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional(), counts: CheckCounts.optional(), conflicts: z.array(z.string().min(1).max(80)).max(REGISTRY_LIMITS.textsPerRequest).optional() }).strict()
 export type CheckTextsRequest = z.infer<typeof CheckTextsRequest>
-export const CheckTexts = z.object({ texts: z.record(z.string()), read: z.array(z.string()) })
+// `conflicts`: for each conflict the hook is about to hand over, who is asking its user about it already; null when
+// this Agent is the one to ask (§9.2: one asker at a time).
+export const CheckTexts = z.object({ texts: z.record(z.string()), read: z.array(z.string()), conflicts: z.record(z.object({ asker: z.string().nullable() })).optional() })
 export type CheckTexts = z.infer<typeof CheckTexts>
 
 // ---- Words every host gives a model, the same everywhere. ----
@@ -391,6 +396,15 @@ export function ruleWriteLine(path: string): string {
 // §7.7: what an Agent is told when the revision it wrote was not made current.
 export function skillNotCurrentLine(path: string, reason: string): string {
   return `[MASP] Your change to ${path} was not made current: ${reason}. The earlier revision stays in force. Fix the file and write it again; if the change is meant to loosen the skill, ask your user first and on a yes run: masp skill confirm ${path}`
+}
+
+// §9.2: the one line that comes with two entries of equal standing that may conflict. No model decides: the Agent that
+// met it asks its user, and while one Agent is asking, another is told so.
+export function conflictLine(kind: "rules" | "skills", a: string, b: string, asker: string | null): string {
+  if (asker) return `[MASP] ${a} and ${b} may conflict. ${asker} is asking its user about this; until it is settled, do what both allow.`
+  return kind === "rules"
+    ? `[MASP] ${a} and ${b} may conflict. If they do for what you are about to do, do not choose: ask your user which holds, then write the answer as a rule in .agents/rules/settled/ with "settles: [${a}, ${b}]".`
+    : `[MASP] ${a} and ${b} may conflict. If they do for what you are about to do, do not choose: ask your user which holds, then change the skills to say so.`
 }
 
 // §11: the one sentence that joins the MASP rules in every context block.

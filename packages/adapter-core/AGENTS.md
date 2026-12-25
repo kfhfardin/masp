@@ -71,5 +71,6 @@ Unit tests in `test/`, one per core function, with an in-memory `AdapterStore`, 
 - Matching is local, on the key table MainSpace gave (`table`: used as it is for 5 seconds, then asked for again with its stamp). MainSpace is asked for texts only at a match, and never when nothing applies. Nothing here stops work: with no keys or no MainSpace, nothing is added and the action runs.
 - `CheckState`: `fileCheckState(dir)` for a host that runs one process per event (one small file per session and one per Agent's keys, written whole), `memoryCheckState()` for a long-lived one. `MainSpaceClient` implements `LibraryClient` (`catalogueManifest`, `catalogueUpload`, `keyTable`, `checkTexts`); none throws.
 - `roster.ts`: the block gains the Rules part and the skill index (`renderRegistryStart`) and the one sentence about both (`REGISTRY_RULE`) when MainSpace's section carries `registry`.
+- A rule of a pair marked as a possible conflict brings the other rule with it and the one line (`conflictLine`), once in a context; MainSpace's answer says whether this Agent asks its user or another already is.
 - The record counts every check (`run`, `found`, `late`, `skipped`); `end` tells MainSpace the difference since it was last told, with the turn's verifications, and a new context keeps the counts.
 - `MASP_LIBRARY=off` in a host's environment leaves the check out.

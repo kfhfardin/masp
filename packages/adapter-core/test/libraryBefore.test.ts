@@ -121,3 +121,32 @@ it("gives a prompt the rules whose words it says, and a turn's end the verificat
   await hooks.end("ses", "agt")
   expect(asked.at(-1)).toMatchObject({ counts: { run: 1, found: 1, late: 1, skipped: 0 } })
 })
+
+it("hands two rules marked as a possible conflict over together, with the one line, once in a context", async () => {
+  const table: KeyTable = {
+    version: "c1",
+    rules: [
+      { id: "a", path: "rules/tools/use-npm", scope: "all", when: { commands: ["npm install*"] }, enforce: false, verify: null },
+      { id: "b", path: "rules/tools/use-pnpm", scope: "all", when: { commands: ["pnpm install*"] }, enforce: false, verify: null },
+    ],
+    sections: [], skills: [], conflicts: [{ id: "cfl_1", a: "rules/tools/use-npm", b: "rules/tools/use-pnpm" }],
+  }
+  const asked: CheckTextsRequest[] = []
+  const answer = (asker: string | null): LibraryClient => ({
+    catalogueManifest: async () => ({ wanted: [] }), catalogueUpload: async () => [], keyTable: async () => table,
+    checkTexts: async (_agent, request) => { asked.push(request); return { texts: Object.fromEntries((request.rules ?? []).map((p) => [p, `Text of ${p}.`])), read: [], conflicts: Object.fromEntries((request.conflicts ?? []).map((id) => [id, { asker }])) } },
+  })
+  // Only the npm rule's command comes up: the other rule of the pair comes with it, and this Agent is the one to ask.
+  const first = new LibraryHooks({ client: answer(null), state: memoryCheckState(), home: "/home/ana" })
+  const out = await first.before("ses", "agt", "/repo", toolCallOf("Bash", { command: "npm install" }))
+  expect(out.text.split("\n")).toEqual([
+    "[MASP rule] rules/tools/use-npm: Text of rules/tools/use-npm.",
+    "[MASP rule] rules/tools/use-pnpm: Text of rules/tools/use-pnpm.",
+    '[MASP] rules/tools/use-npm and rules/tools/use-pnpm may conflict. If they do for what you are about to do, do not choose: ask your user which holds, then write the answer as a rule in .agents/rules/settled/ with "settles: [rules/tools/use-npm, rules/tools/use-pnpm]".',
+  ])
+  expect(asked[0]).toEqual({ rules: ["rules/tools/use-npm", "rules/tools/use-pnpm"], conflicts: ["cfl_1"] })
+  expect((await first.before("ses", "agt", "/repo", toolCallOf("Bash", { command: "pnpm install" }))).text).toBe("")
+  // Another Agent, while the first is asking, is told who is.
+  const second = new LibraryHooks({ client: answer("@claude-aaaa"), state: memoryCheckState(), home: "/home/ana" })
+  expect((await second.before("ses2", "agt2", "/repo", toolCallOf("Bash", { command: "pnpm install" }))).text).toContain("@claude-aaaa is asking its user about this; until it is settled, do what both allow.")
+})

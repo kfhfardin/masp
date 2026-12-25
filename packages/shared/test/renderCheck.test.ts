@@ -41,3 +41,10 @@ it("renders what a new context is told: the rules for everything, how many more 
   expect(ruleWriteLine("rules/release/no-retag")).toContain("masp rule confirm rules/release/no-retag")
   expect(skillNotCurrentLine("skills/release/npm", "it drops a rule")).toBe("[MASP] Your change to skills/release/npm was not made current: it drops a rule. The earlier revision stays in force. Fix the file and write it again; if the change is meant to loosen the skill, ask your user first and on a yes run: masp skill confirm skills/release/npm")
 })
+
+it("words a conflict of equal standing: ask your user, or wait for the agent that is asking", async () => {
+  const { conflictLine } = await import("../src/registry.js")
+  expect(conflictLine("rules", "rules/tools/use-npm", "rules/tools/use-pnpm", null)).toBe('[MASP] rules/tools/use-npm and rules/tools/use-pnpm may conflict. If they do for what you are about to do, do not choose: ask your user which holds, then write the answer as a rule in .agents/rules/settled/ with "settles: [rules/tools/use-npm, rules/tools/use-pnpm]".')
+  expect(conflictLine("skills", "skills/a", "skills/b", null)).toBe("[MASP] skills/a and skills/b may conflict. If they do for what you are about to do, do not choose: ask your user which holds, then change the skills to say so.")
+  expect(conflictLine("rules", "rules/a", "rules/b", "@claude-1234")).toBe("[MASP] rules/a and rules/b may conflict. @claude-1234 is asking its user about this; until it is settled, do what both allow.")
+})

@@ -162,6 +162,22 @@ export function deriveKeys(markdown: string): DerivedKeys {
   return { commands: cap(commands), paths: cap(paths), tools: cap(tools) }
 }
 
+// How much two texts share: the Jaccard overlap of their three-word shingles, from 0 to 1 (§9.2). Two texts that say
+// nearly the same in nearly the same words are marked as a possible conflict; no model reads either.
+export function textOverlap(a: string, b: string): number {
+  const shingles = (text: string) => {
+    const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? []
+    const out = new Set<string>()
+    for (let i = 0; i + 3 <= words.length; i++) out.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`)
+    return out.size ? out : new Set(words)
+  }
+  const x = shingles(a), y = shingles(b)
+  if (!x.size || !y.size) return 0
+  let shared = 0
+  for (const s of x) if (y.has(s)) shared++
+  return shared / (x.size + y.size - shared)
+}
+
 // Parts of at most about 1,500 tokens, cut between paragraphs and never inside a code block.
 function splitLong(lines: Line[]): Line[][] {
   const parts: Line[][] = []

@@ -83,7 +83,10 @@ export class LibraryCheck {
         if (skill) this.count(() => { this.repo.bumpSkill(skill.id, counter) })
       }
     }
-    return { texts, read: [...new Set(read)] }
+    // A conflict the hook is about to hand over: this Agent asks its user, or is told who already is (§9.2).
+    const conflicts: Record<string, { asker: string | null }> = {}
+    for (const id of request.conflicts ?? []) { const claim = this.library.claimConflict(id, agentID); if (claim) conflicts[id] = claim }
+    return { texts, read: [...new Set(read)], ...(request.conflicts ? { conflicts } : {}) }
   }
 
   // The owner's view of the check itself: how many checks each Agent's hooks ran, found something in, ran late or could

@@ -60,7 +60,8 @@ export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth
     c.header("ETag", etag)
     c.header("Cache-Control", "no-cache")
     if (c.req.header("if-none-match") === etag) return c.body(null, 304)
-    return c.json({ version: table.version, [part]: table[part], ...(part === "sections" ? { skills: table.skills ?? [] } : {}) })
+    // The rules come with the open conflicts between them; the sections with each skill's name and place.
+    return c.json({ version: table.version, [part]: table[part], ...(part === "sections" ? { skills: table.skills ?? [] } : { conflicts: table.conflicts ?? [] }) })
   }
   r.get("/rules", keys("rules"))
   r.get("/skills", keys("sections"))
@@ -119,7 +120,14 @@ export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth
   // How complete the check is: per Agent, the checks its hooks ran, those that found something, ran late or could not run.
   r.get("/rules/checks", (c) => c.json({ agents: check.checks() }))
 
-  r.get("/conflicts", (c) => c.json({ conflicts: library.conflicts() }))
+  r.get("/conflicts", (c) => c.json({ conflicts: library.conflictsView() }))
+  // The owner settles a conflict between two rules before any Agent asks: the answer becomes a settlement rule.
+  r.post("/conflicts/:id/settle", async (c) => {
+    const b = await body(c)
+    const answer = text(b.text, 600), holds = text(b.holds, 210)
+    if (!answer || (b.holds !== undefined && !holds)) return c.json({ error: "VALIDATION", issues: [{ path: ["text", "holds"] }] }, 400)
+    return guarded(c, () => ({ ok: true, ...library.settleConflict(c.req.param("id"), { text: answer, ...(holds ? { holds } : {}) }) }))
+  })
 
   return r
 }
