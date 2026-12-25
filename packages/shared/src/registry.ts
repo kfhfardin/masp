@@ -350,14 +350,15 @@ export function renderVerify(end: { verify: { path: string; verify: string }[]; 
 
 const Scope = z.enum(["space", "all"])
 // One line of the start manifest: an entry an adapter found, by the hash it computed of what it read (§9.1).
-export const ManifestLine = z.object({ kind: z.enum(["rule", "skill"]), scope: Scope, key: z.string().min(1).max(200), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict()
+// `sources` are the folders that hold it, so a copy MainSpace already has the text of is still listed where it is.
+export const ManifestLine = z.object({ kind: z.enum(["rule", "skill"]), scope: Scope, key: z.string().min(1).max(200), sha256: z.string().regex(/^[0-9a-f]{64}$/), sources: z.array(z.string().min(1).max(1024)).max(20).optional() }).strict()
 export type ManifestLine = z.infer<typeof ManifestLine>
 // `fresh` says the Agent's context is new (a new session, a clear, a compaction): nothing delivered before is in it.
 export const CatalogueManifest = z.object({ entries: z.array(ManifestLine).max(20_000), fresh: z.boolean().optional() }).strict()
 export type CatalogueManifest = z.infer<typeof CatalogueManifest>
 export const CatalogueFile = z.object({ path: z.string().min(1).max(400), text: z.string().max(REGISTRY_LIMITS.skillChars).optional() }).strict()
 // An entry MainSpace asked for. `written` says the adapter saw its Agent write it in this session.
-export const CatalogueEntry = ManifestLine.extend({ text: z.string().max(REGISTRY_LIMITS.skillChars), sources: z.array(z.string().min(1).max(1024)).max(20), files: z.array(CatalogueFile).max(300).optional(), written: z.boolean().optional() }).strict()
+export const CatalogueEntry = ManifestLine.omit({ sources: true }).extend({ text: z.string().max(REGISTRY_LIMITS.skillChars), sources: z.array(z.string().min(1).max(1024)).max(20), files: z.array(CatalogueFile).max(300).optional(), written: z.boolean().optional() }).strict()
 export type CatalogueEntry = z.infer<typeof CatalogueEntry>
 export const CatalogueUpload = z.object({ entries: z.array(CatalogueEntry).min(1).max(50) }).strict()
 export type CatalogueUpload = z.infer<typeof CatalogueUpload>

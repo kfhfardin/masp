@@ -42,7 +42,7 @@ it("finds a project's rules and skills from the Agent's directory up to the repo
   const release = read.entries.find((e) => e.kind === "skill" && e.name === "release-npm")!
   expect(release.kind === "skill" && release.files.map((f) => [f.path, f.text !== undefined])).toEqual([["references/checklist.md", true], ["scripts/pack.sh", false]])
   expect(manifestOf(read)).toHaveLength(6)
-  expect(manifestOf(read)[0]).toEqual({ kind: "rule", scope: "space", key: "web/no-inline-styles", sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
+  expect(manifestOf(read)[0]).toEqual({ kind: "rule", scope: "space", key: "web/no-inline-styles", sha256: expect.stringMatching(/^[0-9a-f]{64}$/), sources: [expect.stringContaining("no-inline-styles.md")] })
   expect(read.skipped).toEqual([])
 })
 

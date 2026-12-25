@@ -35,8 +35,8 @@ export type Finder = { agent_id: string; platform: string; space_key: string }
 
 // One line of an adapter's manifest (§9.1), and one entry it then sends. `written` says the adapter saw its Agent write
 // the entry in this session, so a copy MainSpace has not seen before is that Agent's change and not a stranger's.
-export type ManifestLine = { kind: "rule" | "skill"; scope: LibraryScope; key: string; sha256: string }
-export type Upload = ManifestLine & { text: string; sources: string[]; files?: { path: string; text?: string | undefined }[]; written?: boolean }
+export type ManifestLine = { kind: "rule" | "skill"; scope: LibraryScope; key: string; sha256: string; sources?: string[] | undefined }
+export type Upload = Omit<ManifestLine, "sources"> & { text: string; sources: string[]; files?: { path: string; text?: string | undefined }[]; written?: boolean }
 
 export type CatalogueResult = { kind: "rule" | "skill"; scope: LibraryScope; key: string; outcome: ProposeOutcome["outcome"] | SkillOutcome["outcome"]; reason?: string }
 
@@ -383,6 +383,12 @@ export class LibraryService {
     return this.repo.skillRevisions(skillID).map(({ id, follows, state, regression, author_agent, source_host, source_path, created_at }) => ({ id, follows, state, regression, author_agent, source_host, source_path, created_at }))
   }
 
+  // Where each copy of a skill is: the folders of each host, with the revision each holds (§9.3). The line a manifest
+  // leaves (`manifest:<space>`) is MainSpace's own note and is not a folder.
+  sourcesOf(skillID: string): { platform: string; path: string; revision_id: string | null; seen_at: number }[] {
+    return this.repo.listSources("skill", skillID).filter((s) => !s.path.startsWith("manifest:")).map(({ platform, path, revision_id, seen_at }) => ({ platform, path, revision_id, seen_at }))
+  }
+
   conflicts(): ConflictRow[] {
     return this.repo.listConflicts()
   }
@@ -507,7 +513,8 @@ export class LibraryService {
       const entry = this.entryOf(finder, line)
       const known = entry && this.repo.sourceWithHash(line.kind, entry.id, line.sha256)
       if (!entry || !known) return true
-      this.repo.upsertSource({ kind: line.kind, entry_id: entry.id, platform: finder.platform, path: `manifest:${finder.space_key}`, hash: line.sha256, revision_id: known.revision_id, seen_at: now, absent_at: null })
+      // The copy is noted where it is: each folder the adapter named, and the line of this host's manifest for this space.
+      for (const path of [...(line.sources ?? []), `manifest:${finder.space_key}`]) this.repo.upsertSource({ kind: line.kind, entry_id: entry.id, platform: finder.platform, path, hash: line.sha256, revision_id: known.revision_id, seen_at: now, absent_at: null })
       return false
     }))
   }

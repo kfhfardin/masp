@@ -97,7 +97,7 @@ export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth
   r.post("/rules/:id/unblock", (c) => guarded(c, () => ({ ok: true, state: library.setRuleState(c.req.param("id"), "active").state })))
   r.post("/rules/:id/retire", (c) => guarded(c, () => ({ ok: true, state: library.setRuleState(c.req.param("id"), "retired").state })))
 
-  r.get("/skills/:id", (c) => guarded(c, () => ({ revisions: library.revisionsOf(c.req.param("id")) })))
+  r.get("/skills/:id", (c) => guarded(c, () => ({ revisions: library.revisionsOf(c.req.param("id")), sources: library.sourcesOf(c.req.param("id")) })))
   r.post("/skills/:id/block", (c) => guarded(c, () => ({ ok: true, state: library.setSkillState(c.req.param("id"), "blocked").state })))
   r.post("/skills/:id/unblock", (c) => guarded(c, () => ({ ok: true, state: library.setSkillState(c.req.param("id"), "active").state })))
   r.post("/skills/:id/retire", (c) => guarded(c, () => ({ ok: true, state: library.setSkillState(c.req.param("id"), "retired").state })))

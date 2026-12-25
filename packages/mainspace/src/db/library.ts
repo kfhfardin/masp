@@ -136,6 +136,8 @@ export interface LibraryRepository {
   bumpRule(ruleID: string, counter: RuleCounter): void
   bumpSkill(skillID: string, counter: SkillCounter): void
   listConflicts(): ConflictRow[]
+  // Every copy of one entry, on every host, with the revision it holds.
+  listSources(kind: SourceRow["kind"], entryID: string): SourceRow[]
   insertRule(row: RuleRow): void
   getRule(id: string): RuleRow | undefined
   findRule(scope: LibraryScope, spaceKey: string, path: string): RuleRow | undefined
