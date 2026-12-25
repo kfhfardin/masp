@@ -258,6 +258,7 @@ masp:
 This follows `rule:release/owner-authorizes`. …
 
 ## Publishing
+<!-- masp: about "Publishing to npm: the dry run, provenance, and what to do when it is refused." -->
 …
 ```
 
@@ -294,7 +295,7 @@ skills
          └─ references/constructs a reference file, cut into sections too
 ```
 
-**Below a skill: sections.** A skill is never served whole. It is cut into sections at its `#` headings, with fenced code blocks left whole (so a `#` line inside a code block is not a heading; an underlined heading does not start a section), and a section is the unit that is found and read. A section holds at most about 1,500 tokens; a longer one is split at its sub-headings, or else at paragraphs, and each part keeps its heading path. Each node has a one-line summary that is copied, never written by a model: the front matter `description` for a skill, the first sentence for a section.
+**Below a skill: sections.** A skill is never served whole. It is cut into sections at its `#` headings, with fenced code blocks left whole (so a `#` line inside a code block is not a heading; an underlined heading does not start a section), and a section is the unit that is found and read. A section holds at most about 1,500 tokens; a longer one is split at its sub-headings, or else at paragraphs, and each part keeps its heading path. Each node has a small context, shown beside its path wherever it is listed or found (§8.3), and no model writes it: the front matter `description` for a skill; for a section the one sentence its author wrote about it (`<!-- masp: about "…" -->` under its heading, at most 120 characters), or, where the author wrote none, the eight words most the section's own among the sections of its skill. No file is refused for having no such sentence: every skill written before this has none.
 
 Much of a skill's knowledge is in the Markdown reference files its folder holds. Each of them is a child of the skill and is cut into sections the same way. Scripts, schemas and other files are listed with their paths and checksums. They are never served as text and never run.
 
@@ -448,11 +449,13 @@ The fixed boosts of the paragraph above are not built: none was needed to reach 
 ### 8.3 The answer adapts to confidence
 
 - **Confident** (the first result's fused score leads the second by a set margin, or an exact name or key matched): the first section's text comes back, with the rules it cites and the four next paths with their one-liners. One request is usually enough.
-- **Not confident:** no text. The answer is the ideas the best candidates fall under, each with its one line and its count (`skills/cloud/aws`, 41 skills), then five paths with one-liners: about 250 tokens. The agent reads the path it chooses, or searches again inside the idea that fits. That is two requests, but no wrong section pays its text into the context.
+- **Not confident:** no text. The answer is the ideas the best candidates fall under, each with its one line and its count (`skills/cloud/aws`, 41 skills), then up to ten candidates in MASP's order, each with its small context (§7.3): about 350 to 470 tokens. The caller chooses: it reads the path whose line fits, or searches again inside the idea that fits. That is two requests, but no wrong section pays its text into the context.
 
 The margin is set from the evaluation in §8.6, not guessed.
 
 **As built.** The first section's text is served when both channels name the same first and it leads the next in the blended order by 0.15 (one whole first place is 1); with no embedding, when the word channel's first leads its second by 1.5; when no word matched at all, when the meaning channel's first is at least 0.3 alike and 0.1 ahead. That every word of a path was in the question is not a reason: measured, such answers were right as rarely as one time in two. On real skills, with keywords, the answers served as text were right 33 of 33 with no embedding (one answer in five is served) and 79 of 82 with it (one in two); on another project's docs 16 of 17 and 30 of 35, where most of the wrong ones are the section above, below or beside the labelled one (§14.1).
+
+**The caller chooses (owner, 2026-12-25).** When MASP is not sure it does not decide: it gives up to ten candidates, best first, each with a line about it, and one line that says to read the one that fits. Measured on two corpora (§14.1, S5 fourth part): the right section is among ten 98% to 100% of the time, and a caller that chooses from the lines is right 94% to 97% of the time on one machine's skills and 77% to 84% on another project's docs, where MASP's own first place is right 89% and 64%. The order is kept as a hint: with the candidates shuffled a caller overturned a right first place more often. The line is the author's sentence (`about`) or the words most the section's own; the word channel reads the author's sentence, never those words, which are the section's own text once more.
 
 ### 8.4 The index, at context start
 
@@ -729,6 +732,23 @@ What this settles: the targets of §8.6 are met on real skills when the caller s
 - The embedding adds little to the order once keywords are there (+1 to +4 points). What it adds is certainty: with it one answer in two is served as text, without it one in five.
 - No model was trained and none needed to be. A larger model (110M to 150M parameters) was not measured. The misses were not judged blind, so an answer as good as the labelled one counts as wrong.
 - The keywords were written by one model family. Another host's model may write them differently.
+
+**S5, fourth part (2026-12-25): the caller picks.** The owner's question: if MASP returns candidates with a small context each and the calling agent chooses, does it land on the right section more often than MASP's own first place, and does the context have to be an author's? Blind picker agents (the smallest model of one family, as a cautious stand-in for a caller) saw a question and its candidates' small contexts, never the labels or the sections. Author agents that never saw a question wrote the authored contexts. First answer right; the last six rows are on the same questions (the held-out half of the real skills, 70, and the public docs, 87), found with keywords:
+
+| What the caller is given | Candidates | Real skills | Public docs |
+|---|---|---|---|
+| MASP's own first place, no choosing (all 160 and 87) | — | 83% | 64% |
+| The same, the sentence alone | — | 61% | 49% |
+| Path and first sentence, all questions | 5 | 91% | 77% |
+| Path and 220 characters, shuffled, the sentence alone | 10 | 83% | 72% |
+| MASP's own first place, on the subset | — | 89% | 64% |
+| The words most a section's own among the whole corpus | 10 | 97% | 77% |
+| The words most a section's own among its skill (as built, `ownWords`) | 10 | 96% | 77% |
+| An author's keywords, 5 to 8 | 10 | 94% | 80% |
+| An author's one sentence, at most 100 characters | 10 | 96% | 84% |
+| An author's line, at most 200 characters | 5 | 94% | 82% |
+
+What it settles: the caller choosing is the gain (8 to 22 points on the real skills, 13 to 23 on the docs, most where no keywords were sent); on the real skills the form of the context does not matter (all within three questions); on the docs an author's sentence is six questions ahead of the forms made with no model, and keywords are no better than a sentence. Ten candidates cost 350 to 470 tokens a lookup, most of it the paths. One thing found while building it: with the section's own words put into the column the word channel reads, MASP's first place on the real skills fell from 82% to 76%, because the words are the section's own text counted twice; they are shown and not searched, and the order is as it was measured (82% / 98% and 64% / 95% again). Limits: one run a row, one picker model, strict labels, so a difference under five points is noise.
 
 - Still to run: Linux and macOS, arm64, and accuracy on the §8.6 set.
 

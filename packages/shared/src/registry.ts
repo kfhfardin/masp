@@ -31,6 +31,8 @@ export const REGISTRY_LIMITS = {
   // A derived key whose pointers went unread this many times in a row is switched off (§4.4).
   derivedUnread: 20,
   textsPerRequest: 12,
+  // The sentence an author writes about a section, shown beside its path in a search (§8.3).
+  about: 120,
 } as const
 
 // A place in MASP's tree, without its branch: `release/owner-authorizes`, `cloud/aws/cdk/bootstrapping`.

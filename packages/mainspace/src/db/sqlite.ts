@@ -411,7 +411,7 @@ export class SqliteRepository implements Repository {
         hash TEXT NOT NULL, revision_id TEXT, seen_at INTEGER NOT NULL, absent_at INTEGER, PRIMARY KEY (kind, entry_id, platform, path));
       CREATE INDEX IF NOT EXISTS registry_source_hash_idx ON registry_source(kind, entry_id, hash);
       CREATE VIRTUAL TABLE IF NOT EXISTS registry_fts USING fts5(
-        kind UNINDEXED, entry_id UNINDEXED, revision_id UNINDEXED, section UNINDEXED, path, title, keywords, summary, body,
+        kind UNINDEXED, entry_id UNINDEXED, revision_id UNINDEXED, section UNINDEXED, path, title, keywords, summary, body, line UNINDEXED,
         tokenize = 'porter unicode61');
       CREATE TABLE IF NOT EXISTS registry_vector (
         kind TEXT NOT NULL CHECK (kind IN ('skill', 'section', 'rule')), entry_id TEXT NOT NULL, revision_id TEXT NOT NULL, section TEXT NOT NULL DEFAULT '',
@@ -1709,13 +1709,13 @@ export class SqliteRepository implements Repository {
   }
 
   insertFts(rows: FtsRow[]): void {
-    const insert = this.db.prepare(`INSERT INTO registry_fts (kind, entry_id, revision_id, section, path, title, keywords, summary, body) VALUES (@kind, @entry_id, @revision_id, @section, @path, @title, @keywords, @summary, @body)`)
+    const insert = this.db.prepare(`INSERT INTO registry_fts (kind, entry_id, revision_id, section, path, title, keywords, summary, body, line) VALUES (@kind, @entry_id, @revision_id, @section, @path, @title, @keywords, @summary, @body, @line)`)
     for (const row of rows) insert.run(row)
   }
 
   // Rows of earlier revisions stay in the index (no row is ever deleted) and are left out here by the join.
   searchFts(spaceKey: string, match: string, limit: number): FtsHit[] {
-    return this.db.prepare(`SELECT f.kind, f.entry_id, f.section, f.path, f.title, f.summary, bm25(registry_fts, 0, 0, 0, 0, 4.0, 4.0, 3.0, 2.0, 1.0) AS score
+    return this.db.prepare(`SELECT f.kind, f.entry_id, f.section, f.path, f.title, f.line AS summary, bm25(registry_fts, 0, 0, 0, 0, 4.0, 4.0, 3.0, 2.0, 1.0, 0) AS score
       FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id
       WHERE registry_fts MATCH ? AND s.state = 'active' AND (s.scope = 'all' OR (s.scope = 'space' AND s.space_key = ?))
       ORDER BY score, f.path LIMIT ?`).all(match, spaceKey, limit) as FtsHit[]
@@ -1724,12 +1724,12 @@ export class SqliteRepository implements Repository {
   // LLD 17 §8.5: what has no vector under one model yet, of the current revisions of active skills and of the rules in
   // force. A row is only ever added; those of earlier revisions stay and are left out by the joins below.
   textsWithoutVector(model: string, limit: number): VectorText[] {
-    const skills = this.db.prepare(`SELECT f.kind AS kind, f.entry_id AS entry_id, f.revision_id AS revision_id, f.section AS section, f.path AS path, f.title AS title, f.summary AS summary, f.keywords AS keywords, f.body AS body, s.name AS skill, r.description AS description
+    const skills = this.db.prepare(`SELECT f.kind AS kind, f.entry_id AS entry_id, f.revision_id AS revision_id, f.section AS section, f.path AS path, f.title AS title, f.line AS summary, f.summary AS read, f.keywords AS keywords, f.body AS body, s.name AS skill, r.description AS description
       FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id JOIN skill_revision r ON r.id = f.revision_id
       WHERE s.state = 'active' AND NOT EXISTS (SELECT 1 FROM registry_vector v WHERE v.kind = f.kind AND v.revision_id = f.revision_id AND v.section = f.section AND v.model = ?)
-      LIMIT ?`).all(model, limit) as (Omit<VectorText, "text" | "context"> & { keywords: string; body: string; skill: string; description: string })[]
-    const out: VectorText[] = skills.map(({ keywords, body, skill, description, ...row }) => ({
-      ...row, text: [row.path, row.title, row.summary, keywords].filter(Boolean).join("\n"),
+      LIMIT ?`).all(model, limit) as (Omit<VectorText, "text" | "context"> & { read: string; keywords: string; body: string; skill: string; description: string })[]
+    const out: VectorText[] = skills.map(({ read, keywords, body, skill, description, ...row }) => ({
+      ...row, text: [row.path, row.title, read, keywords].filter(Boolean).join("\n"),
       context: `${skill}: ${description}\n${row.kind === "skill" ? "" : `${row.section.split("/").join(" > ") || row.title}\n`}${body}`.slice(0, 1400),
     }))
     if (out.length >= limit) return out

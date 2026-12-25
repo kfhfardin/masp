@@ -66,6 +66,9 @@ it("gives a search's best section as text only when it clearly leads, and narrow
   expect(unsure).toMatchObject({ kind: "search", confident: false })
   expect(unsure.kind === "search" && unsure.section).toBeUndefined()
   expect(unsure.kind === "search" && unsure.ideas.map((i) => i.path).sort()).toEqual(["skills/cloud", "skills/release"])
+  // Not sure: the caller chooses. Each candidate comes with its small context, the words most its own, and one line says so.
+  expect(unsure.kind === "search" && unsure.paths).toContainEqual({ path: "skills/cloud/aws/cdk/deploying", line: expect.stringMatching(/^deploying, /) })
+  expect(unsure.kind === "search" && unsure.hint).toBe("Candidates, best first, each with a line about it. Read the one that fits: masp_tool_find {path}.")
   expect(find("skills/release", { query: "deploy the stack and publish the package" })).toMatchObject({ confident: true, section: { path: "skills/release/npm/publishing" } })
   expect(find("skills", { query: "kubernetes" })).toEqual({ kind: "search", confident: false, rules: [], paths: [], ideas: [] })
 })
@@ -132,6 +135,25 @@ it("searches by the caller's keywords beside its sentence, and asks for them whe
   const unsure = find("skills", { query: "deploy the stack and publish the package", asks: true })
   expect(unsure).toMatchObject({ kind: "search", confident: false })
   expect((unsure as { hint?: string }).hint).toContain("search again with `keywords`")
-  expect((find("skills", { query: "deploy the stack and publish the package" }) as { hint?: string }).hint).toBeUndefined()
+  expect((find("skills", { query: "deploy the stack and publish the package" }) as { hint?: string }).hint).not.toContain("keywords")
   expect((find("skills", { query: "deploy the stack and publish the package", keywords: ["pipeline"], asks: true }) as { hint?: string }).hint).toBeUndefined()
+})
+
+it("gives up to ten candidates to choose from, each with its author's sentence or the words most its own", () => {
+  const t = { now: 1_800_000_000_000 }
+  const repo = SqliteRepository.open(":memory:")
+  repo.migrate()
+  repo.ensurePrincipal(LOCAL_PRINCIPAL_ID, "ana", 0)
+  const library = new LibraryService(repo, new Ledger(repo), () => ++t.now)
+  const body = ["# Queues", ...Array.from({ length: 14 }, (_, i) => `## Queue ${i}\n${i === 3 ? "<!-- masp: about \"When the third queue stalls.\" -->\n" : ""}The worker of queue${i} drains its queue in batches.`)].join("\n\n")
+  expect(library.commitSkill({ scope: "space", space_key: "c:/app", text: `---\nname: queues\ndescription: About queues.\n---\n${body}\n` })).toMatchObject({ outcome: "current" })
+  const answer = new LibraryFind(library, repo).find("c:/app", { path: "skills", query: "which worker drains in batches" })
+  expect(answer).toMatchObject({ kind: "search", confident: false })
+  const paths = answer.kind === "search" ? answer.paths : []
+  expect(paths).toHaveLength(10)
+  expect(paths.find((p) => p.path === "skills/queues/queue-0")!.line).toMatch(/^queue, queue0, /)
+  for (const p of paths) expect(p.line).not.toBe("")
+  // The same line stands beside a section wherever it is listed: here, beside the one that was read.
+  const read = new LibraryFind(library, repo).find("c:/app", { path: "skills/queues/queue-0" })
+  expect(read.kind === "section" && read.siblings.find((s) => s.path === "skills/queues/queue-3")).toEqual({ path: "skills/queues/queue-3", line: "When the third queue stalls." })
 })
