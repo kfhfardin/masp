@@ -555,14 +555,14 @@ export class LibraryService {
   }
 
   // The owner's view: every rule and skill with where it stands, the proposals with their text, and the counts.
-  overview(): { rules: (RuleRow & { title: string | null; proposal: { waits_for: string[]; revision: string; title: string; text: string; author_agent: string | null; source_path: string | null; created_at: number } | null })[]; skills: (SkillRow & { absent: boolean; switched_off: string[]; description: string | null; revisions: number; held: { revision: string; reason: string | null } | null })[] } {
+  overview(): { rules: (RuleRow & { title: string | null; carried_by: string | null; confirmed_at: number | null; settles: string[] | null; proposal: { waits_for: string[]; revision: string; title: string; text: string; author_agent: string | null; source_path: string | null; created_at: number } | null })[]; skills: (SkillRow & { absent: boolean; switched_off: string[]; description: string | null; revisions: number; held: { revision: string; reason: string | null } | null })[] } {
     const gone = this.gone()
     return {
       rules: this.repo.listRules().map((rule) => {
         const inForce = rule.confirmed_revision ? this.repo.getRuleRevision(rule.confirmed_revision) : undefined
         const waiting = this.repo.ruleProposal(rule.id)
         const waitsFor = waiting ? this.repo.citesFrom(waiting.id).filter((c) => c.state === "waiting" && c.to_kind !== "file" && !this.resolveFor(c.to_kind as "rule" | "skill", c.to_path, rule.scope, rule.space_key)).map((c) => `${c.to_kind}:${c.to_path}`) : []
-        return { ...rule, title: inForce?.title ?? waiting?.title ?? null, proposal: waiting ? { waits_for: waitsFor, revision: waiting.id, title: waiting.title, text: waiting.body, author_agent: waiting.author_agent, source_path: waiting.source_path, created_at: waiting.created_at } : null }
+        return { ...rule, title: inForce?.title ?? waiting?.title ?? null, carried_by: inForce?.carried_by ?? null, confirmed_at: inForce?.confirmed_at ?? null, settles: inForce?.settles ? (JSON.parse(inForce.settles) as string[]) : null, proposal: waiting ? { waits_for: waitsFor, revision: waiting.id, title: waiting.title, text: waiting.body, author_agent: waiting.author_agent, source_path: waiting.source_path, created_at: waiting.created_at } : null }
       }),
       skills: this.repo.listSkills().map((skill) => {
         const absent = gone.has(skill.id)
