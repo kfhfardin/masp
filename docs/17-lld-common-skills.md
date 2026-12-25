@@ -750,6 +750,17 @@ What this settles: the targets of §8.6 are met on real skills when the caller s
 
 What it settles: the caller choosing is the gain (8 to 22 points on the real skills, 13 to 23 on the docs, most where no keywords were sent); on the real skills the form of the context does not matter (all within three questions); on the docs an author's sentence is six questions ahead of the forms made with no model, and keywords are no better than a sentence. Ten candidates cost 350 to 470 tokens a lookup, most of it the paths. One thing found while building it: with the section's own words put into the column the word channel reads, MASP's first place on the real skills fell from 82% to 76%, because the words are the section's own text counted twice; they are shown and not searched, and the order is as it was measured (82% / 98% and 64% / 95% again). Limits: one run a row, one picker model, strict labels, so a difference under five points is noise.
 
+**S5, fifth part (2026-12-25): are the misses misses?** The owner's question: the public docs stay under 90%, so what goes wrong, read backwards from the misses? Every miss was laid out and read, and then judged blind: a judge agent saw the question, the labelled section as the reference, and one other section, either a pick that was scored wrong or a decoy nobody chose, with nothing to tell them apart. The judges passed 36 of 89 such picks and 4 of 105 decoys. A pick counted as right when it answers the question:
+
+| | The labelled section | A section that answers it | With the sections under and above the pick |
+|---|---|---|---|
+| Real skills, as built | 96% | 96% | 97% |
+| Real skills, an author's sentence | 96% | 100% | 100% |
+| Public docs, as built | 77% | 89% | 92% |
+| Public docs, an author's sentence | 84% | 91% | 94% |
+
+What goes wrong on the docs, in order of size: the label names one place and the docs say the thing in several (about half the misses: the search is right and the strict score under-counts); the answer is one step from the pick, in the section above or below it (3 of 87); the small context did not carry the deciding fact (about 4 of 87, fewer with an author's sentence); the right section was not among the ten (2 of 87). What follows for the design: a read that returns a section together with the sections under it and the one above it, within a budget (about 200 tokens more a read), holds the second kind; it is not built. Limits: one judge model, of the picker's family; texts cut at 1,200 characters; in the second judging decoys from the same page passed too (7 of 30), since read wider they often hold the answer.
+
 - Still to run: Linux and macOS, arm64, and accuracy on the §8.6 set.
 
 ## 15. Tests (proposals; each needs the owner's approval before it is written)
