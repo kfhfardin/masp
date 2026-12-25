@@ -138,6 +138,22 @@ export interface LibraryRepository {
   bumpRule(ruleID: string, counter: RuleCounter): void
   bumpSkill(skillID: string, counter: SkillCounter): void
   listConflicts(): ConflictRow[]
+  // Every active skill an entry of one space may cite, with or without a current revision yet.
+  skillsCiteable(spaceKey: string): SkillRow[]
+  newestWaitingRevision(skillID: string): SkillRevisionRow | undefined
+  // The places a skill had before it moved; a path there still answers (§7.3).
+  skillPlaces(skillID: string): string[]
+  placesCovering(path: string): { skill_id: string; path: string }[]
+  addSkillPlace(skillID: string, path: string): void
+  moveSkill(skillID: string, path: string, now: number): void
+  // Whether some space has a rule at this path, and the places of every space's own skills.
+  anySpaceRule(path: string): boolean
+  spaceSkillPaths(): string[]
+  // The copies one host reported, and a copy no longer found where it was.
+  sourcesOfPlatform(platform: string): SourceRow[]
+  setSourceAbsent(row: SourceRow, now: number): void
+  // Active skills every folder copy of which has been gone since before `cutoff`.
+  skillsAbsentSince(cutoff: number): string[]
   // A derived key's pointer went out, or the section was read.
   bumpSectionUnread(revisionID: string, path: string): void
   resetSectionUnread(revisionID: string, path: string): void

@@ -1792,6 +1792,52 @@ export class SqliteRepository implements Repository {
     return this.db.prepare(`SELECT agent_id, run, found, late, skipped, updated_at FROM registry_check ORDER BY updated_at DESC, agent_id`).all() as { agent_id: string; run: number; found: number; late: number; skipped: number; updated_at: number }[]
   }
 
+  skillsCiteable(spaceKey: string): SkillRow[] {
+    return this.db.prepare(`SELECT * FROM skill WHERE state = 'active' AND (scope = 'all' OR (scope = 'space' AND space_key = ?)) ORDER BY CASE scope WHEN 'space' THEN 0 ELSE 1 END, path`).all(spaceKey) as SkillRow[]
+  }
+
+  newestWaitingRevision(skillID: string): SkillRevisionRow | undefined {
+    return this.db.prepare(`SELECT ${SKILL_REVISION_COLUMNS} FROM skill_revision WHERE skill_id = ? AND state = 'waiting' ORDER BY created_at DESC, id DESC LIMIT 1`).get(skillID) as SkillRevisionRow | undefined
+  }
+
+  skillPlaces(skillID: string): string[] {
+    return (this.db.prepare(`SELECT path FROM skill_place WHERE skill_id = ? AND main = 0 ORDER BY path`).all(skillID) as { path: string }[]).map((r) => r.path)
+  }
+
+  placesCovering(path: string): { skill_id: string; path: string }[] {
+    return this.db.prepare(`SELECT skill_id, path FROM skill_place WHERE main = 0 AND (path = @asked OR substr(@asked, 1, length(path) + 1) = path || '/')`).all({ asked: path }) as { skill_id: string; path: string }[]
+  }
+
+  addSkillPlace(skillID: string, path: string): void {
+    this.db.prepare(`INSERT OR IGNORE INTO skill_place (skill_id, path, main) VALUES (?, ?, 0)`).run(skillID, path)
+  }
+
+  moveSkill(skillID: string, path: string, now: number): void {
+    this.db.prepare(`UPDATE skill SET path = ?, updated_at = ? WHERE id = ?`).run(path, now, skillID)
+  }
+
+  anySpaceRule(path: string): boolean {
+    return this.db.prepare(`SELECT 1 FROM rule WHERE scope = 'space' AND path = ? AND state = 'active' LIMIT 1`).get(path) !== undefined
+  }
+
+  spaceSkillPaths(): string[] {
+    return (this.db.prepare(`SELECT DISTINCT path FROM skill WHERE scope = 'space' AND state = 'active'`).all() as { path: string }[]).map((r) => r.path)
+  }
+
+  sourcesOfPlatform(platform: string): SourceRow[] {
+    return this.db.prepare(`SELECT * FROM registry_source WHERE platform = ? AND absent_at IS NULL`).all(platform) as SourceRow[]
+  }
+
+  setSourceAbsent(row: SourceRow, now: number): void {
+    this.db.prepare(`UPDATE registry_source SET absent_at = ? WHERE kind = ? AND entry_id = ? AND platform = ? AND path = ? AND absent_at IS NULL`).run(now, row.kind, row.entry_id, row.platform, row.path)
+  }
+
+  skillsAbsentSince(cutoff: number): string[] {
+    return (this.db.prepare(`SELECT s.id FROM skill s WHERE s.state = 'active'
+      AND EXISTS (SELECT 1 FROM registry_source r WHERE r.kind = 'skill' AND r.entry_id = s.id AND r.path NOT LIKE 'manifest:%')
+      AND NOT EXISTS (SELECT 1 FROM registry_source r WHERE r.kind = 'skill' AND r.entry_id = s.id AND r.path NOT LIKE 'manifest:%' AND (r.absent_at IS NULL OR r.absent_at > ?))`).all(cutoff) as { id: string }[]).map((r) => r.id)
+  }
+
   listConflicts(): ConflictRow[] {
     return this.db.prepare(`SELECT * FROM registry_conflict ORDER BY created_at, id`).all() as ConflictRow[]
   }
