@@ -581,8 +581,8 @@ export class LibraryService {
 
   // Where each copy of a skill is: the folders of each host, with the revision each holds (§9.3). The line a manifest
   // leaves (`manifest:<space>`) is MainSpace's own note and is not a folder.
-  sourcesOf(skillID: string): { platform: string; path: string; revision_id: string | null; seen_at: number }[] {
-    return this.repo.listSources("skill", skillID).filter((s) => !s.path.startsWith("manifest:")).map(({ platform, path, revision_id, seen_at }) => ({ platform, path, revision_id, seen_at }))
+  sourcesOf(skillID: string): { platform: string; path: string; revision_id: string | null; seen_at: number; absent_at: number | null }[] {
+    return this.repo.listSources("skill", skillID).filter((s) => !s.path.startsWith("manifest:")).map(({ platform, path, revision_id, seen_at, absent_at }) => ({ platform, path, revision_id, seen_at, absent_at }))
   }
 
   conflicts(): ConflictRow[] {

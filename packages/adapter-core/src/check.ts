@@ -168,10 +168,28 @@ export class LibraryHooks {
   async start(key: string, agentID: string, dir: string, fresh: boolean, written: string[] = []): Promise<CatalogueResult[]> {
     // A new context holds nothing that was handed over before; the counts of the checks go on.
     if (fresh) { const old = this.record(key); this.deps.state.set(key, { ...emptyRecord(), run: old.run, found: old.found, late: old.late, skipped: old.skipped, sent: old.sent }) }
+    const sent = await this.send(agentID, dir, fresh, written)
+    // A start is also when the keys are asked for again, whatever their age: the owner may have confirmed a rule since.
+    if (sent.reached) await this.table(agentID, true).catch(() => undefined)
+    return sent.results
+  }
+
+  // The folder watch's catalogue (§4.4): the same manifest and uploads with no start. `unchanged` is asked once the
+  // folders are read; when it says no, nothing is sent. Returns nothing when the folders changed meanwhile or MainSpace
+  // did not take everything, so the watch tries again.
+  async catalogue(agentID: string, dir: string, unchanged?: () => boolean): Promise<CatalogueResult[] | undefined> {
+    const sent = await this.send(agentID, dir, false, [], unchanged)
+    return sent.reached && sent.whole ? sent.results : undefined
+  }
+
+  private async send(agentID: string, dir: string, fresh: boolean, written: string[], unchanged?: () => boolean): Promise<{ results: CatalogueResult[]; reached: boolean; whole: boolean }> {
+    const results: CatalogueResult[] = []
+    let whole = true
     try {
       const read = readLibrary({ dir, home: this.deps.home })
+      if (unchanged && !unchanged()) return { results, reached: false, whole: false }
       const answer = await this.deps.client.catalogueManifest(agentID, manifestOf(read), fresh)
-      if (!answer) return []
+      if (!answer) return { results, reached: false, whole: false }
       const wanted = new Set(answer.wanted.map((w) => `${w.kind}:${w.scope}:${w.key}`))
       const mine = (entry: FoundEntry) => written.some((file) => entry.sources.some((source) => slash(file) === source || slash(file).startsWith(`${source}/`)))
       const entries = read.entries.filter((e) => wanted.has(`${e.kind}:${e.scope}:${e.kind === "rule" ? e.path : e.name}`)).map((e): CatalogueEntry => ({
@@ -179,20 +197,20 @@ export class LibraryHooks {
         ...(e.kind === "skill" ? { files: e.files.slice(0, 300).map((f) => ({ path: f.path, ...(f.text !== undefined ? { text: f.text } : {}) })) } : {}),
         ...(mine(e) ? { written: true } : {}),
       }))
-      const results: CatalogueResult[] = []
       // A few entries a request, well inside the body limit.
       let batch: CatalogueEntry[] = [], size = 0
-      const send = async () => { if (batch.length) results.push(...(await this.deps.client.catalogueUpload(agentID, batch) ?? [])); batch = []; size = 0 }
+      const send = async () => {
+        if (batch.length) { const taken = await this.deps.client.catalogueUpload(agentID, batch); if (taken) results.push(...taken); else whole = false }
+        batch = []; size = 0
+      }
       for (const entry of entries) {
         const cost = entry.text.length + (entry.files ?? []).reduce((n, f) => n + (f.text?.length ?? 0), 0)
         if (batch.length >= 20 || size + cost > 1_000_000) await send()
         batch.push(entry); size += cost
       }
       await send()
-      // A start is also when the keys are asked for again, whatever their age: the owner may have confirmed a rule since.
-      await this.table(agentID, true)
-      return results
-    } catch { return [] }
+      return { results, reached: true, whole }
+    } catch { return { results, reached: false, whole: false } }
   }
 
   // The keys of the Agent's set. Used as they are for a few seconds, then MainSpace is asked whether they changed.

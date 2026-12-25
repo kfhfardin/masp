@@ -53,6 +53,7 @@ Shared behaviour is tested once. If a test for platform B asserts what an `adapt
 ## LLD 17: rules and skills in the harnesses
 
 - `Rig` gained `toolAttempt(s, kind, target, content?)`: one tool call the thread is about to make (a command, an edit that writes `content`, a read), answered with whether the host refused it and what the host put in front of the model with it. Claude Code and Codex: MASP's built hooks before and after the call, through the installed launcher (Codex: `apply_patch` for an edit; `preToolUseApproved = false` stands for a user who has not approved the new hook). OpenCode: one real tool call in a real turn against the loopback model, read from that turn's second request.
+- `Rig.watchFolders(serverUrl, seconds)` (I120): the adapter worker's folder watch through this rig's installed CLI (`masp-adapter folders --for <seconds>`), for that long; no session of the host takes part.
 - `helpers/library.ts`: requests as an Agent's own host adapter sends them (the manifest, the upload, the keys, the texts, `masp_tool_find` over HTTP) and the text of a rule or skill file. A test writes the files into the rig's project (`.agents/rules`, a host's skill folder) or home; rules are proposals until the test confirms them as the owner.
 - `Rig.withoutCheckBefore(during)` (optional; Codex): runs `during` as on a machine whose user has not approved the hook before a tool call yet.
 - On OpenCode each `toolAttempt` is a whole turn, so the turn's verifications follow it at once; a shared test reads them from `modelInputs`.

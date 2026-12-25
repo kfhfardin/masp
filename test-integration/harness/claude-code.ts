@@ -279,6 +279,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     }
   }
 
+  async watchFolders(serverUrl: string, seconds: number, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["folders", "--for", String(seconds), "--server", serverUrl], { ...this.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
   async portRound(serverUrl: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], { ...this.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
   portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[] {
     const file = join(this.home, "bin", "port.log")
