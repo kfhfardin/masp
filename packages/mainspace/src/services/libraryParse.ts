@@ -14,7 +14,12 @@ export type Section = {
   path: string
   title: string
   level: number
+  // The section's small context, shown beside its path wherever it is listed or found (§8.3): the one sentence its
+  // author wrote about it (`about`), and "" here when there is none. The words most its own take that place once
+  // all the sections of its skill are known (`ownWords`).
   summary: string
+  // Its first sentence: what the word channel reads beside the text when its author wrote no sentence about it.
+  first: string
   text: string
   tokens: number
   keys?: SkillKeys
@@ -69,6 +74,7 @@ export function parseRuleFile(text: string): Checked<ParsedRule> {
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const SECTION_CHARS = REGISTRY_LIMITS.sectionTokens * 4
+const ABOUT = /(?:^|;)\s*about\s+"([^"]*)"\s*(?=;|$)/
 
 export function slugOf(title: string): string {
   return title.toLowerCase().replace(/`/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "section"
@@ -94,15 +100,24 @@ function markLines(markdown: string): Line[] {
   return out
 }
 
-// `<!-- masp: when.commands ["git tag v*"]; required -->` under a heading gives that section its own keys (§7.1).
-function sectionMarks(lines: Line[]): Checked<{ keys?: SkillKeys; required: boolean; inject: boolean }> {
+// `<!-- masp: when.commands ["git tag v*"]; required -->` under a heading gives that section its own keys (§7.1), and
+// `<!-- masp: about "When a release tag is refused." -->` the one sentence shown beside its path in a search (§8.3).
+function sectionMarks(lines: Line[]): Checked<{ keys?: SkillKeys; required: boolean; inject: boolean; about: string }> {
   const when: Record<string, unknown> = {}
-  let required = false, inject = false, any = false
+  let required = false, inject = false, any = false, about = ""
   for (const line of lines) {
     if (line.code) continue
     const m = /^\s*<!--\s*masp:(.*?)-->\s*$/.exec(line.text)
     if (!m) continue
-    for (const part of m[1]!.split(";").map((p) => p.trim()).filter(Boolean)) {
+    // The sentence is taken out first, because it may hold a `;` of its own.
+    let marks = m[1]!
+    const said = ABOUT.exec(marks)
+    if (said) {
+      about = said[1]!.replace(/\s+/g, " ").trim()
+      if (!about || about.length > REGISTRY_LIMITS.about) return refuse(`a section's \`about\` is one sentence of at most ${REGISTRY_LIMITS.about} characters`)
+      marks = `${marks.slice(0, said.index)};${marks.slice(said.index + said[0].length)}`
+    }
+    for (const part of marks.split(";").map((p) => p.trim()).filter(Boolean)) {
       if (part === "required") required = true
       else if (part === "inject") inject = true
       else {
@@ -112,11 +127,11 @@ function sectionMarks(lines: Line[]): Checked<{ keys?: SkillKeys; required: bool
       }
     }
   }
-  if (!any) return { ok: true, value: { required, inject } }
+  if (!any) return { ok: true, value: { required, inject, about } }
   const keys = SkillKeys.safeParse(when)
   if (!keys.success) return refuse(`a section mark is not valid: ${keys.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`)
   if (inject && !keys.data.commands && !keys.data.paths && !keys.data.tools) return refuse("`inject` needs `commands`, `paths` or `tools` on the same section")
-  return { ok: true, value: { keys: keys.data, required, inject } }
+  return { ok: true, value: { keys: keys.data, required, inject, about } }
 }
 
 // Where a relative link leads (§7.4): it is read from the folder of the file that holds it, as every Markdown reader
@@ -140,7 +155,7 @@ export function queryWords(query: string, keywords: readonly string[] = []): str
   return [...new Set([...new Set(of(query))].slice(0, 12).concat(of(keywords.join(" "))))].slice(0, 40)
 }
 
-function summaryOf(lines: Line[]): string {
+function firstSentence(lines: Line[]): string {
   const first: string[] = []
   for (const line of lines.slice(1)) {
     if (line.code || /^\s*<!--.*-->\s*$/.test(line.text) || HEADING.test(line.text)) { if (first.length) break; continue }
@@ -150,6 +165,26 @@ function summaryOf(lines: Line[]): string {
   const text = first.join(" ").replace(/[*_`]/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
   const sentence = /^(.*?[.!?])(?:\s|$)/.exec(text)?.[1] ?? text
   return sentence.length > 160 ? `${sentence.slice(0, 157)}...` : sentence
+}
+
+// §8.3: the small context of a section whose author wrote none, with no model: the words most its own. A word counts
+// by how often the section says it (a word of its heading three times) and by how few of the skill's sections say it;
+// words that count the same stand in the order the section says them, so the same skill always gives the same words.
+// A section's first sentence was this context before: it was empty for one section in six and often said nothing
+// (measured, §14.1). Pure.
+export function ownWords(sections: readonly { title: string; text: string }[], count = 8): string[][] {
+  const wordsOf = (text: string) => (text.replace(/<!--[\s\S]*?-->/g, " ").toLowerCase().match(/[a-z0-9_]{3,}/g) ?? []).filter((word) => /[a-z]/.test(word) && !FILLER.has(word))
+  const said = sections.map((section) => {
+    const times = new Map<string, number>()
+    for (const word of wordsOf(section.text)) times.set(word, (times.get(word) ?? 0) + 1)
+    for (const word of wordsOf(section.title)) times.set(word, (times.get(word) ?? 0) + 2)
+    return times
+  })
+  const holders = new Map<string, number>()
+  for (const times of said) for (const word of times.keys()) holders.set(word, (holders.get(word) ?? 0) + 1)
+  return said.map((times) => [...times]
+    .map(([word, n], at) => ({ word, at, weight: n * Math.log(1 + sections.length / holders.get(word)!) }))
+    .sort((a, b) => b.weight - a.weight || a.at - b.at).slice(0, count).map((x) => x.word))
 }
 
 const SHELLS = new Set(["sh", "bash", "shell", "zsh", "console", "shellsession", "powershell", "pwsh", "ps1", "cmd", "bat"])
@@ -253,7 +288,8 @@ export function cutSections(markdown: string): Checked<Section[]> {
         path: n === 0 ? path : `${path}~${n + 1}`,
         title: n === 0 ? section.title : `${section.title} (${n + 1})`,
         level: section.level,
-        summary: summaryOf(n === 0 ? part : [{ text: "", code: false }, ...part]),
+        summary: n === 0 ? marks.value.about : "",
+        first: firstSentence(n === 0 ? part : [{ text: "", code: false }, ...part]),
         text,
         tokens: Math.ceil(text.length / 4),
         ...(marks.value.keys ? { keys: marks.value.keys } : {}),

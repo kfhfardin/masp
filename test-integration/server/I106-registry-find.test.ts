@@ -78,8 +78,9 @@ it("I106: a search that is sure gives the section's text and a few paths; one th
   expect(unsure.body.section).toBeUndefined()
   expect(unsure.body.ideas!.map((i) => i.path)).toEqual(expect.arrayContaining(["skills/aws", "skills/gcp"]))
   expect(unsure.body.ideas!.length).toBeLessThanOrEqual(5)
-  expect(unsure.body.paths!.length).toBeLessThanOrEqual(5)
-  expect(JSON.stringify(unsure.body).length).toBeLessThan(1_500)
+  // Up to ten candidates, each with its small context, for the caller to choose from (§8.3).
+  expect(unsure.body.paths!.length).toBeLessThanOrEqual(10)
+  expect(JSON.stringify(unsure.body).length).toBeLessThan(2_500)
   // The same words inside one idea search that branch only.
   expect((await ask({ path: "skills/gcp", query: "deploy the stack with the pipeline" })).body).toMatchObject({ confident: true, section: { path: "skills/gcp/deploy/deploying" } })
   // A skill under two ideas is listed and found under both.

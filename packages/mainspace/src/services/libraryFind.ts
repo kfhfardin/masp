@@ -39,7 +39,15 @@ const MEANING_LEAD = 0.1
 // (one whole first place is 1). Measured on three sets (§14.1): the answers served this way were right 98%, 100% and,
 // on another project's questions, 91%; agreement alone was right 92%, 98% and 85%.
 const BLENDED_LEAD = 0.15
-const ASK = "Not sure which of these it is. Read the path that fits, or search again with `keywords`: 4 to 8 words the section you want would hold (the usual names, likely command, setting or error names, synonyms of your words)."
+// §8.3: when MASP is not sure, the caller chooses. It gets up to ten candidates in MASP's order, each with its small
+// context (its author's sentence, or the words most its own), and reads the one that fits. Measured on two corpora
+// (§14.1): the right section is among ten 98% to 100% of the time, a caller that chooses is right 94% to 97% of the
+// time on one machine's skills and 77% to 84% on another project's docs, where MASP's own first place is right 89%
+// and 64%. Beside a text that was served, four more.
+const CANDIDATES = 10
+const BESIDE_TEXT = 4
+const CHOOSE = "Candidates, best first, each with a line about it. Read the one that fits: masp_tool_find {path}."
+const ASK = " If none fits, search again with `keywords`: 4 to 8 words the section you want would hold (the usual names, likely command, setting or error names, synonyms of your words)."
 
 // The two channels in one order (§8.2): each list's scores are brought to the same scale, the word channel by its best
 // score and the meaning channel between its best and its last, and the two are added with equal weight. An entry only
@@ -194,7 +202,8 @@ export class LibraryFind {
   // The search route (§8.2, §8.3). The word channel searches by the sentence's words and the caller's keywords; the
   // meaning channel, when the embedding is installed, by the vector of both. The best section's text comes back only
   // when the two channels name the same first and it clearly leads, or, with one channel alone, that channel's own
-  // lead is clear; otherwise no text, the ideas the candidates fall under and five paths. A search inside an idea
+  // lead is clear; otherwise no text: the ideas the candidates fall under and ten candidates for the caller to choose
+  // from, each with its small context. A search inside an idea
   // looks at that branch only, and finds a skill that names the idea as another of its own.
   private search(spaceKey: string, path: string, input: FindInput, seen: Seen, range?: Range): FindAnswer {
     const query = input.query!, vector = input.vector
@@ -224,10 +233,10 @@ export class LibraryFind {
     // rarely as one time in two, so it is not asked.
     const confident = !meaning.length ? wordsSure : !lexical.length ? meaningSure : lexical[0]!.path === meaning[0]!.path && blended[0]!.blended - (blended[1]?.blended ?? 0) >= BLENDED_LEAD
     const section = confident ? this.section(spaceKey, best.path, seen) : undefined
-    const rest = sections.slice(section ? 1 : 0, 5).map((h): Named => ({ path: h.path, line: h.summary }))
+    const rest = (section ? sections.slice(1, 1 + BESIDE_TEXT) : sections.slice(0, CANDIDATES)).map((h): Named => ({ path: h.path, line: h.summary }))
     const ideas = new Map<string, number>()
     // The ideas the best candidates fall under (§8.3), not those of every weak match.
     if (!section) for (const hit of sections.slice(0, 5)) { const idea = hit.path.split("/").slice(0, 2).join("/"); ideas.set(idea, (ideas.get(idea) ?? 0) + 1) }
-    return { kind: "search", confident: !!section, ...(section ? { section } : {}), rules: [], paths: rest, ideas: [...ideas].map(([p, count]) => ({ path: p, line: "", count })), ...(!section && input.asks && !input.keywords?.length ? { hint: ASK } : {}) }
+    return { kind: "search", confident: !!section, ...(section ? { section } : {}), rules: [], paths: rest, ideas: [...ideas].map(([p, count]) => ({ path: p, line: "", count })), ...(section ? {} : { hint: CHOOSE + (input.asks && !input.keywords?.length ? ASK : "") }) }
   }
 }

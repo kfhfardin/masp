@@ -55,7 +55,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I122 [${h.platform}]: masp
     const fromOlder = (await find({ base: server.baseUrl, agent: older, platform: h.platform }, { path: HERE, query: QUESTION })).body as Found
     expect(fromOlder).toMatchObject({ kind: "search", confident: false })
     expect(fromOlder.paths.map((p) => p.path).sort()).toEqual(["skills/i122-database/planning", "skills/i122-database/retrying"])
-    expect(fromOlder.hint).toBeUndefined()
+    expect(fromOlder.hint).not.toContain("keywords")
   } finally {
     await rig.close()
     await server.stop()

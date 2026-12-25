@@ -112,14 +112,17 @@ export interface CiteRow {
   state: "resolved" | "waiting" | "broken"
 }
 
-export interface FtsRow { kind: "skill" | "section"; entry_id: string; revision_id: string; section: string; path: string; title: string; keywords: string; summary: string; body: string }
+// A row of the word channel's index. `summary` is read by the search beside the text (the author's sentence about a
+// section, or its first sentence); `line` is not searched: it is the entry's small context, shown beside its path (§8.3).
+export interface FtsRow { kind: "skill" | "section"; entry_id: string; revision_id: string; section: string; path: string; title: string; keywords: string; summary: string; body: string; line: string }
 
 // LLD 17 §8.5: the semantic channel's index. One vector for each skill, section and rule under one model, as raw
 // 32-bit floats; `path`, `title` and `summary` are kept beside it so a hit needs no second read.
 export interface VectorRow { kind: "skill" | "section" | "rule"; entry_id: string; revision_id: string; section: string; model: string; path: string; title: string; summary: string; vector: Uint8Array }
 export interface VectorHit { kind: "skill" | "section" | "rule"; entry_id: string; section: string; path: string; title: string; summary: string; vector: Uint8Array }
-// `text` is the entry's short form (path, title, first sentence, keywords); `context`, where there is one, is its
-// own text under the name and description of its skill and its headings.
+// `text` is the entry's short form (path, title, the sentence the word channel reads, keywords); `context`, where
+// there is one, is its own text under the name and description of its skill and its headings. `summary`, here and
+// in a hit of either channel, is the entry's small context, shown beside its path.
 export interface VectorText { kind: "skill" | "section" | "rule"; entry_id: string; revision_id: string; section: string; path: string; title: string; summary: string; text: string; context?: string }
 export interface FtsHit { kind: "skill" | "section"; entry_id: string; section: string; path: string; title: string; summary: string; score: number }
 

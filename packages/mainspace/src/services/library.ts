@@ -3,7 +3,7 @@ import { sha256hex } from "../crypto.js"
 import type { ConflictRow, CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, SkillRevisionRow, SkillRow, SkillSectionRow } from "../db/library.js"
 import type { Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import { cutSections, normalizeText, parseRuleFile, parseSkillFile, slugOf, textOverlap, type DerivedKeys, type Section, queryWords, linkedFile } from "./libraryParse.js"
+import { cutSections, ownWords, normalizeText, parseRuleFile, parseSkillFile, slugOf, textOverlap, type DerivedKeys, type Section, queryWords, linkedFile } from "./libraryParse.js"
 
 // §9.2: how long one Agent is the asker of a conflict before the next Agent that meets it asks, and how much two rules'
 // texts have to share to be marked as a possible conflict.
@@ -404,6 +404,13 @@ export class LibraryService {
       if (paths.has(s.path)) return { outcome: "refused", reason: `two sections have the same place: "${s.path}"` }
       paths.add(s.path)
     }
+    // Every section has a small context (§8.3): its author's sentence, or the words most its own among the sections of
+    // this skill.
+    // The word channel does not read those words: they are the section's own text once more, and counting them twice
+    // moved the order (measured, §14.1). Beside the text it reads the author's sentence, or the first sentence.
+    const own = ownWords(sections)
+    const indexed = sections.map((s) => s.summary || s.first)
+    for (const [i, s] of sections.entries()) if (!s.summary) s.summary = own[i]!.join(", ")
     const hash = `sha256:${sha256hex(JSON.stringify(canonical({ name, description, masp })) + "\n" + body + files.map((file) => `\n${file.path}\n${file.text}`).join(""))}`
     const now = this.now()
     const place = masp.path ?? name
@@ -460,8 +467,8 @@ export class LibraryService {
       const keywords = (masp.keywords ?? []).join(" ")
       const base = `skills/${place}`
       this.repo.insertFts([
-        { kind: "skill", entry_id: skill.id, revision_id: revision.id, section: "", path: base, title: name, keywords, summary: description, body: sections.map((s) => s.title).join("\n") },
-        ...sections.map((s): FtsRow => ({ kind: "section", entry_id: skill.id, revision_id: revision.id, section: s.path, path: s.path ? `${base}/${s.path}` : base, title: s.title, keywords, summary: s.summary, body: s.text })),
+        { kind: "skill", entry_id: skill.id, revision_id: revision.id, section: "", path: base, title: name, keywords, summary: description, body: sections.map((s) => s.title).join("\n"), line: description },
+        ...sections.map((s, i): FtsRow => ({ kind: "section", entry_id: skill.id, revision_id: revision.id, section: s.path, path: s.path ? `${base}/${s.path}` : base, title: s.title, keywords, summary: indexed[i]!, body: s.text, line: s.summary })),
       ])
       if (loosens) {
         this.ledger.append({ type: "skill.refused", actor, subject_kind: "skill", subject_id: skill.id, payload: { name, revision: revision.id, reason: loosens }, now })
