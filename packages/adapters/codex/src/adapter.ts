@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, RegistrationQueue, reportSteps, reportStepsTake, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
+import { CHECKPOINT_TEXT, LibraryHooks, fileCheckState, home, toolCallOf, ActivityReporter, RegistrationQueue, reportSteps, reportStepsTake, RosterClient, adapterHeaders, afterCompaction, checkpointStep, claimAndDeliver, newestContext, readTail, nextContext, parseRoomApproval, parseTypedConfirmation, rebuildsContext, roomApprovalLine, silentLogger, typedOutcome, type ContextMark, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
 import { Hook, Thread, hostID, normalizeThread } from "./identity.js"
 import { readThread, listThreads } from "./discovery.js"
 import { findRollout, usageFromRollout } from "./usage.js"
@@ -19,6 +19,56 @@ export function postTurnShare(home: string): number | undefined {
 
 export class CodexAdapter {
   constructor(private readonly store: Enrollment) {}
+  // LLD 17 §4.4: the check of rules and skills, the same on every host; its records are the thread's own.
+  private library(id: string): LibraryHooks | undefined {
+    return process.env.MASP_LIBRARY === "off" ? undefined : new LibraryHooks({ client: clientFor(this.store), state: fileCheckState(join(threadDir(this.store, id), "library")), home: home() })
+  }
+  private async tool(value: unknown): Promise<{ id: string; key: string; agentID: string; cwd: string; call: ReturnType<typeof toolCallOf>; ref: string; library: LibraryHooks; midturn: boolean } | undefined> {
+    const input = value as { session_id?: unknown; agent_id?: unknown; cwd?: unknown; tool_name?: unknown; tool_input?: unknown; tool_use_id?: unknown }
+    const id = typeof input.agent_id === "string" ? input.agent_id : typeof input.session_id === "string" ? input.session_id : undefined
+    const library = id ? this.library(id) : undefined
+    if (!id || !library || typeof input.tool_name !== "string") return undefined
+    const key = hostID(this.store.id, id)
+    const record = await threadStore(this.store, id).getAgent(key)
+    if (!record) return undefined
+    return { id, key, agentID: record.agentID, cwd: typeof input.cwd === "string" ? input.cwd : process.cwd(), call: toolCallOf(input.tool_name, input.tool_input), ref: typeof input.tool_use_id === "string" ? input.tool_use_id : input.tool_name, library, midturn: Boolean((record.meta?.contextMark as ContextMark | undefined)?.midturn) }
+  }
+  // The hook before a tool call (PreToolUse; it runs once its user approved it). A rule's text or a pointer to a skill
+  // section goes to the model with the call; a held-back call is refused once with it as the reason.
+  async check(value: unknown): Promise<Record<string, unknown>> {
+    const t = await this.tool(value)
+    if (!t) return {}
+    const out = await t.library.before(t.key, t.agentID, t.cwd, t.call)
+    t.library.markChecked(t.key, t.ref)
+    if (out.hold) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: out.text } }
+    return out.text ? { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: out.text } } : {}
+  }
+  // The hook after a tool call. A write into a rules or skill folder is catalogued at once. When the hook before the
+  // call did not run (its user has not approved it yet), the check runs here instead: the rule arrives right after the
+  // first matching action, in time for the next, and nothing is held back (§10).
+  async afterTool(value: unknown): Promise<Record<string, unknown>> {
+    const t = await this.tool(value).catch(() => undefined)
+    const parts: string[] = []
+    if (t) {
+      try {
+        if (!t.library.takeChecked(t.key, t.ref)) { const late = await t.library.before(t.key, t.agentID, t.cwd, t.call, false); if (late.text) parts.push(late.text) }
+        await t.library.after(t.key, t.agentID, t.cwd, t.call)
+      } catch { /* the check never fails a hook */ }
+    }
+    const handin = (await this.handIn(value).catch(() => ({})) as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext
+    if (handin) parts.push(handin)
+    return parts.length ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: parts.join("\n\n") } } : {}
+  }
+  // Before a turn ends: what must be true of the work, for the rules whose case came up in it (§6.5). Once per turn, and
+  // never on the Stop that the checkpoint holds open.
+  private async verified(value: unknown, out: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const parsed = Hook.safeParse(value)
+    if (!parsed.success || parsed.data.hook_event_name !== "Stop" || out.reason === CHECKPOINT_TEXT) return out
+    const id = parsed.data.session_id, key = hostID(this.store.id, id)
+    const record = await threadStore(this.store, id).getAgent(key)
+    const verify = record ? await this.library(id)?.end(key, record.agentID).catch(() => "") : ""
+    return verify ? { decision: "block", reason: [out.decision === "block" ? out.reason : undefined, verify].filter(Boolean).join("\n\n") } : out
+  }
   async register(thread: Thread, origin: "backfill" | "live"): Promise<void> {
     await withThread(this.store, thread.id, async files => {
       writeJson(join(threadDir(this.store, thread.id), "native.json"), thread)
@@ -59,7 +109,7 @@ export class CodexAdapter {
   // LLD 16 §7.3, §7.7: the turn's start, and at its end what the rollout shows the thread did. Sent after the hook's answer is
   // decided; nothing of it is returned to the model, and a failure only leaves the trail without this turn.
   async handle(value: unknown): Promise<Record<string, unknown>> {
-    const out = await this.handleEvent(value)
+    const out = await this.verified(value, await this.handleEvent(value)).catch(() => ({} as Record<string, unknown>))
     try { await this.reportTurn(value, out) } catch { /* the trail is never worth failing a hook */ }
     return out
   }
@@ -128,6 +178,9 @@ export class CodexAdapter {
       // The prompt is never reported (LLD 09 §16). A compaction marks the next context for the recovery digest.
       await reporter.report(key, thread.name?.slice(0, 256), { force: input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit", compacted: input.hook_event_name === "SessionStart" && input.source === "compact", prompt: input.hook_event_name === "UserPromptSubmit", ended: input.hook_event_name === "SessionEnd" })
       if (input.hook_event_name === "SessionEnd" || input.hook_event_name === "Interrupt") return {}
+      // LLD 17 §9.1: the start catalogue, before the context block is built, so the block already holds what the folders bring.
+      const library = this.library(id)
+      if (library && input.hook_event_name === "SessionStart") await library.start(key, record.agentID, thread!.cwd, rebuildsContext(input.source))
       // LLD 13 §7.2: after the host compacted, the next compaction may have its own checkpoint.
       if (input.hook_event_name === "SessionStart" && input.source === "compact" && (record.meta?.checkpoint !== undefined || record.meta?.checkpointed !== undefined)) await files.setAgent(key, { ...record, meta: afterCompaction(record.meta) })
       const stop = input.hook_event_name === "Stop" || input.hook_event_name === "SubagentStop"
@@ -159,6 +212,8 @@ export class CodexAdapter {
           if (next.text) parts.push(next.text)
         }
       }
+      // When a task arrives: the rules and skill sections whose words the prompt says.
+      if (library && input.hook_event_name === "UserPromptSubmit" && input.prompt) { const lines = await library.prompt(key, record.agentID, input.prompt).catch(() => ""); if (lines) parts.push(lines) }
       const pending = await client.pending({ agentID: record.agentID }) ?? []
       // At most 3 continued turns per 10 minutes, except for a continuous room's messages, which that room's budget bounds (LLD 14 §13.4).
       if (stop && wakes.length >= 3 && !pending.filter(d => d.wake !== false).every(d => d.continuous === true)) return checkpoint()

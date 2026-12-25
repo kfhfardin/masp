@@ -1,5 +1,5 @@
 import { PORT_NOTICE_REF } from "@masp/shared"
-import { ActivityReporter, DispatchPoller, MainSpaceClient, claimAndDeliver, PORT_AGENT_ENV, PORT_ANSWER_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, PORT_SESSION_TITLE, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
+import { LibraryHooks, home, memoryCheckState, ActivityReporter, DispatchPoller, MainSpaceClient, claimAndDeliver, PORT_AGENT_ENV, PORT_ANSWER_ENV, PORT_KEY_ENV, PORT_SESSION_ENV, PORT_SESSION_TITLE, RegistrationQueue, RosterClient, consoleLogger, renderContext, adapterHeaders, maspDataDir, parseRoomApproval, parseTypedConfirmation, roomApprovalLine, typedOutcome } from "@masp/adapter-core"
 // Types only: `Plugin.define` returns its argument, so the bundle imports nothing from OpenCode's SDK at run time and
 // masp-adapter needs no runtime dependency (the SDK pulls in about 270 packages).
 import type { Plugin } from "@opencode/plugin"
@@ -16,6 +16,7 @@ import { PluginStore } from "./store.js"
 import { RPC_DEFINITION, discoveryTools, registerTools, rpcHandlers } from "./tools.js"
 import { StepSender } from "./steps.js"
 import { portAllows } from "./port.js"
+import { openCodeCall } from "./library.js"
 
 
 const log = consoleLogger("[masp]")
@@ -56,6 +57,23 @@ const plugin: Plugin.Plugin = {
     const authHeaders = adapterHeaders("opencode", options.dataDir ?? maspDataDir(), options.server)
     const client = new MainSpaceClient(options.server, options.requestTimeoutMs, fetch, authHeaders)
     const queue = new RegistrationQueue({ client, store, log })
+    // LLD 17 §4.4: the check of rules and skills, the same on every host. Its records live with this process: after a
+    // restart a rule may be handed over once more, never less. `MASP_LIBRARY=off` leaves the check out.
+    const library = process.env.MASP_LIBRARY === "off" ? undefined : new LibraryHooks({ client, state: memoryCheckState(), home: home() })
+    const directories = new Map<string, string>()
+    const directoryOf = async (sessionID: string) => {
+      let directory = directories.get(sessionID)
+      if (!directory) { directory = (await host.session.get({ sessionID })).location.directory; directories.set(sessionID, directory) }
+      return directory
+    }
+    // Before a turn ends, what must be true of the work (§6.5). OpenCode has no hook that holds a turn's end back, so the
+    // verifications are queued as one message: the session takes one more turn for them, once.
+    const verifyAtEnd = async (sessionID: string) => {
+      const rec = await store.getAgent(sessionID)
+      if (!library || !rec || typeof host.session.synthetic !== "function") return
+      const text = await library.end(sessionID, rec.agentID)
+      if (text) await host.session.synthetic({ sessionID, text, description: "MASP verification", delivery: "queue" })
+    }
     const builder = new RegistrationBuilder(host.app.version)
     const filter = new SessionFilter(host.location.directory)
 
@@ -113,6 +131,7 @@ const plugin: Plugin.Plugin = {
     watcher.start({
       onEvent: (sessionID, type, data) => {
         steps.onEvent(sessionID, type, data as Record<string, unknown> | undefined)
+        if (type === "session.execution.succeeded") void verifyAtEnd(sessionID).catch((e) => log.debug(`verifications for ${sessionID} not given`, e))
         if (TURN_ENDS.has(type)) void (adding.get(sessionID) ?? Promise.resolve()).then(() => roomTurns.delete(sessionID))
         if (!idle) return
         // The plan reads the Agent's usage, so the turn that just ended is reported first, including a sample still waiting
@@ -146,8 +165,24 @@ const plugin: Plugin.Plugin = {
     // 4. Box 2, D6: the identity line and the active table, added to a user turn at the end of the context (LLD 05 §7.1).
     //    The user's own words are never reported (LLD 09 §16). Older runtimes without session.hook get no table.
     const registrations: Registration[] = []
-    if (typeof host.permission?.hook === "function") registrations.push(await host.permission.hook("evaluate", event => {
-      if (event.action === "masp.consent" && typeof event.metadata?.maspApprovalID === "string" && event.effect !== "deny") event.effect = "ask"
+    if (typeof host.permission?.hook === "function") registrations.push(await host.permission.hook("evaluate", async event => {
+      if (event.action === "masp.consent" && typeof event.metadata?.maspApprovalID === "string" && event.effect !== "deny") { event.effect = "ask"; return }
+      // LLD 17 §4.4: the check before every tool call. OpenCode asks its permission step before each call and waits for
+      // this answer. A rule's text or a pointer to a skill section is steered into the running turn; a held-back call is
+      // refused once, and only when its reason reached the turn. A check that fails changes nothing.
+      const call = library && event.effect !== "deny" ? openCodeCall(event.action, event.resources ?? []) : undefined
+      if (!call) return
+      try {
+        const rec = await store.getAgent(event.sessionID)
+        if (!rec) return
+        const directory = await directoryOf(event.sessionID)
+        const out = await library!.before(event.sessionID, rec.agentID, directory, call)
+        const steered = Boolean(out.text) && typeof host.session.synthetic === "function"
+        if (steered) await host.session.synthetic!({ sessionID: event.sessionID, text: out.text, description: "MASP rules and skills", delivery: "steer" })
+        if (out.hold && steered) { event.effect = "deny"; return }
+        // A write into a rules or skill folder is catalogued as soon as the host has made it.
+        if (call.write) setTimeout(() => { void library!.after(event.sessionID, rec.agentID, directory, call).catch((e) => log.debug("catalogue after a write failed", e)) }, 1_500).unref?.()
+      } catch (e) { log.debug("check before a tool call failed", e) }
     }))
     // LLD 14 §4.6 (Q16): the human's typed confirmation. OpenCode's prompt hook cannot drop a prompt, so the exact line
     // `masp allow <code>` / `masp deny <code>` is relayed and replaced by its outcome: one short turn, and never the code.
@@ -171,6 +206,8 @@ const plugin: Plugin.Plugin = {
             const owed = rec ? (await client.pending({ agentID: rec.agentID }) ?? []).filter((d) => d.kind === "system" && !d.subspace_id && d.wake === false && d.ref?.startsWith(PORT_NOTICE_REF) === true) : []
             const parts: string[] = []
             for (const d of owed) await claimAndDeliver(client, d, "opencode.steer", async (text) => { parts.push(text) }, log)
+            // LLD 17: when a task arrives, the rules and skill sections whose words the prompt says, after the user's words.
+            if (library && rec) { const lines = await library.prompt(p.sessionID, rec.agentID, p.prompt.text).catch(() => ""); if (lines) parts.push(lines) }
             if (parts.length) p.prompt.text = [p.prompt.text, ...parts].join(String.fromCharCode(10, 10))
             return
           }
@@ -201,6 +238,9 @@ const plugin: Plugin.Plugin = {
           let injected = false
           if (anchor && repeatAnchor(c.messages, anchor)) injected = true
           else if (primary && users.length > 0) {
+            // LLD 17 §9.1: the start catalogue, before the block is built, so it already holds what the folders bring. The
+            // context is new here (a first request, or the first after a compaction), so nothing handed over before is in it.
+            if (library) await library.start(c.sessionID, rec.agentID, await directoryOf(c.sessionID), true).catch((e) => { log.debug("start catalogue failed", e); return [] })
             const view = await roster.get({ agentID: rec.agentID, force: true })
             const part = buildSystemPart(c, rec.agentID, view, { maxLines: options.roster.maxLines }).part
             if (part) {

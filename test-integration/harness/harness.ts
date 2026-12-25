@@ -107,6 +107,13 @@ export interface Rig {
   // installed launcher. OpenCode: what the real host put into the running turn's next model request.
   midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string>
 
+  // LLD 17 §4.4. The thread is about to make one tool call in its turn: a command, an edit that writes `content` to a file,
+  // or a read. `held` says the host refused the call with what MASP's check gave as the reason; otherwise the call is made
+  // (an edit writes its file) and `given` is what the host put in front of the model with it. "" when nothing was added.
+  // Claude Code and Codex: MASP's own hooks before and after the call, through the installed launcher. OpenCode: the
+  // real host's permission step and what the plugin steered into the running turn.
+  toolAttempt(s: HostSession, kind: "read" | "edit" | "command", target: string, content?: string): Promise<{ held: boolean; given: string }>
+
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup
   configText(): string                                                     // the platform's config file as it is now

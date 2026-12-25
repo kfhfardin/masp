@@ -24,3 +24,20 @@ it("lists what to verify before a turn ends", () => {
   expect(renderVerify({ verify: [{ path: "rules/testing/check-passes", verify: "npm run check passes." }], more: ["rules/a", "rules/b"] })).toBe(
     "[MASP] Before you finish, verify: rules/testing/check-passes: npm run check passes.\n[MASP] Also verify: rules/a, rules/b. Read one: masp_tool_find {path: \"rules/a\"}")
 })
+
+it("renders what a new context is told: the rules for everything, how many more there are, and the skill index", async () => {
+  const { renderRegistryStart, ruleWriteLine, skillNotCurrentLine } = await import("../src/registry.js")
+  expect(renderRegistryStart({ rules: [{ path: "rules/secrets/never-in-messages", title: "No credentials\nin messages", text: "Never put a credential\nin a message." }], more_rules: 312, skills: 5012, ideas: ["cloud", "data", "release", "testing", "web"], more_ideas: 9, lines: [{ path: "skills/release/npm", line: "How a MASP release is cut and published." }], more_lines: 2 })).toEqual([
+    "Rules that apply to everything you do here (MASP rules, set by this MainSpace's owner):",
+    "- rules/secrets/never-in-messages (No credentials in messages): Never put a credential in a message.",
+    '312 more rules apply to specific cases. MASP gives you each one when its case comes up. Before you plan a task, get its rules: masp_tool_find {path: "rules", task: "<task>"}',
+    'skills: 5,012 under cloud, data, release, testing, web and 9 more. List: masp_tool_find {path: "skills"}',
+    'skill release/npm: How a MASP release is cut and published. Read: masp_tool_find {path: "skills/release/npm"}',
+    '2 more required skills: masp_tool_find {path: "skills"}',
+  ])
+  // An empty registry adds nothing, and one rule is counted in the singular.
+  expect(renderRegistryStart({ rules: [], more_rules: 0, skills: 0, ideas: [], more_ideas: 0, lines: [], more_lines: 0 })).toEqual([])
+  expect(renderRegistryStart({ rules: [], more_rules: 1, skills: 0, ideas: [], more_ideas: 0, lines: [], more_lines: 0 })[0]).toMatch(/^1 more rule applies to specific cases/)
+  expect(ruleWriteLine("rules/release/no-retag")).toContain("masp rule confirm rules/release/no-retag")
+  expect(skillNotCurrentLine("skills/release/npm", "it drops a rule")).toBe("[MASP] Your change to skills/release/npm was not made current: it drops a rule. The earlier revision stays in force. Fix the file and write it again; if the change is meant to loosen the skill, ask your user first and on a yes run: masp skill confirm skills/release/npm")
+})

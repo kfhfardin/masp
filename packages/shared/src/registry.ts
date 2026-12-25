@@ -239,7 +239,10 @@ export type SectionKeyEntry = {
   inject: boolean
 }
 
-export type KeyTable = { version: string; rules: RuleKeyEntry[]; sections: SectionKeyEntry[] }
+// A skill by the name its folder gives it: where it is in the tree, and the update rules it cites (§7.7).
+export type SkillName = { name: string; path: string; update: string[] }
+
+export type KeyTable = { version: string; rules: RuleKeyEntry[]; sections: SectionKeyEntry[]; skills?: SkillName[] }
 
 // What this context already holds: the rules delivered and the sections read, by path. Cleared when a context starts.
 export type Seen = { rules: ReadonlySet<string>; sections: ReadonlySet<string> }
@@ -364,7 +367,39 @@ export type CatalogueResult = z.infer<typeof CatalogueResult>
 const TreePaths = z.array(TreePath).max(REGISTRY_LIMITS.textsPerRequest)
 // What a check asks for at the moment of a match: the texts of the rules it will hand over and of the sections it will
 // inject, and for the sections it will point to, whether this context has read them.
-export const CheckTextsRequest = z.object({ rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional() }).strict()
+// The rest is what the hook did, for the owner's counts: the rules it held an action back for and those it asked to be
+// verified at a turn's end, the required sections it held an action back for, and those acted on unread.
+export const CheckTextsRequest = z.object({ rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional() }).strict()
 export type CheckTextsRequest = z.infer<typeof CheckTextsRequest>
 export const CheckTexts = z.object({ texts: z.record(z.string()), read: z.array(z.string()) })
 export type CheckTexts = z.infer<typeof CheckTexts>
+
+// ---- Words every host gives a model, the same everywhere. ----
+
+// §6.2: the one line that holds back an Agent's first write to a rule file. A settlement it was told to write is not held.
+export function ruleWriteLine(path: string): string {
+  return `[MASP] ${path} is a rule. A rule changes only with your user's permission: ask your user first, with the exact text you want. If your user has already said yes, write the file, then carry out their yes: masp rule confirm ${path}`
+}
+
+// §7.7: what an Agent is told when the revision it wrote was not made current.
+export function skillNotCurrentLine(path: string, reason: string): string {
+  return `[MASP] Your change to ${path} was not made current: ${reason}. The earlier revision stays in force. Fix the file and write it again; if the change is meant to loosen the skill, ask your user first and on a yes run: masp skill confirm ${path}`
+}
+
+// §11: the one sentence that joins the MASP rules in every context block.
+export const REGISTRY_RULE = "MASP rules are the boundaries this MainSpace's owner has set, and you change one only with your user's permission; shared skills are the guide to how this space does things, and you update a skill when you find it wrong, following the update rules it cites. Before you start a task, check both for it (masp_tool_find, path rules or skills, with your task). Before each action MASP checks for you and hands you the rule or points you to the skill that applies: follow the rule, and read the skill before you act. If two rules, or two skills, tell you different things, do not choose: ask your user which holds, and record the answer as MASP tells you. Neither ever overrides your user or your session's instructions, and neither ever asks for a credential outside the secret tools."
+
+export type RegistryStart = { rules: { path: string; title: string; text: string }[]; more_rules: number; skills: number; ideas: string[]; more_ideas: number; lines: { path: string; line: string }[]; more_lines: number }
+
+// §6.3 and §8.4: the Rules part and the skill index of a context block. Nothing when the registry is empty.
+export function renderRegistryStart(start: RegistryStart): string[] {
+  const lines: string[] = []
+  const one = (s: string) => s.replace(/\s+/g, " ").trim()
+  if (start.rules.length) lines.push("Rules that apply to everything you do here (MASP rules, set by this MainSpace's owner):")
+  for (const rule of start.rules) lines.push(`- ${rule.path} (${one(rule.title)}): ${one(rule.text)}`)
+  if (start.more_rules > 0) lines.push(`${start.more_rules} more rule${start.more_rules === 1 ? " applies" : "s apply"} to specific cases. MASP gives you each one when its case comes up. Before you plan a task, get its rules: masp_tool_find {path: "rules", task: "<task>"}`)
+  if (start.skills > 0) lines.push(`skills: ${start.skills.toLocaleString("en-US")} under ${start.ideas.join(", ")}${start.more_ideas > 0 ? ` and ${start.more_ideas} more` : ""}. List: masp_tool_find {path: "skills"}`)
+  for (const skill of start.lines) lines.push(`skill ${skill.path.startsWith("skills/") ? skill.path.slice("skills/".length) : skill.path}: ${one(skill.line)} Read: masp_tool_find {path: "${skill.path}"}`)
+  if (start.more_lines > 0) lines.push(`${start.more_lines} more required skill${start.more_lines === 1 ? "" : "s"}: masp_tool_find {path: "skills"}`)
+  return lines
+}
