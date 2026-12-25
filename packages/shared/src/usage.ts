@@ -94,8 +94,9 @@ export const RECORD_ONLY_RULES: readonly UsageRule[] = ["model_switch", "cold_re
 // LLD 17 §13: what the registry of rules and skills adds to contexts, so its cost is measured and not assumed. Each counts
 // the text MASP put in front of a model, as about four characters a token: the rules for everything and the skill index
 // of a new context, a rule's text at its case, a call held back for a rule, a pointer to a section, a section read (served
-// or injected), the rules a served section cites, a call held back for a required section, and a conflict's line.
-export const REGISTRY_CONDITIONS = ["rule_always", "rule_trigger", "rule_enforce", "skill_index", "skill_hint", "skill_read", "skill_cite", "skill_block", "registry_conflict"] as const
+// or injected), the rules a served section cites, a call held back for a required section, a conflict's line, a task's answer
+// (its rules and its skill cards; one request each time a task is stated) and the line that asks for a task once (§8.1).
+export const REGISTRY_CONDITIONS = ["rule_always", "rule_trigger", "rule_enforce", "skill_index", "skill_hint", "skill_read", "skill_cite", "skill_block", "registry_conflict", "task_find", "task_nudge"] as const
 export const UsageCondition = z.enum(["large_context", "small_steps", "partial_cache", "cold_resume", "model_switch", "output_heavy", "keepalive", "closeout", "checkpoint", "pause_return", "pause_late", "room", "port", "port_trail", "port_wake", "work_order", "item_status", "board_auto", "board_post", "board_read", "board_say", ...REGISTRY_CONDITIONS])
 export type UsageCondition = z.infer<typeof UsageCondition>
 // The conditions that count MASP's own requests: the added tokens of the budget (LLD 13 §5.2).

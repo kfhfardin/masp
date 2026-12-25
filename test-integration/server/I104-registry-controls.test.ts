@@ -49,7 +49,8 @@ it("I104: a rule file binds nobody until the owner confirms it, and block and re
   expect((await keysIfChanged(codex, table.version)).status).toBe(304)
   expect((await texts(codex, { rules: ["rules/release/owner-authorizes"] })).body.texts).toEqual({ "rules/release/owner-authorizes": "Every release needs the owner's separate authorization." })
   expect((await texts(elsewhere, { rules: ["rules/release/owner-authorizes"] })).body.texts).toEqual({})
-  expect((await find(codex, { path: "rules", task: "release" })).body).toMatchObject({ kind: "task", rules: [{ path: "rules/release/owner-authorizes" }] })
+  // The text was just delivered to this context, so its task names the rule by its path (§8.1).
+  expect((await find(codex, { path: "rules", task: "release" })).body).toMatchObject({ kind: "task", rules: [], rule_paths: ["rules/release/owner-authorizes"] })
 
   // Blocked: no key, no text, not found. Let back: as before, and the table's stamp says it changed.
   expect((await asOwner(base(), `/v1/rules/${listed.id}/block`, {})).body).toMatchObject({ state: "blocked" })

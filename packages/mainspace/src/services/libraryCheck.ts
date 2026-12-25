@@ -1,4 +1,4 @@
-import { KEYWORDS_TOOLS_CONTRACT, REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, conflictLine, renderRegistryStart, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen, type UsageCondition } from "@masp/shared"
+import { KEYWORDS_TOOLS_CONTRACT, REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, TASK_CALL, TASK_STEP, TASK_TOOLS_CONTRACT, conflictLine, renderRegistryStart, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen, type UsageCondition } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { FindRequest } from "./find.js"
 import type { LibraryService } from "./library.js"
@@ -11,8 +11,8 @@ import type { LibraryEmbed } from "./libraryEmbed.js"
 // cleared when the Agent's context starts again. A lost record costs one repeated text and nothing else.
 
 // `served`: the revision of each skill this context was last given a section of. What its Agent then writes, it wrote
-// from that revision (§9.3).
-type Held = { rules: Set<string>; sections: Set<string>; served: Map<string, string> }
+// from that revision (§9.3). `stated`: this context has stated a task (§8.1).
+type Held = { rules: Set<string>; sections: Set<string>; served: Map<string, string>; stated: boolean }
 
 export type LibraryChild = { path: string; kind: "rules" | "skills"; summary: string }
 
@@ -31,7 +31,7 @@ export class LibraryCheck {
     let held = this.contexts.get(agentID)
     if (!held) {
       if (this.contexts.size > 5_000) this.contexts.clear()
-      held = { rules: new Set(), sections: new Set(), served: new Map() }
+      held = { rules: new Set(), sections: new Set(), served: new Map(), stated: false }
       this.contexts.set(agentID, held)
     }
     return held
@@ -91,6 +91,10 @@ export class LibraryCheck {
       if (!found.section.keys) this.count(() => { this.repo.bumpSectionUnread(found.section.revision_id, found.section.path); this.library.invalidate() })
     }
     if (request.counts) this.count(() => { this.repo.addChecks(agentID, request.counts!, Date.now()) })
+    // The hook's first edit or command in a context asks whether a task was stated (§8.1). When none was, the hook gives
+    // the one line of TASK_STEP. A session whose tool list cannot state one in a sentence is never told to.
+    const stated = request.stated ? held.stated || (this.repo.getAgent(agentID)?.tools_contract ?? 0) < TASK_TOOLS_CONTRACT : undefined
+    if (stated === false) this.spent(agentID, "task_nudge", TASK_STEP)
     // What the hook did with them, for the owner's counts.
     for (const path of request.enforced ?? []) if (inForce.has(path)) this.count(() => { this.repo.bumpRule(inForce.get(path)!, "enforced") })
     for (const path of request.verified ?? []) if (inForce.has(path)) this.count(() => { this.repo.bumpRule(inForce.get(path)!, "verified") })
@@ -110,7 +114,7 @@ export class LibraryCheck {
       const pair = this.library.conflictsView().find((c) => c.id === id)
       if (pair) this.spent(agentID, "registry_conflict", conflictLine("rules", pair.a, pair.b, claim.asker))
     }
-    return { texts, read: [...new Set(read)], ...(request.conflicts ? { conflicts } : {}) }
+    return { texts, read: [...new Set(read)], ...(request.conflicts ? { conflicts } : {}), ...(stated !== undefined ? { stated } : {}) }
   }
 
   // The owner's view of the check itself: how many checks each Agent's hooks ran, found something in, ran late or could
@@ -145,6 +149,8 @@ export class LibraryCheck {
     const answer = this.finder.find(spaceKey, { path, task: request.task, query: request.query, keywords: request.keywords, vector: request.vector, asks: (agent.tools_contract ?? 0) >= KEYWORDS_TOOLS_CONTRACT }, held)
     if (answer.kind === "none") return { error: "NOT_FOUND", hint: `Nothing at ${answer.path}. List what exists with masp_tool_find {path: "rules"} or {path: "skills"}, or search: {path: "skills", query: "<your task in one sentence>"}.` }
     const section = answer.kind === "section" || answer.kind === "task" || answer.kind === "search" ? answer.section : undefined
+    // A task's answer: its rules and its cards. The section it serves is counted as every served section is, below.
+    if (answer.kind === "task") { held.stated = true; this.spent(agent.id, "task_find", JSON.stringify({ rules: answer.rules, rule_paths: answer.rule_paths, skills: answer.skills })) }
     const rules = answer.kind === "rule" ? [answer.rule] : answer.kind === "task" || answer.kind === "search" ? [...answer.rules, ...(section?.rules ?? [])] : section?.rules ?? []
     for (const rule of rules) held.rules.add(rule.path)
     // What a lookup paid into the context: the section's text, and the text of the rules it cites.
@@ -171,8 +177,8 @@ export class LibraryCheck {
     const spaceKey = spaceOf(agent.directory).key
     const rules = this.library.rulesFor(spaceKey).length, skills = this.library.skillsFor(spaceKey).length
     return [
-      { path: "rules", kind: "rules", summary: rules ? `${rules} rule${rules === 1 ? "" : "s"} of this MainSpace, by case. Before you plan a task: masp_tool_find {path: "rules", task: "<task>"}` : "No rules yet." },
-      { path: "skills", kind: "skills", summary: skills ? `${skills} skill${skills === 1 ? "" : "s"}: how things are done here. Search with one sentence: masp_tool_find {path: "skills", query: "<your task>"}` : "No skills yet." },
+      { path: "rules", kind: "rules", summary: rules ? `${rules} rule${rules === 1 ? "" : "s"} of this MainSpace, by case. ${TASK_CALL}` : "No rules yet." },
+      { path: "skills", kind: "skills", summary: skills ? `${skills} skill${skills === 1 ? "" : "s"}: how things are done here. ${TASK_CALL}` : "No skills yet." },
     ]
   }
 }

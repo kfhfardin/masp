@@ -6,6 +6,7 @@ import { Ledger } from "../src/services/ledger.js"
 import { LibraryService } from "../src/services/library.js"
 import { LibraryCheck } from "../src/services/libraryCheck.js"
 import { LibraryFind } from "../src/services/libraryFind.js"
+import { RegistryService } from "../src/services/registry.js"
 
 // LibraryCheck.deliver (LLD 17 §10), with find, top and started: what a context holds, as MainSpace knows it.
 function setup() {
@@ -21,7 +22,9 @@ function setup() {
   const agent = { id: "agt_a", directory: "c:/app" } as AgentRow
   const rule = () => repo.listRules().find((r) => r.path === "release/owner-authorizes")!
   const skill = () => repo.listSkills()[0]!
-  return { check, agent, rule, skill }
+  const registry = new RegistryService(repo, new Ledger(repo), () => t.now, 1_800_000)
+  const register = (id: string, tools_contract: number) => registry.register({ platform: "claude-code", host_session_id: id, handle: `@claude-code-${id}`, directory: "c:/app", host_version: "2", host_created_at: t.now, host_updated_at: t.now, origin: "live", idempotency_key: id, tools_contract }).body.agent_id
+  return { check, agent, rule, skill, repo, register }
 }
 
 it("gives the texts a check asked for, counts them, and says which pointed sections this context has read", () => {
@@ -82,4 +85,17 @@ it("adds up the checks an Agent's hooks ran, and switches a derived key off once
   // Read again (found by search or by its path), it points again.
   check.find({ id: "agt_a", directory: "c:/app" } as AgentRow, { path: "skills/db/migrating" })
   expect(derived()).toEqual(["skills/db/migrating"])
+})
+
+it("says whether a context stated a task, until it starts anew, and never asks one for a sentence its tool list cannot take", () => {
+  const { check, repo, register } = setup()
+  const id = register("s1", 5)
+  expect(check.deliver(id, "c:/app", { stated: true })).toMatchObject({ stated: false })
+  check.find(repo.getAgent(id)!, { task: "cut the release" })
+  expect(check.deliver(id, "c:/app", { stated: true })).toMatchObject({ stated: true })
+  check.started(id)
+  expect(check.deliver(id, "c:/app", { stated: true })).toMatchObject({ stated: false })
+  // A request that does not ask is not answered about it; an older tool list is never told to state one.
+  expect(check.deliver(id, "c:/app", {})).not.toHaveProperty("stated")
+  expect(check.deliver(register("s2", 4), "c:/app", { stated: true })).toMatchObject({ stated: true })
 })

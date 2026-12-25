@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { harnesses, type HostSession, type Rig } from "../harness/index.js"
 import { get, startServer, waitFor, type RunningServer } from "../helpers/server.js"
 import { asOwner, registerAgent } from "../helpers/connectors.js"
-import { find, ruleFile, skillFile, upload, type Who } from "../helpers/library.js"
+import { attemptOf, find, ruleFile, skillFile, upload, type Who } from "../helpers/library.js"
 
 // LLD 17 §9.2 (I107, approved by the owner on 2026-12-24): precedence first, then the user. A conflict of equal standing
 // goes to the user once, through the agent that met it, and the answer holds for every agent on every host (D9). MASP
@@ -68,15 +68,15 @@ for (const [i, first] of available.entries()) {
       // Precedence, with nobody asked: the project's rule stands in the place of the user's, and a rule and a skill
       // section for the same command come together, the rule as text and the section as a pointer.
       await context(own, a, "format and install")
-      expect((await own.toolAttempt(a, "command", "fmt src")).given.split("\n")).toEqual([
+      expect((await attemptOf(own)(a, "command", "fmt src")).given.split("\n")).toEqual([
         R("rules/style/quotes", "In this project use single quotes."),
         '[MASP skill] skills/i107-fmt/running-it applies to this action. Read it first: masp_tool_find {path: "skills/i107-fmt/running-it"}',
       ])
       expect((await conflicts()).map((c) => c.state)).toEqual(["open"])
 
       // The first agent meets the pair: both rules together, with the one line, once. It is now the asker.
-      expect(await own.toolAttempt(a, "command", "npm install")).toEqual({ held: false, given: [R("rules/tools/use-npm", NPM), R("rules/tools/use-pnpm", PNPM), ask].join("\n") })
-      expect((await own.toolAttempt(a, "command", "npm install left-pad")).given).toBe("")
+      expect(await attemptOf(own)(a, "command", "npm install")).toEqual({ held: false, given: [R("rules/tools/use-npm", NPM), R("rules/tools/use-pnpm", PNPM), ask].join("\n") })
+      expect((await attemptOf(own)(a, "command", "npm install left-pad")).given).toBe("")
       expect((await conflicts())[0]).toMatchObject({ state: "asking", asker: A.handle })
 
       // An agent on another host meets the same pair inside the half hour: it is told who is asking, and does not ask.
@@ -84,7 +84,7 @@ for (const [i, first] of available.entries()) {
       await waitFor(async () => Boolean(await agentOf(b)), 20_000, "the second agent registered")
       await other.prompt(b, "start")
       await context(other, b, "install")
-      expect(await other.toolAttempt(b, "command", "pnpm install")).toEqual({ held: false, given: [R("rules/tools/use-npm", NPM), R("rules/tools/use-pnpm", PNPM), `[MASP] ${marked.a} and ${marked.b} may conflict. ${A.handle} is asking its user about this; until it is settled, do what both allow.`].join("\n") })
+      expect(await attemptOf(other)(b, "command", "pnpm install")).toEqual({ held: false, given: [R("rules/tools/use-npm", NPM), R("rules/tools/use-pnpm", PNPM), `[MASP] ${marked.a} and ${marked.b} may conflict. ${A.handle} is asking its user about this; until it is settled, do what both allow.`].join("\n") })
       expect((await conflicts())[0]).toMatchObject({ state: "asking", asker: A.handle })
 
       // The first agent's user answers. The agent writes the answer as a rule among the user's rules and carries the
@@ -99,23 +99,23 @@ for (const [i, first] of available.entries()) {
       // and nobody is asked again.
       const settled = [R("rules/settled/package-manager", SETTLED), R("rules/tools/use-pnpm", PNPM)].join("\n")
       await context(own, a, "install again")
-      expect(await own.toolAttempt(a, "command", "npm install")).toEqual({ held: false, given: settled })
+      expect(await attemptOf(own)(a, "command", "npm install")).toEqual({ held: false, given: settled })
       await context(other, b, "install again")
-      expect(await other.toolAttempt(b, "command", "pnpm install")).toEqual({ held: false, given: settled })
+      expect(await attemptOf(other)(b, "command", "pnpm install")).toEqual({ held: false, given: settled })
 
       // The owner blocks the settlement: the conflict is open again, and the next agent that meets it is asked.
       const settlement = (await rules()).find((r) => r.path === "settled/package-manager")!
       expect((await asOwner(server.baseUrl, `/v1/rules/${settlement.id}/block`, {})).status).toBe(200)
       expect((await conflicts())[0]).toMatchObject({ state: "open", asker: null, settlement: null })
       await context(other, b, "install once more")
-      expect((await other.toolAttempt(b, "command", "pnpm install")).given).toBe([R("rules/tools/use-npm", NPM), R("rules/tools/use-pnpm", PNPM), ask].join("\n"))
+      expect((await attemptOf(other)(b, "command", "pnpm install")).given).toBe([R("rules/tools/use-npm", NPM), R("rules/tools/use-pnpm", PNPM), ask].join("\n"))
 
       // The owner settles it without any agent: the answer is a settlement rule of the owner's own, in force at once.
       expect((await asOwner(server.baseUrl, `/v1/conflicts/${marked.id}/settle`, { text: "Use npm here.", holds: "rules/tools/use-npm" })).body).toMatchObject({ ok: true })
       const byOwner = (await conflicts())[0]!
       expect(byOwner).toMatchObject({ state: "settled" })
       await context(own, a, "install a last time")
-      expect(await own.toolAttempt(a, "command", "npm install")).toEqual({ held: false, given: [R(byOwner.settlement!, "Use npm here."), R("rules/tools/use-npm", NPM)].join("\n") })
+      expect(await attemptOf(own)(a, "command", "npm install")).toEqual({ held: false, given: [R(byOwner.settlement!, "Use npm here."), R("rules/tools/use-npm", NPM)].join("\n") })
 
       // No model session was started for any of it.
       expect(own.portRuns()).toEqual([])

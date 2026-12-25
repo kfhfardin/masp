@@ -51,11 +51,12 @@ it("I106: a task gives its rules in the fixed order with no search, a rule is fo
   // The space's rules first, then every space's, each by its path: three as text, the rest as paths.
   const byTask = await ask({ path: "rules", task: "release" })
   expect(byTask.body).toMatchObject({ kind: "task", rules: [{ path: "rules/release/a-owner", text: "The owner authorizes every release." }, { path: "rules/release/b-changelog" }, { path: "rules/all-release/c-notes" }], rule_paths: ["rules/all-release/d-tag", "rules/all-release/e-dry"] })
-  // The same task under `skills`: the rules, the first section that is for it (in the skill's own order) as text, and
-  // the other one as a path.
-  const forTask = await ask({ path: "skills", task: "release" })
-  expect(forTask.body).toMatchObject({ kind: "task", rules: [{ path: "rules/release/a-owner" }, { path: "rules/release/b-changelog" }, { path: "rules/all-release/c-notes" }], section: { path: "skills/i106-release/cutting-it", text: expect.stringContaining("clean main") }, sections: [{ path: "skills/i106-release/announcing-it" }] })
-  expect(forTask.body.section!.text).not.toContain("Deprecate")
+  // With the rules, the first section that is for the task (in the skill's own order) as text, and the skill as a card.
+  expect(byTask.body).toMatchObject({ section: { path: "skills/i106-release/cutting-it", text: expect.stringContaining("clean main") }, skills: [{ path: "skills/i106-release" }] })
+  expect(byTask.body.section!.text).not.toContain("Deprecate")
+  // The same task stated again in the same context: what it holds is named, not given again (§8.1).
+  const again = await ask({ path: "skills", task: "release" })
+  expect(again.body).toMatchObject({ kind: "task", rules: [{ path: "rules/all-release/d-tag" }, { path: "rules/all-release/e-dry" }], rule_paths: ["rules/release/a-owner", "rules/release/b-changelog", "rules/all-release/c-notes"], section: { path: "skills/i106-release/announcing-it" } })
   // A rule by its wording; the same question gives the same answer every time.
   const first = JSON.stringify((await ask({ path: "rules", query: "may I force push a shared branch?" })).body)
   expect(JSON.parse(first)).toMatchObject({ kind: "search", rules: [{ path: "rules/git/no-force-push" }] })
@@ -137,7 +138,8 @@ it("I106: the `task` input is in the tool every host lists, the branches answer 
     expect(Object.keys((tool.inputSchema as { properties: Record<string, unknown> }).properties)).toEqual(expect.arrayContaining(["path", "query", "task"]))
     expect(tool.description).toContain("The `rules` branch holds the rules for each case and the `skills` branch how things are done here")
     const call = await client.callTool({ name: "masp_tool_find", arguments: { path: "rules", task: "release", agent_id: codex.agent, agent_token: await sessionToken(base(), codex.agent) } }) as { structuredContent: Answer }
-    expect(call.structuredContent).toMatchObject({ kind: "task", rules: [{ path: "rules/release/a-owner" }, { path: "rules/release/b-changelog" }, { path: "rules/all-release/c-notes" }] })
+    // This context already holds those rules, so they come by path (§8.1).
+    expect(call.structuredContent).toMatchObject({ kind: "task", rule_paths: expect.arrayContaining(["rules/release/a-owner", "rules/release/b-changelog", "rules/all-release/c-notes"]) })
   } finally { await client.close() }
   const out = (() => { try { return execFileSync(process.execPath, [CLI, "doctor", "--server", base()], { env: { ...process.env, MASP_DATA_DIR: server.dataDir }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }) } catch (e) { return String((e as { stdout?: string }).stdout ?? "") } })()
   expect(out).toContain("rules and skills: search by words only; the embedding for search by meaning is not installed")

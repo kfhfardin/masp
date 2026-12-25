@@ -136,14 +136,16 @@ export class ConnectorFind {
   // installed. It is the one step of a lookup that waits; the lookup itself reads only this database.
   async meaningOf(req: FindRequest): Promise<Float32Array | undefined> {
     const branch = (req.path ?? "").replace(/^\/+|\/+$/g, "").split("/")[0]
-    if (!req.query || !this.library?.vectorOf || (branch !== "rules" && branch !== "skills")) return undefined
-    return this.library.vectorOf(req.keywords?.length ? `${req.query} (${req.keywords.join(", ")})` : req.query).catch(() => undefined)
+    // A task is asked like a search, by its sentence, whatever the path.
+    const sentence = req.task ?? (branch === "rules" || branch === "skills" ? req.query : undefined)
+    if (!sentence || !this.library?.vectorOf) return undefined
+    return this.library.vectorOf(req.keywords?.length ? `${sentence} (${req.keywords.join(", ")})` : sentence).catch(() => undefined)
   }
 
   find(agent: AgentRow, req: FindRequest & { vector?: Float32Array | undefined }): FindAnswer | { error: string; hint: string } | LibraryAnswer {
     const path = (req.path ?? "").replace(/^\/+|\/+$/g, "")
     const branch = path.split("/")[0]
-    if (this.library && (branch === "rules" || branch === "skills" || (path === "" && req.task))) return this.library.find(agent, req)
+    if (this.library && (branch === "rules" || branch === "skills" || req.task)) return this.library.find(agent, req)
     const listings = this.ranked(this.listings(agent))
     const limit = Math.min(20, Math.max(1, req.limit ?? 5))
     const parts = path === "" ? [] : path.split("/")

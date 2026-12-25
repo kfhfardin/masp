@@ -53,10 +53,16 @@ it("reads one section with the rules it cites as text, and as a path once the co
   expect(find("skills/release/npm")).toMatchObject({ kind: "section", section: { text: expect.stringContaining("Three steps.") }, siblings: [{ path: "skills/release/npm/before-you-tag" }, { path: "skills/release/npm/publishing" }] })
 })
 
-it("answers a task with its rules and the section that is for it, with no search", () => {
+it("answers a task stated in one sentence with its rules, the section declared for it and its skills as cards", () => {
   const { find } = setup()
-  expect(find("skills", { task: "release" })).toMatchObject({ kind: "task", task: "release", rules: [{ path: "rules/release/no-retag" }, { path: "rules/release/owner-authorizes" }], section: { path: "skills/release/npm/before-you-tag" }, sections: [] })
-  expect(find("skills", { task: "migrate" })).toMatchObject({ kind: "task", rules: [], sections: [] })
+  const task = find("skills", { task: "Releasing the package to npm", keywords: ["publish", "dry run"] })
+  expect(task).toMatchObject({ kind: "task", task: "Releasing the package to npm", rules: [{ path: "rules/release/no-retag" }, { path: "rules/release/owner-authorizes" }], rule_paths: [], section: { path: "skills/release/npm/before-you-tag" } })
+  expect(task.kind === "task" && task.skills).toEqual([{ path: "skills/release/npm", line: "About release-npm.", parts: expect.arrayContaining(["skills/release/npm/publishing"]) }])
+  // The place does not matter, and a rule the context holds is named, not given again.
+  expect(find("rules", { task: "Releasing the package to npm" }, ["rules/release/no-retag"])).toMatchObject({ kind: "task", rules: [{ path: "rules/release/owner-authorizes" }], rule_paths: ["rules/release/no-retag"], section: { path: "skills/release/npm/before-you-tag" } })
+  // A task nothing is for: no rules, no section, no cards.
+  const none = find("skills", { task: "migrate the database" })
+  expect(none).toEqual({ kind: "task", task: "migrate the database", rules: [], rule_paths: [], skills: [] })
 })
 
 it("gives a search's best section as text only when it clearly leads, and narrows to one idea when asked to", () => {

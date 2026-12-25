@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
-import { REGISTRY_CONDITIONS, type AgentUsage, type UsageConditions } from "@masp/shared"
+import { REGISTRY_CONDITIONS, TASK_STEP, TOOLS_CONTRACT, type AgentUsage, type UsageConditions } from "@masp/shared"
 import { authHeaders, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
 import { find, keys, manifest, ruleFile, skillFile, texts, upload, type Entry, type Who } from "../helpers/library.js"
@@ -19,8 +19,9 @@ const counted = async () => new Map((await owner<AgentUsage>(`/v1/agents/${agent
 
 beforeAll(async () => {
   server = await startServer()
-  // A session whose tool list has `task`: only such a session is told of the registry when its context starts.
-  const id = (await post(base(), { ...registerBody({ platform: "claude-code", host_session_id: "i121-session", handle: "@claude-i121" }), directory: SPACE, host_created_at: Date.now(), host_updated_at: Date.now(), tools_contract: 3 })).json.agent_id as string
+  // A session with the current tool list: only a session whose list has `task` is told of the registry when its context
+  // starts, and only one whose `task` is a sentence is asked for one.
+  const id = (await post(base(), { ...registerBody({ platform: "claude-code", host_session_id: "i121-session", handle: "@claude-i121" }), directory: SPACE, host_created_at: Date.now(), host_updated_at: Date.now(), tools_contract: TOOLS_CONTRACT })).json.agent_id as string
   agent = { base: base(), platform: "claude-code", agent: id }
   expect((await upload(agent, [
     rule("secrets/never-in-messages", "when: always", "Never put a credential in a message."),
@@ -74,6 +75,14 @@ it("I121: what the registry adds to a context is counted under its own condition
   expect(c.get("skill_read")).toMatchObject({ requests: 3 })
   expect(c.get("skill_cite")).toEqual({ condition: "skill_cite", requests: 1, tokens: tokens("A release tag is the version in package.json.") })
   expect(c.get("rule_always")).toMatchObject({ requests: 2 })
+  // The new context's first action comes before any task was stated: the one task line. Then the task is stated, once.
+  await texts(agent, { stated: true })
+  await find(agent, { task: "cut the release", keywords: ["tag", "publish"] })
+  expect((await texts(agent, { stated: true })).body).toMatchObject({ stated: true })
+  c = await counted()
+  expect(c.get("task_nudge")).toEqual({ condition: "task_nudge", requests: 1, tokens: tokens(TASK_STEP) })
+  expect(c.get("task_find")).toMatchObject({ requests: 1 })
+  expect(c.get("task_find")!.tokens).toBeGreaterThan(20)
   expect([...c.keys()].sort()).toEqual([...REGISTRY_CONDITIONS].sort())
 
   // The owner's report shows each condition, and only the owner reads it.

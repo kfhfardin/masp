@@ -1,10 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { expect, it } from "vitest"
+import { TASK_CALL } from "@masp/shared"
 import { harnesses, type HostSession, type Rig } from "../harness/index.js"
 import { get, startServer, waitFor } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
-import { ruleFile, skillFile } from "../helpers/library.js"
+import { attemptOf, ruleFile, skillFile } from "../helpers/library.js"
 
 // LLD 17 §6.3 to §6.5 on every host (I113, approved by the owner on 2026-12-24): rules reach an Agent when their case
 // comes up and bind as constraints and verifications, and no Agent is given them all (D7, D16). The files are in the
@@ -31,6 +32,7 @@ function seedRules(project: string): void {
 
 for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rules reach an agent when their case comes up, as constraints and verifications, and never all of them`, async () => {
   const rig: Rig = await h.open()
+  const attempt = attemptOf(rig)
   const server = await startServer()
   try {
     seedRules(rig.projectA)
@@ -51,7 +53,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rule
     const rules = async () => (await asOwner(server.baseUrl, "/v1/rules")).body.rules as Listed[]
     await waitFor(async () => (await rules()).length === BULK + 9, 60_000, "every rule file catalogued")
     expect((await rules()).every((r) => r.confirmed_revision === null && r.proposal)).toBe(true)
-    expect((await rig.toolAttempt(s, "command", "git tag v1.2.3")).given).toBe("")
+    expect((await attempt(s, "command", "git tag v1.2.3")).given).toBe("")
     for (const r of await rules()) expect((await asOwner(server.baseUrl, `/v1/rules/${r.id}/confirm`, {})).status).toBe(200)
 
     // A new context: only the rules that apply to everything, and one line counting the rest.
@@ -59,7 +61,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rule
     const block = h.activeHookDelivery ? await seen(compacted) : await seen(await rig.prompt(s, "after the compaction"))
     expect(block).toContain("- rules/always/no-credentials (No credentials in messages): Never put a credential in a message, a field or a commit.")
     expect(block).toContain("- rules/always/ask-before-delete (Ask before deleting): Ask your user before you delete anything")
-    expect(block).toContain(`${BULK + 7} more rules apply to specific cases. MASP gives you each one when its case comes up. Before you plan a task, get its rules: masp_tool_find {path: "rules", task: "<task>"}`)
+    expect(block).toContain(`${BULK + 7} more rules apply to specific cases. MASP gives you each one when its case comes up. ${TASK_CALL}`)
     expect(block).not.toContain("The text of bulk rule")
     expect(block).not.toContain("A release tag is the version")
     expect(block).toContain("MASP rules are the boundaries this MainSpace's owner has set")
@@ -68,13 +70,13 @@ for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rule
 
     // The case comes up: the rule's text at the tail, once in this context. A command nothing applies to gets nothing.
     await rig.prompt(s, "tag the release")
-    const tagged = await rig.toolAttempt(s, "command", "git tag v1.2.3")
+    const tagged = await attempt(s, "command", "git tag v1.2.3")
     expect(tagged).toEqual({ held: false, given: "[MASP rule] rules/release/tag-check: A release tag is the version in package.json, with a leading v." })
-    expect((await rig.toolAttempt(s, "command", "git tag v1.2.4")).given).toBe("")
-    expect(await rig.toolAttempt(s, "command", "ls -la")).toEqual({ held: false, given: "" })
+    expect((await attempt(s, "command", "git tag v1.2.4")).given).toBe("")
+    expect(await attempt(s, "command", "ls -la")).toEqual({ held: false, given: "" })
 
     // Several rules for one command: the narrower pattern first, three as text, the fourth named by its path.
-    const deployed = (await rig.toolAttempt(s, "command", "deploy-tool prod eu-west")).given
+    const deployed = (await attempt(s, "command", "deploy-tool prod eu-west")).given
     expect(deployed.split("\n")).toEqual([
       "[MASP rule] rules/deploy/a-prod-eu: In prod EU, deploy one zone at a time.",
       "[MASP rule] rules/deploy/b-prod: In prod, deploy only from the main branch.",
@@ -97,9 +99,9 @@ for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rule
 
     // `enforce: once`: the first matching call is refused with the rule as the reason; the second runs.
     await rig.prompt(s, "publish it")
-    const refused = await rig.toolAttempt(s, "command", "npm publish --tag next")
+    const refused = await attempt(s, "command", "npm publish --tag next")
     expect(refused).toEqual({ held: true, given: "[MASP rule] rules/release/owner-authorizes: Every release needs the owner's separate authorization." })
-    expect(await rig.toolAttempt(s, "command", "npm publish --tag next")).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "command", "npm publish --tag next")).toEqual({ held: false, given: "" })
 
     // When a task arrives, the rules whose words it says.
     expect(await seen(await rig.prompt(s, "now plan the database migration for the orders table"))).toContain("[MASP rule] rules/data/migrations: Every database migration has a tested way back.")
@@ -111,7 +113,7 @@ for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rule
     // After a compaction nothing of it is in the context any more: the rule and the cited rule's text come again.
     await rig.compact(s)
     await rig.prompt(s, "tag the next release")
-    expect((await rig.toolAttempt(s, "command", "git tag v1.3.0")).given).toBe("[MASP rule] rules/release/tag-check: A release tag is the version in package.json, with a leading v.")
+    expect((await attempt(s, "command", "git tag v1.3.0")).given).toBe("[MASP rule] rules/release/tag-check: A release tag is the version in package.json, with a leading v.")
     const reread = await rig.callTool(s, "masp_tool_find", { path: "skills/release-npm/before-you-tag" }) as { section: { rules: { path: string; text: string }[] } }
     expect(reread.section.rules).toEqual([{ path: "rules/release/owner-authorizes", title: "The owner authorizes every release", text: "Every release needs the owner's separate authorization." }])
 

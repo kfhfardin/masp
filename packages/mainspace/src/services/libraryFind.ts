@@ -4,19 +4,21 @@ import type { LibraryService, RuleInForce } from "./library.js"
 import type { LibraryEmbed } from "./libraryEmbed.js"
 import { queryWords } from "./libraryParse.js"
 
-// LLD 17 §8: what `masp_tool_find` answers on the `rules` and `skills` branches. Three routes, cheapest first: a key (a
-// task), a path, then a search. Everything is read from the current revisions at the moment of the call (§9.5), and the
-// same entries and the same question always give the same answer.
+// LLD 17 §8: what `masp_tool_find` answers on the `rules` and `skills` branches. Three routes, cheapest first: a task,
+// a path, then a search. Everything is read from the current revisions at the moment of the call (§9.5), and the same
+// entries and the same question always give the same answer.
 
 export type Named = { path: string; line: string; count?: number }
 export type RuleText = { path: string; title: string; text: string }
 export type SectionText = { path: string; title: string; text: string; rules: RuleText[]; rule_paths: string[]; cites: string[] }
+// A skill as a task's answer shows it: its path, its description and the sections of it that matched the task.
+export type Card = { path: string; line: string; parts: string[] }
 
 export type FindAnswer =
   | { kind: "rule"; rule: RuleText }
   | { kind: "section"; section: SectionText; parent: string; siblings: Named[] }
   | { kind: "list"; path: string; items: Named[]; more: number }
-  | { kind: "task"; task: string; rules: RuleText[]; rule_paths: string[]; section?: SectionText; sections: Named[] }
+  | { kind: "task"; task: string; rules: RuleText[]; rule_paths: string[]; section?: SectionText; skills: Card[] }
   | { kind: "search"; confident: boolean; section?: SectionText; rules: RuleText[]; paths: Named[]; ideas: Named[]; hint?: string }
   | { kind: "none"; path: string }
 
@@ -48,6 +50,14 @@ const CANDIDATES = 10
 const BESIDE_TEXT = 4
 const CHOOSE = "Candidates, best first, each with a line about it. Read the one that fits: masp_tool_find {path}."
 const ASK = " If none fits, search again with `keywords`: 4 to 8 words the section you want would hold (the usual names, likely command, setting or error names, synonyms of your words)."
+// §8.1, per task: the skills a task's answer shows, the sections each card names, and the length of a card's line.
+// Measured (§14.1, S5 sixth part): from five cards of a skill's description and its matching headings, an agent picks
+// the right skill 98% and 87% of the time; with every skill listed in its host, 92% and 78%.
+const TASK_SKILLS = 5
+const CARD_PARTS = 3
+const CARD_LINE = 240
+const cut = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 3).trimEnd()}...` : text)
+type Hit = { path: string; summary: string; entry_id: string; score: number }
 
 // The two channels in one order (§8.2): each list's scores are brought to the same scale, the word channel by its best
 // score and the meaning channel between its best and its last, and the two are added with equal weight. An entry only
@@ -82,8 +92,9 @@ export class LibraryFind {
     const path = group ? group[1]! : asked
     const range: Range | undefined = group ? [group[2]!, group[3]!] : undefined
     const branch = path.split("/")[0]
+    if (input.task) return this.task(spaceKey, input, seen)
     if (branch === "rules") return this.rules(spaceKey, path, input, range, asked)
-    if (branch === "skills") return input.task ? this.task(spaceKey, input.task, seen) : input.query ? this.search(spaceKey, path, input, seen, range) : this.skills(spaceKey, path, seen, range, asked)
+    if (branch === "skills") return input.query ? this.search(spaceKey, path, input, seen, range) : this.skills(spaceKey, path, seen, range, asked)
     return { kind: "none", path: asked }
   }
 
@@ -120,30 +131,29 @@ export class LibraryFind {
 
   private rules(spaceKey: string, path: string, input: FindInput, range: Range | undefined, asked: string): FindAnswer {
     const all = this.library.rulesFor(spaceKey)
-    if (input.task) {
-      const matched = all.filter((r) => r.when && r.when !== "always" && r.when.tasks?.includes(input.task!))
-      return { kind: "task", task: input.task, rules: matched.slice(0, REGISTRY_LIMITS.rulesPerAction).map((r) => this.ruleText(r)), rule_paths: matched.slice(REGISTRY_LIMITS.rulesPerAction).map((r) => r.path), sections: [] }
-    }
     if (input.query) {
-      const said = queryWords(input.query, input.keywords)
-      const scored = all.filter((r) => under(r.path, path)).map((rule) => {
-        const title = words(`${rule.path} ${rule.title}`), body = words(rule.text)
-        let score = 0
-        for (const w of said) score += (title.has(w) ? 4 : 0) + (body.has(w) ? 1 : 0)
-        return { rule, score }
-      }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score || (a.rule.path < b.rule.path ? -1 : 1))
-      const near = input.vector && this.embed ? this.embed.nearestRules(spaceKey, input.vector, CHANNEL_TOP) : []
-      if (near.length) {
-        const byPath = new Map(all.filter((r) => under(r.path, path)).map((r) => [r.path, r]))
-        const both = blend(scored.slice(0, CHANNEL_TOP).map((s) => ({ path: s.rule.path, score: s.score })), near.filter((n) => byPath.has(n.path)).map((n) => ({ path: n.path, score: n.score }))).map((f) => byPath.get(f.path)!)
-        return { kind: "search", confident: both.length > 0, rules: both.slice(0, REGISTRY_LIMITS.rulesPerAction).map((r) => this.ruleText(r)), paths: both.slice(REGISTRY_LIMITS.rulesPerAction, REGISTRY_LIMITS.rulesPerAction + 5).map((r) => ({ path: r.path, line: r.title })), ideas: [] }
-      }
-      return { kind: "search", confident: scored.length > 0, rules: scored.slice(0, REGISTRY_LIMITS.rulesPerAction).map((s) => this.ruleText(s.rule)), paths: scored.slice(REGISTRY_LIMITS.rulesPerAction, REGISTRY_LIMITS.rulesPerAction + 5).map((s) => ({ path: s.rule.path, line: s.rule.title })), ideas: [] }
+      const order = this.ruleOrder(spaceKey, all.filter((r) => under(r.path, path)), queryWords(input.query, input.keywords), input.vector)
+      return { kind: "search", confident: order.length > 0, rules: order.slice(0, REGISTRY_LIMITS.rulesPerAction).map((r) => this.ruleText(r)), paths: order.slice(REGISTRY_LIMITS.rulesPerAction, REGISTRY_LIMITS.rulesPerAction + 5).map((r) => ({ path: r.path, line: r.title })), ideas: [] }
     }
     const exact = range ? undefined : all.find((r) => r.path === path)
     if (exact) return { kind: "rule", rule: this.ruleText(exact) }
     const { items, more } = this.children(path, all.map((r) => ({ path: r.path, line: r.title })), range)
     return items.length ? { kind: "list", path: asked, items, more } : { kind: "none", path: asked }
+  }
+
+  // The rules a sentence's words find, best first: a word in a rule's path or title counts four, in its text one; with
+  // the embedding, that order and the rules' meaning blended (§8.2).
+  private ruleOrder(spaceKey: string, rules: RuleInForce[], said: string[], vector: Float32Array | undefined): RuleInForce[] {
+    const scored = rules.map((rule) => {
+      const title = words(`${rule.path} ${rule.title}`), body = words(rule.text)
+      let score = 0
+      for (const w of said) score += (title.has(w) ? 4 : 0) + (body.has(w) ? 1 : 0)
+      return { rule, score }
+    }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score || (a.rule.path < b.rule.path ? -1 : 1))
+    const byPath = new Map(rules.map((r) => [r.path, r]))
+    const near = vector && this.embed ? this.embed.nearestRules(spaceKey, vector, CHANNEL_TOP).filter((n) => byPath.has(n.path)) : []
+    if (!near.length) return scored.map((s) => s.rule)
+    return blend(scored.slice(0, CHANNEL_TOP).map((s) => ({ path: s.rule.path, score: s.score })), near.map((n) => ({ path: n.path, score: n.score }))).map((f) => byPath.get(f.path)!)
   }
 
   // A section as it is served: its text, the rules it cites as text unless this context already holds them, and the
@@ -170,11 +180,15 @@ export class LibraryFind {
   private skillEntries(spaceKey: string): { path: string; line: string }[] {
     const line = new Map<string, string>()
     const own = this.library.skillsFor(spaceKey).map((skill) => {
-      const description = this.repo.getSkillRevision(skill.current_revision!)!.description
+      const description = this.descriptionOf(skill)
       line.set(skill.id, description)
       return { path: `skills/${skill.path}`, line: description }
     })
     return [...own, ...this.library.alsoPlaces(spaceKey).map((p) => ({ path: `skills/${p.path}`, line: line.get(p.skill.id) ?? "" }))]
+  }
+
+  private descriptionOf(skill: { current_revision: string | null }): string {
+    return this.repo.getSkillRevision(skill.current_revision!)!.description
   }
 
   private skills(spaceKey: string, path: string, seen: Seen, range: Range | undefined, asked: string): FindAnswer {
@@ -191,40 +205,39 @@ export class LibraryFind {
     return items.length ? { kind: "list", path: asked, items, more } : { kind: "none", path: asked }
   }
 
-  // The key route (§8.1): name the task and get its rules and the section that is for it, with no search.
-  private task(spaceKey: string, task: string, seen: Seen): FindAnswer {
-    const rules = this.rules(spaceKey, "rules", { path: "rules", task }, undefined, "rules")
-    const sections = this.library.keyTable(spaceKey).sections.filter((s) => !s.derived && s.keys.tasks?.includes(task))
-    const first = sections[0] && this.section(spaceKey, sections[0].path, seen)
-    return { kind: "task", task, rules: rules.kind === "task" ? rules.rules : [], rule_paths: rules.kind === "task" ? rules.rule_paths : [], ...(first ? { section: first } : {}), sections: sections.slice(first ? 1 : 0).map((s) => ({ path: s.path, line: "" })) }
+  // The task route (§8.1, owner 2026-12-25): an Agent states each new task once, in one sentence, and is given what it
+  // needs for it, unasked for the rest of that task. A rule or a section is for the task when a task it names is in
+  // the sentence or the keywords (`release` in "cut the release", `migrate` in "a migration"); a rule also when the
+  // sentence's words find it. The answer: three of those rules as text and the rest by path, a rule this context
+  // holds by its path only (as a section's citations are given, §7.4); the text of the first section declared for the
+  // task, unless this context read it; and five skills as cards, in the order of a search, each with the sections of it
+  // that matched.
+  private task(spaceKey: string, input: FindInput, seen: Seen): FindAnswer {
+    const task = input.task!, said = queryWords(task, input.keywords)
+    const names = (tasks: readonly string[] | undefined) => (tasks ?? []).some((t) => { const stem = t.replace(/e$/, ""); return said.some((w) => w.startsWith(stem)) })
+    const all = this.library.rulesFor(spaceKey)
+    const keyed = all.filter((r) => r.when && r.when !== "always" && names(r.when.tasks))
+    const matched = [...keyed, ...this.ruleOrder(spaceKey, all, said, input.vector)].filter((r, i, list) => list.indexOf(r) === i)
+    const rules = matched.filter((r) => !seen.rules.has(r.path)), held = matched.filter((r) => seen.rules.has(r.path)).map((r) => r.path)
+    const declared = this.library.keyTable(spaceKey).sections.find((s) => !s.derived && !seen.sections.has(s.path) && names(s.keys.tasks))
+    const section = declared && this.section(spaceKey, declared.path, seen)
+    const skills = new Map(this.library.skillsFor(spaceKey).map((s) => [s.id, s]))
+    const cards = new Map<string, Card>()
+    for (const hit of this.rank(spaceKey, "skills", { ...input, query: task }).sections) {
+      const skill = skills.get(hit.entry_id)
+      const card = cards.get(hit.entry_id) ?? (skill && cards.size < TASK_SKILLS ? { path: `skills/${skill.path}`, line: cut(this.descriptionOf(skill), CARD_LINE), parts: [] } : undefined)
+      if (!card) continue
+      if (card.parts.length < CARD_PARTS && hit.path !== card.path) card.parts.push(hit.path)
+      cards.set(hit.entry_id, card)
+    }
+    return { kind: "task", task, rules: rules.slice(0, REGISTRY_LIMITS.rulesPerAction).map((r) => this.ruleText(r)), rule_paths: [...held, ...rules.slice(REGISTRY_LIMITS.rulesPerAction).map((r) => r.path)].slice(0, REGISTRY_LIMITS.rulePathsPerAction), ...(section ? { section } : {}), skills: [...cards.values()] }
   }
 
-  // The search route (§8.2, §8.3). The word channel searches by the sentence's words and the caller's keywords; the
-  // meaning channel, when the embedding is installed, by the vector of both. The best section's text comes back only
-  // when the two channels name the same first and it clearly leads, or, with one channel alone, that channel's own
-  // lead is clear; otherwise no text: the ideas the candidates fall under and ten candidates for the caller to choose
-  // from, each with its small context. A search inside an idea
-  // looks at that branch only, and finds a skill that names the idea as another of its own.
+  // The search route (§8.2, §8.3). The best section's text comes back only when the two channels name the same first
+  // and it clearly leads, or, with one channel alone, that channel's own lead is clear; otherwise no text: the ideas
+  // the candidates fall under and ten candidates for the caller to choose from, each with its small context.
   private search(spaceKey: string, path: string, input: FindInput, seen: Seen, range?: Range): FindAnswer {
-    const query = input.query!, vector = input.vector
-    const also = new Map<string, string[]>()
-    for (const place of path === "skills" ? [] : this.library.alsoPlaces(spaceKey)) also.set(place.skill.id, [...(also.get(place.skill.id) ?? []), `skills/${place.path}`])
-    const inRange = (at: string) => { if (!range) return true; const name = at.slice(path.length + 1).split("/")[0] ?? ""; return name >= range[0] && name <= range[1] }
-    const inScope = (hit: { path: string; entry_id: string }) => (under(hit.path, path) && inRange(hit.path)) || (also.get(hit.entry_id) ?? []).some((place) => under(place, path) && inRange(place))
-    const hits = this.library.searchLexical(spaceKey, query, path === "skills" && !range ? 100 : 400, input.keywords).filter(inScope)
-    // bm25 is better the lower it is: turned over, so a higher score is a better match in both channels.
-    const lexical = hits.filter((h) => h.kind === "section").slice(0, CHANNEL_TOP).map((h) => ({ path: h.path, summary: h.summary, entry_id: h.entry_id, score: -h.score }))
-    // The meaning channel looks at the sections of the skills most like the question and of the skills the words found
-    // (§8.2: skills first, then sections), in the same scope.
-    let meaning: { path: string; summary: string; entry_id: string; score: number }[] = []
-    if (vector && this.embed) {
-      const gone = this.library.goneSkills()
-      const skills = new Set(this.embed.nearestSkills(spaceKey, vector).filter((s) => !gone.has(s.entry_id) && inScope(s)).slice(0, 20).map((s) => s.entry_id))
-      for (const hit of lexical) skills.add(hit.entry_id)
-      meaning = this.embed.nearestSections([...skills], vector, 400).filter(inScope).slice(0, CHANNEL_TOP)
-    }
-    const blended = meaning.length ? blend(lexical, meaning) : []
-    const sections: { path: string; summary: string }[] = meaning.length ? blended : lexical
+    const { lexical, meaning, blended, sections } = this.rank(spaceKey, path, input, range)
     const best = sections[0]
     if (!best) return { kind: "search", confident: false, rules: [], paths: [], ideas: [] }
     const wordsSure = !!lexical[0] && (!lexical[1] || lexical[0].score >= lexical[1].score * CONFIDENT_LEAD)
@@ -238,5 +251,30 @@ export class LibraryFind {
     // The ideas the best candidates fall under (§8.3), not those of every weak match.
     if (!section) for (const hit of sections.slice(0, 5)) { const idea = hit.path.split("/").slice(0, 2).join("/"); ideas.set(idea, (ideas.get(idea) ?? 0) + 1) }
     return { kind: "search", confident: !!section, ...(section ? { section } : {}), rules: [], paths: rest, ideas: [...ideas].map(([p, count]) => ({ path: p, line: "", count })), ...(section ? {} : { hint: CHOOSE + (input.asks && !input.keywords?.length ? ASK : "") }) }
+  }
+
+  // The sections under a place in the two channels' order (§8.2). The word channel searches by the sentence's words
+  // and the caller's keywords; the meaning channel, when the embedding is installed, by the vector of both. A search
+  // inside an idea looks at that branch only, and finds a skill that names the idea as another of its own.
+  private rank(spaceKey: string, path: string, input: FindInput, range?: Range): { lexical: Hit[]; meaning: Hit[]; blended: (Hit & { blended: number })[]; sections: Hit[] } {
+    const query = input.query!, vector = input.vector
+    const also = new Map<string, string[]>()
+    for (const place of path === "skills" ? [] : this.library.alsoPlaces(spaceKey)) also.set(place.skill.id, [...(also.get(place.skill.id) ?? []), `skills/${place.path}`])
+    const inRange = (at: string) => { if (!range) return true; const name = at.slice(path.length + 1).split("/")[0] ?? ""; return name >= range[0] && name <= range[1] }
+    const inScope = (hit: { path: string; entry_id: string }) => (under(hit.path, path) && inRange(hit.path)) || (also.get(hit.entry_id) ?? []).some((place) => under(place, path) && inRange(place))
+    const hits = this.library.searchLexical(spaceKey, query, path === "skills" && !range ? 100 : 400, input.keywords).filter(inScope)
+    // bm25 is better the lower it is: turned over, so a higher score is a better match in both channels.
+    const lexical = hits.filter((h) => h.kind === "section").slice(0, CHANNEL_TOP).map((h) => ({ path: h.path, summary: h.summary, entry_id: h.entry_id, score: -h.score }))
+    // The meaning channel looks at the sections of the skills most like the question and of the skills the words found
+    // (§8.2: skills first, then sections), in the same scope.
+    let meaning: Hit[] = []
+    if (vector && this.embed) {
+      const gone = this.library.goneSkills()
+      const skills = new Set(this.embed.nearestSkills(spaceKey, vector).filter((s) => !gone.has(s.entry_id) && inScope(s)).slice(0, 20).map((s) => s.entry_id))
+      for (const hit of lexical) skills.add(hit.entry_id)
+      meaning = this.embed.nearestSections([...skills], vector, 400).filter(inScope).slice(0, CHANNEL_TOP)
+    }
+    const blended = meaning.length ? blend(lexical, meaning) : []
+    return { lexical, meaning, blended, sections: meaning.length ? blended : lexical }
   }
 }

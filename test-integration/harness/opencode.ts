@@ -311,7 +311,7 @@ return await tools.masp.masp_whoami({});` } }] }, "Took the step."], true)
     const text = (m: { content: unknown }) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? (m.content as { text?: unknown }[]).map((p) => typeof p.text === "string" ? p.text : "").join("\n") : ""
     const after = body.messages.slice(at + 1)
     // What MASP steered in: each message from its first MASP line on (an injected section is several lines).
-    const mine = (l: string) => /^\[MASP (rule|skill)\]/.test(l) || /^\[MASP\] (More rules apply|Before you finish|Also verify|Your change to|rules\/)/.test(l)
+    const mine = (l: string) => /^\[MASP (rule|skill)\]/.test(l) || /^\[MASP\] (More rules apply|Before you finish|Also verify|Your change to|rules\/|At the start of a new task)/.test(l)
     // On this host the step starts with a prompt of the harness's own; what MASP added to that prompt is part of the step.
     const prompted = text(body.messages[at]!).split("\n").filter(mine).join("\n")
     const given = [prompted, ...after.filter((m) => m.role !== "tool").map((m) => { const lines = text(m).split("\n"); const from = lines.findIndex(mine); return from < 0 ? "" : lines.slice(from).join("\n").trim() })].filter(Boolean)

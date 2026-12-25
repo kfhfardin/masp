@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { isAbsolute, join, relative, resolve } from "node:path"
 import {
-  REGISTRY_LIMITS, checkAction, checkPrompt, checkTurnEnd, conflictLine, renderCheck, renderVerify, ruleWriteLine, skillNotCurrentLine, stepKindOf,
+  REGISTRY_LIMITS, TASK_STEP, checkAction, checkPrompt, checkTurnEnd, conflictLine, renderCheck, renderVerify, ruleWriteLine, skillNotCurrentLine, stepKindOf,
   type CatalogueEntry, type CatalogueResult, type CheckTexts, type CheckTextsRequest, type KeyTable, type ManifestLine, type RegistryAction, type RuleKeyEntry, type SectionKeyEntry,
 } from "@masp/shared"
 import { PROJECT_SKILL_ROOTS, RULES_ROOT, USER_SKILL_ROOTS, manifestOf, projectDirs, readLibrary, type FoundEntry } from "./library.js"
@@ -38,6 +38,8 @@ export type CheckRecord = {
   pre?: string | undefined
   // The conflicts whose line this context was given.
   conflicts?: string[] | undefined
+  // MainSpace was asked whether this context stated a task (§8.1): once, at its first edit or command.
+  tasked?: boolean | undefined
   // The counts MainSpace was last told.
   sent?: { run: number; found: number; late: number; skipped: number } | undefined
 }
@@ -224,7 +226,8 @@ export class LibraryHooks {
   }
 
   // Before a tool call (§6.4, §6.5, §7.5 to §7.7). `canHold` is false where the host cannot refuse the call (a check that
-  // runs after it): then everything is handed over and nothing is held back.
+  // runs after it): then everything is handed over and nothing is held back. At a context's first edit or command it
+  // also asks, once, whether the context stated a task (§8.1), and gives TASK_STEP when it had not.
   async before(key: string, agentID: string, dir: string, call: ToolCall, canHold = true): Promise<CheckOutcome> {
     if (stepKindOf(call.name) === "masp") return NOTHING
     const record = this.record(key)
@@ -259,13 +262,15 @@ export class LibraryHooks {
     // A required section this context was already held back for: acted on again, read or not.
     const again = table.sections.filter((s) => s.required && record.held.includes(s.path) && !record.missed.includes(s.path) && !sections.some((x) => x.path === s.path) && actions.some((a) => checkAction({ ...table, rules: [], sections: [s] }, a, { rules: new Set(), sections: new Set() }).sections.length))
     const notes = record.notes
-    if (!rules.length && !sections.length && !named.length && !ruleWrites.length && !again.length && !notes.length) { this.deps.state.set(key, record); return NOTHING }
+    const askTask = !record.tasked && (call.write || call.command !== undefined)
+    if (!rules.length && !sections.length && !named.length && !ruleWrites.length && !again.length && !notes.length && !askTask) { this.deps.state.set(key, record); return NOTHING }
 
     const updating = skills.length > 0 && rules.length > 0
     const holdRules = canHold ? rules.filter((r) => (r.enforce || updating) && !record.held.includes(r.path)) : []
     let holdSections = canHold ? sections.filter((s) => s.required && !s.derived && !record.held.includes(s.path)) : []
-    const asked = rules.length || sections.length || again.length
+    const asked = rules.length || sections.length || again.length || askTask
     const texts = asked ? await this.deps.client.checkTexts(agentID, {
+      ...(askTask ? { stated: true as const } : {}),
       ...(rules.length ? { rules: rules.map((r) => r.path) } : {}),
       ...(sections.some((s) => s.inject && !s.derived) ? { inject: sections.filter((s) => s.inject && !s.derived).map((s) => s.path) } : {}),
       ...(sections.some((s) => !(s.inject && !s.derived)) ? { sections: sections.filter((s) => !(s.inject && !s.derived)).map((s) => s.path) } : {}),
@@ -283,11 +288,11 @@ export class LibraryHooks {
     record.missed.push(...again.map((s) => s.path))
 
     const told = met.filter((c) => texts.conflicts?.[c.id])
-    const lines = [renderCheck({ rules, rulePaths: named, moreRules: more, sections, hold: false }, texts.texts), ...told.map((c) => conflictLine("rules", c.a, c.b, texts.conflicts![c.id]!.asker)), ...ruleWrites.map(ruleWriteLine), ...notes].filter(Boolean)
+    const lines = [renderCheck({ rules, rulePaths: named, moreRules: more, sections, hold: false }, texts.texts), ...told.map((c) => conflictLine("rules", c.a, c.b, texts.conflicts![c.id]!.asker)), ...ruleWrites.map(ruleWriteLine), ...notes, texts.stated === false ? TASK_STEP : ""].filter(Boolean)
     const delivered = rules.filter((r) => texts.texts[r.path]).map((r) => r.path)
     const hold = canHold && (holdRules.some((r) => texts.texts[r.path]) || holdSections.length > 0 || ruleWrites.length > 0)
     this.deps.state.set(key, {
-      ...record, notes: [], found: record.found + (lines.length ? 1 : 0), conflicts: [...(record.conflicts ?? []), ...told.map((c) => c.id)],
+      ...record, notes: [], found: record.found + (lines.length ? 1 : 0), conflicts: [...(record.conflicts ?? []), ...told.map((c) => c.id)], tasked: record.tasked || askTask,
       rules: [...record.rules, ...delivered], turn: [...record.turn, ...delivered], pointed: [...record.pointed, ...sections.map((s) => s.path)],
       held: [...record.held, ...(hold ? [...holdRules.map((r) => r.path), ...holdSections.map((s) => s.path), ...ruleWrites.map((p) => `rulefile:${p}`), ...(updating ? skills.map((s) => `update:${s}`) : [])] : [])],
     })
