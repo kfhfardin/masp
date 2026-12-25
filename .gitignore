@@ -8,3 +8,7 @@ dist/
 coverage/
 .vitest/
 *.tgz
+
+# Model weights are never committed: `masp embed install` fetches them into the data directory (LLD 17 §8.5).
+*.onnx
+*.safetensors

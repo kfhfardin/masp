@@ -52,6 +52,8 @@ export interface AppDeps {
   // LLD 17: the registry of rules and skills; absent in callers that do not serve it.
   library?: LibraryService | undefined
   libraryCheck?: LibraryCheck | undefined
+  // How rules and skills are searched now: by words, or by words and meaning when the embedding is installed.
+  librarySearch?: (() => "words" | "meaning") | undefined
   // LLD 15 §9: the global secrets; absent in callers that do not serve them.
   globalSecrets?: GlobalSecretService | undefined
   // LLD 15 §8.1: MASP_SHARE_NOTICE=off stops the user's local notice of shares.
@@ -76,7 +78,7 @@ const hostnameOf = (host: string | undefined): string => {
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ port, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, library, libraryCheck, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
+export function createApp({ port, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, library, libraryCheck, librarySearch, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
@@ -225,8 +227,8 @@ export function createApp({ port, board, registry, discovery, dispatch, subspace
   app.route("/v1/directory", directoryRoutes(discovery, auth))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
-  // LLD 17 §8.5: no embedding is installed by this build, so search runs on words alone, and `doctor` says so.
-  app.route("/healthz", healthRoutes(registry, version, library ? () => "words" : undefined))
+  // LLD 17 §8.5: search runs on words alone until the owner installs the embedding (`masp embed install`); `doctor` says which.
+  app.route("/healthz", healthRoutes(registry, version, library ? librarySearch ?? (() => "words") : undefined))
   if (mcp) app.route("/mcp", mcp)
   app.route("/", uiRoutes())
 

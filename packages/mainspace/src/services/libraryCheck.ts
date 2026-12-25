@@ -3,6 +3,7 @@ import type { AgentRow, Repository } from "../db/repository.js"
 import type { FindRequest } from "./find.js"
 import type { LibraryService } from "./library.js"
 import type { FindAnswer, LibraryFind } from "./libraryFind.js"
+import type { LibraryEmbed } from "./libraryEmbed.js"
 
 // LLD 17 §10: what a context holds. The check runs in the adapter, on keys alone; MainSpace is asked only at a match,
 // for the texts the hook will hand over. That request is the delivery, so MainSpace knows which rules a context was
@@ -132,11 +133,16 @@ export class LibraryCheck {
 
   // What masp_tool_find answers under `rules` and `skills` for one Agent, as its context stands; what it serves as text
   // is then in that context.
-  find(agent: AgentRow, request: FindRequest & { task?: string | undefined }): FindAnswer | { error: string; hint: string } {
+  // §8.5: the question's own vector, made before the lookup when the embedding is installed; nothing otherwise.
+  private embed: LibraryEmbed | undefined
+  useEmbed(embed: LibraryEmbed): void { this.embed = embed; this.finder.useEmbed(embed) }
+  async vectorOf(query: string): Promise<Float32Array | undefined> { return this.embed?.query(query) }
+
+  find(agent: AgentRow, request: FindRequest & { task?: string | undefined; vector?: Float32Array | undefined }): FindAnswer | { error: string; hint: string } {
     const spaceKey = spaceOf(agent.directory).key
     const held = this.held(agent.id)
     const path = (request.path ?? "").replace(/^\/+|\/+$/g, "") || "skills"
-    const answer = this.finder.find(spaceKey, { path, task: request.task, query: request.query }, held)
+    const answer = this.finder.find(spaceKey, { path, task: request.task, query: request.query, vector: request.vector }, held)
     if (answer.kind === "none") return { error: "NOT_FOUND", hint: `Nothing at ${answer.path}. List what exists with masp_tool_find {path: "rules"} or {path: "skills"}, or search: {path: "skills", query: "<your task in one sentence>"}.` }
     const section = answer.kind === "section" || answer.kind === "task" || answer.kind === "search" ? answer.section : undefined
     const rules = answer.kind === "rule" ? [answer.rule] : answer.kind === "task" || answer.kind === "search" ? [...answer.rules, ...(section?.rules ?? [])] : section?.rules ?? []

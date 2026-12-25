@@ -69,7 +69,7 @@ export function connectorsRoutes(catalog: ConnectorService, auth: AuthService, c
     if (!parsed.success) return c.json({ error: "VALIDATION", issues: parsed.error.issues }, 400)
     const actor = catalog.actorOf(port ? port.agentID : bound!.actor.agentID)
     if (!actor || actor.kind !== "agent" || (bound && actor.agent.platform !== bound.platform)) return c.json({ error: "FORBIDDEN" }, 403)
-    const answer = finder.find(actor.agent, parsed.data)
+    const answer = finder.find(actor.agent, { ...parsed.data, vector: await finder.meaningOf(parsed.data) })
     return "error" in answer ? c.json(answer, 404) : c.json(answer)
   })
 

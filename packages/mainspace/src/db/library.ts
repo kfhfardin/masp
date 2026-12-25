@@ -114,6 +114,11 @@ export interface CiteRow {
 
 export interface FtsRow { kind: "skill" | "section"; entry_id: string; revision_id: string; section: string; path: string; title: string; keywords: string; summary: string; body: string }
 
+// LLD 17 §8.5: the semantic channel's index. One vector for each skill, section and rule under one model, as raw
+// 32-bit floats; `path`, `title` and `summary` are kept beside it so a hit needs no second read.
+export interface VectorRow { kind: "skill" | "section" | "rule"; entry_id: string; revision_id: string; section: string; model: string; path: string; title: string; summary: string; vector: Uint8Array }
+export interface VectorHit { kind: "skill" | "section" | "rule"; entry_id: string; section: string; path: string; title: string; summary: string; vector: Uint8Array }
+export interface VectorText { kind: "skill" | "section" | "rule"; entry_id: string; revision_id: string; section: string; path: string; title: string; summary: string; text: string }
 export interface FtsHit { kind: "skill" | "section"; entry_id: string; section: string; path: string; title: string; summary: string; score: number }
 
 // One copy of an entry on one host: the text it holds, by the hash its adapter computed, and the revision that text is
@@ -214,6 +219,12 @@ export interface LibraryRepository {
   insertFts(rows: FtsRow[]): void
   // Lexical search over the current revisions of the skills one space can use, best first.
   searchFts(spaceKey: string, match: string, limit: number): FtsHit[]
+  // The semantic channel (§8.5). Vectors are only ever added.
+  textsWithoutVector(model: string, limit: number): VectorText[]
+  insertVectors(rows: VectorRow[]): void
+  skillVectors(spaceKey: string, model: string): VectorHit[]
+  sectionVectors(skillIDs: string[], model: string): VectorHit[]
+  ruleVectors(spaceKey: string, model: string): VectorHit[]
   findSource(kind: SourceRow["kind"], entryID: string, platform: string, path: string): SourceRow | undefined
   sourceWithHash(kind: SourceRow["kind"], entryID: string, hash: string): SourceRow | undefined
   upsertSource(row: SourceRow): void
