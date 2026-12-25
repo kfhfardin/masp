@@ -1724,11 +1724,14 @@ export class SqliteRepository implements Repository {
   // LLD 17 §8.5: what has no vector under one model yet, of the current revisions of active skills and of the rules in
   // force. A row is only ever added; those of earlier revisions stay and are left out by the joins below.
   textsWithoutVector(model: string, limit: number): VectorText[] {
-    const skills = this.db.prepare(`SELECT f.kind AS kind, f.entry_id AS entry_id, f.revision_id AS revision_id, f.section AS section, f.path AS path, f.title AS title, f.summary AS summary, f.keywords AS keywords
-      FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id
+    const skills = this.db.prepare(`SELECT f.kind AS kind, f.entry_id AS entry_id, f.revision_id AS revision_id, f.section AS section, f.path AS path, f.title AS title, f.summary AS summary, f.keywords AS keywords, f.body AS body, s.name AS skill, r.description AS description
+      FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id JOIN skill_revision r ON r.id = f.revision_id
       WHERE s.state = 'active' AND NOT EXISTS (SELECT 1 FROM registry_vector v WHERE v.kind = f.kind AND v.revision_id = f.revision_id AND v.section = f.section AND v.model = ?)
-      LIMIT ?`).all(model, limit) as (Omit<VectorText, "text"> & { keywords: string })[]
-    const out: VectorText[] = skills.map(({ keywords, ...row }) => ({ ...row, text: [row.path, row.title, row.summary, keywords].filter(Boolean).join("\n") }))
+      LIMIT ?`).all(model, limit) as (Omit<VectorText, "text" | "context"> & { keywords: string; body: string; skill: string; description: string })[]
+    const out: VectorText[] = skills.map(({ keywords, body, skill, description, ...row }) => ({
+      ...row, text: [row.path, row.title, row.summary, keywords].filter(Boolean).join("\n"),
+      context: `${skill}: ${description}\n${row.kind === "skill" ? "" : `${row.section.split("/").join(" > ") || row.title}\n`}${body}`.slice(0, 1400),
+    }))
     if (out.length >= limit) return out
     const rules = this.db.prepare(`SELECT r.id AS entry_id, r.confirmed_revision AS revision_id, r.path AS path, rev.title AS title, rev.body AS body
       FROM rule r JOIN rule_revision rev ON rev.id = r.confirmed_revision

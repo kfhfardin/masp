@@ -1,4 +1,4 @@
-import { REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, conflictLine, renderRegistryStart, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen, type UsageCondition } from "@masp/shared"
+import { KEYWORDS_TOOLS_CONTRACT, REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, conflictLine, renderRegistryStart, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen, type UsageCondition } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { FindRequest } from "./find.js"
 import type { LibraryService } from "./library.js"
@@ -142,7 +142,7 @@ export class LibraryCheck {
     const spaceKey = spaceOf(agent.directory).key
     const held = this.held(agent.id)
     const path = (request.path ?? "").replace(/^\/+|\/+$/g, "") || "skills"
-    const answer = this.finder.find(spaceKey, { path, task: request.task, query: request.query, vector: request.vector }, held)
+    const answer = this.finder.find(spaceKey, { path, task: request.task, query: request.query, keywords: request.keywords, vector: request.vector, asks: (agent.tools_contract ?? 0) >= KEYWORDS_TOOLS_CONTRACT }, held)
     if (answer.kind === "none") return { error: "NOT_FOUND", hint: `Nothing at ${answer.path}. List what exists with masp_tool_find {path: "rules"} or {path: "skills"}, or search: {path: "skills", query: "<your task in one sentence>"}.` }
     const section = answer.kind === "section" || answer.kind === "task" || answer.kind === "search" ? answer.section : undefined
     const rules = answer.kind === "rule" ? [answer.rule] : answer.kind === "task" || answer.kind === "search" ? [...answer.rules, ...(section?.rules ?? [])] : section?.rules ?? []

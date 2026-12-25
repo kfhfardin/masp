@@ -3,7 +3,7 @@ import { sha256hex } from "../crypto.js"
 import type { ConflictRow, CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, SkillRevisionRow, SkillRow, SkillSectionRow } from "../db/library.js"
 import type { Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
-import { cutSections, normalizeText, parseRuleFile, parseSkillFile, slugOf, textOverlap, type DerivedKeys, type Section, queryWords } from "./libraryParse.js"
+import { cutSections, normalizeText, parseRuleFile, parseSkillFile, slugOf, textOverlap, type DerivedKeys, type Section, queryWords, linkedFile } from "./libraryParse.js"
 
 // §9.2: how long one Agent is the asker of a conflict before the next Agent that meets it asks, and how much two rules'
 // texts have to share to be marked as a possible conflict.
@@ -440,7 +440,10 @@ export class LibraryService {
       // very revision current (§7.7); until then the current one stays.
       const failed = current && !source.allow_loosening ? this.regression(skill, current, masp, body, sections) : []
       const loosens = failed.length ? failed.join("; ") : null
-      const self: Self = { id: skill.id, path: place, sections: paths, files: new Set(files.map((file) => file.path)) }
+      const self: Self = { id: skill.id, path: place, sections: paths, files: new Set(["SKILL.md", ...files.map((file) => file.path)]) }
+      // A link is read from the folder of the file that holds it; skills also write it from the skill's root, so that
+      // is where it leads when nothing is at the first place and a file is at the second (§7.4).
+      const fileOf = (from: string, target: string) => { const near = linkedFile(from, target); return self.files.has(near) || !self.files.has(target) ? near : target }
       const cites: CiteRow[] = []
       const cite = (section: string, kind: CiteRow["to_kind"], path: string) => {
         if (cites.some((c) => c.from_section === section && c.to_kind === kind && c.to_path === path)) return
@@ -448,7 +451,7 @@ export class LibraryService {
         cites.push({ from_kind: "skill", from_revision: revision.id, from_section: section, to_kind: kind, to_path: path, to_id: to, state: to ? "resolved" : "waiting" })
       }
       for (const rule of masp.update ?? []) cite("", "rule", rule.slice("rule:".length))
-      for (const s of sections) for (const c of s.cites) cite(s.path, c.kind, c.path)
+      for (const s of sections) for (const c of s.cites) cite(s.path, c.kind, c.kind === "file" ? fileOf(s.file, c.path) : c.path)
       const missing = cites.filter((c) => c.state === "waiting").map((c) => `${c.to_kind}:${c.to_path}`)
       const waits = missing.length ? `it cites what MASP does not hold yet: ${[...new Set(missing)].join(", ")}` : null
       this.repo.insertSkillRevision({ ...revision, state: loosens ? "failed" : "waiting", regression: loosens ?? waits })
@@ -726,8 +729,8 @@ export class LibraryService {
   // The lexical channel of search (§8.2): the words of the query, any of them, ranked by BM25 with the path and the
   // title weighing most. Words every text has ("the", "of") are not searched by: they would rank by chance.
   // The same entries and the same query always give the same order.
-  searchLexical(spaceKey: string, query: string, limit = 10): FtsHit[] {
-    const words = queryWords(query)
+  searchLexical(spaceKey: string, query: string, limit = 10, keywords: readonly string[] = []): FtsHit[] {
+    const words = queryWords(query, keywords)
     if (!words.length) return []
     const gone = this.gone()
     return this.repo.searchFts(spaceKey, words.map((w) => `"${w}"`).join(" OR "), limit).filter((hit) => !gone.has(hit.entry_id))

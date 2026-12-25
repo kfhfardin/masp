@@ -118,7 +118,9 @@ export interface FtsRow { kind: "skill" | "section"; entry_id: string; revision_
 // 32-bit floats; `path`, `title` and `summary` are kept beside it so a hit needs no second read.
 export interface VectorRow { kind: "skill" | "section" | "rule"; entry_id: string; revision_id: string; section: string; model: string; path: string; title: string; summary: string; vector: Uint8Array }
 export interface VectorHit { kind: "skill" | "section" | "rule"; entry_id: string; section: string; path: string; title: string; summary: string; vector: Uint8Array }
-export interface VectorText { kind: "skill" | "section" | "rule"; entry_id: string; revision_id: string; section: string; path: string; title: string; summary: string; text: string }
+// `text` is the entry's short form (path, title, first sentence, keywords); `context`, where there is one, is its
+// own text under the name and description of its skill and its headings.
+export interface VectorText { kind: "skill" | "section" | "rule"; entry_id: string; revision_id: string; section: string; path: string; title: string; summary: string; text: string; context?: string }
 export interface FtsHit { kind: "skill" | "section"; entry_id: string; section: string; path: string; title: string; summary: string; score: number }
 
 // One copy of an entry on one host: the text it holds, by the hash its adapter computed, and the revision that text is

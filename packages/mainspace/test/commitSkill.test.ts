@@ -3,6 +3,7 @@ import { LOCAL_PRINCIPAL_ID } from "@masp/shared"
 import { SqliteRepository } from "../src/db/sqlite.js"
 import { Ledger } from "../src/services/ledger.js"
 import { LibraryService, type SkillOutcome } from "../src/services/library.js"
+import { linkedFile } from "../src/services/libraryParse.js"
 
 // LibraryService.commitSkill (LLD 17 §7.4, §7.7, §9.3, §9.5): a skill folder becomes one revision, all of it or none.
 function setup() {
@@ -150,4 +151,24 @@ it("lets a skill that cites an update rule be changed, as long as it keeps citin
   ok(library.commitSkill({ ...app, text: skill(first, update), files }))
   expect(library.commitSkill({ ...app, text: skill(first + " Then tag.", update), files })).toMatchObject({ outcome: "current" })
   expect(library.readSection("c:/app", "skills/release/npm/publishing")?.section.text).toContain("Then tag.")
+})
+
+it("reads a link in a reference file from that file's own folder", () => {
+  const { library } = setup()
+  const text = "---\nname: iam\ndescription: IAM.\n---\n# IAM\nSee [policies](references/policies.md).\n"
+  const policies = { path: "references/policies.md", text: "# Policies\nSee [pitfalls](pitfalls.md), [the same](./pitfalls.md) and [deep](more/notes.md). Back to [the skill](../SKILL.md), [from the root](references/more/notes.md), [by the host's name](${CLAUDE_SKILL_DIR}/references/pitfalls.md) and [not a path](${OTHER_DIR}/x.md).\n" }
+  const folder = [policies, { path: "references/pitfalls.md", text: "# Pitfalls\nMind the null check.\n" }, { path: "references/more/notes.md", text: "# Notes\nSee [pitfalls](../pitfalls.md).\n" }]
+  expect(ok(library.commitSkill({ ...app, text, files: folder }))).toMatchObject({ outcome: "current" })
+  // Written from the skill's root in a file of a sub-folder: where nothing is beside the file, the root is what it means.
+  const rooted = ok(library.commitSkill({ ...app, text: text.replace("name: iam", "name: iam-rooted"), files: [{ path: "references/policies.md", text: "# Policies\nSee [pitfalls](pitfalls.md) and [notes](references/more/notes.md).\n" }, { path: "pitfalls.md", text: "# Pitfalls\nAt the root.\n" }, { path: "references/more/notes.md", text: "# Notes\n" }] }))
+  expect(rooted).toMatchObject({ outcome: "current" })
+  // A file that is nowhere is still reported, by the path the link means.
+  const lost = ok(library.commitSkill({ ...app, text: text.replace("name: iam", "name: iam-two"), files: [policies, { path: "references/more/notes.md", text: "# Notes\n" }] }))
+  expect(lost.outcome).toBe("waiting")
+  expect((lost as { reason: string }).reason).toContain("file:references/pitfalls.md")
+  expect((lost as { reason: string }).reason).not.toContain("OTHER_DIR")
+  expect(linkedFile("references/a.md", "b.md")).toBe("references/b.md")
+  expect(linkedFile("SKILL.md", "references/b.md")).toBe("references/b.md")
+  expect(linkedFile("references/deep/a.md", "../../SKILL.md")).toBe("SKILL.md")
+  expect(linkedFile("references/a.md", "../../outside.md")).toBe("../../outside.md")
 })

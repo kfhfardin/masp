@@ -204,8 +204,9 @@ export function findCitations(markdown: string): FoundCitation[] {
     const prose = line.replace(/`[^`]*`/g, "")
     for (const m of prose.matchAll(/\]\(masp:(rule|skill)\/([a-z0-9][a-z0-9._/-]*)\)/g)) add(m[1] as "rule" | "skill", m[2]!)
     for (const m of prose.matchAll(/\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)/g)) {
-      const target = m[1]!
-      if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("/") || target.startsWith("\\")) continue
+      // A host's name for the skill's own folder means its root; any other placeholder is not a path MASP can follow.
+      const target = m[1]!.replace(/^\$\{CLAUDE_SKILL_DIR\}\//, "")
+      if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("/") || target.startsWith("\\") || target.includes("${")) continue
       add("file", target.replace(/^\.\//, ""))
     }
   }
