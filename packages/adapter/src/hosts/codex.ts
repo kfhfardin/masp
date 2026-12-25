@@ -145,7 +145,9 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
     const command = args.map(posix).join(" "), commandWindows = "& " + args.map(quote).join(" ")
     // LLD 16 §19: PostToolUse is the hook inside a turn. Codex waits for it on every tool call, and it does one thing: asks
     // whether the thread is owed a hand-in. It runs only once its user has trusted it, like the others.
-    for (const event of ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "Interrupt", "PostToolUse"]) {
+    // LLD 17 §10: PreToolUse is the check of rules and skills before a tool call. It is a new MASP command, so it joins the
+    // one approval group (`masp-adapter approve-hooks`); until its user says yes the check runs in PostToolUse instead.
+    for (const event of ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd", "Interrupt", "PostToolUse", "PreToolUse"]) {
       const value = table(parseConfig(result).hooks)[event]
       if (value !== undefined && !Array.isArray(value)) throw new Error("Invalid Codex hook group")
       const groups = ((value ?? []) as unknown[]).flatMap(raw => {
@@ -154,7 +156,7 @@ export function patchCodex(source: string, options: HostConfigOptions, hooks: bo
         const kept = group.hooks.filter(h => table(h).command !== command && table(h).commandWindows !== commandWindows)
         return kept.length ? [{ ...group, hooks: kept }] : []
       })
-      if (!options.remove) groups.push({ hooks: [{ type: "command", command, commandWindows, statusMessage: event === "PostToolUse" ? "MASP hand-in" : "MASP thread context", timeout: ["SessionEnd", "Interrupt"].includes(event) ? 3 : event === "PostToolUse" ? 5 : 15 }] })
+      if (!options.remove) groups.push({ hooks: [{ type: "command", command, commandWindows, statusMessage: event === "PostToolUse" ? "MASP hand-in" : event === "PreToolUse" ? "MASP rules and skills" : "MASP thread context", timeout: ["SessionEnd", "Interrupt"].includes(event) ? 3 : event === "PostToolUse" || event === "PreToolUse" ? 5 : 15 }] })
       result = edit(result, ["hooks", event], groups.length ? groups : undefined)
     }
     return result

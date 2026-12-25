@@ -5,7 +5,7 @@ import type { StepReport } from "@masp/shared"
 import { newTexts, stepOf, type ToolEvent } from "./steps.js"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, reportSteps, reportStepsTake, type ContextMark, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome, CLIENT_TIMEOUT_MS, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
+import { LibraryHooks, checkDir, fileCheckState, home as userHomeDir, rebuildsContext, toolCallOf, ActivityReporter, CHECKPOINT_TEXT, PORT_SESSION_ENV, reportSteps, reportStepsTake, type ContextMark, ClaudeMeta, newestContext, readTail, FileStore, MainSpaceClient, RegistrationQueue, RosterClient, adapterHeaders, claudeConfigDir as claudeDir, maspDataDir, parseRoomApproval, parseTypedConfirmation, permissionsFor, roomApprovalLine, typedNotice, typedOutcome, CLIENT_TIMEOUT_MS, HOOK_CLIENT_TIMEOUT_MS } from "@masp/adapter-core"
 import { REQUIRES_USER_INTERACTION, TYPED_CONFIRMATION_NOTE, DEFAULT_SERVER } from "@masp/shared"
 import { ClaudeRequestBuilder } from "./builder.js"
 import { rewakeWait } from "./rewake.js"
@@ -66,6 +66,8 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     const queue = new RegistrationQueue({ client, store, log, retry: "next-drain" })
     const reporter = new ActivityReporter({ client, store, log })
     const builder = new ClaudeRequestBuilder(meta.hostVersion ?? "unknown")
+    // LLD 17 §4.4: the check of rules and skills, the same on every host. `MASP_LIBRARY=off` leaves it out.
+    const library = env.MASP_LIBRARY === "off" ? undefined : new LibraryHooks({ client: new MainSpaceClient(server, HOOK_CLIENT_TIMEOUT_MS, fetch, authHeaders), state: fileCheckState(checkDir(dir)), home: userHomeDir(env) })
 
     if (argv.includes("--backfill")) {
       await queue.drain(2_000)
@@ -129,6 +131,8 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       // LLD 16 §19: a session whose context told it its mark can be handed what another agent needs, inside this turn. The
       // text goes to standard error with exit code 2 (this hook is asyncRewake), and Claude Code shows it to the model.
       const rec = await store.getAgent((input as { agent_id?: string }).agent_id ?? input.session_id)
+      // LLD 17 §9.1: a write into a rules or skill folder is catalogued at once, as this Agent's own.
+      if (rec && library) { const done = input as unknown as ToolEvent; await library.after((input as { agent_id?: string }).agent_id ?? input.session_id, rec.agentID, input.cwd, toolCallOf(String(done.tool_name ?? ""), done.tool_input)).catch((e) => log.debug("catalogue after a write failed", e)) }
       if (rec && (rec.meta?.contextMark as ContextMark | undefined)?.midturn) {
         const handin = await reportStepsTake(server, authHeaders(rec.agentID), rec.agentID, report, 2_000)
         if (handin) { process.stderr.write(handin + String.fromCharCode(10)); process.exitCode = 2 }
@@ -147,6 +151,7 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       idle: client,
       // LLD 13 §7.2 step 4: needs the usage records (the budget counts what the Agent consumed), so it follows them.
       checkpoint: meta.usage?.enabled === false ? undefined : { client, context: (p) => newestContext(usageFromTranscript(readTail(p))) },
+      onStart: library ? async (sessionID, start) => { const rec = await store.getAgent(sessionID); if (rec) await library.start(sessionID, rec.agentID, start.cwd, rebuildsContext(start.source)) } : undefined,
     })
     // LLD 14 §4.6 (Q16): the human's typed confirmation. Exactly `masp allow <code>` or `masp deny <code>` is taken here,
     // relayed under this host's adapter credential and blocked, so it costs no model turn; `reason` is shown to the user only.
@@ -162,10 +167,19 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
     const prompt = input.hook_event_name === "UserPromptSubmit" ? (input as { prompt?: unknown }).prompt : undefined
     const owner = parseRoomApproval(prompt) ? await store.getAgent(input.session_id) : undefined
     const approvedLine = owner ? roomApprovalLine(await client.continueRooms(owner.agentID)) : undefined
-    const out = await dispatcher.handle(input)
+    let out = await dispatcher.handle(input)
     if (input.hook_event_name === "PreToolUse") {
       const tool = input as unknown as PreToolUseCall & { agent_id?: string }
-      if (!tool.tool_name?.startsWith(MASP_TOOL_PREFIX)) return
+      if (!tool.tool_name?.startsWith(MASP_TOOL_PREFIX)) {
+        // LLD 17 §4.4: the check before every tool call. A rule's text or a pointer to a skill section goes to the model with
+        // the call; a held-back call is refused once with it as the reason. The call itself is never rewritten.
+        const who = tool.agent_id ?? input.session_id
+        const bound = library && tool.tool_name ? await store.getAgent(who) : undefined
+        const check = bound ? await library!.before(who, bound.agentID, input.cwd, toolCallOf(tool.tool_name!, tool.tool_input)).catch(() => undefined) : undefined
+        if (check?.hold) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: check.text } }) + "\n")
+        else if (check?.text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: check.text } }) + "\n")
+        return
+      }
       // Bind to the host event's session/subagent, never to a model-supplied identity. This grants tool identity only;
       // `preToolUseDecision` says when Claude Code's own permission layer stays in force (LLD 10 §6).
       const rec = await store.getAgent(tool.agent_id ?? input.session_id)
@@ -186,8 +200,15 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
       return
     }
     await queue.idle(5_000)
+    // LLD 17: when a task arrives, the entries whose words it says; before a turn ends, what must be true of the work.
+    const self = library ? await store.getAgent(input.session_id) : undefined
+    const taskLines = self && input.hook_event_name === "UserPromptSubmit" && typeof prompt === "string" ? await library!.prompt(input.session_id, self.agentID, prompt).catch(() => "") : ""
+    if (self && input.hook_event_name === "Stop" && out?.reason !== CHECKPOINT_TEXT) {
+      const verify = await library!.end(input.session_id, self.agentID).catch(() => "")
+      if (verify) out = { ...out, decision: "block", reason: [out?.decision === "block" ? out.reason : undefined, verify].filter(Boolean).join("\n\n") }
+    }
     // The only stdout this script ever produces: documented hook JSON, on the events Claude Code reads it from.
-    const additional = [out?.additionalContext, approvedLine].filter(Boolean).join("\n\n")
+    const additional = [out?.additionalContext, approvedLine, taskLines].filter(Boolean).join("\n\n")
     if ((additional || out?.systemMessage) && (input.hook_event_name === "SessionStart" || input.hook_event_name === "UserPromptSubmit")) {
       // `systemMessage` is shown to the user only (LLD 13 §7.2); `additionalContext` reaches the model.
       const system = input.hook_event_name === "SessionStart" && out?.systemMessage ? { systemMessage: out.systemMessage } : approvedLine ? { systemMessage: approvedLine } : {}

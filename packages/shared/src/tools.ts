@@ -59,6 +59,18 @@ export const RosterView = z.object({
     // LLD 16 §19: this Agent's mark for what MASP hands into a running turn. Present when hand-ins are on; the block then
     // says what a hand-in looks like. Fixed per Agent, so the block never changes for it.
     midturn_mark: z.string().optional(),
+    // LLD 17 §6.3 and §8.4: what a new context is told of the registry of rules and skills, for a session whose
+    // masp_tool_find takes `task`: the rules that apply to everything (within the start budget) with how many more there
+    // are, the top of the skill tree, and at most eight skill lines. Read when a context starts, never refreshed in it.
+    registry: z.object({
+      rules: z.array(z.object({ path: z.string(), title: z.string(), text: z.string() })),
+      more_rules: z.number().int(),
+      skills: z.number().int(),
+      ideas: z.array(z.string()),
+      more_ideas: z.number().int(),
+      lines: z.array(z.object({ path: z.string(), line: z.string() })),
+      more_lines: z.number().int(),
+    }).optional(),
   }).optional(),
 })
 export type RosterView = z.infer<typeof RosterView>

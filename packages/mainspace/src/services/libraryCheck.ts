@@ -1,4 +1,4 @@
-import { REGISTRY_LIMITS, spaceOf, type CheckTexts, type CheckTextsRequest, type Seen } from "@masp/shared"
+import { REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { FindRequest } from "./find.js"
 import type { LibraryService } from "./library.js"
@@ -69,7 +69,25 @@ export class LibraryCheck {
       const skill = this.library.readSection(spaceKey, path)?.skill
       if (skill) this.count(() => { this.repo.bumpSkill(skill.id, "hinted") })
     }
-    return { texts, read }
+    // What the hook did with them, for the owner's counts.
+    for (const path of request.enforced ?? []) if (inForce.has(path)) this.count(() => { this.repo.bumpRule(inForce.get(path)!, "enforced") })
+    for (const path of request.verified ?? []) if (inForce.has(path)) this.count(() => { this.repo.bumpRule(inForce.get(path)!, "verified") })
+    for (const [paths, counter] of [[request.blocked ?? [], "required_blocks"], [request.missed ?? [], "misses"]] as const) {
+      for (const path of paths) {
+        if (counter === "misses" && held.sections.has(path)) { read.push(path); continue }
+        const skill = this.library.readSection(spaceKey, path)?.skill
+        if (skill) this.count(() => { this.repo.bumpSkill(skill.id, counter) })
+      }
+    }
+    return { texts, read: [...new Set(read)] }
+  }
+
+  // What a new context of this Agent is told of the registry, for a session whose tool list has `task`.
+  startFor(agentID: string): RegistryStart | undefined {
+    const agent = this.repo.getAgent(agentID)
+    if (!agent || (agent.tools_contract ?? 0) < REGISTRY_TOOLS_CONTRACT) return undefined
+    const start = this.library.startFor(spaceOf(agent.directory).key)
+    return start.rules.length || start.more_rules || start.skills ? start : undefined
   }
 
   private count(run: () => void): void {

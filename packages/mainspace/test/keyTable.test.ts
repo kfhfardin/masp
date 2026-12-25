@@ -74,3 +74,20 @@ it("stamps the table so it is fetched again only when something in it changed", 
   expect(library.keyTable("c:/app").version).toBe(one)
   expect(library.keyTable("c:/other").version).toBe(empty)
 })
+
+it("names each skill with its place in the tree and the update rules it cites, and tells a new context only what applies to everything", () => {
+  const { library, rule, skill } = setup()
+  rule("skills/check-first", "when:\n  updates: [\"skills/**\"]", "Check a skill before you change it.")
+  rule("secrets/never-in-messages", "when: always", "Never put a credential in a message.", "all")
+  rule("space/ask-first", "when: always", "Ask before you delete.")
+  rule("release/tag-check", "when:\n  commands: [\"git tag v*\"]", "A tag is the version.")
+  skill("release-npm", "# Release\nThree steps.", "masp:\n  path: release/npm\n  required: true\n  update: [\"rule:skills/check-first\"]\n")
+  skill("notes", "# Notes\nKeep them short.")
+  expect(library.keyTable("c:/app").skills).toEqual([{ name: "notes", path: "skills/notes", update: [] }, { name: "release-npm", path: "skills/release/npm", update: ["rules/skills/check-first"] }])
+  // A space's rule before a rule of every space; the rest is a count; the required skill is the one line.
+  expect(library.startFor("c:/app")).toEqual({
+    rules: [{ path: "rules/space/ask-first", title: "space/ask-first", text: "Ask before you delete." }, { path: "rules/secrets/never-in-messages", title: "secrets/never-in-messages", text: "Never put a credential in a message." }],
+    more_rules: 2, skills: 2, ideas: ["notes", "release"], more_ideas: 0, lines: [{ path: "skills/release/npm", line: "About release-npm." }], more_lines: 0,
+  })
+  expect(library.startFor("c:/elsewhere")).toMatchObject({ rules: [{ path: "rules/secrets/never-in-messages" }], more_rules: 0, skills: 0 })
+})

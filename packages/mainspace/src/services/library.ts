@@ -1,4 +1,4 @@
-import { ENTRY_PATH, ID_PREFIX, LOCAL_PRINCIPAL_ID, REGISTRY_LIMITS, uuidv7, type KeyTable, type RuleKeyEntry, type RuleKeys, type SectionKeyEntry, type SkillKeys, type SkillMasp } from "@masp/shared"
+import { ENTRY_PATH, ID_PREFIX, LOCAL_PRINCIPAL_ID, REGISTRY_LIMITS, uuidv7, type KeyTable, type RuleKeyEntry, type RuleKeys, type SectionKeyEntry, type SkillName, type RegistryStart, type SkillKeys, type SkillMasp } from "@masp/shared"
 import { sha256hex } from "../crypto.js"
 import type { ConflictRow, CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, SkillRevisionRow, SkillRow, SkillSectionRow } from "../db/library.js"
 import type { Repository } from "../db/repository.js"
@@ -403,10 +403,12 @@ export class LibraryService {
     const sections: SectionKeyEntry[] = []
     const derived: { entry: SectionKeyEntry; keys: DerivedKeys }[] = []
     const carriers = new Map<string, Set<string>>()
+    const skills: SkillName[] = []
     for (const skill of this.skillsFor(spaceKey)) {
       const revision = this.repo.getSkillRevision(skill.current_revision!)!
       const masp = JSON.parse(revision.front_matter) as SkillMasp
       const base = `skills/${skill.path}`
+      skills.push({ name: skill.name, path: base, update: (masp.update ?? []).map((u) => `rules/${u.slice("rule:".length)}`) })
       const entry = (path: string, keys: SkillKeys, more: Partial<SectionKeyEntry> = {}): SectionKeyEntry => ({ skill: skill.id, path, scope: skill.scope, keys, derived: false, required: false, inject: false, ...more })
       if (masp.when) sections.push(entry(base, masp.when, { required: masp.required === true }))
       for (const s of this.repo.skillSections(revision.id)) {
@@ -428,8 +430,34 @@ export class LibraryService {
       }
       if (Object.keys(kept).length) sections.push({ ...entry, keys: kept })
     }
-    const body = { rules, sections }
+    const body = { rules, sections, skills }
     return { version: sha256hex(JSON.stringify(body)).slice(0, 16), ...body }
+  }
+
+  // What a new context is told (§6.3, §8.4): the rules that apply to everything, a space's before every space's, within
+  // the start budget (about four characters a token), and how many rules there are besides; the top of the skill tree;
+  // and the skills marked required, at most eight.
+  startFor(spaceKey: string): RegistryStart {
+    const all = this.rulesFor(spaceKey)
+    const rules: RegistryStart["rules"] = []
+    let used = 0
+    for (const rule of all.filter((r) => r.when === "always")) {
+      const cost = Math.ceil((rule.path.length + rule.title.length + rule.text.length + 8) / 4)
+      if (used + cost > REGISTRY_LIMITS.startRulesTokens) continue
+      used += cost
+      rules.push({ path: rule.path, title: rule.title, text: rule.text })
+    }
+    const skills = this.skillsFor(spaceKey)
+    const ideas = [...new Set(skills.map((s) => s.path.split("/")[0]!))].sort()
+    const required = skills.filter((skill) => {
+      const revision = this.repo.getSkillRevision(skill.current_revision!)!
+      return (JSON.parse(revision.front_matter) as SkillMasp).required === true
+    })
+    return {
+      rules, more_rules: all.length - rules.length, skills: skills.length, ideas: ideas.slice(0, 5), more_ideas: Math.max(0, ideas.length - 5),
+      lines: required.slice(0, REGISTRY_LIMITS.startSkillLines).map((skill) => ({ path: `skills/${skill.path}`, line: this.repo.getSkillRevision(skill.current_revision!)!.description })),
+      more_lines: Math.max(0, required.length - REGISTRY_LIMITS.startSkillLines),
+    }
   }
 
   // The texts a check asked for, fetched at the moment of the match so a stale key never delivers a stale text (§9.5):

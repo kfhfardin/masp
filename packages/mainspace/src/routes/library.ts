@@ -60,7 +60,7 @@ export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth
     c.header("ETag", etag)
     c.header("Cache-Control", "no-cache")
     if (c.req.header("if-none-match") === etag) return c.body(null, 304)
-    return c.json({ version: table.version, [part]: table[part] })
+    return c.json({ version: table.version, [part]: table[part], ...(part === "sections" ? { skills: table.skills ?? [] } : {}) })
   }
   r.get("/rules", keys("rules"))
   r.get("/skills", keys("sections"))

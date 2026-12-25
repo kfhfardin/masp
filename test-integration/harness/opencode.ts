@@ -291,6 +291,27 @@ return await tools.masp.masp_whoami({});` } }] }, "Took the step."], true)
     await this.prompt(s, marker)
     await waitFor(async () => oc.modelRequests().slice(before).filter((b) => b.includes(marker)).length >= 2, 30000, "OpenCode turn with a step")
   }
+  // One real tool call in a real turn: the loopback model asks for `shell`, `write` or `read`, the host asks its permission
+  // step (where MASP's check runs) and the turn's next model request shows what happened: the tool's result, or the
+  // host's refusal, and whatever MASP steered into the turn.
+  async toolAttempt(s: HostSession, kind: "read" | "edit" | "command", target: string, content?: string): Promise<{ held: boolean; given: string }> {
+    const oc = await this.running()
+    await this.allowAllTools(s)
+    const marker = `attempt fixture ${Date.now()}${Math.random().toString(36).slice(2, 6)}`
+    const call = kind === "command" ? { name: "shell", args: { command: target } } : kind === "edit" ? { name: "write", args: { path: target, content: content ?? "" } } : { name: "read", args: { path: target } }
+    oc.script([marker], [{ tools: [call] }, "Took the step."], true)
+    const before = oc.modelRequests().length
+    await this.prompt(s, marker)
+    await waitFor(async () => oc.modelRequests().slice(before).filter((b) => b.includes(marker)).length >= 2, 30000, "OpenCode turn with a tool attempt")
+    await new Promise((r) => setTimeout(r, 500))
+    // The turn's own second request, right after the tool call: a later turn of the session repeats this one's history.
+    const body = JSON.parse(oc.modelRequests().slice(before).filter((b) => b.includes(marker))[1]!) as { messages: { role: string; content: unknown }[] }
+    const at = body.messages.findLastIndex((m) => m.role === "user" && JSON.stringify(m.content).includes(marker))
+    const text = (m: { content: unknown }) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? (m.content as { text?: unknown }[]).map((p) => typeof p.text === "string" ? p.text : "").join("\n") : ""
+    const after = body.messages.slice(at + 1)
+    const lines = after.filter((m) => m.role !== "tool").flatMap((m) => text(m).split("\n")).filter((l) => /^\[MASP (rule|skill)\]/.test(l) || /^\[MASP\] (More rules apply|Before you finish|Also verify|Your change to|rules\/)/.test(l))
+    return { held: after.some((m) => m.role === "tool" && text(m).includes("permission.rejected")), given: lines.join("\n") }
+  }
   // A real turn with its model request held open; the plugin steers what arrives into it, and the turn's next model
   // request holds what was steered.
   async midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string> {

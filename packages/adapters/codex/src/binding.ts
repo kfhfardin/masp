@@ -23,8 +23,9 @@ export async function inspectStore(value: unknown): Promise<Record<string, unkno
       const result = await call("hooks/list", { cwds: [store.home] }) as { data: { hooks: { command?: string; enabled: boolean; trustStatus: string; eventName?: string }[]; errors: unknown[] }[] }
       const all = result.data.flatMap(entry => entry.hooks).filter(h => h.command?.includes("codex-hook"))
       // LLD 16 §19: the hook inside a turn is wanted, not required: without it a hand-in waits for the turn's end.
-      const hooks = all.filter(h => h.eventName !== "postToolUse"), inTurn = all.filter(h => h.eventName === "postToolUse")
-      return { store: store.id, lifecycle: hooks.length >= 7 && hooks.every(h => h.enabled && h.trustStatus === "trusted") ? "trusted" : "awaiting_hook_trust", midturn: inTurn.length > 0 && inTurn.every(h => h.enabled && h.trustStatus === "trusted") ? "trusted" : "awaiting_hook_trust", nativeAcceptance: "requires_human_verification" }
+      // LLD 17 §10: the hook before a tool call is wanted too: without it the check runs right after each call.
+      const hooks = all.filter(h => h.eventName !== "postToolUse" && h.eventName !== "preToolUse"), inTurn = all.filter(h => h.eventName === "postToolUse"), before = all.filter(h => h.eventName === "preToolUse")
+      return { store: store.id, lifecycle: hooks.length >= 7 && hooks.every(h => h.enabled && h.trustStatus === "trusted") ? "trusted" : "awaiting_hook_trust", midturn: inTurn.length > 0 && inTurn.every(h => h.enabled && h.trustStatus === "trusted") ? "trusted" : "awaiting_hook_trust", check: before.length > 0 && before.every(h => h.enabled && h.trustStatus === "trusted") ? "trusted" : "awaiting_hook_trust", nativeAcceptance: "requires_human_verification" }
     })
   } catch { return { store: store.id, lifecycle: "metadata_unavailable", nativeAcceptance: "requires_human_verification" } }
 }

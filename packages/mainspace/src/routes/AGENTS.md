@@ -45,4 +45,4 @@ Integration only. Do not add unit tests for routes; propose an integration test 
 | `GET /overview` | the owner | Jobs, items and wakes of the last day and the 2% share: metadata only |
 | `GET /enabled` | anyone local | Whether the Port is on, for a host's idle wait |
 
-`mcp.ts`: a transport opened with a Port key is bound to that Port's thread (`auth.port`), needs no call token, and loses its session with the key. `connectors.ts`: `/find` and `/call` accept a Port key (read-only tools); `/share` does not. `roster.ts`: the per-Agent section gains `ports: true`, which adds the board line and the Port sentences to new contexts. `ui.ts`: the Ports panel reads `/v1/port/overview`.
+`mcp.ts`: a transport opened with a Port key is bound to that Port's thread (`auth.port`), needs no call token, and loses its session with the key. `connectors.ts`: `/find` and `/call` accept a Port key (read-only tools); `/share` does not. `roster.ts`: the per-Agent section gains `ports: true`, which adds the board line and the Port sentences to new contexts, and (LLD 17) `registry`, what a new context is told of the rules and skills. `ui.ts`: the Ports panel reads `/v1/port/overview`.

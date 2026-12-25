@@ -63,3 +63,12 @@ Unit tests in `test/`, one per core function, with an in-memory `AdapterStore`, 
 - `PORT_SESSION_ENV`, `PORT_KEY_ENV`, `PORT_KEY_FILE_ENV`, `PORT_AGENT_ENV`, `PORT_SESSION_TITLE`: how a host's MASP code knows it is inside a Port session.
 - `dispatch.ts`: the Port's notice (`PORT_NOTICE_REF`) goes to the model as MainSpace wrote it; a message a Port wrote is framed "via port". `roster.ts`: `BOARD_LINE` and `PORT_RULES`, for new contexts of a MainSpace with the Port on.
 - `roster.ts` `PORT_RULES` also tells every session the extreme ask (LLD 16 §7.6): `SEVERITY: extreme` with `to`, the agent's own decision, for one agent.
+
+## LLD 17: the check of rules and skills (`src/check.ts`, being built)
+
+- `LibraryHooks` is the check as every host's hooks run it, so the three hosts decide the same thing with the same words. A host says when and carries the answer its own way: `start` (a context starts: the start catalogue by manifest, then the keys asked for again; `fresh` clears the session's record), `prompt` (a task arrives, and a turn starts), `before` (a tool call: the rules as text, the pointers, and whether the call is held back once), `after` (a write into a rules or skill folder is catalogued at once as the Agent's own, and what MainSpace did not make current is owed to the model at its next step), `end` (the verifications, once per turn), `markChecked`/`takeChecked` (for a host whose hook before a call may not run yet).
+- `LibraryHooks.before` (**core**, `test/libraryBefore.test.ts`, with `prompt`, `end` and `table`) and `toolCallOf` (**core**, `test/toolCallOf.test.ts`, with `actionsOf`).
+- Matching is local, on the key table MainSpace gave (`table`: used as it is for 5 seconds, then asked for again with its stamp). MainSpace is asked for texts only at a match, and never when nothing applies. Nothing here stops work: with no keys or no MainSpace, nothing is added and the action runs.
+- `CheckState`: `fileCheckState(dir)` for a host that runs one process per event (one small file per session and one per Agent's keys, written whole), `memoryCheckState()` for a long-lived one. `MainSpaceClient` implements `LibraryClient` (`catalogueManifest`, `catalogueUpload`, `keyTable`, `checkTexts`); none throws.
+- `roster.ts`: the block gains the Rules part and the skill index (`renderRegistryStart`) and the one sentence about both (`REGISTRY_RULE`) when MainSpace's section carries `registry`.
+- `MASP_LIBRARY=off` in a host's environment leaves the check out.

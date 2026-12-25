@@ -22,7 +22,9 @@ async function main(): Promise<void> {
   for await (const chunk of process.stdin) { text += String(chunk); if (text.length > 2_000_000) throw new Error("HOOK_TOO_LARGE") }
   const input = JSON.parse(text) as { hook_event_name: string; session_id: string; agent_id?: string }
   // LLD 16 §19: inside a turn Codex waits for this hook on every tool call, so it does the one thing it is for and ends.
-  if (input.hook_event_name === "PostToolUse") { process.stdout.write(JSON.stringify(await adapter.handIn(input).catch(() => ({}))) + String.fromCharCode(10)); return }
+  if (input.hook_event_name === "PostToolUse") { process.stdout.write(JSON.stringify(await adapter.afterTool(input).catch(() => ({}))) + String.fromCharCode(10)); return }
+  // LLD 17 §4.4: the check before a tool call. Codex waits for it too, so it does that one thing and ends.
+  if (input.hook_event_name === "PreToolUse") { process.stdout.write(JSON.stringify(await adapter.check(input).catch(() => ({}))) + String.fromCharCode(10)); return }
   await adapter.drain()
   const output = await adapter.handle(input)
   process.stdout.write(JSON.stringify(output) + "\n")
