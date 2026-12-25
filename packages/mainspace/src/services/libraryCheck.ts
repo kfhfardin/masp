@@ -1,4 +1,4 @@
-import { REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen } from "@masp/shared"
+import { REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, conflictLine, renderRegistryStart, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen, type UsageCondition } from "@masp/shared"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { FindRequest } from "./find.js"
 import type { LibraryService } from "./library.js"
@@ -17,6 +17,12 @@ export type LibraryChild = { path: string; kind: "rules" | "skills"; summary: st
 
 export class LibraryCheck {
   private readonly contexts = new Map<string, Held>()
+  // LLD 17 §13: what MASP adds to a context is counted under its condition, in tokens of about four characters.
+  private counter: ((agentID: string, condition: UsageCondition, tokens: number) => void) | undefined
+  useCounter(count: NonNullable<LibraryCheck["counter"]>): void { this.counter = count }
+  private spent(agentID: string, condition: UsageCondition, text: string | number): void {
+    this.count(() => { this.counter?.(agentID, condition, typeof text === "number" ? text : Math.ceil(text.length / 4)) })
+  }
 
   constructor(private readonly library: LibraryService, private readonly finder: LibraryFind, private readonly repo: Repository) {}
 
@@ -33,6 +39,14 @@ export class LibraryCheck {
   // The Agent's context is new (a new session, a clear, a compaction): nothing handed over before is in it.
   started(agentID: string): void {
     this.contexts.delete(agentID)
+    // A new context is given the rules for everything and the skill index (§6.3, §8.4).
+    this.count(() => {
+      const start = this.startFor(agentID)
+      if (!start) return
+      const rules = renderRegistryStart({ ...start, skills: 0, lines: [], more_lines: 0 }).join("\n"), index = renderRegistryStart({ ...start, rules: [], more_rules: 0 }).join("\n")
+      if (rules) this.spent(agentID, "rule_always", rules)
+      if (index) this.spent(agentID, "skill_index", index)
+    })
   }
 
   seenOf(agentID: string): Seen {
@@ -56,6 +70,7 @@ export class LibraryCheck {
       if (texts[path] === undefined) continue
       held.rules.add(path)
       this.count(() => { this.repo.bumpRule(inForce.get(path)!, "delivered") })
+      this.spent(agentID, (request.enforced ?? []).includes(path) ? "rule_enforce" : "rule_trigger", `[MASP rule] ${path}: ${texts[path]}`)
     }
     const read: string[] = []
     for (const path of inject) {
@@ -63,12 +78,14 @@ export class LibraryCheck {
       held.sections.add(path)
       const skill = this.library.readSection(spaceKey, path)?.skill
       if (skill) this.count(() => { this.repo.bumpSkill(skill.id, "read") })
+      this.spent(agentID, "skill_read", `[MASP skill] ${path}:\n${texts[path]}`)
     }
     for (const path of (request.sections ?? []).slice(0, REGISTRY_LIMITS.textsPerRequest)) {
       if (held.sections.has(path)) { read.push(path); continue }
       const found = this.library.readSection(spaceKey, path)
       if (!found) continue
       this.count(() => { this.repo.bumpSkill(found.skill.id, "hinted") })
+      this.spent(agentID, (request.blocked ?? []).includes(path) ? "skill_block" : "skill_hint", `[MASP skill] ${path} applies to this action. Read it first: masp_tool_find {path: "${path}"}`)
       // A pointer through a derived key: one more that has not been followed by a read (§4.4).
       if (!found.section.keys) this.count(() => { this.repo.bumpSectionUnread(found.section.revision_id, found.section.path); this.library.invalidate() })
     }
@@ -85,7 +102,13 @@ export class LibraryCheck {
     }
     // A conflict the hook is about to hand over: this Agent asks its user, or is told who already is (§9.2).
     const conflicts: Record<string, { asker: string | null }> = {}
-    for (const id of request.conflicts ?? []) { const claim = this.library.claimConflict(id, agentID); if (claim) conflicts[id] = claim }
+    for (const id of request.conflicts ?? []) {
+      const claim = this.library.claimConflict(id, agentID)
+      if (!claim) continue
+      conflicts[id] = claim
+      const pair = this.library.conflictsView().find((c) => c.id === id)
+      if (pair) this.spent(agentID, "registry_conflict", conflictLine("rules", pair.a, pair.b, claim.asker))
+    }
     return { texts, read: [...new Set(read)], ...(request.conflicts ? { conflicts } : {}) }
   }
 
@@ -118,7 +141,10 @@ export class LibraryCheck {
     const section = answer.kind === "section" || answer.kind === "task" || answer.kind === "search" ? answer.section : undefined
     const rules = answer.kind === "rule" ? [answer.rule] : answer.kind === "task" || answer.kind === "search" ? [...answer.rules, ...(section?.rules ?? [])] : section?.rules ?? []
     for (const rule of rules) held.rules.add(rule.path)
+    // What a lookup paid into the context: the section's text, and the text of the rules it cites.
+    if (section?.rules.length) this.spent(agent.id, "skill_cite", section.rules.map((r) => r.text).join("\n"))
     if (section) {
+      this.spent(agent.id, "skill_read", section.text)
       held.sections.add(section.path)
       const skill = this.library.readSection(spaceKey, section.path)?.skill
       if (skill) {
