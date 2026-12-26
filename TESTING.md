@@ -14,6 +14,8 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 Found in a full integration run on Windows (owner, 2026-12-25: "make sure any broken integration test is fixed"). No source file changed. **I36 and I38**: the loopback registry packed with the first `tar` on PATH; it now packs with Windows' own. **I39**: its proxy held back the headers of the relay's listening stream until a first byte, so the relay took the connection for lost after 15 seconds; the proxy now sends them at once, as MainSpace does (measured on a scratch server: 7 ms). I36, I38 and I39 pass on Windows.
 
+**I91 [opencode]**, seen on the Linux parity runners of PR #45 and #46 and not on main: the third ask was sent once the second wake was recorded as done but while the turn it started still ran, so OpenCode took it into that turn (`will_wake`) and the loop guard was never reached. The test now waits for that turn to end before the third ask, as it already did before the second.
+
 ### Codex engine 0.177.1 verified, branch `feat/lld-16-masp-port`, 2026-12-16. Not released
 
 Owner (2026-12-16): check MASP against Codex 0.177.1, the engine the Codex desktop app (26.1209.2770.0) now ships, at `…WindowsAppsOpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0app
