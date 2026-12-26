@@ -19,7 +19,7 @@ function tree(files: Record<string, string>): { home: string; repo: string } {
   mkdirSync(join(root, "home"), { recursive: true })
   return { home: join(root, "home"), repo: join(root, "repo") }
 }
-const skill = (name: string, body = "Text.") => `---\nname: ${name}\ndescription: About ${name}.\n---\n${body}\n`
+const skill = (name: string, body = "Text.") => `---\nname: ${name}\ndescription: About ${name}.\nmasp: {}\n---\n${body}\n`
 const rule = (text: string) => `---\ntitle: A rule\nwhen: always\n---\n${text}\n`
 
 it("finds a project's rules and skills from the Agent's directory up to the repository root, and the user's own", () => {
@@ -32,6 +32,9 @@ it("finds a project's rules and skills from the Agent's directory up to the repo
     "repo/.opencode/skills/deploy/SKILL.md": skill("deploy"),
     "home/.agents/rules/secrets/never-in-messages.md": rule("Never."),
     "home/.config/opencode/skills/notes/SKILL.md": skill("notes"),
+    // Skills that did not join: no `masp` block, or the word only in the text. They stay their host's own (D23).
+    "home/.claude/skills/own/SKILL.md": "---\nname: own\ndescription: Not shared.\n---\nText.\n",
+    "repo/.agents/skills/says-masp/SKILL.md": "---\nname: says-masp\ndescription: Not shared.\n---\nmasp: {}\n",
     "outside/.agents/rules/not/mine.md": rule("Above the repository."),
   })
   const read = readLibrary({ dir: join(repo, "packages", "web"), home })
@@ -64,7 +67,7 @@ it("counts one entry however many folders hold it, and reports a different text 
 it("leaves out what it cannot take, with the reason, and never follows a link out of a folder", () => {
   const { home, repo } = tree({
     "repo/.agents/rules/Release/Owner.md": rule("Bad path."),
-    "repo/.agents/skills/nameless/SKILL.md": "---\ndescription: no name\n---\nText.\n",
+    "repo/.agents/skills/nameless/SKILL.md": "---\ndescription: no name\nmasp: {}\n---\nText.\n",
     "repo/.agents/skills/huge/SKILL.md": skill("huge", "x".repeat(200_001)),
     "repo/.agents/skills/ok/SKILL.md": skill("ok"),
     "repo/.agents/skills/ok/node_modules/pkg/readme.md": "skipped",

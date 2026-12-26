@@ -39,12 +39,15 @@ it("turns a call into what the check matches: the command, each written file fro
 
 it("knows a write into a skill folder as a change to that skill, and a write into the rules folder as a change to a rule", () => {
   const { home, repo } = tree({
-    "repo/.claude/skills/npm/SKILL.md": "---\nname: release-npm\ndescription: d\n---\n# Release\n",
-    "home/.agents/skills/notes/SKILL.md": "---\nname: notes\ndescription: d\n---\n# Notes\n",
+    "repo/.claude/skills/npm/SKILL.md": "---\nname: release-npm\ndescription: d\nmasp: {}\n---\n# Release\n",
+    "repo/.claude/skills/own/SKILL.md": "---\nname: own\ndescription: d\n---\n# Own\n",
+    "home/.agents/skills/notes/SKILL.md": "---\nname: notes\ndescription: d\nmasp: {}\n---\n# Notes\n",
   })
   // The skill is found by the name its file gives it, at its place in MASP's tree; a file beside it is the same skill.
   expect(actionsOf(toolCallOf("Edit", { file_path: ".claude/skills/npm/SKILL.md" }), repo, home, TABLE)).toMatchObject({ skills: ["skills/release/npm"], actions: expect.arrayContaining([{ kind: "update", skill: "skills/release/npm" }]) })
   expect(actionsOf(toolCallOf("Write", { file_path: ".claude/skills/npm/references/steps.md" }), repo, home, TABLE).skills).toEqual(["skills/release/npm"])
+  // A skill that did not join the registry is a file like any other.
+  expect(actionsOf(toolCallOf("Edit", { file_path: ".claude/skills/own/SKILL.md" }), repo, home, TABLE).skills).toEqual([])
   // A user's skill, and a new skill whose folder has no SKILL.md yet: by the folder's name.
   expect(actionsOf(toolCallOf("Write", { file_path: join(home, ".agents", "skills", "notes", "SKILL.md") }), repo, home, TABLE).skills).toEqual(["skills/notes"])
   expect(actionsOf(toolCallOf("Write", { file_path: ".agents/skills/fresh/SKILL.md" }), repo, home, TABLE).skills).toEqual(["skills/fresh"])

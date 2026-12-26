@@ -4,7 +4,7 @@ import {
   REGISTRY_LIMITS, TASK_STEP, checkAction, checkPrompt, checkTurnEnd, conflictLine, renderCheck, renderVerify, ruleWriteLine, skillNotCurrentLine, stepKindOf,
   type CatalogueEntry, type CatalogueResult, type CheckTexts, type CheckTextsRequest, type KeyTable, type ManifestLine, type RegistryAction, type RuleKeyEntry, type SectionKeyEntry,
 } from "@masp/shared"
-import { PROJECT_SKILL_ROOTS, RULES_ROOT, USER_SKILL_ROOTS, manifestOf, projectDirs, readLibrary, type FoundEntry } from "./library.js"
+import { PROJECT_SKILL_ROOTS, RULES_ROOT, USER_SKILL_ROOTS, joinsRegistry, manifestOf, projectDirs, readLibrary, type FoundEntry } from "./library.js"
 
 // LLD 17 §4.4 and §10: the check, as every host's hooks run it. One implementation, so the three hosts decide the same
 // thing with the same words; a host only says when (a context starts, a prompt, before and after a tool call, a turn's
@@ -126,7 +126,11 @@ export function actionsOf(call: ToolCall, dir: string, home: string, table: KeyT
       for (let n = parts.length; n >= 1; n--) if (existsSync(join(base, ...parts.slice(0, n), "SKILL.md"))) { folder = parts.slice(0, n).join("/"); break }
       if (!folder) continue
       let name = folder.split("/").at(-1)!
-      try { name = /^name:[ \t]*["']?([a-z0-9][a-z0-9-]{0,63})["']?[ \t]*$/m.exec(readFileSync(join(base, folder, "SKILL.md"), "utf8"))?.[1] ?? name } catch { /* a new skill: the folder's name */ }
+      try {
+        const text = readFileSync(join(base, folder, "SKILL.md"), "utf8")
+        if (!joinsRegistry(text)) continue
+        name = /^name:[ \t]*["']?([a-z0-9][a-z0-9-]{0,63})["']?[ \t]*$/m.exec(text)?.[1] ?? name
+      } catch { /* a new skill: the folder's name */ }
       const tree = table.skills?.find((s) => s.name === name)?.path ?? `skills/${name}`
       if (!out.skills.includes(tree)) { out.skills.push(tree); out.actions.push({ kind: "update", skill: tree }) }
     }
@@ -227,7 +231,8 @@ export class LibraryHooks {
 
   // Before a tool call (§6.4, §6.5, §7.5 to §7.7). `canHold` is false where the host cannot refuse the call (a check that
   // runs after it): then everything is handed over and nothing is held back. At a context's first edit or command it
-  // also asks, once, whether the context stated a task (§8.1), and gives TASK_STEP when it had not.
+  // also asks, once, whether the context stated a task (§8.1), and gives TASK_STEP when it had not; not while the Agent's
+  // set holds nothing a task could bring.
   async before(key: string, agentID: string, dir: string, call: ToolCall, canHold = true): Promise<CheckOutcome> {
     if (stepKindOf(call.name) === "masp") return NOTHING
     const record = this.record(key)
@@ -262,7 +267,8 @@ export class LibraryHooks {
     // A required section this context was already held back for: acted on again, read or not.
     const again = table.sections.filter((s) => s.required && record.held.includes(s.path) && !record.missed.includes(s.path) && !sections.some((x) => x.path === s.path) && actions.some((a) => checkAction({ ...table, rules: [], sections: [s] }, a, { rules: new Set(), sections: new Set() }).sections.length))
     const notes = record.notes
-    const askTask = !record.tasked && (call.write || call.command !== undefined)
+    const holds = table.rules.length > 0 || table.sections.length > 0 || (table.skills?.length ?? 0) > 0
+    const askTask = holds && !record.tasked && (call.write || call.command !== undefined)
     if (!rules.length && !sections.length && !named.length && !ruleWrites.length && !again.length && !notes.length && !askTask) { this.deps.state.set(key, record); return NOTHING }
 
     const updating = skills.length > 0 && rules.length > 0

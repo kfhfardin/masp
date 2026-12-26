@@ -224,6 +224,7 @@ export interface LibraryRepository {
   insertFts(rows: FtsRow[]): void
   // Lexical search over the current revisions of the skills one space can use, best first.
   searchFts(spaceKey: string, match: string, limit: number): FtsHit[]
+  ftsHolds(rows: number): boolean
   // The semantic channel (§8.5). Vectors are only ever added.
   textsWithoutVector(model: string, limit: number): VectorText[]
   insertVectors(rows: VectorRow[]): void

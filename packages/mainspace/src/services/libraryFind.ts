@@ -30,9 +30,14 @@ const NO_SEEN: Seen = { rules: new Set(), sections: new Set() }
 const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? [])
 const under = (path: string, base: string) => path === base || path.startsWith(`${base}/`)
 // The first result of the word channel has to lead the second by this much before its text is given unasked, when
-// there is no meaning channel to agree with it. Measured (LLD 17 §14.1, S5): on two corpora every answer it served was
+// there is no meaning channel to agree with it. Measured (LLD 17 §14.1): on two corpora every answer it served was
 // right but one, and it serves about one answer in five.
 const CONFIDENT_LEAD = 1.5
+// How rare a word is is counted over every section MainSpace holds, so while it holds few, one chance word looks
+// decisive: the first then has to lead by more. Measured with one skill alone (§14.1): on held-out questions the
+// answers served were right 95% of the time with this lead, 85% with the other.
+const FEW_SECTIONS = 200
+const FEW_LEAD = 2
 // §8.2: how many candidates each channel gives, and the meaning channel's own bar when no word matched at all.
 const CHANNEL_TOP = 50
 const MEANING_SURE = 0.3
@@ -51,7 +56,7 @@ const BESIDE_TEXT = 4
 const CHOOSE = "Candidates, best first, each with a line about it. Read the one that fits: masp_tool_find {path}."
 const ASK = " If none fits, search again with `keywords`: 4 to 8 words the section you want would hold (the usual names, likely command, setting or error names, synonyms of your words)."
 // §8.1, per task: the skills a task's answer shows, the sections each card names, and the length of a card's line.
-// Measured (§14.1, S5 sixth part): from five cards of a skill's description and its matching headings, an agent picks
+// Measured (§14.1): from five cards of a skill's description and its matching headings, an agent picks
 // the right skill 98% and 87% of the time; with every skill listed in its host, 92% and 78%.
 const TASK_SKILLS = 5
 const CARD_PARTS = 3
@@ -240,7 +245,8 @@ export class LibraryFind {
     const { lexical, meaning, blended, sections } = this.rank(spaceKey, path, input, range)
     const best = sections[0]
     if (!best) return { kind: "search", confident: false, rules: [], paths: [], ideas: [] }
-    const wordsSure = !!lexical[0] && (!lexical[1] || lexical[0].score >= lexical[1].score * CONFIDENT_LEAD)
+    const lead = this.repo.ftsHolds(FEW_SECTIONS) ? CONFIDENT_LEAD : FEW_LEAD
+    const wordsSure = !!lexical[0] && (!lexical[1] || lexical[0].score >= lexical[1].score * lead)
     const meaningSure = !!meaning[0] && meaning[0].score >= MEANING_SURE && (!meaning[1] || meaning[0].score - meaning[1].score >= MEANING_LEAD)
     // That a path's words were all in the question is no sign it is the answer: measured, such answers were right as
     // rarely as one time in two, so it is not asked.

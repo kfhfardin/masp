@@ -1,6 +1,6 @@
 # Deploying MASP
 
-An operator guide for release **0.13.0**. Verification and deployment evidence lives in [TESTING.md](TESTING.md).
+An operator guide for release **0.13.1**. Verification and deployment evidence lives in [TESTING.md](TESTING.md).
 
 ## Supported operating model
 
@@ -34,7 +34,7 @@ npx --yes @masp-ai/adapter dashboard   # open the dashboard signed in at any tim
 
 Run the published command outside an uninstalled source checkout: npm may prefer a declared local workspace even when its command shim is not installed. Developers use the repository's `npm install` and build instead.
 
-To verify tarballs independently, download the Release assets (`gh release download v0.13.0 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. `npm view @masp-ai/adapter@<version> dist.integrity` shows the registry's digest, and the npm page links each version to the workflow run that built it (provenance).
+To verify tarballs independently, download the Release assets (`gh release download v0.13.1 -R kfhfardin/masp -p '*.tgz'`) and compare their digests. `npm view @masp-ai/adapter@<version> dist.integrity` shows the registry's digest, and the npm page links each version to the workflow run that built it (provenance).
 
 **Installed 0.12.5 or earlier?** Those releases came from GitHub Packages under `@kfhfardin/*`. Upgrading needs nothing new: `npx --yes @masp-ai/adapter upgrade` installs the public packages into the same managed layout. The `@kfhfardin` registry lines in your npm configuration are no longer needed and can be removed. Upgrade to 0.12.9 or later rather than 0.12.8: with 0.12.8, a Claude Code or Codex session that was open during the upgrade keeps its old relay, which refuses the renamed package and answers `INCOMPATIBLE_RELEASE` until you run `/mcp` and reconnect `masp` (Claude Code) or start a new thread (Codex). From 0.12.9 such sessions move to the new release on their own within a minute.
 
@@ -244,7 +244,7 @@ The owner CLI sends `owner.key` only to the origin in `MASP_SERVER`, or the defa
 
 ## Container packaging
 
-Build a local image from the checkout, or use a published GHCR tag (`0.13.0`, `0.13` or `latest`; pin the version for reproducibility):
+Build a local image from the checkout, or use a published GHCR tag (`0.13.1`, `0.13` or `latest`; pin the version for reproducibility):
 
 ```sh
 docker build -t masp:local .
@@ -328,3 +328,14 @@ A Port is a small second session of a host that MASP's adapter worker starts for
 | `MASP_PORT_ONE_STEP` | `off`: a Port job is not tried in one step with no tools first; every job goes to the session with tools (default `on`) |
 
 Waking: an idle open thread is woken on every host (OpenCode by its plugin; Claude Code by the waiting rewake hook or, after its window, by one small sender session; Codex through the thread's queue, when the desktop app or a terminal session holds the thread). A thread that cannot be reached gets its work order at its next prompt (`held: host_cannot_wake`). See `docs/16-lld-masp-port.md` §7.6.
+
+## Rules and skills (LLD 17, since 0.13.1)
+
+One registry of rules (boundaries the owner sets) and skills (guides agents keep up to date), read by every agent on every host. An install or upgrade starts it empty: **no existing skill is migrated.**
+
+- **Add a skill** by putting a `masp` block in its `SKILL.md` front matter (`masp: {}` is enough), in any host's skill folder. A project's skill is for that project; one in a user folder is for every agent. It is catalogued within seconds while a session is open, else at the next session start. Every other skill stays its host's own and MASP leaves it alone.
+- **Add a rule** as a file under `.agents/rules/` (a project) or `~/.agents/rules/` (every agent). It binds nobody until you confirm it: `masp rule list`, `masp rule confirm <path>`, or the dashboard's Rules and Skills panel.
+- **Take one out:** `masp rule | skill block` or `retire`; `masp skill revert` goes back to an earlier revision. `masp conflict list | settle` for two entries that disagree.
+- **Codex needs one approval** for the hook that checks before a call. Run `masp-adapter approve-hooks`. Until then the check runs right after each call.
+- **Search by meaning is optional:** `masp embed install` fetches a small local model (about 500 MB with its runtime) into the data directory. Without it search runs on words.
+- **Turn it off** on a host, or for the worker's folder watch, with `MASP_LIBRARY=off` in that program's environment.
