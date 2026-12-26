@@ -89,6 +89,9 @@ export async function relayProxy(target: string): Promise<{
         return
       }
       res.writeHead(upstream.status, Object.fromEntries(upstream.headers.entries()))
+      // As MainSpace sends them: Node holds the headers until the first byte of the body, which the relay's listening stream
+      // may never have, and the relay takes 15 s without headers for a lost connection.
+      res.flushHeaders()
       if (upstream.body) for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) res.write(chunk)
       res.end()
     } catch {

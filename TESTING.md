@@ -10,6 +10,10 @@ The binding rules are in [AGENTS.md](AGENTS.md) (HLD §17.1): tests never live u
 
 ## Current verification
 
+### Test harness fixes on Windows, 2026-12-26
+
+Found in a full integration run on Windows (owner, 2026-12-25: "make sure any broken integration test is fixed"). No source file changed. **I36 and I38**: the loopback registry packed with the first `tar` on PATH; it now packs with Windows' own. **I39**: its proxy held back the headers of the relay's listening stream until a first byte, so the relay took the connection for lost after 15 seconds; the proxy now sends them at once, as MainSpace does (measured on a scratch server: 7 ms). I36, I38 and I39 pass on Windows.
+
 ### Codex engine 0.177.1 verified, branch `feat/lld-16-masp-port`, 2026-12-16. Not released
 
 Owner (2026-12-16): check MASP against Codex 0.177.1, the engine the Codex desktop app (26.1209.2770.0) now ships, at `…WindowsAppsOpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0app
@@ -360,7 +364,7 @@ Part B (continuous rooms, §13) is built on this branch. **I69 to I71 and the I7
 
 **OpenCode harness port race (main CI, 2026-11-25):** after PR #11 merged, I51 [opencode] failed on `main` with `timed out waiting for the masp plugin to become active (last error: SyntaxError: Unexpected token 'd', "data: {"id"... is not valid JSON)`. `startOpenCode` chose OpenCode's port with `freePort` (a probe that releases it) before the loopback model bound port 0, so the OS could give the model that port; OpenCode then could not bind, and the model's stream answered `/api/info` and `/api/plugin`. Fixed in the harness only: the port is chosen after the model holds its own, and OpenCode counts as started only on a JSON `/api/info`. No product code changed.
 
-**Running them on Windows (2026-11-22):** run `npm run test:integration` from PowerShell, not Git Bash: the loopback registry packs with `tar`, and Git Bash's GNU tar reads `C:\…` as a remote host (I38 then fails with npm `E500`). Set `CODEX_BIN` to the pinned engine (`npm install @openai/codex@0.166.0`, as `parity.yml` does): the harness otherwise takes the first engine under `%LOCALAPPDATA%\OpenAI\Codex\bin`, which on this machine is 0.146, below the 0.165 floor, so every Codex case fails at setup with `incompatible`.
+**Running them on Windows (2026-11-22):** the loopback registry packs with Windows' own `tar.exe` (`%SystemRoot%\System32`), since 2026-12-26: Git Bash's GNU tar, first on its PATH, reads `C:\…` as a remote host, and I36 and I38 failed with npm `E500` when run from Git Bash. Set `CODEX_BIN` to the pinned engine (`npm install @openai/codex@0.166.0`, as `parity.yml` does): the harness otherwise takes the first engine under `%LOCALAPPDATA%\OpenAI\Codex\bin`, which on this machine is 0.146, below the 0.165 floor, so every Codex case fails at setup with `incompatible`.
 
 ### Token consumption per Agent (LLD 11, 2026-11-16)
 
