@@ -33,7 +33,7 @@ export const texts = (who: Who, body: { rules?: string[]; sections?: string[]; i
 export const find = (who: Who, body: Record<string, unknown>) => as(who, "/v1/connectors/find", body)
 
 export const ruleFile = (title: string, when: string, body: string, more = "") => `---\ntitle: ${title}\n${when}\n${more}---\n${body}\n`
-export const skillFile = (name: string, body: string, masp = "") => `---\nname: ${name}\ndescription: About ${name}.\n${masp ? `masp:\n${masp}` : ""}---\n${body}\n`
+export const skillFile = (name: string, body: string, masp = "") => `---\nname: ${name}\ndescription: About ${name}.\n${masp ? `masp:\n${masp}` : "masp: {}\n"}---\n${body}\n`
 
 /**
  * A tool attempt as a test of what one rule or skill gives reads it: without the one task line that a context's first

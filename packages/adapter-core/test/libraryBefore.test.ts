@@ -170,3 +170,9 @@ it("asks once a context, at its first edit or command, whether a task was stated
   expect(await hooks.before("ses", "agt", "/repo", toolCallOf("Write", { file_path: "/repo/a.ts" }))).toEqual({ text: "", hold: false })
   expect(asked.at(-1)).toEqual({ stated: true })
 })
+
+it("says nothing of tasks while the Agent's set holds no rule and no skill", async () => {
+  const { run, asked } = setup({ keyTable: async () => ({ version: "v0", rules: [], sections: [], skills: [] }) })
+  expect(await run("ls")).toEqual({ text: "", hold: false })
+  expect(asked).toEqual([])
+})

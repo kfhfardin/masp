@@ -142,7 +142,10 @@ it("searches by the caller's keywords beside its sentence, and asks for them whe
   expect(unsure).toMatchObject({ kind: "search", confident: false })
   expect((unsure as { hint?: string }).hint).toContain("search again with `keywords`")
   expect((find("skills", { query: "deploy the stack and publish the package" }) as { hint?: string }).hint).not.toContain("keywords")
-  expect((find("skills", { query: "deploy the stack and publish the package", keywords: ["pipeline"], asks: true }) as { hint?: string }).hint).toBeUndefined()
+  // Its first leads by less than twice, which is not enough while MainSpace holds few sections.
+  const sent = find("skills", { query: "deploy the stack and publish the package", keywords: ["pipeline"], asks: true })
+  expect(sent).toMatchObject({ kind: "search", confident: false })
+  expect((sent as { hint?: string }).hint).not.toContain("search again")
 })
 
 it("gives up to ten candidates to choose from, each with its author's sentence or the words most its own", () => {

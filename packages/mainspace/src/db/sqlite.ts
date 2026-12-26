@@ -1721,6 +1721,11 @@ export class SqliteRepository implements Repository {
       ORDER BY score, f.path LIMIT ?`).all(match, spaceKey, limit) as FtsHit[]
   }
 
+  // Whether the word index holds at least so many rows. Stops counting there, so a large index costs the same.
+  ftsHolds(rows: number): boolean {
+    return (this.db.prepare("SELECT count(*) AS n FROM (SELECT 1 FROM registry_fts LIMIT ?)").get(rows) as { n: number }).n >= rows
+  }
+
   // LLD 17 §8.5: what has no vector under one model yet, of the current revisions of active skills and of the rules in
   // force. A row is only ever added; those of earlier revisions stay and are left out by the joins below.
   textsWithoutVector(model: string, limit: number): VectorText[] {

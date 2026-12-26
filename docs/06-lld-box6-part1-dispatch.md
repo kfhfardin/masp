@@ -1,6 +1,6 @@
 # MASP Box 6, Part 1: Low-Level Design — Dispatch
 
-**Document 6** · Current delivery subsystem · Reviewed 2026-11-07 (release 0.11.9) · Not re-reviewed since 0.11.9: the current release is 0.13.0 (schema v13, 25 tools on every host); later changes are specified in LLDs 11 to 16, all released, and marked by the amendment notes below
+**Document 6** · Current delivery subsystem · Reviewed 2026-11-07 (release 0.11.9) · Not re-reviewed since 0.11.9: the current release is 0.13.1 (schema v14, 25 tools on every host); later changes are specified in LLDs 11 to 16, all released, and marked by the amendment notes below
 
 Owner dispatch was introduced in 0.6.0. The same delivery queue carries room traffic, invitations and private approval outcomes on OpenCode, Claude Code and Codex. See [status](README.md), [SubSpaces/consent](07-lld-box6-part2-subspaces.md) and [TESTING.md](../TESTING.md).
 

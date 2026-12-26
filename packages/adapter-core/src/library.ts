@@ -3,8 +3,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { ENTRY_PATH, REGISTRY_LIMITS } from "@masp/shared"
 
-// LLD 17 §9.1: what an adapter finds when an Agent starts. It reads the rules folders and every skill folder a host
-// reads, for the Agent's project (from its directory up to the repository root) and for its user, and hashes what it
+// LLD 17 §9.1: what an adapter finds when an Agent starts. It reads the rules folders and, in every skill folder a
+// host reads, the skills that joined the registry, for the Agent's project (from its directory up to the repository root) and for its user, and hashes what it
 // finds. No model, no tool call, no person; nothing is written anywhere. MainSpace is then told what was found by
 // manifest and asks only for what it does not hold.
 
@@ -34,6 +34,13 @@ const MAX_FILES = 300
 const MAX_DEPTH = 5
 const MAX_BYTES = 5 * 1024 * 1024
 const SKIP = new Set(["node_modules", ".git"])
+
+// A skill joins the registry when its author says so: its front matter has a `masp` block, `masp: {}` at the least (D23).
+// Any other skill stays its host's own: it is not read, not sent and not checked. Pure.
+export function joinsRegistry(skillText: string): boolean {
+  const front = /^\uFEFF?---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(skillText.replace(/\r\n?/g, "\n"))?.[1]
+  return front !== undefined && /^masp:/m.test(front)
+}
 
 const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex")
 const slash = (p: string) => p.replace(/\\/g, "/")
@@ -104,6 +111,7 @@ function readSkills(root: string, scope: LibraryScope, read: LibraryRead, taken:
     const source = slash(join(root, dir))
     const text = readText(join(root, main))
     if (text === undefined) { read.skipped.push({ source, reason: "its SKILL.md could not be read" }); continue }
+    if (!joinsRegistry(text)) continue
     if (text.length > REGISTRY_LIMITS.skillChars) { read.skipped.push({ source, reason: `its SKILL.md is over ${REGISTRY_LIMITS.skillChars} characters` }); continue }
     const name = /^name:[ \t]*["']?([a-z0-9][a-z0-9-]{0,63})["']?[ \t]*$/m.exec(text.replace(/\r\n?/g, "\n").split("\n---")[0] ?? "")?.[1]
     if (!name) { read.skipped.push({ source, reason: "its SKILL.md has no `name` a host accepts" }); continue }
