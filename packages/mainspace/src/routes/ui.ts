@@ -215,6 +215,7 @@ const PAGE = `<!doctype html>
 <a href="#subspaces" data-view="subspaces">Subspaces <span class="n" id="nav-subspaces"></span></a>
 <a href="#connectors" data-view="connectors">Connectors <span class="n" id="nav-connectors"></span></a>
 <a href="#secrets" data-view="secrets">Secrets <span class="n" id="nav-secrets"></span></a>
+<a href="#registry" data-view="registry">Rules &amp; Skills <span class="n" id="nav-registry"></span></a>
 <a href="#ports" data-view="ports">Ports <span class="n" id="nav-ports"></span></a>
 <a href="#owner" data-view="owner">Owner</a>
   <a href="#ledger" data-view="ledger">Ledger <span class="n" id="nav-events"></span></a>
@@ -415,6 +416,26 @@ const PAGE = `<!doctype html>
     </div>
   </section>
 
+  <section class="view" id="view-registry">
+    <div class="section">
+      <h2>Rules and skills <span class="muted">one registry for every agent on every host (LLD 17). A rule file binds nobody until you confirm it; skills need nobody. No room content is shown here</span></h2>
+      <div class="empty" id="registry-empty" hidden></div>
+      <h3>Confirmed on a user's word, carried by an agent <span class="muted">look at these first; Block restores what was there before</span></h3>
+      <div class="tbl"><table><thead><tr><th>Rule</th><th>Rule title</th><th>Carried by</th><th>When</th><th></th></tr></thead><tbody id="registry-carried"></tbody></table></div>
+      <h3>Waiting for you <span class="muted">each with its exact text</span> <button class="btn" data-registry-act="rule:confirm-all:">Confirm all</button></h3>
+      <div id="registry-proposals"></div>
+      <h3>Rules</h3>
+      <div class="tbl"><table><thead><tr><th>Rule</th><th>Scope</th><th>State</th><th>Rule title</th><th>Delivered</th><th>Verified</th><th>Held back</th><th></th></tr></thead><tbody id="registry-rules"></tbody></table></div>
+      <h3>Skills</h3>
+      <div class="tbl"><table><thead><tr><th>Skill</th><th>Scope</th><th>State</th><th>Revisions</th><th>Pointed</th><th>Read</th><th>Held back</th><th>Misses</th><th>Notes</th><th></th></tr></thead><tbody id="registry-skills"></tbody></table></div>
+      <div id="registry-detail"></div>
+      <h3>Conflicts and settlements</h3>
+      <div class="tbl"><table><thead><tr><th>Between</th><th>And</th><th>Found</th><th>State</th><th>Asking</th><th>Settled by</th><th></th></tr></thead><tbody id="registry-conflicts"></tbody></table></div>
+      <h3>The check itself <span class="muted">per agent: checks its hooks ran, found something in, ran after the call, could not run</span></h3>
+      <div class="tbl"><table><thead><tr><th>Agent</th><th>Host</th><th>Run</th><th>Found</th><th>Late</th><th>Skipped</th></tr></thead><tbody id="registry-checks"></tbody></table></div>
+    </div>
+  </section>
+
   <section class="view" id="view-ports">
     <div class="section">
       <h2>Ports <span class="muted">a small side session per thread that takes what other agents ask of it (LLD 16); no question, answer or need is ever shown here</span></h2>
@@ -487,6 +508,7 @@ function showView() {
   if (page === "usage" || page === "usage-agent") loadUsage(true);
   if (page === "connectors") loadConnectors();
   if (page === "secrets") loadSecrets();
+  if (page === "registry") loadRegistry();
   if (page === "ports") loadPorts();
 }
 
@@ -507,6 +529,75 @@ async function loadPorts() {
     $("port-empty").hidden = o.jobs.length + o.items.length + o.wakes.length > 0;
   } catch { $("port-empty").hidden = false; $("port-empty").textContent = "MainSpace unavailable"; }
 }
+
+// LLD 17 §9.4 and §12: the Rules and Skills panel. What it shows is the owner's routes' answers, every field escaped. The
+// two functions between the marks are pure (test I118 runs them on the real routes' answers).
+// <registry-pure>
+function registryPanel(d) {
+  const scope = (e) => e.scope === "all" ? "all" : "space " + e.space_key;
+  const btn = (act, label) => '<button class="btn" data-registry-act="' + esc(act) + '">' + esc(label) + '</button>';
+  const cell = (v) => "<td>" + esc(v ?? "") + "</td>";
+  const carried = d.rules.filter(r => r.carried_by && r.state === "active");
+  const waiting = d.rules.filter(r => r.proposal && r.state !== "retired");
+  return {
+    nav: waiting.length + d.conflicts.filter(c => c.state !== "settled").length,
+    carried: carried.map(r => "<tr><td><strong>rules/" + esc(r.path) + "</strong></td>" + cell(r.title) + cell(r.carried_by) + cell(r.confirmed_at ? full(r.confirmed_at) : "") + "<td>" + btn("rule:block:" + r.id, "Block") + "</td></tr>").join(""),
+    proposals: waiting.map(r => '<div class="card"><strong>' + esc(r.confirmed_revision ? "Change to" : "New rule") + " rules/" + esc(r.path) + "</strong> <span class='muted'>" + esc(scope(r)) + " · " + esc(r.proposal.title) + " · from " + esc(r.proposal.source_path || "the owner") + (r.proposal.author_agent ? ", found by " + esc(r.proposal.author_agent) : "") + "</span><pre>" + esc(r.proposal.text) + "</pre>" + (r.proposal.waits_for.length ? '<div class="muted">Cannot be confirmed yet: it cites what MASP does not hold: ' + esc(r.proposal.waits_for.join(", ")) + "</div>" : btn("rule:confirm:" + r.id + ":" + r.proposal.revision, "Confirm")) + "</div>").join(""),
+    rules: d.rules.map(r => "<tr><td><strong>rules/" + esc(r.path) + "</strong></td>" + cell(scope(r)) + cell(r.confirmed_revision ? r.state : "proposed") + cell(r.title) + cell(r.delivered) + cell(r.verified) + cell(r.enforced) + "<td>" + (r.state === "retired" ? "" : (r.state === "blocked" ? btn("rule:unblock:" + r.id, "Let back") : btn("rule:block:" + r.id, "Block")) + " " + btn("rule:retire:" + r.id, "Retire")) + "</td></tr>").join(""),
+    skills: d.skills.map(s => "<tr><td><strong>skills/" + esc(s.path) + "</strong><div class='muted'>" + esc(s.description) + "</div></td>" + cell(scope(s)) + cell(s.absent ? "absent from every folder" : s.state) + cell(s.revisions) + cell(s.hinted) + cell(s.read) + cell(s.required_blocks) + cell(s.misses) + "<td>" + (s.held ? "A change waits for a permission: " + esc(s.held.reason) + " " + btn("skill:confirm:" + s.id + ":" + s.held.revision, "Allow it") : "") + (s.switched_off.length ? " Derived keys switched off: " + esc(s.switched_off.join(", ")) : "") + "</td><td>" + btn("skill:show:" + s.id, "Revisions") + (s.state === "retired" ? "" : " " + (s.state === "blocked" ? btn("skill:unblock:" + s.id, "Let back") : btn("skill:block:" + s.id, "Block")) + " " + btn("skill:retire:" + s.id, "Retire")) + "</td></tr>").join(""),
+    conflicts: d.conflicts.map(c => "<tr>" + cell(c.a) + cell(c.b) + cell(c.found) + cell(c.state) + cell(c.asker) + cell(c.settlement) + "<td>" + (c.state !== "settled" && c.kind === "rules" ? btn("conflict:settle:" + c.id + ":" + c.a, "Let " + c.a + " hold") + " " + btn("conflict:settle:" + c.id + ":" + c.b, "Let " + c.b + " hold") : "") + "</td></tr>").join(""),
+    checks: d.checks.map(a => "<tr>" + cell(a.handle || a.agent_id) + cell(a.platform) + cell(a.run) + cell(a.found) + cell(a.late) + cell(a.skipped) + "</tr>").join(""),
+  };
+}
+function registryDetail(skill, d) {
+  return "<h3>Revisions and copies of skills/" + esc(skill.path) + "</h3><div class='tbl'><table><tbody>" + d.revisions.map(r => "<tr><td>" + esc(r.id) + "</td><td>" + esc(r.state) + "</td><td>" + esc(full(r.created_at)) + "</td><td>" + esc(r.author_agent || "owner") + "</td><td>" + esc(r.regression || "") + "</td><td>" + (r.state === "superseded" || r.state === "reverted" ? '<button class="btn" data-registry-act="' + esc("skill:revert:" + skill.id + ":" + r.id) + '">Go back to this</button>' : "") + "</td></tr>").join("") + d.sources.map(s => "<tr><td colspan='6' class='muted'>copy on " + esc(s.platform) + ": " + esc(s.path) + (s.revision_id ? " holds " + esc(s.revision_id) : "") + (s.absent_at ? ", gone since " + esc(full(s.absent_at)) : "") + "</td></tr>").join("") + "</tbody></table></div>";
+}
+// What a control asks MainSpace: one of the owner's routes, never anything else.
+function registryAction(act, text) {
+  const parts = String(act).split(":"), kind = parts[0], verb = parts[1], id = encodeURIComponent(parts[2] || ""), rest = parts.slice(3).join(":");
+  if (kind === "rule" && verb === "confirm") return { url: "/v1/rules/" + id + "/confirm", body: { revision: rest } };
+  if (kind === "rule" && ["block", "unblock", "retire"].includes(verb)) return { url: "/v1/rules/" + id + "/" + verb, body: {} };
+  if (kind === "skill" && verb === "confirm") return { url: "/v1/skills/" + id + "/confirm", body: { revision: rest } };
+  if (kind === "skill" && verb === "revert") return { url: "/v1/skills/" + id + "/revert", body: { revision: rest } };
+  if (kind === "skill" && ["block", "unblock", "retire"].includes(verb)) return { url: "/v1/skills/" + id + "/" + verb, body: {} };
+  if (kind === "conflict" && verb === "settle") return { url: "/v1/conflicts/" + id + "/settle", body: { text: text, holds: rest } };
+  return undefined;
+}
+// </registry-pure>
+let registryData;
+async function loadRegistry() {
+  try {
+    const get = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
+    const [rules, skills, conflicts, checks] = await Promise.all([get("/v1/rules"), get("/v1/skills"), get("/v1/conflicts"), get("/v1/rules/checks")]);
+    registryData = { rules: rules.rules, skills: skills.skills, conflicts: conflicts.conflicts, checks: checks.agents };
+    const p = registryPanel(registryData);
+    for (const part of ["carried", "proposals", "rules", "skills", "conflicts", "checks"]) $("registry-" + part).innerHTML = p[part];
+    $("nav-registry").textContent = p.nav || "";
+    $("registry-empty").hidden = true;
+  } catch { $("registry-empty").hidden = false; $("registry-empty").textContent = "Owner sign-in required, or MainSpace unavailable."; }
+}
+$("view-registry").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-registry-act]");
+  if (!b || !registryData) return;
+  const act = b.dataset.registryAct, parts = act.split(":");
+  if (parts[0] === "skill" && parts[1] === "show") {
+    const skill = registryData.skills.find(s => s.id === parts[2]);
+    const r = await fetch("/v1/skills/" + encodeURIComponent(parts[2]));
+    if (skill && r.ok) $("registry-detail").innerHTML = registryDetail(skill, await r.json());
+    return;
+  }
+  const post = (a, text) => { const q = registryAction(a, text); return q ? fetch(q.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(q.body) }) : undefined; };
+  b.disabled = true;
+  if (parts[1] === "confirm-all") {
+    if (!confirm("Put every waiting rule in force, as shown?")) { b.disabled = false; return; }
+    for (const r of registryData.rules.filter(x => x.proposal && x.state !== "retired" && !x.proposal.waits_for.length)) await post("rule:confirm:" + r.id + ":" + r.proposal.revision);
+  } else if (parts[0] === "conflict") {
+    const text = prompt("Your answer, as the settlement's text (at most 600 characters):");
+    if (text) await post(act, text);
+  } else if (parts[1] !== "retire" || confirm("Retire it for good? Its revisions are kept.")) await post(act);
+  b.disabled = false;
+  loadRegistry();
+});
 
 // LLD 15 §9.3: the global secrets for the owner. Names, who put each and who took it; Retire acts at once. No value is
 // ever fetched by this page.

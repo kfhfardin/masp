@@ -1,4 +1,5 @@
-import { AgentIdle, TOOLS_CONTRACT, shareToolAnswer, type IdleAction } from "@masp/shared"
+import { AgentIdle, CheckTexts, TOOLS_CONTRACT, shareToolAnswer, type CatalogueEntry, type CatalogueResult, type CheckTextsRequest, type IdleAction, type KeyTable, type ManifestLine } from "@masp/shared"
+import type { LibraryClient } from "./check.js"
 import { AgentsOutput, Dispatch, DispatchListResponse, RegisterResponse, RosterEntry, UsageCursorConflict, UsageReportResponse, type AgentsInput, type DeliveredVia, type RegisterRequest, type UsageReport } from "@masp/shared"
 import type { DeliveredOutcome, DispatchClient } from "./dispatch.js"
 import type { UsageAnswer, UsageClient } from "./usage.js"
@@ -25,7 +26,38 @@ export type DescribeOutcome =
   | { kind: "ok"; value: RosterEntry }
   | { kind: "error"; status: number; body: unknown }
 
-export class MainSpaceClient implements RegisterClient, ActivityClient, DescribeClient, DispatchClient, UsageClient {
+export class MainSpaceClient implements RegisterClient, ActivityClient, DescribeClient, DispatchClient, UsageClient, LibraryClient {
+  // LLD 17 §13: the registry of rules and skills, under this host's adapter credential for the Agent. None of these throws:
+  // a MainSpace that cannot be reached means "nothing to add", never a stopped tool call.
+  private async library<T>(agentID: string, path: string, body: unknown, timeoutMs = this.timeoutMs): Promise<T | undefined> {
+    try {
+      const res = await this.fetchImpl(this.base + path, { method: "POST", headers: { "content-type": "application/json", ...this.authHeaders(agentID) }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) })
+      return res.ok ? await res.json() as T : undefined
+    } catch { return undefined }
+  }
+  catalogueManifest(agentID: string, entries: ManifestLine[], fresh: boolean): Promise<{ wanted: ManifestLine[] } | undefined> {
+    return this.library(agentID, "/v1/catalogue/manifest", { entries, ...(fresh ? { fresh: true } : {}) })
+  }
+  async catalogueUpload(agentID: string, entries: CatalogueEntry[]): Promise<CatalogueResult[] | undefined> {
+    return (await this.library<{ results: CatalogueResult[] }>(agentID, "/v1/catalogue/upload", { entries }, Math.max(this.timeoutMs, 15_000)))?.results
+  }
+  // The keys of the Agent's set, or "same" when the stamp it holds still stands.
+  async keyTable(agentID: string, version?: string): Promise<KeyTable | "same" | undefined> {
+    try {
+      const get = (path: string) => this.fetchImpl(this.base + path, { headers: { ...this.authHeaders(agentID), ...(version ? { "if-none-match": `"${version}"` } : {}) }, signal: AbortSignal.timeout(this.timeoutMs) })
+      const [rules, skills] = await Promise.all([get("/v1/rules"), get("/v1/skills")])
+      if (rules.status === 304 && skills.status === 304) return "same"
+      if (!rules.ok || !skills.ok) return undefined
+      const r = await rules.json() as { version: string; rules: KeyTable["rules"]; conflicts?: KeyTable["conflicts"] }, s = await skills.json() as { version: string; sections: KeyTable["sections"]; skills?: KeyTable["skills"] }
+      // Two answers of one table: when it changed between them, the next check asks again.
+      return { version: r.version === s.version ? r.version : "", rules: r.rules, sections: s.sections, skills: s.skills ?? [], conflicts: r.conflicts ?? [] }
+    } catch { return undefined }
+  }
+  async checkTexts(agentID: string, request: CheckTextsRequest): Promise<CheckTexts | undefined> {
+    const parsed = CheckTexts.safeParse(await this.library(agentID, "/v1/rules/texts", request))
+    return parsed.success ? parsed.data : undefined
+  }
+
   /**
    * LLD 15 §6.1: the three common-tool tools, under this host's adapter credential for the calling Agent. A share is two
    * steps when the host's entry refers to variables: MainSpace names them, and their values are read here, in the host's

@@ -1,6 +1,6 @@
 {
   "name": "@masp-ai/server",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "MASP MainSpace: the self-hosted registry where every agent session is visible the moment it opens.",
   "license": "Apache-2.0",
   "private": false,
@@ -45,14 +45,15 @@
     "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@hono/node-server": "^1.13.0",
     "@masp/shared": "0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/better-sqlite3": "^7.6.12",
     "hono": "^4.6.0",
     "jsonc-parser": "^3.3.1",
     "smol-toml": "^1.9.1",
     "tsx": "^4.19.0",
+    "yaml": "^2.9.1",
     "zod": "^3.24.0"
   }
 }

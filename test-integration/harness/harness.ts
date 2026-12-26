@@ -94,6 +94,9 @@ export interface Rig {
   // has for this host are started through the host's own command line and run to their end. What the model in them does
   // is written by the test into the text it sends (helpers/fake-host-port.mjs).
   portRound(serverUrl: string, more?: Record<string, string>): Promise<{ code: number; out: string }>
+  // LLD 17 §4.4. The adapter worker's folder watch against this rig's HOME, for that many seconds: the rounds the watcher
+  // runs all the time. No session of the host takes part.
+  watchFolders(serverUrl: string, seconds: number, more?: Record<string, string>): Promise<{ code: number; out: string }>
   // What each Port session, and each thread given a work order as the prompt of a turn (resumed, or woken live), of this rig
   // was given and did, oldest first.
   portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[]
@@ -106,6 +109,17 @@ export interface Rig {
   // `ask`, or "" when it gave nothing. Claude Code and Codex: what MASP's own hook returned for the tool call, through the
   // installed launcher. OpenCode: what the real host put into the running turn's next model request.
   midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string>
+
+  // LLD 17 §4.4. The thread is about to make one tool call in its turn: a command, an edit that writes `content` to a file,
+  // or a read. `held` says the host refused the call with what MASP's check gave as the reason; otherwise the call is made
+  // (an edit writes its file) and `given` is what the host put in front of the model with it. "" when nothing was added.
+  // Claude Code and Codex: MASP's own hooks before and after the call, through the installed launcher. OpenCode: the
+  // real host's permission step and what the plugin steered into the running turn.
+  toolAttempt(s: HostSession, kind: "read" | "edit" | "command", target: string, content?: string): Promise<{ held: boolean; given: string }>
+
+  // Where the check before a tool call is a command the host's user has to approve first (Codex): runs `during` as on a
+  // machine whose user has not approved it yet. Absent on a host with no such step.
+  withoutCheckBefore?(during: () => Promise<void>): Promise<void>
 
   // The setup duty, through the real CLI against this rig's HOME.
   seedForeignConfig(): void                                                // something that is not ours and must survive setup

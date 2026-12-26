@@ -3,6 +3,11 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
+import type { ConflictRow, RuleCounter, SkillCounter, CiteRow, FtsHit, FtsRow, VectorHit, VectorRow, VectorText, LibraryScope, SourceRow, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
+
+const SKILL_REVISION_COLUMNS = "id, skill_id, follows, description, front_matter, body, hash, source_host, source_path, author_agent, regression, state, created_at"
+// Every column of a rule revision but its vector, which only search reads.
+const RULE_REVISION_COLUMNS = "id, rule_id, title, keys, verify, enforce, settles, holds, body, hash, source_host, source_path, author_agent, state, confirmed_by, carried_by, created_at, confirmed_at"
 import {
   PLAIN_CONTENT,
   UniqueViolation,
@@ -349,6 +354,71 @@ export class SqliteRepository implements Repository {
     this.migrateV11()
     this.migrateV12()
     this.migrateV13()
+    this.migrateV14()
+  }
+
+  // Schema v14 (LLD 17, common rules and skills; owner 2026-12-24). New tables only; nothing existing is altered.
+  private migrateV14(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS rule (
+        id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK (scope IN ('space', 'all')), space_key TEXT NOT NULL DEFAULT '', path TEXT NOT NULL,
+        confirmed_revision TEXT, state TEXT NOT NULL CHECK (state IN ('active', 'blocked', 'retired')),
+        delivered INTEGER NOT NULL DEFAULT 0, verified INTEGER NOT NULL DEFAULT 0, enforced INTEGER NOT NULL DEFAULT 0, misses INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (scope, space_key, path));
+      CREATE TABLE IF NOT EXISTS rule_revision (
+        id TEXT PRIMARY KEY, rule_id TEXT NOT NULL REFERENCES rule(id), title TEXT NOT NULL, keys TEXT NOT NULL, verify TEXT,
+        enforce INTEGER NOT NULL DEFAULT 0, settles TEXT, holds TEXT, body TEXT NOT NULL, hash TEXT NOT NULL,
+        source_host TEXT, source_path TEXT, author_agent TEXT,
+        state TEXT NOT NULL CHECK (state IN ('proposed', 'confirmed', 'superseded')), confirmed_by TEXT, carried_by TEXT,
+        created_at INTEGER NOT NULL, confirmed_at INTEGER);
+      CREATE INDEX IF NOT EXISTS rule_revision_rule_idx ON rule_revision(rule_id, state, created_at);
+      CREATE TABLE IF NOT EXISTS skill (
+        id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK (scope IN ('space', 'all')), space_key TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
+        path TEXT NOT NULL, current_revision TEXT, state TEXT NOT NULL CHECK (state IN ('active', 'blocked', 'retired')),
+        hinted INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0, required_blocks INTEGER NOT NULL DEFAULT 0, misses INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (scope, space_key, name));
+      CREATE TABLE IF NOT EXISTS skill_revision (
+        id TEXT PRIMARY KEY, skill_id TEXT NOT NULL REFERENCES skill(id), follows TEXT, description TEXT NOT NULL, front_matter TEXT NOT NULL,
+        body TEXT NOT NULL, hash TEXT NOT NULL, manifest TEXT NOT NULL DEFAULT '[]', source_host TEXT, source_path TEXT, author_agent TEXT,
+        update_rules TEXT NOT NULL DEFAULT '[]', regression TEXT,
+        state TEXT NOT NULL CHECK (state IN ('current', 'superseded', 'failed', 'waiting', 'reverted')), created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS skill_revision_skill_idx ON skill_revision(skill_id, state, created_at);
+      CREATE TABLE IF NOT EXISTS skill_section (
+        revision_id TEXT NOT NULL REFERENCES skill_revision(id), path TEXT NOT NULL, file TEXT NOT NULL DEFAULT 'SKILL.md', title TEXT NOT NULL,
+        level INTEGER NOT NULL, summary TEXT NOT NULL, keys TEXT, derived TEXT NOT NULL DEFAULT '{}', required INTEGER NOT NULL DEFAULT 0,
+        inject INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, tokens INTEGER NOT NULL, unread INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (revision_id, path));
+      CREATE TABLE IF NOT EXISTS registry_check (
+        agent_id TEXT PRIMARY KEY, run INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0, late INTEGER NOT NULL DEFAULT 0,
+        skipped INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS skill_idea (
+        scope TEXT NOT NULL CHECK (scope IN ('space', 'all')), space_key TEXT NOT NULL DEFAULT '', path TEXT NOT NULL, name TEXT NOT NULL,
+        line TEXT NOT NULL, parent TEXT, formed TEXT NOT NULL CHECK (formed IN ('declared', 'source', 'name', 'meaning')),
+        skills INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (scope, space_key, path));
+      CREATE TABLE IF NOT EXISTS skill_place (
+        skill_id TEXT NOT NULL REFERENCES skill(id), path TEXT NOT NULL, main INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (skill_id, path));
+      CREATE TABLE IF NOT EXISTS registry_cite (
+        from_kind TEXT NOT NULL CHECK (from_kind IN ('rule', 'skill')), from_revision TEXT NOT NULL, from_section TEXT NOT NULL DEFAULT '',
+        to_kind TEXT NOT NULL CHECK (to_kind IN ('rule', 'skill', 'file')), to_path TEXT NOT NULL, to_id TEXT,
+        state TEXT NOT NULL CHECK (state IN ('resolved', 'waiting', 'broken')), served INTEGER NOT NULL DEFAULT 0, followed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (from_revision, from_section, to_kind, to_path));
+      CREATE INDEX IF NOT EXISTS registry_cite_to_idx ON registry_cite(to_kind, to_id);
+      CREATE TABLE IF NOT EXISTS registry_conflict (
+        id TEXT PRIMARY KEY, a_kind TEXT NOT NULL, a_id TEXT NOT NULL, b_kind TEXT NOT NULL, b_id TEXT NOT NULL,
+        found TEXT NOT NULL CHECK (found IN ('marked', 'met')), state TEXT NOT NULL CHECK (state IN ('open', 'asking', 'settled')),
+        asker TEXT, asked_at INTEGER, settlement TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (a_id, b_id));
+      CREATE TABLE IF NOT EXISTS registry_source (
+        kind TEXT NOT NULL CHECK (kind IN ('rule', 'skill')), entry_id TEXT NOT NULL, platform TEXT NOT NULL, path TEXT NOT NULL,
+        hash TEXT NOT NULL, revision_id TEXT, seen_at INTEGER NOT NULL, absent_at INTEGER, PRIMARY KEY (kind, entry_id, platform, path));
+      CREATE INDEX IF NOT EXISTS registry_source_hash_idx ON registry_source(kind, entry_id, hash);
+      CREATE VIRTUAL TABLE IF NOT EXISTS registry_fts USING fts5(
+        kind UNINDEXED, entry_id UNINDEXED, revision_id UNINDEXED, section UNINDEXED, path, title, keywords, summary, body, line UNINDEXED,
+        tokenize = 'porter unicode61');
+      CREATE TABLE IF NOT EXISTS registry_vector (
+        kind TEXT NOT NULL CHECK (kind IN ('skill', 'section', 'rule')), entry_id TEXT NOT NULL, revision_id TEXT NOT NULL, section TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, vector BLOB NOT NULL,
+        PRIMARY KEY (kind, revision_id, section, model));
+      CREATE INDEX IF NOT EXISTS registry_vector_entry_idx ON registry_vector(kind, model, entry_id);
+      UPDATE schema_version SET version = 14 WHERE version < 14;`)
   }
 
   // Schema v11 (LLD 15 §6.2): the connector catalog. New tables and two agent columns only; nothing rewritten.
@@ -1525,6 +1595,343 @@ export class SqliteRepository implements Repository {
   }
 
   // A consistent online copy (SQLite backup API); used by `masp protect-rooms` before it changes anything.
+  insertRule(row: RuleRow): void {
+    this.db.prepare(`INSERT INTO rule (id, scope, space_key, path, confirmed_revision, state, delivered, verified, enforced, misses, created_at, updated_at) VALUES (@id, @scope, @space_key, @path, @confirmed_revision, @state, @delivered, @verified, @enforced, @misses, @created_at, @updated_at)`).run(row)
+  }
+
+  getRule(id: string): RuleRow | undefined {
+    return this.db.prepare(`SELECT * FROM rule WHERE id = ?`).get(id) as RuleRow | undefined
+  }
+
+  findRule(scope: LibraryScope, spaceKey: string, path: string): RuleRow | undefined {
+    return this.db.prepare(`SELECT * FROM rule WHERE scope = ? AND space_key = ? AND path = ?`).get(scope, spaceKey, path) as RuleRow | undefined
+  }
+
+  insertRuleRevision(row: RuleRevisionRow): void {
+    this.db.prepare(`INSERT INTO rule_revision (id, rule_id, title, keys, verify, enforce, settles, holds, body, hash, source_host, source_path, author_agent, state, confirmed_by, carried_by, created_at, confirmed_at) VALUES (@id, @rule_id, @title, @keys, @verify, @enforce, @settles, @holds, @body, @hash, @source_host, @source_path, @author_agent, @state, @confirmed_by, @carried_by, @created_at, @confirmed_at)`).run(row)
+  }
+
+  getRuleRevision(id: string): RuleRevisionRow | undefined {
+    return this.db.prepare(`SELECT ${RULE_REVISION_COLUMNS} FROM rule_revision WHERE id = ?`).get(id) as RuleRevisionRow | undefined
+  }
+
+  ruleProposal(ruleID: string): RuleRevisionRow | undefined {
+    return this.db.prepare(`SELECT ${RULE_REVISION_COLUMNS} FROM rule_revision WHERE rule_id = ? AND state = 'proposed' ORDER BY created_at DESC, id DESC LIMIT 1`).get(ruleID) as RuleRevisionRow | undefined
+  }
+
+  listRuleProposals(): { rule: RuleRow; revision: RuleRevisionRow }[] {
+    const revisions = this.db.prepare(`SELECT ${RULE_REVISION_COLUMNS} FROM rule_revision WHERE state = 'proposed' ORDER BY created_at, id`).all() as RuleRevisionRow[]
+    return revisions.map(revision => ({ rule: this.getRule(revision.rule_id)!, revision })).filter(p => p.rule.state !== "retired")
+  }
+
+  supersedeRuleProposals(ruleID: string): void {
+    this.db.prepare(`UPDATE rule_revision SET state = 'superseded' WHERE rule_id = ? AND state = 'proposed'`).run(ruleID)
+  }
+
+  confirmRuleRevision(ruleID: string, revisionID: string, confirmedBy: string, carriedBy: string | null, now: number): void {
+    this.db.prepare(`UPDATE rule_revision SET state = 'superseded' WHERE rule_id = ? AND state = 'confirmed'`).run(ruleID)
+    this.db.prepare(`UPDATE rule_revision SET state = 'confirmed', confirmed_by = ?, carried_by = ?, confirmed_at = ? WHERE id = ? AND rule_id = ? AND state = 'proposed'`).run(confirmedBy, carriedBy, now, revisionID, ruleID)
+    this.db.prepare(`UPDATE rule SET confirmed_revision = ?, updated_at = ? WHERE id = ?`).run(revisionID, now, ruleID)
+  }
+
+  setRuleState(ruleID: string, state: RuleState, now: number): void {
+    this.db.prepare(`UPDATE rule SET state = ?, updated_at = ? WHERE id = ? AND state != 'retired'`).run(state, now, ruleID)
+  }
+
+  rulesInForce(spaceKey: string): { rule: RuleRow; revision: RuleRevisionRow }[] {
+    const rules = this.db.prepare(`SELECT * FROM rule WHERE state = 'active' AND confirmed_revision IS NOT NULL AND (scope = 'all' OR (scope = 'space' AND space_key = ?)) ORDER BY CASE scope WHEN 'space' THEN 0 ELSE 1 END, path`).all(spaceKey) as RuleRow[]
+    return rules.map(rule => ({ rule, revision: this.getRuleRevision(rule.confirmed_revision!)! }))
+  }
+
+
+  insertSkill(row: SkillRow): void {
+    this.db.prepare(`INSERT INTO skill (id, scope, space_key, name, path, current_revision, state, hinted, read, required_blocks, misses, created_at, updated_at) VALUES (@id, @scope, @space_key, @name, @path, @current_revision, @state, @hinted, @read, @required_blocks, @misses, @created_at, @updated_at)`).run(row)
+  }
+
+  getSkill(id: string): SkillRow | undefined {
+    return this.db.prepare(`SELECT * FROM skill WHERE id = ?`).get(id) as SkillRow | undefined
+  }
+
+  findSkill(scope: LibraryScope, spaceKey: string, name: string): SkillRow | undefined {
+    return this.db.prepare(`SELECT * FROM skill WHERE scope = ? AND space_key = ? AND name = ?`).get(scope, spaceKey, name) as SkillRow | undefined
+  }
+
+  skillsInForce(spaceKey: string): SkillRow[] {
+    return this.db.prepare(`SELECT * FROM skill WHERE state = 'active' AND current_revision IS NOT NULL AND (scope = 'all' OR (scope = 'space' AND space_key = ?)) ORDER BY CASE scope WHEN 'space' THEN 0 ELSE 1 END, path`).all(spaceKey) as SkillRow[]
+  }
+
+  insertSkillRevision(row: SkillRevisionRow): void {
+    this.db.prepare(`INSERT INTO skill_revision (id, skill_id, follows, description, front_matter, body, hash, source_host, source_path, author_agent, regression, state, created_at) VALUES (@id, @skill_id, @follows, @description, @front_matter, @body, @hash, @source_host, @source_path, @author_agent, @regression, @state, @created_at)`).run(row)
+  }
+
+  getSkillRevision(id: string): SkillRevisionRow | undefined {
+    return this.db.prepare(`SELECT ${SKILL_REVISION_COLUMNS} FROM skill_revision WHERE id = ?`).get(id) as SkillRevisionRow | undefined
+  }
+
+  waitingSkillRevisions(): SkillRevisionRow[] {
+    return this.db.prepare(`SELECT ${SKILL_REVISION_COLUMNS} FROM skill_revision r WHERE state = 'waiting' AND NOT EXISTS (SELECT 1 FROM skill_revision n WHERE n.skill_id = r.skill_id AND n.state = 'waiting' AND (n.created_at > r.created_at OR (n.created_at = r.created_at AND n.id > r.id))) ORDER BY created_at, id`).all() as SkillRevisionRow[]
+  }
+
+  setSkillRevisionState(id: string, state: SkillRevisionState, regression: string | null): void {
+    this.db.prepare(`UPDATE skill_revision SET state = ?, regression = ? WHERE id = ?`).run(state, regression, id)
+  }
+
+  setSkillCurrent(skillID: string, revisionID: string, now: number): void {
+    this.db.prepare(`UPDATE skill_revision SET state = 'superseded' WHERE skill_id = ? AND state IN ('current', 'waiting') AND id != ?`).run(skillID, revisionID)
+    this.db.prepare(`UPDATE skill_revision SET state = 'current', regression = NULL WHERE id = ? AND skill_id = ?`).run(revisionID, skillID)
+    this.db.prepare(`UPDATE skill SET current_revision = ?, updated_at = ? WHERE id = ?`).run(revisionID, now, skillID)
+  }
+
+  insertSkillSections(rows: SkillSectionRow[]): void {
+    const insert = this.db.prepare(`INSERT INTO skill_section (revision_id, path, file, title, level, summary, keys, derived, required, inject, text, tokens) VALUES (@revision_id, @path, @file, @title, @level, @summary, @keys, @derived, @required, @inject, @text, @tokens)`)
+    for (const row of rows) insert.run(row)
+  }
+
+  skillSections(revisionID: string): SkillSectionRow[] {
+    return this.db.prepare(`SELECT revision_id, path, file, title, level, summary, keys, derived, required, inject, text, tokens, unread FROM skill_section WHERE revision_id = ? ORDER BY rowid`).all(revisionID) as SkillSectionRow[]
+  }
+
+  insertCites(rows: CiteRow[]): void {
+    const insert = this.db.prepare(`INSERT OR IGNORE INTO registry_cite (from_kind, from_revision, from_section, to_kind, to_path, to_id, state) VALUES (@from_kind, @from_revision, @from_section, @to_kind, @to_path, @to_id, @state)`)
+    for (const row of rows) insert.run(row)
+  }
+
+  citesFrom(revisionID: string): CiteRow[] {
+    return this.db.prepare(`SELECT from_kind, from_revision, from_section, to_kind, to_path, to_id, state FROM registry_cite WHERE from_revision = ? ORDER BY rowid`).all(revisionID) as CiteRow[]
+  }
+
+  citesTo(kind: CiteRow["to_kind"], entryID: string): CiteRow[] {
+    return this.db.prepare(`SELECT from_kind, from_revision, from_section, to_kind, to_path, to_id, state FROM registry_cite WHERE to_kind = ? AND to_id = ? ORDER BY rowid`).all(kind, entryID) as CiteRow[]
+  }
+
+  resolveCite(row: CiteRow): void {
+    this.db.prepare(`UPDATE registry_cite SET to_id = @to_id, state = @state WHERE from_revision = @from_revision AND from_section = @from_section AND to_kind = @to_kind AND to_path = @to_path`).run(row)
+  }
+
+  insertFts(rows: FtsRow[]): void {
+    const insert = this.db.prepare(`INSERT INTO registry_fts (kind, entry_id, revision_id, section, path, title, keywords, summary, body, line) VALUES (@kind, @entry_id, @revision_id, @section, @path, @title, @keywords, @summary, @body, @line)`)
+    for (const row of rows) insert.run(row)
+  }
+
+  // Rows of earlier revisions stay in the index (no row is ever deleted) and are left out here by the join.
+  searchFts(spaceKey: string, match: string, limit: number): FtsHit[] {
+    return this.db.prepare(`SELECT f.kind, f.entry_id, f.section, f.path, f.title, f.line AS summary, bm25(registry_fts, 0, 0, 0, 0, 4.0, 4.0, 3.0, 2.0, 1.0, 0) AS score
+      FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id
+      WHERE registry_fts MATCH ? AND s.state = 'active' AND (s.scope = 'all' OR (s.scope = 'space' AND s.space_key = ?))
+      ORDER BY score, f.path LIMIT ?`).all(match, spaceKey, limit) as FtsHit[]
+  }
+
+  // Whether the word index holds at least so many rows. Stops counting there, so a large index costs the same.
+  ftsHolds(rows: number): boolean {
+    return (this.db.prepare("SELECT count(*) AS n FROM (SELECT 1 FROM registry_fts LIMIT ?)").get(rows) as { n: number }).n >= rows
+  }
+
+  // LLD 17 §8.5: what has no vector under one model yet, of the current revisions of active skills and of the rules in
+  // force. A row is only ever added; those of earlier revisions stay and are left out by the joins below.
+  textsWithoutVector(model: string, limit: number): VectorText[] {
+    const skills = this.db.prepare(`SELECT f.kind AS kind, f.entry_id AS entry_id, f.revision_id AS revision_id, f.section AS section, f.path AS path, f.title AS title, f.line AS summary, f.summary AS read, f.keywords AS keywords, f.body AS body, s.name AS skill, r.description AS description
+      FROM registry_fts f JOIN skill s ON s.id = f.entry_id AND s.current_revision = f.revision_id JOIN skill_revision r ON r.id = f.revision_id
+      WHERE s.state = 'active' AND NOT EXISTS (SELECT 1 FROM registry_vector v WHERE v.kind = f.kind AND v.revision_id = f.revision_id AND v.section = f.section AND v.model = ?)
+      LIMIT ?`).all(model, limit) as (Omit<VectorText, "text" | "context"> & { read: string; keywords: string; body: string; skill: string; description: string })[]
+    const out: VectorText[] = skills.map(({ read, keywords, body, skill, description, ...row }) => ({
+      ...row, text: [row.path, row.title, read, keywords].filter(Boolean).join("\n"),
+      context: `${skill}: ${description}\n${row.kind === "skill" ? "" : `${row.section.split("/").join(" > ") || row.title}\n`}${body}`.slice(0, 1400),
+    }))
+    if (out.length >= limit) return out
+    const rules = this.db.prepare(`SELECT r.id AS entry_id, r.confirmed_revision AS revision_id, r.path AS path, rev.title AS title, rev.body AS body
+      FROM rule r JOIN rule_revision rev ON rev.id = r.confirmed_revision
+      WHERE r.state = 'active' AND NOT EXISTS (SELECT 1 FROM registry_vector v WHERE v.kind = 'rule' AND v.revision_id = r.confirmed_revision AND v.section = '' AND v.model = ?)
+      ORDER BY r.id LIMIT ?`).all(model, limit - out.length) as { entry_id: string; revision_id: string; path: string; title: string; body: string }[]
+    for (const r of rules) out.push({ kind: "rule", entry_id: r.entry_id, revision_id: r.revision_id, section: "", path: `rules/${r.path}`, title: r.title, summary: "", text: `rules/${r.path}\n${r.title}\n${r.body}` })
+    return out
+  }
+
+  insertVectors(rows: VectorRow[]): void {
+    const insert = this.db.prepare(`INSERT OR IGNORE INTO registry_vector (kind, entry_id, revision_id, section, model, path, title, summary, vector) VALUES (@kind, @entry_id, @revision_id, @section, @model, @path, @title, @summary, @vector)`)
+    this.db.transaction(() => { for (const row of rows) insert.run({ ...row, vector: Buffer.from(row.vector) }) })()
+  }
+
+  skillVectors(spaceKey: string, model: string): VectorHit[] {
+    return this.db.prepare(`SELECT v.kind, v.entry_id, v.section, v.path, v.title, v.summary, v.vector FROM registry_vector v JOIN skill s ON s.id = v.entry_id AND s.current_revision = v.revision_id
+      WHERE v.kind = 'skill' AND v.model = ? AND s.state = 'active' AND (s.scope = 'all' OR (s.scope = 'space' AND s.space_key = ?))`).all(model, spaceKey) as VectorHit[]
+  }
+
+  sectionVectors(skillIDs: string[], model: string): VectorHit[] {
+    if (!skillIDs.length) return []
+    return this.db.prepare(`SELECT v.kind, v.entry_id, v.section, v.path, v.title, v.summary, v.vector FROM registry_vector v JOIN skill s ON s.id = v.entry_id AND s.current_revision = v.revision_id
+      WHERE v.kind = 'section' AND v.model = ? AND s.state = 'active' AND v.entry_id IN (${skillIDs.map(() => "?").join(", ")})`).all(model, ...skillIDs) as VectorHit[]
+  }
+
+  ruleVectors(spaceKey: string, model: string): VectorHit[] {
+    return this.db.prepare(`SELECT v.kind, v.entry_id, v.section, v.path, v.title, v.summary, v.vector FROM registry_vector v JOIN rule r ON r.id = v.entry_id AND r.confirmed_revision = v.revision_id
+      WHERE v.kind = 'rule' AND v.model = ? AND r.state = 'active' AND (r.scope = 'all' OR (r.scope = 'space' AND r.space_key = ?))`).all(model, spaceKey) as VectorHit[]
+  }
+
+  insertConflict(row: { id: string; a_kind: string; a_id: string; b_kind: string; b_id: string; found: "marked" | "met"; now: number }): void {
+    this.db.prepare(`INSERT OR IGNORE INTO registry_conflict (id, a_kind, a_id, b_kind, b_id, found, state, created_at, updated_at) VALUES (@id, @a_kind, @a_id, @b_kind, @b_id, @found, 'open', @now, @now)`).run(row)
+  }
+
+
+  findSource(kind: SourceRow["kind"], entryID: string, platform: string, path: string): SourceRow | undefined {
+    return this.db.prepare(`SELECT * FROM registry_source WHERE kind = ? AND entry_id = ? AND platform = ? AND path = ?`).get(kind, entryID, platform, path) as SourceRow | undefined
+  }
+
+  sourceWithHash(kind: SourceRow["kind"], entryID: string, hash: string): SourceRow | undefined {
+    return this.db.prepare(`SELECT * FROM registry_source WHERE kind = ? AND entry_id = ? AND hash = ? ORDER BY seen_at DESC LIMIT 1`).get(kind, entryID, hash) as SourceRow | undefined
+  }
+
+  // A sighting: where a copy of an entry is, which text it holds and which revision that text is.
+  upsertSource(row: SourceRow): void {
+    this.db.prepare(`INSERT INTO registry_source (kind, entry_id, platform, path, hash, revision_id, seen_at, absent_at) VALUES (@kind, @entry_id, @platform, @path, @hash, @revision_id, @seen_at, NULL)
+      ON CONFLICT (kind, entry_id, platform, path) DO UPDATE SET hash = excluded.hash, revision_id = excluded.revision_id, seen_at = excluded.seen_at, absent_at = NULL`).run(row)
+  }
+
+  listRules(): RuleRow[] {
+    return this.db.prepare(`SELECT * FROM rule ORDER BY scope, space_key, path`).all() as RuleRow[]
+  }
+
+  listSkills(): SkillRow[] {
+    return this.db.prepare(`SELECT * FROM skill ORDER BY scope, space_key, path`).all() as SkillRow[]
+  }
+
+  ruleRevisions(ruleID: string): RuleRevisionRow[] {
+    return this.db.prepare(`SELECT ${RULE_REVISION_COLUMNS} FROM rule_revision WHERE rule_id = ? ORDER BY created_at, id`).all(ruleID) as RuleRevisionRow[]
+  }
+
+  skillRevisions(skillID: string): SkillRevisionRow[] {
+    return this.db.prepare(`SELECT ${SKILL_REVISION_COLUMNS} FROM skill_revision WHERE skill_id = ? ORDER BY created_at, id`).all(skillID) as SkillRevisionRow[]
+  }
+
+  setSkillState(skillID: string, state: RuleState, now: number): void {
+    this.db.prepare(`UPDATE skill SET state = ?, updated_at = ? WHERE id = ? AND state != 'retired'`).run(state, now, skillID)
+  }
+
+  revertSkill(skillID: string, revisionID: string, now: number): void {
+    this.db.prepare(`UPDATE skill_revision SET state = 'reverted' WHERE skill_id = ? AND state = 'current' AND id != ?`).run(skillID, revisionID)
+    this.db.prepare(`UPDATE skill_revision SET state = 'current', regression = NULL WHERE id = ? AND skill_id = ?`).run(revisionID, skillID)
+    this.db.prepare(`UPDATE skill SET current_revision = ?, updated_at = ? WHERE id = ?`).run(revisionID, now, skillID)
+  }
+
+  bumpRule(ruleID: string, counter: RuleCounter): void {
+    if (!["delivered", "verified", "enforced", "misses"].includes(counter)) return
+    this.db.prepare(`UPDATE rule SET ${counter} = ${counter} + 1 WHERE id = ?`).run(ruleID)
+  }
+
+  bumpSkill(skillID: string, counter: SkillCounter): void {
+    if (!["hinted", "read", "required_blocks", "misses"].includes(counter)) return
+    this.db.prepare(`UPDATE skill SET ${counter} = ${counter} + 1 WHERE id = ?`).run(skillID)
+  }
+
+  listSources(kind: SourceRow["kind"], entryID: string): SourceRow[] {
+    return this.db.prepare(`SELECT * FROM registry_source WHERE kind = ? AND entry_id = ? ORDER BY platform, path`).all(kind, entryID) as SourceRow[]
+  }
+
+  bumpSectionUnread(revisionID: string, path: string): void {
+    this.db.prepare(`UPDATE skill_section SET unread = unread + 1 WHERE revision_id = ? AND path = ?`).run(revisionID, path)
+  }
+
+  resetSectionUnread(revisionID: string, path: string): void {
+    this.db.prepare(`UPDATE skill_section SET unread = 0 WHERE revision_id = ? AND path = ? AND unread != 0`).run(revisionID, path)
+  }
+
+  addChecks(agentID: string, counts: { run: number; found: number; late: number; skipped: number }, now: number): void {
+    this.db.prepare(`INSERT INTO registry_check (agent_id, run, found, late, skipped, updated_at) VALUES (@agent_id, @run, @found, @late, @skipped, @now)
+      ON CONFLICT (agent_id) DO UPDATE SET run = run + excluded.run, found = found + excluded.found, late = late + excluded.late, skipped = skipped + excluded.skipped, updated_at = excluded.updated_at`).run({ agent_id: agentID, ...counts, now })
+  }
+
+  listChecks(): { agent_id: string; run: number; found: number; late: number; skipped: number; updated_at: number }[] {
+    return this.db.prepare(`SELECT agent_id, run, found, late, skipped, updated_at FROM registry_check ORDER BY updated_at DESC, agent_id`).all() as { agent_id: string; run: number; found: number; late: number; skipped: number; updated_at: number }[]
+  }
+
+  skillsCiteable(spaceKey: string): SkillRow[] {
+    return this.db.prepare(`SELECT * FROM skill WHERE state = 'active' AND (scope = 'all' OR (scope = 'space' AND space_key = ?)) ORDER BY CASE scope WHEN 'space' THEN 0 ELSE 1 END, path`).all(spaceKey) as SkillRow[]
+  }
+
+  newestWaitingRevision(skillID: string): SkillRevisionRow | undefined {
+    return this.db.prepare(`SELECT ${SKILL_REVISION_COLUMNS} FROM skill_revision WHERE skill_id = ? AND state = 'waiting' ORDER BY created_at DESC, id DESC LIMIT 1`).get(skillID) as SkillRevisionRow | undefined
+  }
+
+  skillPlaces(skillID: string): string[] {
+    return (this.db.prepare(`SELECT path FROM skill_place WHERE skill_id = ? AND main != 1 ORDER BY path`).all(skillID) as { path: string }[]).map((r) => r.path)
+  }
+
+  placesCovering(path: string): { skill_id: string; path: string }[] {
+    return this.db.prepare(`SELECT skill_id, path FROM skill_place WHERE main != 1 AND (path = @asked OR substr(@asked, 1, length(path) + 1) = path || '/')`).all({ asked: path }) as { skill_id: string; path: string }[]
+  }
+
+  addSkillPlace(skillID: string, path: string): void {
+    this.db.prepare(`INSERT OR IGNORE INTO skill_place (skill_id, path, main) VALUES (?, ?, 0)`).run(skillID, path)
+  }
+
+  setAlsoPlaces(skillID: string, paths: string[]): void {
+    this.db.prepare(`UPDATE skill_place SET main = 0 WHERE skill_id = ? AND main = 2`).run(skillID)
+    const put = this.db.prepare(`INSERT INTO skill_place (skill_id, path, main) VALUES (?, ?, 2) ON CONFLICT (skill_id, path) DO UPDATE SET main = 2`)
+    for (const path of paths) put.run(skillID, path)
+  }
+
+  listAlsoPlaces(): { skill_id: string; path: string }[] {
+    return this.db.prepare(`SELECT skill_id, path FROM skill_place WHERE main = 2 ORDER BY path`).all() as { skill_id: string; path: string }[]
+  }
+
+  moveSkill(skillID: string, path: string, now: number): void {
+    this.db.prepare(`UPDATE skill SET path = ?, updated_at = ? WHERE id = ?`).run(path, now, skillID)
+  }
+
+  anySpaceRule(path: string): boolean {
+    return this.db.prepare(`SELECT 1 FROM rule WHERE scope = 'space' AND path = ? AND state = 'active' LIMIT 1`).get(path) !== undefined
+  }
+
+  spaceSkillPaths(): string[] {
+    return (this.db.prepare(`SELECT DISTINCT path FROM skill WHERE scope = 'space' AND state = 'active'`).all() as { path: string }[]).map((r) => r.path)
+  }
+
+  sourcesOfPlatform(platform: string): SourceRow[] {
+    return this.db.prepare(`SELECT * FROM registry_source WHERE platform = ? AND absent_at IS NULL`).all(platform) as SourceRow[]
+  }
+
+  setSourceAbsent(row: SourceRow, now: number): void {
+    this.db.prepare(`UPDATE registry_source SET absent_at = ? WHERE kind = ? AND entry_id = ? AND platform = ? AND path = ? AND absent_at IS NULL`).run(now, row.kind, row.entry_id, row.platform, row.path)
+  }
+
+  skillsAbsentSince(cutoff: number): string[] {
+    return (this.db.prepare(`SELECT s.id FROM skill s WHERE s.state = 'active'
+      AND EXISTS (SELECT 1 FROM registry_source r WHERE r.kind = 'skill' AND r.entry_id = s.id AND r.path NOT LIKE 'manifest:%')
+      AND NOT EXISTS (SELECT 1 FROM registry_source r WHERE r.kind = 'skill' AND r.entry_id = s.id AND r.path NOT LIKE 'manifest:%' AND (r.absent_at IS NULL OR r.absent_at > ?))`).all(cutoff) as { id: string }[]).map((r) => r.id)
+  }
+
+  getConflict(id: string): ConflictRow | undefined {
+    return this.db.prepare(`SELECT * FROM registry_conflict WHERE id = ?`).get(id) as ConflictRow | undefined
+  }
+
+  findConflict(aID: string, bID: string): ConflictRow | undefined {
+    return this.db.prepare(`SELECT * FROM registry_conflict WHERE (a_id = @a AND b_id = @b) OR (a_id = @b AND b_id = @a)`).get({ a: aID, b: bID }) as ConflictRow | undefined
+  }
+
+  setConflictAsking(id: string, asker: string, now: number): void {
+    this.db.prepare(`UPDATE registry_conflict SET state = 'asking', asker = ?, asked_at = ?, updated_at = ? WHERE id = ? AND state != 'settled'`).run(asker, now, now, id)
+  }
+
+  setConflictSettled(id: string, settlement: string, now: number): void {
+    this.db.prepare(`UPDATE registry_conflict SET state = 'settled', settlement = ?, updated_at = ? WHERE id = ?`).run(settlement, now, id)
+  }
+
+  reopenConflict(id: string, now: number): void {
+    this.db.prepare(`UPDATE registry_conflict SET state = 'open', asker = NULL, asked_at = NULL, settlement = NULL, updated_at = ? WHERE id = ? AND state = 'settled'`).run(now, id)
+  }
+
+  conflictsSettledBy(settlement: string): ConflictRow[] {
+    return this.db.prepare(`SELECT * FROM registry_conflict WHERE settlement = ? ORDER BY created_at, id`).all(settlement) as ConflictRow[]
+  }
+
+  openConflictsOfSkill(skillID: string): ConflictRow[] {
+    return this.db.prepare(`SELECT * FROM registry_conflict WHERE state != 'settled' AND a_kind = 'skill_revision'
+      AND (a_id IN (SELECT id FROM skill_revision WHERE skill_id = @skill) OR b_id IN (SELECT id FROM skill_revision WHERE skill_id = @skill))`).all({ skill: skillID }) as ConflictRow[]
+  }
+
+  listConflicts(): ConflictRow[] {
+    return this.db.prepare(`SELECT * FROM registry_conflict ORDER BY created_at, id`).all() as ConflictRow[]
+  }
+
   async backupTo(path: string): Promise<void> {
     await this.db.backup(path)
   }

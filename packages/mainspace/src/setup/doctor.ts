@@ -31,8 +31,10 @@ export async function doctor(opts: DoctorOptions): Promise<number> {
 
   try {
     const res = await fetch(`${opts.server}/healthz`, { signal: AbortSignal.timeout(2_000) })
-    const body = (await res.json()) as { version?: string; db?: string }
+    const body = (await res.json()) as { version?: string; db?: string; search?: string }
     res.ok ? r.ok(`MainSpace ${body.version ?? "?"} at ${opts.server} (db ${body.db ?? "?"})`) : r.bad(`MainSpace at ${opts.server} answered ${res.status}`)
+    // LLD 17 §8.5: search by meaning needs the embedding; without it search runs on words alone, and nothing else changes.
+    if (res.ok && body.search === "words") r.note("rules and skills: search by words only; the embedding for search by meaning is not installed")
   } catch {
     r.bad(`MainSpace not reachable at ${opts.server}`)
   }

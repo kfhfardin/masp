@@ -4,7 +4,7 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { delimiter, dirname, join } from "node:path"
+import { delimiter, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { randomBytes, randomUUID } from "node:crypto"
 import { parse } from "jsonc-parser"
@@ -279,6 +279,7 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     }
   }
 
+  async watchFolders(serverUrl: string, seconds: number, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["folders", "--for", String(seconds), "--server", serverUrl], { ...this.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
   async portRound(serverUrl: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], { ...this.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
   portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[] {
     const file = join(this.home, "bin", "port.log")
@@ -290,6 +291,19 @@ console.error("fake claude: unsupported " + process.argv.slice(2).join(" ")); pr
     mkdirSync(dirname(this.transcriptPath(s)), { recursive: true })
     appendFileSync(this.transcriptPath(s), JSON.stringify({ type: "assistant", uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: s.id, message: { role: "assistant", content: [{ type: "text", text: "Took the step." }] } }) + String.fromCharCode(10))
     this.hook({ session_id: s.id, transcript_path: this.transcriptPath(s), cwd: s.directory, hook_event_name: "PostToolUse", tool_name: kind === "edit" ? "Edit" : kind === "command" ? "Bash" : "Read", tool_input: kind === "command" ? { command: target } : { file_path: target }, tool_response: {} })
+  }
+
+  async toolAttempt(s: HostSession, kind: "read" | "edit" | "command", target: string, content?: string): Promise<{ held: boolean; given: string }> {
+    const parent = this.subagents.get(s.id)
+    const call = { session_id: parent ?? s.id, ...(parent ? { agent_id: s.id } : {}), transcript_path: this.transcriptPath(s, parent), cwd: s.directory, permission_mode: "default",
+      tool_name: kind === "edit" ? "Write" : kind === "command" ? "Bash" : "Read", tool_input: kind === "command" ? { command: target } : kind === "edit" ? { file_path: target, content: content ?? "" } : { file_path: target } }
+    const line = this.hook({ ...call, hook_event_name: "PreToolUse" }).split("\n").find((l) => l.startsWith("{"))
+    const before = (line ? JSON.parse(line) as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string; additionalContext?: string } } : {}).hookSpecificOutput ?? {}
+    if (before.permissionDecision === "deny") return { held: true, given: before.permissionDecisionReason ?? "" }
+    if (kind === "edit" && content !== undefined) { const file = resolve(s.directory, target); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, content) }
+    // The hook after the call runs in the background (asyncRewake): exit code 2 with its standard error is a hand-in.
+    const after = spawnSync(process.execPath, [join(this.home, ".masp", "runtime", "adapter-launcher.cjs"), "hook"], { input: JSON.stringify({ ...call, hook_event_name: "PostToolUse", tool_response: {} }), env: this.env, cwd: s.directory, timeout: 30_000, windowsHide: true, encoding: "utf8" })
+    return { held: false, given: [before.additionalContext, after.status === 2 ? after.stderr : ""].filter(Boolean).join("\n\n") }
   }
 
   async midTurn(s: HostSession, ask: () => Promise<unknown>): Promise<string> {

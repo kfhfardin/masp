@@ -1,4 +1,5 @@
 import type { AddedVia, AgentKind, DispatchKind, DispatchMode, DispatchState, FieldType, MemberRole, MessageKind, Origin, Platform, Presence } from "@masp/shared"
+import type { LibraryRepository } from "./library.js"
 
 // LLD 14 §4.6: a typed confirmation code, bound to one approval and its Agent. Issued and used once; never deleted.
 export interface TypedCodeRow { id: string; code: string; approval_id: string; agent_id: string; created_at: number; expires_at: number; used_at: number | null; notified_at: number | null }
@@ -347,7 +348,7 @@ export interface ConnectorUseRow {
   calls: number
 }
 
-export interface Repository {
+export interface Repository extends LibraryRepository {
   // LLD 15 §6.2 (schema v11): the connector catalog. UPDATEs: the superseded_at, retired_at and destroyed_at stamps (each
   // once), owner_block, owner_ceiling and category, the tool-list and health upserts, the additive use counters, and
   // host_entry_seen.last_seen_at and accepted. Nothing is deleted.

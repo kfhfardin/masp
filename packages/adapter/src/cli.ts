@@ -9,9 +9,10 @@ import { launch } from "./install/process.js"
 import { checkHeldMessages, checkInvitations, checkShareNotices, checkTypedCodes, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
 import { showNotice } from "./notify/desktop.js"
 import { portIdle, portRound } from "./port/worker.js"
+import { folderRound, newFolderWatch } from "./library/watch.js"
 import { openDashboard } from "./dashboard.js"
 
-const usage = `masp-adapter [setup|upgrade|reconcile|doctor|dashboard|watch|enable <platform>|disable <platform>|notify [on|off]|port]
+const usage = `masp-adapter [setup|upgrade|reconcile|doctor|dashboard|watch|enable <platform>|disable <platform>|notify [on|off]|port|folders]
   --server <origin> --platform opencode|claude-code|codex --plan --no-service --no-watch|--watch
   --claude-transport http|relay --codex-compact <percent|off> --permissions standing|ask --resume --json --no-open
 Installation and credentials use MASP_DATA_DIR (default ~/.masp).
@@ -20,6 +21,8 @@ setup or upgrade opens it when it finishes; --no-open skips that.
 Claude uses the local recovery relay by default; --claude-transport http retains direct HTTP.
 notify checks once for new subspace invitations and token-usage warnings and shows a local desktop notice; the watcher
 does this every few seconds. notify on|off turns the notices on or off. A notice never answers an invitation.
+folders runs the folder watch for three seconds (--for <seconds> for longer): the rule and skill folders of every open
+session are catalogued when a file in them changed outside a tool call; the watcher does this all the time.
 port runs one round of the MASP Port: it starts the Port sessions and the wakes MainSpace has for this machine's hosts and
 waits for them to end; the watcher does this every two seconds.`
 
@@ -51,7 +54,7 @@ async function main(args: string[]): Promise<number> {
   if (args[0] === "--version") { console.log(catalog.version); return 0 }
   const values = new Map<string, string>()
   const switches = new Set<string>()
-  const valueFlags = new Set(["--server", "--platform", "--claude-transport", "--codex-compact", "--permissions", "--wait"])
+  const valueFlags = new Set(["--server", "--platform", "--claude-transport", "--codex-compact", "--permissions", "--wait", "--for"])
   const flagFlags = new Set(["--plan", "--no-service", "--no-watch", "--watch", "--resume", "--json", "--no-open", "--yes"])
   const positional: string[] = []
   for (let i = 0; i < args.length; i++) {
@@ -89,6 +92,16 @@ async function main(args: string[]): Promise<number> {
     if (toggle !== undefined) throw new UsageError("notify takes on or off")
     // A one-shot check keeps running until its notice windows are closed, or they would close with it (see notify/desktop.ts).
     console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkInvitations(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkUsageWarnings(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkHeldMessages(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
+    return 0
+  }
+  if (command === "folders") {
+    // LLD 17 §4.4: the folder watch's rounds for a while (three seconds unless `--for <seconds>` says more), as the
+    // watcher runs them all the time. Prints how many times it catalogued an open session's folders.
+    const until = Date.now() + 1000 * Math.min(600, Math.max(1, Number(values.get("--for") ?? 3) || 3))
+    const watch = newFolderWatch()
+    let sent = 0
+    while (Date.now() < until) { sent += await folderRound(data, options.server, watch); await new Promise(resolve => setTimeout(resolve, 500)) }
+    console.log(JSON.stringify({ sent }))
     return 0
   }
   if (command === "port") {
@@ -162,6 +175,17 @@ async function main(args: string[]): Promise<number> {
       asking = true
       void portRound(data, current.server).catch(() => 0).finally(() => { asking = false })
     }, 2_000)
+    // LLD 17 §4.4: the folder watch. Twice a second the rule and skill folders of every open session are looked at
+    // without reading a file, and catalogued once they have been quiet for two seconds, so a file changed outside a tool
+    // call (an editor, a pull) is in the keys within five seconds.
+    const folderWatch = newFolderWatch()
+    let looking = false
+    const folders = setInterval(() => {
+      const current = readState(data)
+      if (looking || !current) return
+      looking = true
+      void folderRound(data, current.server, folderWatch).catch(() => 0).finally(() => { looking = false })
+    }, 500)
     // LLD 11 §6.2: token usage written during long turns, read every 30 seconds, one pass at a time.
     let sweeping = false
     const sweeps = setInterval(() => {
@@ -186,6 +210,7 @@ async function main(args: string[]): Promise<number> {
     } finally {
       clearInterval(notices)
       clearInterval(ports)
+      clearInterval(folders)
       clearInterval(sweeps)
       rmSync(path, { force: true })
       const next = readState(data)

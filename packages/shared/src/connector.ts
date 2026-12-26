@@ -6,7 +6,7 @@ import { Platform } from "./register.js"
 // functions that decide what a connector is. Nothing here reads a file or the network.
 
 export const CONNECTOR_NAME_PATTERN = /^[a-z][a-z0-9_]{0,39}$/
-export const RESERVED_CONNECTOR_NAMES = ["masp", "all", "self", "secrets", "none"] as const
+export const RESERVED_CONNECTOR_NAMES = ["masp", "all", "self", "secrets", "none", "rules", "skills"] as const
 
 export const ConnectorScopeKind = z.enum(["all", "host", "space"])
 export type ConnectorScopeKind = z.infer<typeof ConnectorScopeKind>

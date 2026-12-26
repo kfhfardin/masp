@@ -49,7 +49,7 @@ afterAll(async () => { await server.stop() })
 
 it("I89a: above twenty connectors the top lists categories, each with its connectors and their cards", async () => {
   const top = JSON.parse((await find(reader, {})).text) as { children: { path: string; kind: string; tools?: number }[] }
-  expect(top.children.map((c) => `${c.kind}:${c.path}`)).toEqual(["category:code", "category:data", "category:files", "secrets:secrets"])
+  expect(top.children.map((c) => `${c.kind}:${c.path}`)).toEqual(["category:code", "category:data", "category:files", "rules:rules", "skills:skills", "secrets:secrets"])
   const code = JSON.parse((await find(reader, { path: "code" })).text) as { children: { path: string; card: Record<string, unknown> }[]; next_cursor: string | null }
   expect(code.children[0]!.card).toMatchObject({ category: "code", shared_by: "owner", tools: 3, agents_30d: 0, failed_connections: 0, pinned: false })
   let count = code.children.length, cursor = code.next_cursor
