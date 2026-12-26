@@ -14,10 +14,12 @@ const SKILL = skillFile("i122-database", [
   "# The database", "How this project's database is kept.", "",
   "## Taking a copy", "Dump every table into an archive with the nightly job and keep thirty archives.", "",
   "## Retrying", "A request that lost its connection is sent again twice and then reported.", "",
-  "## Planning", "Always save the plan of a change beside its ticket and then ask for review.", "",
+  "## Planning", "A plan that lost its ticket is written again once and then reviewed.", "",
   "## Indexes", "Build an index concurrently and never inside a transaction.",
 ].join("\n"))
-// The sentence: none of its words is in the section it is after. Two other sections hold one of its words each.
+// The sentence: none of its words is in the section it is after. Two other sections hold one of its
+// words, the same one, so neither leads the other: how rare a word is depends on every skill MainSpace holds, and a host
+// may bring its own (Codex 0.177.1 brings seven).
 const QUESTION = "how do I save everything so nothing is lost"
 const KEYWORDS = ["dump", "archive", "table", "nightly"]
 const HERE = "skills/i122-database"

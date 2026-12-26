@@ -47,7 +47,8 @@ it("I1: a page in the user's browser cannot reach MainSpace through a rebound na
 it("I1: the built masp serve boots, migrates a fresh database, and answers /healthz", async () => {
   const res = await fetch(`${server.baseUrl}/healthz`)
   expect(res.status).toBe(200)
-  expect(await res.json()).toEqual({ ok: true, version: expect.any(String), db: "ok" })
+  // A fresh data directory has no embedding installed, so rules and skills are searched by words (LLD 17 §8.5).
+  expect(await res.json()).toEqual({ ok: true, version: expect.any(String), db: "ok", search: "words" })
   expect(res.headers.get("x-masp-version")).toMatch(/^\d+\.\d+\.\d+/)
   expect(existsSync(join(server.dataDir, "masp.db"))).toBe(true)
 })
