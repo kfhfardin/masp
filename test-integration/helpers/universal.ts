@@ -137,7 +137,8 @@ export async function localRegistry(home: string, releases: { name: string; vers
           }
         }
         const file = join(target, "package.tgz")
-        await tar("tar", ours(name)
+        // Windows' own tar: a GNU tar first on PATH (Git Bash) reads "C:" in a path as a remote host.
+        await tar(process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar", ours(name)
           ? ["-czf", file, "-C", target, "package"]
           : ["-czf", file, "--exclude=node_modules", "-C", dirname(source), basename(source)], { windowsHide: true, timeout: 60_000 })
         return readFileSync(file)

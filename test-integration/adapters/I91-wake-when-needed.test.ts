@@ -83,6 +83,8 @@ for (const h of harnesses) it.skipIf(!h.available())(`I91 [${h.platform}]: an ex
     } else await waitFor(() => ran("w2"), 45_000, "the second order starting a turn")
     await waitFor(async () => (await wakes()).filter((w) => w.state === "done").length === 2, 30_000, "the second wake recorded as done")
 
+    // While the second turn runs, an OpenCode thread takes the next message into it, not through its Port.
+    await waitFor(async () => (await c.asks(0, pair)).find((d) => d.item === "w2")?.state !== "in_progress", 60_000, "the second woken turn to end")
     // The loop guard (two wakes an hour here): a third explicit ask's item is held for the thread's next turn.
     expect(await c.say(0, pair, "one more [[port:item answer|say who reviews it]]")).toMatchObject([{ state: "to_port" }])
     await c.round()
