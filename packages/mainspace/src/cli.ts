@@ -220,7 +220,6 @@ function serveForever(): number {
   // LLD 12: notices go through the dispatch path; the hold decision and waiting in turn follow each Agent's cache model.
   usage.sendNoticesTo({ create: (agentID, text, rule) => { dispatch.create(agentID, { text, mode: "queue" }, "system", { kind: "system", ref: `${OPT_NOTICE_REF}${rule}` }) } })
   dispatch.useCacheModel((id) => usage.cacheOf(id), config.opt.coldWakeMaxContext)
-  usage.useHeldFilter((row) => dispatch.heldNotice(row))
   dispatch.useRoomBudget(config.roomUnattendedTokens)
   usage.useRoomBudget(config.roomUnattendedTokens, (id) => dispatch.roomBudgetOf(id))
   const roomWait = new RoomWait(repo, dispatch, Date.now, { seconds: config.opt.waitBudgetS, reads: config.opt.waitBudgetReads }, (id) => usage.cacheOf(id).ttl_s)
@@ -228,6 +227,8 @@ function serveForever(): number {
   // LLD 16: the Port and the board. A Port takes what other Agents ask of a thread; the dispatch service asks it which
   // dispatches it has, and the notice it owes a thread is written when that thread reads it.
   const port = new PortService(repo, ledger, dispatch, { ...PORT_DEFAULTS, ...config.ports, activeWindowMs: config.activeWindowMin * 60_000 })
+  // The held-message notice (LLD 12 §9.6) names only what nothing in MASP will deliver: none a Port has taken (owner, 2026-12-26).
+  usage.useHeldFilter((row) => dispatch.heldNotice(row) && !(row.ref && port.receipt(row.ref, row.agent_id)))
   const board = new BoardService(repo, ledger, dispatch)
   port.useCacheModel((id) => usage.cacheOf(id))
   port.useContinuous((room) => dispatch.isContinuous(room))

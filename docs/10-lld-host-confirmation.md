@@ -97,6 +97,8 @@ Possible next steps (none approved; each needs the owner's decision):
 
 ## 10. Local desktop notification on arrival (approved 2026-11-05, release 0.11.5)
 
+> **Amended (owner, 2026-12-26: fewer notices).** An invitation and a common-tool share or global-secret push no longer raise a local notice: an invited Agent joins or declines without its user (LLD 14 §4.8, or its Port since LLD 16), and the dashboard lists shares. The notice channel keeps three uses: room messages that nothing in MASP will deliver (one notice for every host, at most once per 30 minutes, LLD 12 §9.6), usage warnings (LLD 11 §8) and typed-confirmation codes (LLD 14 §4.6). Each is an ordinary system notification, on Windows one hidden PowerShell process; only a typed code, which the user must read before it goes, also shows the window. `GET /v1/invitations?platform=` stays and still admits only that platform's adapter credential (I48 now proves that no notice is raised); M11 is retired.
+
 Next step 1, approved by the owner on 2026-11-05 together with its test (I48). Implementation:
 
 | Part | Where |

@@ -67,7 +67,7 @@ Setup never restarts a host application, trusts hooks for you or approves SubSpa
 | `doctor` | JSON diagnostics; exit code 3 when something needs attention |
 | `dashboard` | Open the local dashboard signed in, with a one-time link created from `owner.key` (one use, one minute); `--no-open` prints the link instead |
 | `enable <platform>` / `disable <platform>` | Change managed-host policy; explicit exclusions are respected by reconciliation |
-| `notify [on\|off]` | Without an argument, check once for invitations, token-usage warnings and held messages and show a desktop notice; `on`/`off` turns the watcher's notices on or off |
+| `notify [on\|off]` | Without an argument, check once for token-usage warnings and held messages and show a desktop notice; `on`/`off` turns the watcher's notices on or off. Invitations and common-tool shares raise no notice (they are on the dashboard) |
 | `--platform opencode\|claude-code\|codex` | Configure one platform only |
 | `--server <origin>` | Target origin. A loopback origin selects the native service port (default 8787); a remote origin does not start a local service |
 | `--no-service` | Configure adapters without installing or starting MainSpace; a matching authenticated server must already be running |
@@ -95,7 +95,7 @@ Keep the server and adapters on the same `MASP_DATA_DIR` for native local operat
 | `claude-code/meta.json`, `agents.json`, `pending/`, `activity.json`, `backfill.json` | Claude Code adapter configuration and durable state |
 | OpenCode plugin storage | OpenCode registration mappings and durable queue, stored by the host |
 | `codex/stores/<uuid>.json`, `codex/threads/<store>/<native-id>/` | Codex enrollment, per-thread identity, registration queue and activity state |
-| `notify/` | Desktop-notice switch (`config.json`) and what the watcher has already shown (`invitations.json`, `held.json`, `shares.json`) |
+| `notify/` | Desktop-notice switch (`config.json`) and what the watcher has already shown (`held.json`). An `invitations.json` or `shares.json` left by an earlier release is no longer read |
 | `runtime/`, `install/` | Staged paired runtimes, installation state and the operation journal (`install/operation.json`) |
 | `masp.pid`, service launcher/log files | Process and service support; not a substitute for checking which process owns the port |
 
@@ -221,7 +221,7 @@ Adapter configuration must target that same origin and data directory. Running s
 | `MASP_CONNECTOR_IDLE_S` | `600` | LLD 15 §6.3. A running connector no call used for this long is stopped; the next call starts it again |
 | `MASP_CONNECTOR_CALL_TIMEOUT_S` | `120` | LLD 15 §6.3. How long one tool call may take (at most 600) |
 | `MASP_CONNECTOR_RESULT_MAX` | `40000` | LLD 15 §6.3. The characters of a tool result an Agent receives; the rest is cut with a marker |
-| `MASP_SHARE_NOTICE` | `on` | LLD 15 §8.1. `off`: no local notice to the user when an Agent shares, updates, widens, narrows or withdraws a common tool. The share record and the ledger keep every request either way |
+| `MASP_SHARE_NOTICE` | `on` | LLD 15 §8.1. `off`: `GET /v1/connectors/notices` returns no shares. The adapter no longer raises a local notice from it (owner, 2026-12-26); the share record, the ledger and the dashboard keep every request either way |
 | `MASP_AUTO_SHARE` | `on` | LLD 15 D19 (owner, 2026-12-08). When an Agent registers, every MCP entry its host has that it could share is shared as that Agent, for all agents, with no call. `off`: only what an Agent or the owner shares. |
 | `MASP_WARM_WINDOW_S` | `600` | LLD 13 §5. How long after work stops a session's cache is kept warm before it is closed out |
 | `MASP_KEEPALIVE_MARGIN_S` | `30` | A keep-alive (or a close-out) is sent this long before the cache would expire |

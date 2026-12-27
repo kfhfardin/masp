@@ -300,6 +300,8 @@ Starting an unattended exchange still needs both Agents to be in a turn: OpenCod
 
 When a room message has been `held` for a recipient on this machine for `MASP_HELD_NOTICE_S` (default 120 s), the watcher shows one local notice per recipient per 30 minutes with a count and the handle only, never room content (LLD 10 §10). The dashboard's Agent row shows the same count. It decides nothing.
 
+> **Amended (owner, 2026-12-26: fewer notices).** MainSpace no longer lists a message a Port has taken (a sweep waiting for the thread's turn, a Port job, an item or a wake), so the notice names only what nothing in MASP will deliver. The watcher gathers every host's list and shows one notice for all of them, at most once per 30 minutes; it names the first three recipients and counts the rest, and a recipient is still named at most once per 30 minutes (once only while its host has ended the session). It is an ordinary system notification, with no window.
+
 ## 10. Part E — Shared findings per project (proposal, separately gated)
 
 Several Agents in one project read the same files (F6). A place for short conclusions could let the next Agent read three lines instead of a file. This is the roadmap's project-workspace idea and the one part of this document that could affect accuracy, so it has its own gate: built only if the owner approves §16 Q9, after the other parts are in use, and off by default (`MASP_FINDINGS=off`).

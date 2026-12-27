@@ -6,7 +6,7 @@ import { loadCatalog, Platform } from "./catalog.js"
 import { doctor, hostApprovals, install, setEnabled, type Options } from "./install/coordinator.js"
 import { dataDir, readState } from "./install/state.js"
 import { launch } from "./install/process.js"
-import { checkHeldMessages, checkInvitations, checkShareNotices, checkTypedCodes, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
+import { checkHeldMessages, checkTypedCodes, checkUsageWarnings, notifyEnabled, setNotify, sweepUsage } from "./notify/worker.js"
 import { showNotice } from "./notify/desktop.js"
 import { portIdle, portRound } from "./port/worker.js"
 import { openDashboard } from "./dashboard.js"
@@ -85,10 +85,10 @@ async function main(args: string[]): Promise<number> {
   const options: Options = { data, server: origin.origin, catalog, command: "setup", codexCompact, ...(permissionsFlag ? { permissions: permissionsFlag } : {}), plan: switches.has("--plan"), service: !switches.has("--no-service"), watch: !switches.has("--no-watch") && (switches.has("--watch") || (state?.watch ?? true)), transport, resume: switches.has("--resume"), ...(platform ? { platform } : {}) }
   if (command === "notify") {
     const toggle = positional[1]
-    if (toggle === "on" || toggle === "off") { setNotify(data, toggle === "on"); console.log(`MASP invitation notices ${toggle}`); return 0 }
+    if (toggle === "on" || toggle === "off") { setNotify(data, toggle === "on"); console.log(`MASP notices ${toggle}`); return 0 }
     if (toggle !== undefined) throw new UsageError("notify takes on or off")
     // A one-shot check keeps running until its notice windows are closed, or they would close with it (see notify/desktop.ts).
-    console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkInvitations(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkUsageWarnings(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkHeldMessages(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
+    console.log(JSON.stringify({ enabled: notifyEnabled(data), shown: await checkUsageWarnings(data, options.server, notice => showNotice(notice, process.env, { wait: true })) + await checkHeldMessages(data, options.server, notice => showNotice(notice, process.env, { wait: true })) }))
     return 0
   }
   if (command === "port") {
@@ -151,7 +151,7 @@ async function main(args: string[]): Promise<number> {
       if (checking || !current) return
       checking = true
       // LLD 11 §8 and LLD 12 §9.6: usage warnings and held-message notices travel the same path, in the same round.
-      void checkTypedCodes(data, current.server).catch(() => 0).then(() => checkInvitations(data, current.server)).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).then(() => checkHeldMessages(data, current.server)).catch(() => 0).then(() => checkShareNotices(data, current.server)).catch(() => 0).finally(() => { checking = false })
+      void checkTypedCodes(data, current.server).catch(() => 0).then(() => checkUsageWarnings(data, current.server)).catch(() => 0).then(() => checkHeldMessages(data, current.server)).catch(() => 0).finally(() => { checking = false })
     }, 5_000)
     // LLD 16 §7.2: the Port. Every two seconds MainSpace is asked for the Port jobs and wakes of this machine's hosts; each is
     // started at once and runs beside the others. Asking is also what tells MainSpace a Port can be started here.

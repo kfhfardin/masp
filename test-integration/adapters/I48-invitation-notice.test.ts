@@ -1,18 +1,18 @@
 import { expect, it } from "vitest"
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
-import { PLATFORM_LABEL } from "@masp/adapter-core"
+import { join } from "node:path"
 import { Platform } from "@masp/shared"
 import { harnesses } from "../harness/index.js"
 import { consentedTool } from "../harness/harness.js"
 import { authHeaders, startServer, waitFor } from "../helpers/server.js"
 import { ADAPTER_CLI } from "../helpers/universal.js"
 
-// LLD 10 §10: an idle Claude Code or Codex session cannot be asked when an invitation arrives, so the adapter's local
-// worker tells the user. Invitations only, once each, metadata only, never a decision. The OS facility is replaced by a
-// recording command so the test sees exactly what would be shown.
-for (const h of harnesses) it.skipIf(!h.available())(`I48 [${h.platform}]: a new invitation shows one local notice and decides nothing`, async () => {
+// LLD 10 §10, amended by the owner (2026-12-26): an invitation is the invited Agent's to answer (LLD 14 §4.8), so the
+// adapter's local worker raises no notice for it, nor for a room message or an owner dispatch. The pending-invitation route
+// still answers only this platform's own adapter credential. The OS facility is replaced by a recording command so the
+// test sees exactly what would be shown.
+for (const h of harnesses) it.skipIf(!h.available())(`I48 [${h.platform}]: an invitation shows no local notice and decides nothing`, async () => {
   const rig = await h.open()
   const data = join(rig.home, ".masp")
   const server = await startServer({ dataDir: data })
@@ -44,34 +44,27 @@ for (const h of harnesses) it.skipIf(!h.available())(`I48 [${h.platform}]: a new
     const notices = () => existsSync(shown) ? readFileSync(shown, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l) as [string, string]) : []
 
     expect(JSON.parse(notify())).toEqual({ enabled: true, shown: 0 })
-    const purpose = "Notice room purpose that must stay private"
-    const room = await consentedTool(rig, a, "masp_subspace_open", { purpose, members: [bRow.agent_id] })
+    const room = await consentedTool(rig, a, "masp_subspace_open", { purpose: "Notice room", members: [bRow.agent_id] })
     const subspace_id = String(room.subspace_id)
     expect(subspace_id).toMatch(/^sub_/)
 
-    expect(JSON.parse(notify())).toEqual({ enabled: true, shown: 1 })
-    // The notice is shown without the worker waiting for it, so the recording lands a moment later.
-    await waitFor(async () => notices().length > 0, 10000, "the recorded notice")
-    expect(notices()).toEqual([["MASP invitation", `${aRow.handle} invited ${bRow.handle} (${PLATFORM_LABEL[h.platform]}, ${basename(bRow.directory)}). Open that session to confirm.`]])
-    expect(JSON.stringify(notices())).not.toContain(purpose)
     expect(JSON.parse(notify())).toEqual({ enabled: true, shown: 0 })
 
-    // Scope: room messages and owner dispatches never produce a notice.
+    // Room messages and owner dispatches produce no notice either.
     await consentedTool(rig, a, "masp_subspace_say", { subspace_id, text: "a room message" })
     const sent = await fetch(`${server.baseUrl}/v1/agents/${bRow.agent_id}/dispatches`, { method: "POST", headers: authHeaders(server.baseUrl), body: JSON.stringify({ text: "an owner dispatch" }) })
     expect(sent.status).toBe(201)
     expect(JSON.parse(notify())).toEqual({ enabled: true, shown: 0 })
 
-    // A notice decides nothing: the invitation is still waiting for the user's native confirmation.
+    // Nothing was decided: the invitation is still waiting for the invited Agent.
     const view = await (await fetch(`${server.baseUrl}/v1/subspaces/${subspace_id}`, { headers: authHeaders(server.baseUrl) })).json() as { members: { id: string; ended_at: number | null }[] }
     expect(view.members.some(m => m.id === bRow.agent_id)).toBe(false)
     expect(((await (await list(adapterKey(h.platform))).json()) as { invitations: { subspace_id: string }[] }).invitations.map(i => i.subspace_id)).toEqual([subspace_id])
 
-    // Turned off: a further invitation shows nothing.
+    // The switch still answers, and nothing was ever shown.
     expect(notify("off")).toContain("off")
-    await consentedTool(rig, a, "masp_subspace_open", { purpose: "Second notice room", members: [bRow.agent_id] })
     expect(JSON.parse(notify())).toEqual({ enabled: false, shown: 0 })
     await new Promise(r => setTimeout(r, 1000))
-    expect(notices()).toHaveLength(1)
+    expect(notices()).toEqual([])
   } finally { await server.stop(); await rig.close() }
 }, 150000)
