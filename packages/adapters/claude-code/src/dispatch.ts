@@ -183,6 +183,8 @@ export class HookDispatcher {
       await this.register(this.deps.builder.fromSession(input, { createdAt, updatedAt: this.now() }, title), input.session_id, title !== undefined)
       return
     }
+    // A session registered by backfill or by an earlier release says once that it has this release's tools.
+    await this.deps.queue.claimTools(this.deps.builder.fromSession(input, { createdAt: this.now(), updatedAt: this.now() }, undefined))
     if (source === "compact") {
       const rec = await this.deps.store.getAgent(input.session_id)
       if (rec?.meta && (rec.meta.checkpoint !== undefined || rec.meta.checkpointed !== undefined)) await this.deps.store.setAgent(input.session_id, { ...rec, meta: afterCompaction(rec.meta) })
@@ -191,7 +193,7 @@ export class HookDispatcher {
   }
 
   private async subagentStart(input: SubagentInput): Promise<void> {
-    if (await this.known(input.agent_id)) return
+    if (await this.known(input.agent_id)) { await this.deps.queue.claimTools(this.deps.builder.fromSubagent(input, this.now())); return }
     await this.register(this.deps.builder.fromSubagent(input, this.now()), input.agent_id, Boolean(input.agent_type))
   }
 

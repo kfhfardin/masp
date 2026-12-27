@@ -157,7 +157,24 @@ const squeeze = (s: string) => s.trim().replace(/\s+/g, " ")
 // One command line can hold several commands. Each is matched on its own, so `cd x && git tag v1` meets `git tag v*`.
 // A separator inside quotes also splits: the check may then miss a command, and never invents one.
 export function commandParts(text: string): string[] {
-  return text.split(/&&|\|\||[;|\n]/).map(squeeze).filter(Boolean)
+  return withoutHereText(text).split(/&&|\|\||[;|\n]/).map(squeeze).filter(Boolean)
+}
+
+// The body of a heredoc or a PowerShell here-string is text a command is given (a file being written, a script's input),
+// not commands, unless a shell is what reads it: a script that quotes `git push` is not a push. Only the line that opens it
+// is kept.
+const SHELL_READS = /(?:^|[\s;&|(])(?:ba|z|da|k)?sh(?:\.exe)?(?:\s+-[a-z]+)*\s*(?:<<|$)|\b(?:pwsh|powershell)(?:\.exe)?\b[^<]*$/i
+function withoutHereText(text: string): string {
+  const out: string[] = []
+  let until: RegExp | undefined
+  for (const line of text.split("\n")) {
+    if (until) { if (until.test(line)) until = undefined; continue }
+    out.push(line)
+    const heredoc = /<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/.exec(line)
+    if (heredoc && !SHELL_READS.test(line.slice(0, heredoc.index))) until = new RegExp(`^\\s*${heredoc[2]}\\s*$`)
+    else if (/@(['"])\s*$/.test(line) && !SHELL_READS.test(line.replace(/@['"]\s*$/, ""))) until = /^\s*['"]@/
+  }
+  return out.join("\n")
 }
 
 // The first pattern of `keys` the action meets, or undefined. This is the whole of the check before an action (§4.4):

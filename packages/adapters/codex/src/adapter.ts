@@ -73,8 +73,9 @@ export class CodexAdapter {
     await withThread(this.store, thread.id, async files => {
       writeJson(join(threadDir(this.store, thread.id), "native.json"), thread)
       const request = normalizeThread(this.store.id, thread, origin)
-      if (await files.getAgent(request.host_session_id)) return
       const queue = new RegistrationQueue({ client: clientFor(this.store), store: files, log: silentLogger, retry: "next-drain" })
+      // A thread registered by backfill or by an earlier release says once that it has this release's tools.
+      if (await files.getAgent(request.host_session_id)) return queue.claimTools(request)
       await files.setPending(request.host_session_id, request)
       await queue.attempt(request, 0)
     })

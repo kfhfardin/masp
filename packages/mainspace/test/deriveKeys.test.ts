@@ -1,12 +1,12 @@
 import { expect, it } from "vitest"
 import { deriveKeys } from "../src/services/libraryParse.js"
 
-it("takes the program and its first sub-command from shell blocks only", () => {
+it("takes the program and its first sub-command from shell blocks only, never git's everyday steps", () => {
   const keys = deriveKeys([
-    "Run this:", "```sh", "$ npm publish --provenance", "cd dist && git tag v1 ; echo done", "sudo docker compose up -d", "# a comment", "FOO=1 node x.js", "./run.sh", "```",
+    "Run this:", "```sh", "$ npm publish --provenance", "cd dist && git tag v1 ; echo done", "sudo docker compose up -d", "# a comment", "FOO=1 node x.js", "./run.sh", "git add -A && git commit -m x && git push", "git rebase main", "```",
     "```ts", "git push --force", "```", "```", "npm ci", "```",
   ].join("\n"))
-  expect(keys.commands).toEqual(["npm publish*", "git tag*", "docker compose*"])
+  expect(keys.commands).toEqual(["npm publish*", "git tag*", "docker compose*", "git rebase*"])
 })
 
 it("takes file paths and globs, and MASP and MCP tool names, from code spans", () => {

@@ -206,7 +206,11 @@ export class LibraryFind {
       const parent = at === base ? base.slice(0, base.lastIndexOf("/")) : at.slice(0, at.lastIndexOf("/"))
       return { kind: "section", section, parent, siblings: this.children(at === base ? base : parent, all).items.filter((s) => s.path !== at) }
     }
-    const { items, more } = this.children(path, this.skillEntries(spaceKey), range)
+    // A skill with no text of its own before its first heading has no section at its own place: there its sections are listed
+    // (and any skill under it), so a pointer to the skill (the check's "read it first") always answers.
+    const own = range ? undefined : this.library.skillsFor(spaceKey).find((skill) => `skills/${skill.path}` === path)
+    const entries = own ? this.repo.skillSections(own.current_revision!).map((s) => ({ path: `${path}/${s.path}`, line: s.summary })).concat(this.skillEntries(spaceKey)) : this.skillEntries(spaceKey)
+    const { items, more } = this.children(path, entries, range)
     return items.length ? { kind: "list", path: asked, items, more } : { kind: "none", path: asked }
   }
 

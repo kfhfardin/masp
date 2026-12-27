@@ -6,7 +6,7 @@ The in-process OpenCode adapter: registration/backfill, activity, per-Agent cont
 Private build input (workspace name `@masp/host-opencode`, never published): its bundle ships inside `masp-adapter`, which installs it and passes an explicit `dataDir` option so credentials bind to the selected local installation without changing the host process environment.
 
 ## Layout
-- `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.
+- `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core. Before a session's first context block it claims the session's tools (`RegistrationQueue.claimTools`), so a session that backfill or an earlier release registered gets the start rules of LLD 17.
 - `src/options.ts` — parses `ctx.options` (`server`, optional absolute installer `dataDir`, `requestTimeoutMs`). Not core.
 - `src/types.ts` — the slice of OpenCode's `Context`, `SessionInfo`, and events this plugin depends on. The only place OpenCode shapes are named.
 - `src/watcher.ts` — `SessionWatcher`: one `ctx.event.subscribe` for `session.created`, `session.renamed`, `session.compaction.ended` and the activity events in `ACTIVITY_EVENTS`; routes each to `onCreated`, `onRenamed`, `onCompacted` or `onActivity`, and step and compaction ends also to `onUsage` (LLD 11). Not core; one `for await`.

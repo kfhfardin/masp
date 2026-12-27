@@ -51,6 +51,8 @@ it("reads one section with the rules it cites as text, and as a path once the co
   expect(first).toMatchObject({ kind: "section", parent: "skills/release/npm", section: { title: "Before you tag", rules: [{ path: "rules/release/owner-authorizes", text: "Every release needs the owner's authorization." }], rule_paths: [], cites: ["skills/release/npm/publishing"] }, siblings: [{ path: "skills/release/npm/publishing" }] })
   expect(find("skills/release/npm/before-you-tag", {}, ["rules/release/owner-authorizes"])).toMatchObject({ section: { rules: [], rule_paths: ["rules/release/owner-authorizes"] } })
   expect(find("skills/release/npm")).toMatchObject({ kind: "section", section: { text: expect.stringContaining("Three steps.") }, siblings: [{ path: "skills/release/npm/before-you-tag" }, { path: "skills/release/npm/publishing" }] })
+  // A skill that is only a title above its sections answers at its own place with them, so a pointer to it never misses.
+  expect(find("skills/cloud/aws/cdk")).toMatchObject({ kind: "list", path: "skills/cloud/aws/cdk", items: [{ path: "skills/cloud/aws/cdk/bootstrapping" }, { path: "skills/cloud/aws/cdk/deploying" }] })
 })
 
 it("answers a task stated in one sentence with its rules, the section declared for it and its skills as cards", () => {

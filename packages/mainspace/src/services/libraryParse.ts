@@ -189,6 +189,9 @@ export function ownWords(sections: readonly { title: string; text: string }[], c
 
 const SHELLS = new Set(["sh", "bash", "shell", "zsh", "console", "shellsession", "powershell", "pwsh", "ps1", "cmd", "bat"])
 const NOT_KEYS = new Set(["cd", "echo", "export", "set", "source", "exit", "true", "false", "if", "then", "fi", "for", "do", "done", "else"])
+// Git's everyday steps are in almost every session; a skill that shows one would be pointed at by every such call. A skill
+// about them declares its keys.
+const EVERYDAY_GIT = new Set(["add", "commit", "status", "diff", "log", "show", "checkout", "switch", "restore", "branch", "fetch", "pull", "push", "stash", "clone", "init", "remote"])
 
 // §4.4: a section that declares no keys still has to be found by the check, so keys are derived from what it says,
 // with no model: the commands in its shell blocks (the program and its first sub-command), the file paths and globs
@@ -204,6 +207,7 @@ export function deriveKeys(markdown: string): DerivedKeys {
         const program = words[0]
         if (!program || !/^[a-z][a-z0-9._-]*$/.test(program) || NOT_KEYS.has(program) || part.trim().startsWith("#")) continue
         const sub = words[1] && /^[a-z][a-z0-9-]*$/.test(words[1]) ? ` ${words[1]}` : ""
+        if (program === "git" && (!sub || EVERYDAY_GIT.has(words[1]!))) continue
         commands.add(`${program}${sub}*`)
       }
       continue

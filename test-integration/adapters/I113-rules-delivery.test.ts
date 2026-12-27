@@ -28,6 +28,8 @@ function seedRules(project: string): void {
   rule("deploy/d-any", "Deploy logs", 'when:\n  commands: ["deploy-*"]', "Keep the deploy log until the next release.")
   rule("data/migrations", "Migrations are reversible", 'when:\n  words: ["migration*"]', "Every database migration has a tested way back.")
   write(project, ".claude/skills/release-npm/SKILL.md", skillFile("release-npm", "# Release to npm\nThree steps.\n\n## Before you tag\nThis follows `rule:release/owner-authorizes`.\n\n## Publishing\nRun the dry run first."))
+  // A skill that is only a title above its sections (soak, 2026-12-27): its own place still answers.
+  write(project, ".claude/skills/zone-guide/SKILL.md", skillFile("zone-guide", "# Zone guide\n\n## Zones\nDeploy one zone at a time.\n\n## Rollback\nRoll back the last zone first."))
 }
 
 for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rules reach an agent when their case comes up, as constraints and verifications, and never all of them`, async () => {
@@ -36,6 +38,9 @@ for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rule
   const server = await startServer()
   try {
     seedRules(rig.projectA)
+    // A session the host had before MASP's adapter started (as with `opencode run`, a restart or an upgrade): registered by
+    // backfill, it must still be given the rules at its next context (soak, 2026-12-27).
+    const [old] = await rig.seed([{ title: "I113 earlier session", directory: rig.projectA }])
     await rig.install(server.baseUrl)
     const s: HostSession = await rig.openSession("I113 rules", rig.projectA)
     const agentOf = async () => (await get(server.baseUrl, "/v1/agents?limit=100")).json.agents.find((a: { host_session_id: string }) => a.host_session_id === s.id) as { agent_id: string } | undefined
@@ -125,6 +130,15 @@ for (const h of harnesses) it.skipIf(!h.available())(`I113 [${h.platform}]: rule
     expect(counted.find((r) => r.path === "release/tag-check")).toMatchObject({ delivered: 2, verified: 2 })
     expect(counted.find((r) => r.path === "release/owner-authorizes")).toMatchObject({ enforced: 1 })
     expect(counted.find((r) => r.path === "bulk/case-007")).toMatchObject({ delivered: 0 })
+
+    // A skill that is only a title above its sections lists them at its own place, so a pointer to it never misses.
+    expect(await rig.callTool(s, "masp_tool_find", { path: "skills/zone-guide" })).toMatchObject({ kind: "list", path: "skills/zone-guide", items: [{ path: "skills/zone-guide/rollback" }, { path: "skills/zone-guide/zones" }] })
+
+    // The session that was there before the adapter started gets the same rules at its next context.
+    const oldAgent = await (async () => { await waitFor(async () => (await get(server.baseUrl, "/v1/agents?limit=100")).json.agents.some((a: { host_session_id: string }) => a.host_session_id === old!.id), 20_000, "the earlier session backfilled"); return ((await get(server.baseUrl, "/v1/agents?limit=100")).json.agents.find((a: { host_session_id: string }) => a.host_session_id === old!.id) as { agent_id: string }).agent_id })()
+    // Its next context: a compaction where the host hands the block in at once; elsewhere its first request in this process.
+    const oldBlock = plain((h.activeHookDelivery ? await rig.compact(old!) : await rig.prompt(old!, "back to the earlier work")) ?? (await rig.modelContext(old!, oldAgent)) ?? "")
+    expect(oldBlock).toContain("- rules/always/no-credentials (No credentials in messages): Never put a credential in a message, a field or a commit.")
   } finally {
     await rig.close()
     await server.stop()

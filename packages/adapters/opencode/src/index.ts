@@ -77,6 +77,12 @@ const plugin: Plugin.Plugin = {
     const builder = new RegistrationBuilder(host.app.version)
     const filter = new SessionFilter(host.location.directory)
 
+    // A session OpenCode already had when this plugin started (`opencode run`, a restart, an upgrade) says once that it has
+    // this plugin's tools, before its first context block is built (`RegistrationQueue.claimTools`).
+    const claimTools = async (sessionID: string) => {
+      try { await queue.claimTools(builder.build(await host.session.get({ sessionID }), "live")) } catch (e) { log.debug("tools claim failed", e) }
+    }
+
     const considerLive = async (sessionID: string) => {
       if (await store.getAgent(sessionID)) return
       if (await store.getPending(sessionID)) return
@@ -240,6 +246,7 @@ const plugin: Plugin.Plugin = {
           else if (primary && users.length > 0) {
             // LLD 17 §9.1: the start catalogue, before the block is built, so it already holds what the folders bring. The
             // context is new here (a first request, or the first after a compaction), so nothing handed over before is in it.
+            await claimTools(c.sessionID)
             if (library) await library.start(c.sessionID, rec.agentID, await directoryOf(c.sessionID), true).catch((e) => { log.debug("start catalogue failed", e); return [] })
             const view = await roster.get({ agentID: rec.agentID, force: true })
             const part = buildSystemPart(c, rec.agentID, view, { maxLines: options.roster.maxLines }).part

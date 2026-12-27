@@ -42,3 +42,14 @@ it("meets a skill update by the skill's place in the tree, on a rule only", () =
 it("ranks a narrower pattern above a broader one", () => {
   expect(specificity("git tag v*")).toBeGreaterThan(specificity("git *"))
 })
+
+// The body of a heredoc or a here-string is the text a command is given, unless a shell reads it.
+it("matches no command inside the text a heredoc or a here-string gives a command, unless a shell reads it", () => {
+  const keys = { commands: ["git push*"] }
+  const writes = ["cat > patch.mjs <<'EOF'", "const steps = ['git add -A', 'git push']", "git push --force", "EOF", "node patch.mjs"].join("\n")
+  expect(matchAction(keys, { kind: "command", text: writes })).toBeUndefined()
+  expect(matchAction(keys, { kind: "command", text: writes + "\ngit push" })).toBe("git push*")
+  expect(matchAction(keys, { kind: "command", text: "bash <<EOF\ngit push\nEOF" })).toBe("git push*")
+  expect(matchAction(keys, { kind: "command", text: "$s = @'\ngit push\n'@\nSet-Content x.txt $s" })).toBeUndefined()
+  expect(matchAction(keys, { kind: "command", text: "pwsh -Command @'\ngit push\n'@" })).toBe("git push*")
+})
