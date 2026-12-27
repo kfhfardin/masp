@@ -49,6 +49,8 @@ Found in the soak and fixed on the branch; nothing is deployed or released.
 | I103, I123, I124 | pass on OpenCode and Claude Code |
 | I113, extended (owner, 2026-12-27: "the integ test is approved") | pass on OpenCode and Claude Code; before the shared fix the new case failed on Claude Code too |
 
+**Local deployment, 2026-12-27 (owner: "push do not merge, local deploy").** `0.13.1-lld17.3` was built from this branch at `23527a1` (version set for the build only, not committed), packed and served from a loopback registry, and installed with `masp-adapter upgrade`: the operation committed with a backup, `/healthz` reports `0.13.1-lld17.3`, `masp doctor` and `masp-adapter doctor` pass, and Codex's check still waits for the owner's approval of MASP's hooks. Nothing was tagged or published.
+
 Codex didn't run here: the only Codex on this machine is 0.146.0-alpha, which MASP marks incompatible, and the pinned 0.177.1 (`CODEX_BIN`) isn't installed. CI runs it. Rules at the action are proved by I113 and the hold-back of an `enforce: once` rule by I103.
 
 ### Fewer local notices, 2026-12-26
