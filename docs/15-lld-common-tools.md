@@ -559,7 +559,7 @@ The candidate is started once, alone, in an empty temporary directory, with its 
 | **A sign-in is copied only at a share, from the signed-in host, to the exact URL it was issued for** (§6.6) | A token going to another server; a private sign-in being collected for everyone |
 | **Limits.** Ten shares or updates an hour per Agent, ten per parent Agent with all its children, twenty per host | A loop, or many short-lived Agents |
 | **Counts that cannot be driven by one Agent.** Roll-back counts only failed connections; ranking counts different Agents, not calls (§6.12, §6.13) | One Agent rolling everyone back or raising its own listing |
-| **Everyone is told.** Every request is recorded with its Agent, announced to the Agents it reaches, shown on the dashboard, and raised as a local notice to the user (the LLD 10 notice channel). The notice informs; it never asks or blocks. `MASP_SHARE_NOTICE=off` turns it off (Q27) | A share nobody knows about |
+| **Everyone is told.** Every request is recorded with its Agent, announced to the Agents it reaches, shown on the dashboard, and raised as a local notice to the user (the LLD 10 notice channel; amended by the owner, 2026-12-26: the adapter raises no local notice for a share or a push any more, and the dashboard is where the user sees them). The notice informs; it never asks or blocks. `MASP_SHARE_NOTICE=off` turns it off (Q27) | A share nobody knows about |
 
 **What installing MASP grants (D18).** These are not gaps. The user gives this access explicitly by installing MASP, and the installer and `DEPLOY.md` say so in these words:
 

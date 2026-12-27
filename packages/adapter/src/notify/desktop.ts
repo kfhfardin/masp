@@ -1,14 +1,15 @@
 import { spawn } from "node:child_process"
-// Any local notice: an invitation (LLD 10 §10) or a usage warning (LLD 11 §8). Only the title and body are shown.
-type InviteNotice = { title: string; body: string }
+// Any local notice: held room messages (LLD 12 §9.6), a usage warning (LLD 11 §8) or a typed-confirmation code (LLD 14 §4.6).
+// Only the title and body are shown. `lasting`: the user must read it before it goes (a code), so a window is shown as well.
+type Notice = { title: string; body: string; lasting?: boolean }
 import { windowsPowerShell } from "../install/process.js"
 
 // Shows one notice with what the operating system already has: nothing leaves the machine and no service is involved
-// (LLD 10 §10.2). Every system gets the same two things: a small window in front of other windows that the user closes
-// with OK (system notification rules such as banners or Do Not Disturb cannot hide it), and an ordinary notification that
-// stays in the notification list. Neither has an answer path. The worker does not wait for the window to be closed.
-// Never throws; with no facility the notice is skipped. MASP_NOTIFY_COMMAND, a JSON argv array, replaces both (title and
-// body are appended as arguments).
+// (LLD 10 §10.2). Every notice is an ordinary system notification that stays in the notification list; on Windows that is
+// one hidden PowerShell process and no window. Only a lasting notice adds a small window in front of other windows that the
+// user closes with OK (system notification rules such as banners or Do Not Disturb cannot hide it). Neither has an answer
+// path. The worker does not wait for the window to be closed. Never throws; with no facility the notice is skipped.
+// MASP_NOTIFY_COMMAND, a JSON argv array, replaces both (title and body are appended as arguments).
 
 const WINDOWS_WINDOW = `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -47,19 +48,17 @@ $x = New-Object Windows.Data.Xml.Dom.XmlDocument
 $x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))`
 
-const MAC_SCRIPT = [
-  "on run argv",
-  "display notification (item 2 of argv) with title (item 1 of argv)",
-  "display dialog (item 2 of argv) with title (item 1 of argv) buttons {\"OK\"} default button \"OK\" with icon note giving up after 3600",
-  "end run",
-].join("\n")
+const MAC_NOTE = "display notification (item 2 of argv) with title (item 1 of argv)"
+const MAC_DIALOG = "display dialog (item 2 of argv) with title (item 1 of argv) buttons {\"OK\"} default button \"OK\" with icon note giving up after 3600"
+const macScript = (lasting: boolean) => ["on run argv", MAC_NOTE, ...(lasting ? [MAC_DIALOG] : []), "end run"].join("\n")
 
 const markup = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 const encoded = (script: string) => Buffer.from(script, "utf16le").toString("base64")
 
 type Launch = [string, string[]]
 
-function launches(notice: InviteNotice, env: NodeJS.ProcessEnv): Launch[][] {
+function launches(notice: Notice, env: NodeJS.ProcessEnv): Launch[][] {
+  const lasting = notice.lasting === true
   const custom = env.MASP_NOTIFY_COMMAND
   if (custom) {
     try {
@@ -75,14 +74,13 @@ function launches(notice: InviteNotice, env: NodeJS.ProcessEnv): Launch[][] {
     const file = windowsPowerShell(env)
     if (!file) return []
     const ps = (script: string): Launch => [file, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded(script)]]
-    return [[ps(WINDOWS_WINDOW)], [ps(WINDOWS_TOAST)]]
+    return lasting ? [[ps(WINDOWS_WINDOW)], [ps(WINDOWS_TOAST)]] : [[ps(WINDOWS_TOAST)]]
   }
-  if (process.platform === "darwin") return [[["osascript", ["-e", MAC_SCRIPT, notice.title, notice.body]]]]
-  // A critical notification stays on screen until closed on the common Linux desktops, so it still shows where no dialog tool exists.
-  return [
-    [["zenity", ["--info", "--no-markup", "--title", notice.title, "--text", notice.body]], ["kdialog", ["--title", notice.title, "--msgbox", notice.body]]],
-    [["notify-send", ["--app-name=MASP", "--urgency=critical", notice.title, markup(notice.body)]]],
-  ]
+  if (process.platform === "darwin") return [[["osascript", ["-e", macScript(lasting), notice.title, notice.body]]]]
+  // A critical notification stays on screen until closed on the common Linux desktops, so a lasting notice still shows where no
+  // dialog tool exists.
+  const note: Launch[] = [["notify-send", ["--app-name=MASP", `--urgency=${lasting ? "critical" : "normal"}`, notice.title, markup(notice.body)]]]
+  return lasting ? [[["zenity", ["--info", "--no-markup", "--title", notice.title, "--text", notice.body]], ["kdialog", ["--title", notice.title, "--msgbox", notice.body]]], note] : [note]
 }
 
 // Starts a program; true once it is running, false if it cannot start. Windows PowerShell exits at once when detached from
@@ -102,7 +100,7 @@ function start([file, args]: Launch, env: NodeJS.ProcessEnv, wait: boolean, clos
   })
 }
 
-export async function showNotice(notice: InviteNotice, env: NodeJS.ProcessEnv = process.env, opts: { wait?: boolean } = {}): Promise<boolean> {
+export async function showNotice(notice: Notice, env: NodeJS.ProcessEnv = process.env, opts: { wait?: boolean } = {}): Promise<boolean> {
   const shownEnv = { ...env, MASP_NOTICE_TITLE: notice.title, MASP_NOTICE_BODY: notice.body }
   const closed: Promise<unknown>[] = []
   let shown = false
