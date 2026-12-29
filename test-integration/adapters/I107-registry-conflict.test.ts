@@ -66,12 +66,13 @@ for (const [i, first] of available.entries()) {
       const ask = `[MASP] ${marked.a} and ${marked.b} may conflict. If they do for what you are about to do, do not choose: ask your user which holds, then write the answer as a rule in .agents/rules/settled/ with "settles: [${marked.a}, ${marked.b}]".`
 
       // Precedence, with nobody asked: the project's rule stands in the place of the user's, and a rule and a skill
-      // section for the same command come together, the rule as text and the section as a pointer.
+      // for the same command come together, the rule as text and the skill whole (§7.8).
       await context(own, a, "format and install")
-      expect((await attemptOf(own)(a, "command", "fmt src")).given.split("\n")).toEqual([
-        R("rules/style/quotes", "In this project use single quotes."),
-        '[MASP skill] skills/i107-fmt/running-it applies to this action. Read it first: masp_tool_find {path: "skills/i107-fmt/running-it"}',
-      ])
+      const together = (await attemptOf(own)(a, "command", "fmt src")).given
+      expect(together.split("\n")[0]).toBe(R("rules/style/quotes", "In this project use single quotes."))
+      expect(together).toContain("[MASP skill] skills/i107-fmt applies to this action, whole:")
+      expect(together).toContain("Run it on changed files only.")
+      expect(together).not.toContain("Use double quotes.")
       expect((await conflicts()).map((c) => c.state)).toEqual(["open"])
 
       // The first agent meets the pair: both rules together, with the one line, once. It is now the asker.

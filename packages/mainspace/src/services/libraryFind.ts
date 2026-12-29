@@ -1,4 +1,4 @@
-import { REGISTRY_LIMITS, type Seen } from "@masp/shared"
+import { REGISTRY_LIMITS, REPORT_LINE, type Seen } from "@masp/shared"
 import type { Repository } from "../db/repository.js"
 import type { LibraryService, RuleInForce } from "./library.js"
 import type { LibraryEmbed } from "./libraryEmbed.js"
@@ -13,18 +13,22 @@ export type RuleText = { path: string; title: string; text: string }
 export type SectionText = { path: string; title: string; text: string; rules: RuleText[]; rule_paths: string[]; cites: string[] }
 // A skill as a task's answer shows it: its path, its description and the sections of it that matched the task.
 export type Card = { path: string; line: string; parts: string[] }
+// A skill a task's answer serves whole (§7.8): its path, its description and its text.
+export type Whole = { path: string; line: string; text: string }
 
 export type FindAnswer =
   | { kind: "rule"; rule: RuleText }
   | { kind: "section"; section: SectionText; parent: string; siblings: Named[] }
   | { kind: "list"; path: string; items: Named[]; more: number }
-  | { kind: "task"; task: string; rules: RuleText[]; rule_paths: string[]; section?: SectionText; skills: Card[] }
+  | { kind: "task"; task: string; rules: RuleText[]; rule_paths: string[]; section?: SectionText; whole?: Whole[]; skills: Card[]; report?: string }
   | { kind: "search"; confident: boolean; section?: SectionText; rules: RuleText[]; paths: Named[]; ideas: Named[]; hint?: string }
   | { kind: "none"; path: string }
 
 // `keywords` are the caller's own: words the section it wants would hold. `asks` says its tool list has that input,
 // so an unsure answer may ask for them.
-export type FindInput = { path: string; task?: string | undefined; query?: string | undefined; keywords?: string[] | undefined; vector?: Float32Array | undefined; asks?: boolean | undefined }
+// `whole`: the session can report, so a task's answer serves the skills it is sure of whole (§7.8); `inUse`: the skills
+// this context already holds whole, which come as cards.
+export type FindInput = { path: string; task?: string | undefined; query?: string | undefined; keywords?: string[] | undefined; vector?: Float32Array | undefined; asks?: boolean | undefined; whole?: boolean | undefined; inUse?: ReadonlySet<string> | undefined }
 
 const NO_SEEN: Seen = { rules: new Set(), sections: new Set() }
 const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? [])
@@ -61,6 +65,14 @@ const ASK = " If none fits, search again with `keywords`: 4 to 8 words the secti
 const TASK_SKILLS = 5
 const CARD_PARTS = 3
 const CARD_LINE = 240
+// §7.8: a task's answer serves whole the skills the search is sure of: the leading group, at most two, that leads the
+// next skill by WHOLE_LEAD with words alone, within this many characters (about 8,000 tokens); the rest come as cards.
+// Chosen on the dev half of the labelled questions (lead 1.2, two skills: the right skill whole 88%, a wrong one only 2%)
+// and reported once on the held-out half (89%, 1%) and another project's docs (66%, 7%); the right skill was whole or a
+// card in every answer (LLD 17 §14.1). With few sections the search's own FEW_LEAD holds.
+const WHOLE_SKILLS = 2
+const WHOLE_LEAD = 1.2
+const WHOLE_CHARS = 32_000
 const cut = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 3).trimEnd()}...` : text)
 type Hit = { path: string; summary: string; entry_id: string; score: number }
 
@@ -79,6 +91,14 @@ export function blend<T extends { path: string; score: number }>(words: readonly
   }
   return [...sums.values()].sort((a, b) => b.blended - a.blended || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 }
+// §7.8: the skills a task's answer serves whole. `order` is each skill once, by its best section's score, best first.
+// The leading group is the fewest skills, at most `max`, that the next skill is clearly behind: `clear(last, next)`
+// says so, with `next` undefined when no skill follows. None when no such group exists. Pure.
+export function confidentSkills(order: readonly { id: string; score: number }[], clear: (last: number, next: number | undefined) => boolean, max: number): string[] {
+  for (let k = 1; k <= Math.min(max, order.length); k++) if (clear(order[k - 1]!.score, order[k]?.score)) return order.slice(0, k).map((s) => s.id)
+  return []
+}
+
 // A place that holds more than twenty names is listed as at most twenty groups of names in order, `[first:last]`
 // (§7.3: no listing is longer than twenty lines). A group is a way to list, not a place: no entry's path holds one, so
 // adding entries moves none. `:` cannot be part of a name.
@@ -232,14 +252,48 @@ export class LibraryFind {
     const section = declared && this.section(spaceKey, declared.path, seen)
     const skills = new Map(this.library.skillsFor(spaceKey).map((s) => [s.id, s]))
     const cards = new Map<string, Card>()
-    for (const hit of this.rank(spaceKey, "skills", { ...input, query: task }).sections) {
+    const ranked = this.rank(spaceKey, "skills", { ...input, query: task })
+    const whole = input.whole ? this.wholes(spaceKey, ranked, input.inUse) : []
+    const served = new Set(whole.map((w) => w.path))
+    for (const hit of ranked.sections) {
       const skill = skills.get(hit.entry_id)
+      if (skill && served.has(`skills/${skill.path}`)) continue
       const card = cards.get(hit.entry_id) ?? (skill && cards.size < TASK_SKILLS ? { path: `skills/${skill.path}`, line: cut(this.descriptionOf(skill), CARD_LINE), parts: [] } : undefined)
       if (!card) continue
       if (card.parts.length < CARD_PARTS && hit.path !== card.path) card.parts.push(hit.path)
       cards.set(hit.entry_id, card)
     }
-    return { kind: "task", task, rules: rules.slice(0, REGISTRY_LIMITS.rulesPerAction).map((r) => this.ruleText(r)), rule_paths: [...held, ...rules.slice(REGISTRY_LIMITS.rulesPerAction).map((r) => r.path)].slice(0, REGISTRY_LIMITS.rulePathsPerAction), ...(section ? { section } : {}), skills: [...cards.values()] }
+    // The section declared for the task is in a skill served whole now, or held whole by the context already (§7.8).
+    const own = section && [...served, ...(input.inUse ?? [])].some((p) => section.path === p || section.path.startsWith(`${p}/`))
+    return {
+      kind: "task", task, rules: rules.slice(0, REGISTRY_LIMITS.rulesPerAction).map((r) => this.ruleText(r)), rule_paths: [...held, ...rules.slice(REGISTRY_LIMITS.rulesPerAction).map((r) => r.path)].slice(0, REGISTRY_LIMITS.rulePathsPerAction),
+      ...(section && !own ? { section } : {}), ...(input.whole ? { whole } : {}), skills: [...cards.values()], ...(input.whole && (whole.length || cards.size) ? { report: REPORT_LINE } : {}),
+    }
+  }
+
+  // §7.8: the skills a task's answer serves whole, by the same measure as a search's text (§8.3): with words alone, the
+  // group leads the next skill by the lead a search needs; with the meaning channel too, by the blended lead, and both
+  // channels' first skill is in it. Within WHOLE_CHARS, best first; a skill the context already holds whole is a card.
+  private wholes(spaceKey: string, ranked: ReturnType<LibraryFind["rank"]>, inUse: ReadonlySet<string> | undefined): Whole[] {
+    const both = ranked.meaning.length > 0 && ranked.lexical.length > 0
+    const best = new Map<string, number>()
+    for (const hit of ranked.sections) if (!best.has(hit.entry_id)) best.set(hit.entry_id, both ? (hit as Hit & { blended: number }).blended : hit.score)
+    const order = [...best].map(([id, score]) => ({ id, score }))
+    const lead = this.repo.ftsHolds(FEW_SECTIONS) ? WHOLE_LEAD : FEW_LEAD
+    const clear = both ? (last: number, next: number | undefined) => next === undefined || last - next >= BLENDED_LEAD : (last: number, next: number | undefined) => next === undefined || last >= next * lead
+    const ids = confidentSkills(order, clear, WHOLE_SKILLS)
+    if (both && (!ids.includes(ranked.lexical[0]!.entry_id) || !ids.includes(ranked.meaning[0]!.entry_id))) return []
+    const skills = new Map(this.library.skillsFor(spaceKey).map((s) => [s.id, s]))
+    const out: Whole[] = []
+    let chars = 0
+    for (const id of ids) {
+      const skill = skills.get(id)
+      const whole = skill && this.library.wholeOf(spaceKey, `skills/${skill.path}`)
+      if (!whole || inUse?.has(whole.path) || chars + whole.text.length > WHOLE_CHARS) continue
+      chars += whole.text.length
+      out.push({ path: whole.path, line: cut(whole.line, CARD_LINE), text: whole.text })
+    }
+    return out
   }
 
   // The search route (§8.2, §8.3). The best section's text comes back only when the two channels name the same first

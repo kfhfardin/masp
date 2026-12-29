@@ -1,4 +1,4 @@
-import { COMMON_TOOLS_CONTRACT, connectorParts, normalizeEntry, spaceOf, type Platform } from "@masp/shared"
+import { COMMON_TOOLS_CONTRACT, connectorParts, normalizeEntry, spaceOf, type Platform, type SkillReport } from "@masp/shared"
 import type { AgentRow, ConnectorRow, Repository } from "../db/repository.js"
 import type { ConnectorService } from "./catalog.js"
 import { searchTools, wordsOf, type SearchEntry, type ToolInfo } from "./connectors.js"
@@ -8,7 +8,7 @@ import { readHostEntries, type HostFiles } from "./hostConfig.js"
 // connectors, groups and tools) and a keyword search over what the Agent can reach. Every rank, card and category is
 // computed from MainSpace's own counters and fixed tables; a find starts no connector.
 
-export type FindRequest = { path?: string | undefined; query?: string | undefined; task?: string | undefined; keywords?: string[] | undefined; limit?: number | undefined; cursor?: string | undefined }
+export type FindRequest = { path?: string | undefined; query?: string | undefined; task?: string | undefined; keywords?: string[] | undefined; limit?: number | undefined; cursor?: string | undefined; report?: SkillReport | undefined }
 export type FindChild = { path: string; kind: "category" | "connector" | "group" | "tool" | "secrets" | "rules" | "skills"; summary: string; tools?: number; card?: Card }
 // LLD 17 §8.1: the `rules` and `skills` branches of the same tree, served by the registry of rules and skills.
 export type LibraryAnswer = { kind: string }
@@ -145,7 +145,7 @@ export class ConnectorFind {
   find(agent: AgentRow, req: FindRequest & { vector?: Float32Array | undefined }): FindAnswer | { error: string; hint: string } | LibraryAnswer {
     const path = (req.path ?? "").replace(/^\/+|\/+$/g, "")
     const branch = path.split("/")[0]
-    if (this.library && (branch === "rules" || branch === "skills" || req.task)) return this.library.find(agent, req)
+    if (this.library && (branch === "rules" || branch === "skills" || req.task || req.report)) return this.library.find(agent, req)
     const listings = this.ranked(this.listings(agent))
     const limit = Math.min(20, Math.max(1, req.limit ?? 5))
     const parts = path === "" ? [] : path.split("/")

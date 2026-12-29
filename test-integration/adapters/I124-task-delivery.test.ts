@@ -19,7 +19,7 @@ const SKILL = skillFile("i124-release", [
   "## Publishing", "Publish the package with provenance.",
 ].join("\n"))
 
-type Task = { kind: string; rules: { path: string; text: string }[]; rule_paths: string[]; section?: { path: string; text: string }; skills: { path: string; line: string; parts: string[] }[] }
+type Task = { kind: string; rules: { path: string; text: string }[]; rule_paths: string[]; section?: { path: string; text: string }; whole?: { path: string; text: string }[]; skills: { path: string; line: string; parts: string[] }[] }
 
 for (const h of harnesses) it.skipIf(!h.available())(`I124 [${h.platform}]: a task is stated once and brings its rules and skills; a context that acts first is asked for it once`, async () => {
   const rig: Rig = await h.open()
@@ -53,19 +53,21 @@ for (const h of harnesses) it.skipIf(!h.available())(`I124 [${h.platform}]: a ta
     await rig.prompt(acting, "carry on")
     expect(await rig.toolAttempt(acting, "command", "git status")).toEqual({ held: false, given: TASK_STEP })
 
-    // A context that states its task first: the rules as text, the section declared for the task, the skill as a card,
-    // and no line at its first command.
+    // A context that states its task first: the rules as text, the skill the search is sure of whole (§7.8: the section
+    // declared for the task is in it, so not given again), and no line at its first command.
     const stating = await open("I124 stating first")
     const task = await rig.callTool(stating, "masp_tool_find", { task: "cut the release of 0.14", keywords: ["tag", "publish", "npm"] }) as unknown as Task
-    expect(task).toMatchObject({ kind: "task", section: { path: "skills/i124-release/cutting-it", text: expect.stringContaining("clean main") } })
+    expect(task).toMatchObject({ kind: "task", whole: [{ path: "skills/i124-release", text: expect.stringContaining("clean main") }] })
+    expect(task.section).toBeUndefined()
     expect(task.rules.map((r) => r.text).sort()).toEqual([DRY, RETAG].sort())
-    expect(task.skills).toContainEqual({ path: "skills/i124-release", line: "About i124-release.", parts: expect.arrayContaining(["skills/i124-release/publishing"]) })
+    expect(task.skills.map((c) => c.path)).not.toContain("skills/i124-release")
     expect(await rig.toolAttempt(stating, "command", "git status")).toEqual({ held: false, given: "" })
     // Stated again in the same context: what it holds is named by path, not given again.
     const again = await rig.callTool(stating, "masp_tool_find", { task: "cut the release of 0.14" }) as unknown as Task
     expect(again.rules).toEqual([])
     expect([...again.rule_paths].sort()).toEqual(["rules/release/dry-run", "rules/release/no-retag"])
     expect(again.section).toBeUndefined()
+    expect(again.whole).toEqual([])
 
     // The owner sees how often the line was needed and how often a task was stated, per agent.
     await waitFor(async () => (await counted(acting)).get("task_nudge") === 2, 20_000, "the two lines counted")

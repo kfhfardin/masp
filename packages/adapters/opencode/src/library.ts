@@ -13,5 +13,8 @@ export function openCodeCall(action: string, resources: readonly string[]): Tool
   const named = resources.filter((r) => r && r !== "*")
   if (name === "shell" || name === "bash") return named[0] ? { name: "shell", command: named[0], paths: [], write: false } : undefined
   if (name === "edit" || name === "write" || name === "patch") return { name: "edit", paths: [...named], write: true }
+  // §7.8: OpenCode's skill tool asks for the skill by name; a read names the file.
+  if (name === "skill") return named[0] ? { name, paths: [], write: false, skill: named[0] } : undefined
+  if (name === "read") return named.length ? { name, paths: [], write: false, read: [...named] } : undefined
   return { name, paths: [], write: false }
 }

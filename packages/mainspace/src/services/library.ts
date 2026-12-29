@@ -1,6 +1,6 @@
-import { ENTRY_PATH, ID_PREFIX, LOCAL_PRINCIPAL_ID, REGISTRY_LIMITS, uuidv7, type KeyTable, type RuleKeyEntry, type RuleKeys, type SectionKeyEntry, type SkillName, type RegistryStart, type SkillKeys, type SkillMasp } from "@masp/shared"
+import { ENTRY_PATH, ID_PREFIX, LOCAL_PRINCIPAL_ID, REGISTRY_LIMITS, uuidv7, type KeyTable, type RuleKeyEntry, type RuleKeys, type SectionKeyEntry, type SkillName, type RegistryStart, type SkillKeys, type SkillMasp, type SkillReport } from "@masp/shared"
 import { sha256hex } from "../crypto.js"
-import type { ConflictRow, CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, SkillRevisionRow, SkillRow, SkillSectionRow } from "../db/library.js"
+import type { ConflictRow, CiteRow, FtsHit, FtsRow, LibraryScope, RuleRevisionRow, RuleRow, SkillReportEntryRow, SkillRevisionRow, SkillRow, SkillSectionRow } from "../db/library.js"
 import type { Repository } from "../db/repository.js"
 import type { Ledger } from "./ledger.js"
 import { cutSections, ownWords, normalizeText, parseRuleFile, parseSkillFile, slugOf, textOverlap, type DerivedKeys, type Section, queryWords, linkedFile } from "./libraryParse.js"
@@ -9,6 +9,8 @@ import { cutSections, ownWords, normalizeText, parseRuleFile, parseSkillFile, sl
 // texts have to share to be marked as a possible conflict.
 const ASKING_MS = 30 * 60_000
 const MARK_OVERLAP = 0.8
+// §7.8: a report holds what an Agent wrote about its work, never a key. A text shaped like one is refused, not kept.
+const KEYISH = /(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abpsr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|mk_[A-Za-z0-9_-]{20,}|pk_[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/
 
 // LLD 17: the registry of rules and skills in MainSpace. This file holds what happens to a rule: a rule file that is new
 // or changed is a proposal that binds nobody, and it takes force only when the owner confirms it, by hand or through
@@ -188,6 +190,13 @@ export class LibraryService {
   private makeCurrent(skill: SkillRow, place: string, revisionID: string, now: number): void {
     if (skill.path !== place) { this.repo.addSkillPlace(skill.id, skill.path); this.repo.moveSkill(skill.id, place, now) }
     this.repo.setSkillCurrent(skill.id, revisionID, now)
+    // §7.8: a revision its author wrote after reporting that this skill needed an update is the answer to that report.
+    const author = this.repo.getSkillRevision(revisionID)?.author_agent
+    const report = author ? this.repo.openUpdateReport(author, `skills/${place}`) ?? (skill.path !== place ? this.repo.openUpdateReport(author, `skills/${skill.path}`) : undefined) : undefined
+    if (report) {
+      this.repo.linkSkillReport(report, revisionID, now)
+      this.ledger.append({ type: "skill.report_answered", actor: author!, subject_kind: "skill", subject_id: skill.id, payload: { report, revision: revisionID }, now })
+    }
     const also = (JSON.parse(this.repo.getSkillRevision(revisionID)!.front_matter) as SkillMasp).also ?? []
     const leaf = place.split("/").at(-1)!
     this.repo.setAlsoPlaces(skill.id, also.map((idea) => `${idea}/${leaf}`).filter((p) => p !== place))
@@ -712,6 +721,33 @@ export class LibraryService {
       if (text !== undefined) out[path] = text
     }
     return out
+  }
+
+  // §7.8: a skill whole, as a task's answer or a pointer serves it: the body of its current revision, by its own path or
+  // the path of one of its sections.
+  wholeOf(spaceKey: string, treePath: string): { path: string; skill: SkillRow; line: string; text: string } | undefined {
+    const skill = this.readSection(spaceKey, treePath)?.skill ?? this.skillsFor(spaceKey).find((s) => `skills/${s.path}` === treePath)
+    const revision = skill?.current_revision ? this.repo.getSkillRevision(skill.current_revision) : undefined
+    // MASP's own markers (`<!-- masp: ... -->`) are for the check, not the model.
+    const text = revision?.body.split("\n").filter((l) => !/^\s*<!--\s*masp:.*-->\s*$/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
+    return skill && revision ? { path: `skills/${skill.path}`, skill, line: revision.description, text: text! } : undefined
+  }
+
+  // §7.8: what an Agent reports when a task ends, kept as it was sent with its ledger event, in one transaction. Each
+  // entry names the skill by its own path, whichever of its sections the Agent named. Refused when a text looks like a key.
+  report(agentID: string, spaceKey: string, platform: string | null, task: string | null, report: SkillReport): { id: string; skills: string[]; updates: string[]; new_skill: boolean } | { error: "SECRET_IN_REPORT" } {
+    const texts = [report.new_skill ?? "", ...report.skills.flatMap((e) => [e.why, e.evidence ?? ""])]
+    if (texts.some((t) => KEYISH.test(t))) return { error: "SECRET_IN_REPORT" }
+    const id = ID_PREFIX.skillReport + uuidv7(this.now()), now = this.now()
+    const entries: SkillReportEntryRow[] = report.skills.map((e, idx) => {
+      const own = this.wholeOf(spaceKey, e.skill)
+      return { report_id: id, idx, skill_path: own?.path ?? e.skill, skill_id: own?.skill.id ?? null, read: e.read ? 1 : 0, used: e.used, why: e.why, update_needed: e.update === "needed" ? 1 : 0, evidence: e.evidence ?? null }
+    })
+    return this.repo.transaction(() => {
+      this.repo.insertSkillReport({ id, agent_id: agentID, space_key: spaceKey, platform, task, new_skill: report.new_skill ?? null, created_at: now }, entries)
+      this.ledger.append({ type: "skill.reported", actor: agentID, subject_kind: "agent", subject_id: agentID, payload: { report: id, skills: entries.map((e) => e.skill_path), used: entries.map((e) => e.used), updates: entries.filter((e) => e.update_needed).map((e) => e.skill_path), new_skill: Boolean(report.new_skill) }, now })
+      return { id, skills: entries.map((e) => e.skill_path), updates: entries.filter((e) => e.update_needed).map((e) => e.skill_path), new_skill: Boolean(report.new_skill) }
+    })
   }
 
   // One section of a skill's current revision, by its place in the tree (`skills/release/npm/before-you-tag`).

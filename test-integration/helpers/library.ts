@@ -28,7 +28,7 @@ export const keys = async (who: Who) => {
   return { version: rules.body.version as string, rules: (rules.body.rules ?? []) as { path: string; id: string }[], sections: (skills.body.sections ?? []) as { path: string; skill: string; derived: boolean; required: boolean }[], status: [rules.status, skills.status] }
 }
 export const keysIfChanged = (who: Who, version: string) => as(who, "/v1/rules", undefined, "GET", { "if-none-match": `"${version}"` })
-export const texts = (who: Who, body: { rules?: string[]; sections?: string[]; inject?: string[] }) => as(who, "/v1/rules/texts", body)
+export const texts = (who: Who, body: { rules?: string[]; sections?: string[]; inject?: string[]; ending?: boolean; [more: string]: unknown }) => as(who, "/v1/rules/texts", body)
 /** masp_tool_find as the adapter serves it in process. */
 export const find = (who: Who, body: Record<string, unknown>) => as(who, "/v1/connectors/find", body)
 

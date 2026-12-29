@@ -132,6 +132,13 @@ export interface SourceRow { kind: "rule" | "skill"; entry_id: string; platform:
 
 export interface ConflictRow { id: string; a_kind: string; a_id: string; b_kind: string; b_id: string; found: "marked" | "met"; state: "open" | "asking" | "settled"; asker: string | null; asked_at: number | null; settlement: string | null; created_at: number; updated_at: number }
 
+// LLD 17 §7.8 (schema v15): a report an Agent sent when a task ended, one row per skill in it, and the revision an
+// update it asked for made. All three are only ever added to.
+export interface SkillReportRow { id: string; agent_id: string; space_key: string; platform: string | null; task: string | null; new_skill: string | null; created_at: number }
+export interface SkillReportEntryRow { report_id: string; idx: number; skill_path: string; skill_id: string | null; read: number; used: "yes" | "part" | "no"; why: string; update_needed: number; evidence: string | null }
+export type SkillReportView = SkillReportEntryRow & { agent_id: string; handle: string | null; platform: string | null; task: string | null; created_at: number; revision_id: string | null }
+export interface SkillReportCounts { skill_path: string; reports: number; read: number; used: number; part: number; unused: number; update_needed: number; updated: number; last_at: number }
+
 export type RuleCounter = "delivered" | "verified" | "enforced" | "misses"
 export type SkillCounter = "hinted" | "read" | "required_blocks" | "misses"
 
@@ -235,4 +242,12 @@ export interface LibraryRepository {
   sourceWithHash(kind: SourceRow["kind"], entryID: string, hash: string): SourceRow | undefined
   upsertSource(row: SourceRow): void
   insertConflict(row: { id: string; a_kind: string; a_id: string; b_kind: string; b_id: string; found: "marked" | "met"; now: number }): void
+  // §7.8: reports, as sent; newest first; per skill, what they say; and the revision an asked-for update made.
+  insertSkillReport(row: SkillReportRow, entries: SkillReportEntryRow[]): void
+  // `agent_id`: an Agent's id or its handle.
+  listSkillReports(filter: { skill_path?: string | undefined; agent_id?: string | undefined; since?: number | undefined; limit: number }): SkillReportView[]
+  skillReportCounts(since?: number): SkillReportCounts[]
+  // The newest report of this Agent that asked for an update of this skill and has no revision yet.
+  openUpdateReport(agentID: string, skillPath: string): string | undefined
+  linkSkillReport(reportID: string, revisionID: string, now: number): void
 }

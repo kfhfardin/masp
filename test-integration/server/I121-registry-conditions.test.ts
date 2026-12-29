@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest"
-import { REGISTRY_CONDITIONS, TASK_STEP, TOOLS_CONTRACT, type AgentUsage, type UsageConditions } from "@masp/shared"
+import { REGISTRY_CONDITIONS, REPORT_REMIND, TASK_STEP, TASK_TOOLS_CONTRACT, TOOLS_CONTRACT, type AgentUsage, type UsageConditions } from "@masp/shared"
 import { authHeaders, post, registerBody, startServer, type RunningServer } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
 import { find, keys, manifest, ruleFile, skillFile, texts, upload, type Entry, type Who } from "../helpers/library.js"
@@ -7,6 +7,8 @@ import { find, keys, manifest, ruleFile, skillFile, texts, upload, type Entry, t
 // LLD 17 §13 on the real server (I121, approved by the owner on 2026-12-24): the registry's token cost is measured and
 // not assumed. Whatever MASP puts in front of a model for rules and skills is counted under its own condition, as about
 // four characters a token, and the owner's conditions report shows it. A check that finds nothing counts nothing.
+// Upgraded for §7.8 (owner, 2026-12-28): a skill served whole, the cards after a compaction, the report and its
+// reminder are each counted under their own condition too.
 let server: RunningServer
 let agent: Who
 const base = () => server.baseUrl
@@ -15,13 +17,14 @@ const owner = async <T>(path: string): Promise<T> => { const r = await fetch(bas
 const rule = (key: string, when: string, text: string, more = ""): Entry => ({ kind: "rule", scope: "space", key, text: ruleFile(key.split("/").pop()!.replace(/-/g, " "), when, text, more) })
 const NPM = "In this project install every dependency with npm and commit the lock file it writes, because the build image has only that one package manager and nothing else is cached there."
 const tokens = (text: string) => Math.ceil(text.length / 4)
+const register = (contract: number) => post(base(), { ...registerBody({ platform: "claude-code", host_session_id: "i121-session", handle: "@claude-i121" }), directory: SPACE, host_created_at: Date.now(), host_updated_at: Date.now(), tools_contract: contract })
 const counted = async () => new Map((await owner<AgentUsage>(`/v1/agents/${agent.agent}/usage?period=1h`)).conditions?.map((c) => [c.condition, c]) ?? [])
 
 beforeAll(async () => {
   server = await startServer()
-  // A session with the current tool list: only a session whose list has `task` is told of the registry when its context
-  // starts, and only one whose `task` is a sentence is asked for one.
-  const id = (await post(base(), { ...registerBody({ platform: "claude-code", host_session_id: "i121-session", handle: "@claude-i121" }), directory: SPACE, host_created_at: Date.now(), host_updated_at: Date.now(), tools_contract: TOOLS_CONTRACT })).json.agent_id as string
+  // A session whose tool list has `task` but not yet `report`: it is told of the registry when its context starts and
+  // asked for a task, and its skills come as pointers. Later it registers again with the current list (§7.8).
+  const id = (await register(TASK_TOOLS_CONTRACT)).json.agent_id as string
   agent = { base: base(), platform: "claude-code", agent: id }
   expect((await upload(agent, [
     rule("secrets/never-in-messages", "when: always", "Never put a credential in a message."),
@@ -83,6 +86,24 @@ it("I121: what the registry adds to a context is counted under its own condition
   expect(c.get("task_nudge")).toEqual({ condition: "task_nudge", requests: 1, tokens: tokens(TASK_STEP) })
   expect(c.get("task_find")).toMatchObject({ requests: 1 })
   expect(c.get("task_find")!.tokens).toBeGreaterThan(20)
+
+  // The same session with the current tool list (§7.8). In a new context the section's action serves its skill whole,
+  // the turn's end asks once for the report, a compaction brings the skill back as a card, and the report is counted.
+  expect((await register(TOOLS_CONTRACT)).status).toBeLessThan(300)
+  await manifest(agent, [], true)
+  const before = (await counted()).get("skill_resume")?.requests ?? 0
+  const served = await texts(agent, { sections: ["skills/i121-release/before-you-tag"] }) as { body: { wholes?: Record<string, string> } }
+  expect(served.body.wholes).toEqual({ "skills/i121-release/before-you-tag": "skills/i121-release" })
+  expect(((await texts(agent, { ending: true })) as { body: { remind?: string } }).body.remind).toBe(REPORT_REMIND)
+  expect(((await texts(agent, { ending: true })) as { body: { remind?: string } }).body.remind).toBeUndefined()
+  await manifest(agent, [], true)
+  await find(agent, { report: { skills: [{ skill: "skills/i121-release", read: true, used: "yes", why: "it named the changelog check", update: "not_needed" }] } })
+  c = await counted()
+  expect(c.get("skill_whole")).toMatchObject({ requests: 1 })
+  expect(c.get("skill_whole")!.tokens).toBeGreaterThan(tokens("Check the changelog."))
+  expect(c.get("skill_remind")).toEqual({ condition: "skill_remind", requests: 1, tokens: tokens(REPORT_REMIND) })
+  expect(c.get("skill_resume")!.requests).toBe(before + 1)
+  expect(c.get("skill_report")).toMatchObject({ requests: 1 })
   expect([...c.keys()].sort()).toEqual([...REGISTRY_CONDITIONS].sort())
 
   // The owner's report shows each condition, and only the owner reads it.

@@ -88,9 +88,9 @@ for (const [i, finder] of available.entries()) {
       expect(both.sources.find((x) => x.platform === reader.platform)).toMatchObject({ revision_id: first.revisions[0]!.id })
       expect((await skills()).filter((k) => k.name === "i102-shared")).toHaveLength(1)
 
-      // It reads the section by task, by path and by search, each in one call.
-      const byTask = await other.callTool(reading, "masp_tool_find", { path: "skills", task: "release" }) as { kind: string; section?: { path: string; text: string } }
-      expect(byTask).toMatchObject({ kind: "task", section: { path: "skills/i102-shared/cutting-a-release", text: expect.stringContaining("from a clean main") } })
+      // It reads it by task (the skill whole, §7.8), by path and by search, each in one call.
+      const byTask = await other.callTool(reading, "masp_tool_find", { path: "skills", task: "release" }) as { kind: string; whole?: { path: string; text: string }[] }
+      expect(byTask).toMatchObject({ kind: "task", whole: [{ path: "skills/i102-shared", text: expect.stringContaining("from a clean main") }] })
       const byPath = await other.callTool(reading, "masp_tool_find", { path: "skills/i102-shared/announcing" }) as { kind: string; section: { text: string } }
       expect(byPath).toMatchObject({ kind: "section", section: { text: expect.stringContaining("team channel") } })
       const bySearch = await other.callTool(reading, "masp_tool_find", { path: "skills", query: "where do I post the changelog after a release" }) as { kind: string; confident: boolean; section?: { path: string } }

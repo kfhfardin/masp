@@ -70,6 +70,7 @@ export const RosterView = z.object({
       more_ideas: z.number().int(),
       lines: z.array(z.object({ path: z.string(), line: z.string() })),
       more_lines: z.number().int(),
+      resume: z.array(z.object({ path: z.string(), line: z.string() })).optional(),
     }).optional(),
   }).optional(),
 })

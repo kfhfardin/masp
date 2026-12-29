@@ -24,8 +24,8 @@ it("reads a command, the files a write names and a patch's files, on each host's
   expect(toolCallOf("Write", { file_path: "a.md", content: "x" })).toEqual({ name: "Write", paths: ["a.md"], write: true })
   expect(toolCallOf("edit", { path: "src/a.ts", oldString: "a", newString: "b" })).toMatchObject({ paths: ["src/a.ts"], write: true })
   expect(toolCallOf("apply_patch", { command: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-x\n+y\n*** Add File: docs/b.md\n+hi\n*** End Patch" })).toMatchObject({ paths: ["src/a.ts", "docs/b.md"], write: true })
-  // A read names a file, and is not checked against paths; a tool the hosts do not share is only its name.
-  expect(toolCallOf("Read", { file_path: "a.md" })).toEqual({ name: "Read", paths: [], write: false })
+  // A read names the file it reads (§7.8) and is not checked against paths; a tool the hosts do not share is only its name.
+  expect(toolCallOf("Read", { file_path: "a.md" })).toEqual({ name: "Read", paths: [], write: false, read: ["a.md"] })
   expect(toolCallOf("mcp__github__create_issue", { title: "x" })).toEqual({ name: "mcp__github__create_issue", paths: [], write: false })
   expect(toolCallOf("Bash", null)).toEqual({ name: "Bash", paths: [], write: false })
 })

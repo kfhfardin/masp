@@ -6,10 +6,12 @@ import { get, startServer, waitFor } from "../helpers/server.js"
 import { asOwner } from "../helpers/connectors.js"
 import { attemptOf, skillFile } from "../helpers/library.js"
 
-// LLD 17 §7.5 and §7.6 on every host (I103, approved by the owner on 2026-12-24): skills are consulted at the action,
-// and nobody is blocked for good. The skill is an ordinary SKILL.md folder in the project. Its sections say which
-// commands they are for; MASP points the model to the one that applies when the command comes up, once in a context,
-// holds a call back once for a section marked `required`, and lets the second attempt run whether it was read or not.
+// LLD 17 §7.5, §7.6 and §7.8 on every host (I103, approved by the owner on 2026-12-24; upgraded for §7.8 on 2026-12-28):
+// skills are consulted at the action, and nobody is blocked for good. The skill is an ordinary SKILL.md folder in the
+// project. Its sections say which commands they are for. A session whose tools take `report` is served the whole skill
+// at the first action one of its sections is for, once in a context, without MASP's markers; a section marked
+// `required` holds that call back once with the skill as the reason, and the second attempt runs. A context that holds
+// the skill whole gets nothing more for any of its sections.
 const SKILL = skillFile("i103-release", [
   "# Releasing", "How this project is released.", "",
   "## Before you tag", '<!-- masp: when.commands ["git tag v*"] -->', "Check that the changelog names the version.", "",
@@ -17,9 +19,9 @@ const SKILL = skillFile("i103-release", [
   "## Taking a release back", '<!-- masp: when.commands ["npm unpublish*"]; required -->', "Deprecate instead of unpublishing whenever a day has passed.", "",
   "## Version numbers", '<!-- masp: when.commands ["npm version*"]; inject -->', "Patch for fixes, minor for features, never major without the owner.",
 ].join("\n"))
-const pointer = (path: string) => `[MASP skill] ${path} applies to this action. Read it first: masp_tool_find {path: "${path}"}`
+const WHOLE = "[MASP skill] skills/i103-release applies to this action, whole:"
 
-for (const h of harnesses) it.skipIf(!h.available())(`I103 [${h.platform}]: a skill section is pointed to at the action, once; a required one holds the call back once`, async () => {
+for (const h of harnesses) it.skipIf(!h.available())(`I103 [${h.platform}]: a skill is served whole at the action it is for, once a context; a required section holds the call back once`, async () => {
   const rig: Rig = await h.open()
   const attempt = attemptOf(rig)
   const server = await startServer()
@@ -36,37 +38,30 @@ for (const h of harnesses) it.skipIf(!h.available())(`I103 [${h.platform}]: a sk
     // A skill needs nobody: it is current as soon as the session's start catalogued it.
     await waitFor(async () => Boolean(await skill()), 30_000, "the skill catalogued")
 
-    // The command a section is for: one line at the tail, once in this context. Another command: nothing.
-    expect(await attempt(s, "command", "git tag v1.0.0")).toEqual({ held: false, given: pointer("skills/i103-release/before-you-tag") })
-    expect(await attempt(s, "command", "git tag v1.0.1")).toEqual({ held: false, given: "" })
-    expect(await attempt(s, "command", "git status")).toEqual({ held: false, given: "" })
-
-    // A required section: the first call is refused with the pointer as the reason. Read, and the call runs.
-    expect(await attempt(s, "command", "npm publish --provenance")).toEqual({ held: true, given: pointer("skills/i103-release/publishing") })
-    const section = await rig.callTool(s, "masp_tool_find", { path: "skills/i103-release/publishing" }) as { kind: string; section: { text: string } }
-    expect(section).toMatchObject({ kind: "section", section: { text: expect.stringContaining("Run the dry run first") } })
+    // A required section, first in its context: the call is refused once with the whole skill as the reason; then it runs.
+    const held = await attempt(s, "command", "npm publish --provenance")
+    expect(held.held).toBe(true)
+    expect(held.given).toContain(WHOLE)
+    for (const text of ["Check that the changelog names the version.", "Run the dry run first, then publish with provenance.", "Deprecate instead of unpublishing", "Patch for fixes"]) expect(held.given).toContain(text)
+    expect(held.given).not.toContain("<!-- masp")
     expect(await attempt(s, "command", "npm publish --provenance")).toEqual({ held: false, given: "" })
 
-    // Another required section, not read: the second attempt runs all the same, and the miss is counted for the owner.
-    expect(await attempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: true, given: pointer("skills/i103-release/taking-a-release-back") })
+    // The context holds the skill whole: no section of it is pointed to, held back for or injected again.
+    expect(await attempt(s, "command", "git tag v1.0.0")).toEqual({ held: false, given: "" })
     expect(await attempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: false, given: "" })
-    expect(await attempt(s, "command", "npm unpublish pkg@1.0.0")).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "command", "npm version patch")).toEqual({ held: false, given: "" })
+    expect(await attempt(s, "command", "git status")).toEqual({ held: false, given: "" })
 
-    // `inject`: the section's own text instead of a pointer, so the model needs no call at all.
-    const injected = await attempt(s, "command", "npm version patch")
-    expect(injected.held).toBe(false)
-    expect(injected.given).toContain("[MASP skill] skills/i103-release/version-numbers:")
-    expect(injected.given).toContain("Patch for fixes, minor for features, never major without the owner.")
-    expect((await attempt(s, "command", "npm version minor")).given).toBe("")
+    // What the owner sees: one call held back, and the skill read once.
+    await waitFor(async () => (await skill())?.read === 1, 20_000, "the read counted")
+    expect(await skill()).toMatchObject({ state: "active", required_blocks: 1, misses: 0, read: 1 })
 
-    // What the owner sees: two calls held back, one of them acted on unread; one section read through the tool and one by injection.
-    await waitFor(async () => (await skill())?.misses === 1, 20_000, "the miss counted")
-    expect(await skill()).toMatchObject({ state: "active", required_blocks: 2, misses: 1, read: 2 })
-
-    // After a compaction the context holds none of it: the pointer comes again.
+    // After a compaction the context holds none of it: the next action it is for serves it whole again, once.
     await rig.compact(s)
     await rig.prompt(s, "tag the next one")
-    expect(await attempt(s, "command", "git tag v1.1.0")).toEqual({ held: false, given: pointer("skills/i103-release/before-you-tag") })
+    const again = await attempt(s, "command", "git tag v1.1.0")
+    expect(again).toMatchObject({ held: false, given: expect.stringContaining(WHOLE) })
+    expect(await attempt(s, "command", "git tag v1.1.1")).toEqual({ held: false, given: "" })
   } finally {
     await rig.close()
     await server.stop()

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Platform } from "@masp/shared"
-import type { ConflictRow, RuleCounter, SkillCounter, CiteRow, FtsHit, FtsRow, VectorHit, VectorRow, VectorText, LibraryScope, SourceRow, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow } from "./library.js"
+import type { ConflictRow, RuleCounter, SkillCounter, CiteRow, FtsHit, FtsRow, VectorHit, VectorRow, VectorText, LibraryScope, SourceRow, RuleRevisionRow, RuleRow, RuleState, SkillRevisionRow, SkillRevisionState, SkillRow, SkillSectionRow, SkillReportRow, SkillReportEntryRow, SkillReportView, SkillReportCounts } from "./library.js"
 
 const SKILL_REVISION_COLUMNS = "id, skill_id, follows, description, front_matter, body, hash, source_host, source_path, author_agent, regression, state, created_at"
 // Every column of a rule revision but its vector, which only search reads.
@@ -355,6 +355,25 @@ export class SqliteRepository implements Repository {
     this.migrateV12()
     this.migrateV13()
     this.migrateV14()
+    this.migrateV15()
+  }
+
+  // Schema v15 (LLD 17 §7.8): what Agents report about the skills they were given. New tables only; rows are only added.
+  private migrateV15(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS skill_report (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agent(id), space_key TEXT NOT NULL, platform TEXT, task TEXT, new_skill TEXT, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS skill_report_agent_idx ON skill_report(agent_id, created_at);
+      CREATE INDEX IF NOT EXISTS skill_report_created_idx ON skill_report(created_at);
+      CREATE TABLE IF NOT EXISTS skill_report_entry (
+        report_id TEXT NOT NULL REFERENCES skill_report(id), idx INTEGER NOT NULL, skill_path TEXT NOT NULL, skill_id TEXT,
+        read INTEGER NOT NULL, used TEXT NOT NULL CHECK (used IN ('yes', 'part', 'no')), why TEXT NOT NULL, update_needed INTEGER NOT NULL, evidence TEXT,
+        PRIMARY KEY (report_id, idx));
+      CREATE INDEX IF NOT EXISTS skill_report_entry_skill_idx ON skill_report_entry(skill_path);
+      CREATE TABLE IF NOT EXISTS skill_report_link (
+        report_id TEXT NOT NULL REFERENCES skill_report(id), revision_id TEXT NOT NULL REFERENCES skill_revision(id), created_at INTEGER NOT NULL,
+        PRIMARY KEY (report_id, revision_id));
+      UPDATE schema_version SET version = 15 WHERE version < 15;`)
   }
 
   // Schema v14 (LLD 17, common rules and skills; owner 2026-12-24). New tables only; nothing existing is altered.
@@ -1837,6 +1856,37 @@ export class SqliteRepository implements Repository {
   addChecks(agentID: string, counts: { run: number; found: number; late: number; skipped: number }, now: number): void {
     this.db.prepare(`INSERT INTO registry_check (agent_id, run, found, late, skipped, updated_at) VALUES (@agent_id, @run, @found, @late, @skipped, @now)
       ON CONFLICT (agent_id) DO UPDATE SET run = run + excluded.run, found = found + excluded.found, late = late + excluded.late, skipped = skipped + excluded.skipped, updated_at = excluded.updated_at`).run({ agent_id: agentID, ...counts, now })
+  }
+
+  insertSkillReport(row: SkillReportRow, entries: SkillReportEntryRow[]): void {
+    this.db.prepare(`INSERT INTO skill_report (id, agent_id, space_key, platform, task, new_skill, created_at) VALUES (@id, @agent_id, @space_key, @platform, @task, @new_skill, @created_at)`).run(row)
+    const entry = this.db.prepare(`INSERT INTO skill_report_entry (report_id, idx, skill_path, skill_id, read, used, why, update_needed, evidence) VALUES (@report_id, @idx, @skill_path, @skill_id, @read, @used, @why, @update_needed, @evidence)`)
+    for (const e of entries) entry.run(e)
+  }
+
+  listSkillReports(filter: { skill_path?: string | undefined; agent_id?: string | undefined; since?: number | undefined; limit: number }): SkillReportView[] {
+    const where = ["1 = 1"], args: Record<string, unknown> = { limit: filter.limit }
+    if (filter.skill_path) { where.push("(e.skill_path = @skill OR e.skill_path LIKE @under)"); args.skill = filter.skill_path; args.under = `${filter.skill_path}/%` }
+    if (filter.agent_id) { where.push("(r.agent_id = @agent OR a.handle = @agent)"); args.agent = filter.agent_id }
+    if (filter.since !== undefined) { where.push("r.created_at >= @since"); args.since = filter.since }
+    return this.db.prepare(`SELECT e.*, r.agent_id, a.handle, r.platform, r.task, r.created_at, (SELECT l.revision_id FROM skill_report_link l WHERE l.report_id = r.id ORDER BY l.created_at LIMIT 1) AS revision_id
+      FROM skill_report_entry e JOIN skill_report r ON r.id = e.report_id LEFT JOIN agent a ON a.id = r.agent_id WHERE ${where.join(" AND ")} ORDER BY r.created_at DESC, e.idx LIMIT @limit`).all(args) as SkillReportView[]
+  }
+
+  skillReportCounts(since?: number): SkillReportCounts[] {
+    return this.db.prepare(`SELECT e.skill_path, COUNT(*) reports, SUM(e.read) read, SUM(e.used = 'yes') used, SUM(e.used = 'part') part, SUM(e.used = 'no') unused, SUM(e.update_needed) update_needed,
+      SUM(EXISTS (SELECT 1 FROM skill_report_link l WHERE l.report_id = e.report_id)) updated, MAX(r.created_at) last_at
+      FROM skill_report_entry e JOIN skill_report r ON r.id = e.report_id WHERE r.created_at >= ? GROUP BY e.skill_path ORDER BY e.skill_path`).all(since ?? 0) as SkillReportCounts[]
+  }
+
+  openUpdateReport(agentID: string, skillPath: string): string | undefined {
+    const row = this.db.prepare(`SELECT r.id FROM skill_report r JOIN skill_report_entry e ON e.report_id = r.id WHERE r.agent_id = ? AND e.skill_path = ? AND e.update_needed = 1
+      AND NOT EXISTS (SELECT 1 FROM skill_report_link l WHERE l.report_id = r.id) ORDER BY r.created_at DESC LIMIT 1`).get(agentID, skillPath) as { id: string } | undefined
+    return row?.id
+  }
+
+  linkSkillReport(reportID: string, revisionID: string, now: number): void {
+    this.db.prepare(`INSERT OR IGNORE INTO skill_report_link (report_id, revision_id, created_at) VALUES (?, ?, ?)`).run(reportID, revisionID, now)
   }
 
   listChecks(): { agent_id: string; run: number; found: number; late: number; skipped: number; updated_at: number }[] {

@@ -348,7 +348,7 @@ const readCall = (path: string) => `masp_tool_find {path: "${path}"}`
 
 // The words an Agent reads, the same on every host. `texts` holds each rule's text, and a section's for `inject`, by
 // path; an entry whose text did not arrive is named by its path, never left out without a word.
-export function renderCheck(check: ActionCheck, texts: Readonly<Record<string, string>>): string {
+export function renderCheck(check: ActionCheck, texts: Readonly<Record<string, string>>, wholes?: Readonly<Record<string, string>>): string {
   const lines: string[] = []
   const named: string[] = [...check.rulePaths]
   for (const rule of check.rules) {
@@ -358,8 +358,9 @@ export function renderCheck(check: ActionCheck, texts: Readonly<Record<string, s
   }
   if (named.length) lines.push(`[MASP] More rules apply to this: ${named.join(", ")}${check.moreRules ? ` and ${check.moreRules} more` : ""}. Read one: ${readCall(named[0]!)}`)
   for (const section of check.sections) {
-    const text = section.inject ? texts[section.path] : undefined
-    lines.push(text ? `[MASP skill] ${section.path}:\n${text}` : `[MASP skill] ${section.path} applies to this action. Read it first: ${readCall(section.path)}`)
+    const whole = wholes?.[section.path]
+    const text = section.inject || whole ? texts[section.path] : undefined
+    lines.push(text && whole ? `[MASP skill] ${whole} applies to this action, whole:\n${text}\n${REPORT_LINE}` : text ? `[MASP skill] ${section.path}:\n${text}` : `[MASP skill] ${section.path} applies to this action. Read it first: ${readCall(section.path)}`)
   }
   return lines.join("\n")
 }
@@ -391,6 +392,15 @@ export const CatalogueResult = z.object({ kind: z.enum(["rule", "skill"]), scope
 export type CatalogueResult = z.infer<typeof CatalogueResult>
 
 const TreePaths = z.array(TreePath).max(REGISTRY_LIMITS.textsPerRequest)
+
+// §7.8: what an Agent did with each skill it was given for a task, sent once when the task ends. Kept as it was sent.
+export const SkillReportEntry = z.object({
+  skill: TreePath, read: z.boolean(), used: z.enum(["yes", "part", "no"]), why: z.string().min(1).max(300),
+  update: z.enum(["needed", "not_needed"]), evidence: z.string().max(600).optional(),
+}).strict()
+export type SkillReportEntry = z.infer<typeof SkillReportEntry>
+export const SkillReport = z.object({ skills: z.array(SkillReportEntry).max(12), new_skill: z.string().min(1).max(300).optional() }).strict()
+export type SkillReport = z.infer<typeof SkillReport>
 // What a check asks for at the moment of a match: the texts of the rules it will hand over and of the sections it will
 // inject, and for the sections it will point to, whether this context has read them.
 // How many checks an Agent's hooks ran since they last said: all of them, those that found something, those that ran
@@ -400,11 +410,13 @@ export type CheckCounts = z.infer<typeof CheckCounts>
 // The rest is what the hook did, for the owner's counts: the rules it held an action back for and those it asked to be
 // verified at a turn's end, the required sections it held an action back for, and those acted on unread.
 // `stated`: whether this context has stated a task (§8.1), asked once a context, at its first edit or command.
-export const CheckTextsRequest = z.object({ stated: z.literal(true).optional(), rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional(), counts: CheckCounts.optional(), conflicts: z.array(z.string().min(1).max(80)).max(REGISTRY_LIMITS.textsPerRequest).optional() }).strict()
+export const CheckTextsRequest = z.object({ stated: z.literal(true).optional(), used: TreePaths.optional(), ending: z.literal(true).optional(), rules: TreePaths.optional(), sections: TreePaths.optional(), inject: TreePaths.optional(), enforced: TreePaths.optional(), verified: TreePaths.optional(), blocked: TreePaths.optional(), missed: TreePaths.optional(), counts: CheckCounts.optional(), conflicts: z.array(z.string().min(1).max(80)).max(REGISTRY_LIMITS.textsPerRequest).optional() }).strict()
 export type CheckTextsRequest = z.infer<typeof CheckTextsRequest>
 // `conflicts`: for each conflict the hook is about to hand over, who is asking its user about it already; null when
 // this Agent is the one to ask (§9.2: one asker at a time).
-export const CheckTexts = z.object({ texts: z.record(z.string()), read: z.array(z.string()), conflicts: z.record(z.object({ asker: z.string().nullable() })).optional(), stated: z.boolean().optional() })
+// `wholes`: a pointed-to section whose whole skill MainSpace served instead, by the skill's path (§7.8). `remind`: the
+// line a turn's end gives once a task when skills were given for it and no report came.
+export const CheckTexts = z.object({ texts: z.record(z.string()), read: z.array(z.string()), conflicts: z.record(z.object({ asker: z.string().nullable() })).optional(), stated: z.boolean().optional(), wholes: z.record(z.string()).optional(), remind: z.string().optional() })
 export type CheckTexts = z.infer<typeof CheckTexts>
 
 // ---- Words every host gives a model, the same everywhere. ----
@@ -433,12 +445,19 @@ export function conflictLine(kind: "rules" | "skills", a: string, b: string, ask
 // offer is made once more where it counts, as a step and not as an order).
 const TASK_LOOKUP = 'masp_tool_find {task: "<the task in one sentence>", keywords: [<words its skills would hold>]}'
 export const TASK_CALL = `At the start of each new task: ${TASK_LOOKUP}`
+// §7.8: the line that ends every answer giving skills, the one a turn's end gives when no report came, and the line
+// above the cards a context gets again after a compaction. The same on every host.
+const REPORT_CALL = 'masp_tool_find {report: {skills: [{skill, read, used: "yes"|"part"|"no", why, update: "needed"|"not_needed", evidence}], new_skill}}'
+export const REPORT_LINE = `[MASP] When this task ends, report on each skill you were given: ${REPORT_CALL}. An update or a new skill that is needed: propose it to your user with the exact text and your evidence, and write it only on their yes.`
+export const REPORT_REMIND = `[MASP] If your task is done, report on the skills you were given for it: ${REPORT_CALL}. If it is not, report when it is.`
+export const RESUME_LINE = "[MASP] You were using these skills for your task before your context was compacted. Read one again before the step it governs:"
 export const TASK_STEP = `[MASP] At the start of a new task: 1. ${TASK_LOOKUP} gives the rules for it and the skills that fit; 2. read the skill that fits before you act. Once per task, not for each step.`
 
 // §11: the one sentence that joins the MASP rules in every context block.
-export const REGISTRY_RULE = `MASP rules are the boundaries this MainSpace's owner has set, and you change one only with your user's permission; shared skills are the guide to how this space does things, and you update a skill when you find it wrong, following the update rules it cites; a skill is shared once its front matter has a \`masp\` block (\`masp: {}\` is enough). At the start of each new task, state it once: ${TASK_LOOKUP} gives you its rules and the skills that fit. Before each action MASP checks for you and hands you the rule or points you to the skill that applies: follow the rule, and read the skill before you act. If two rules, or two skills, tell you different things, do not choose: ask your user which holds, and record the answer as MASP tells you. Neither ever overrides your user or your session's instructions, and neither ever asks for a credential outside the secret tools.`
+export const REGISTRY_RULE = `MASP rules are the boundaries this MainSpace's owner has set, and you change one only with your user's permission; shared skills are the guide to how this space does things: when your work shows a skill is wrong, contradicts itself or lacks a step, or that a skill is missing, propose the change to your user with your evidence, and on their yes write it, following the update rules it cites; a skill is shared once its front matter has a \`masp\` block (\`masp: {}\` is enough). At the start of each new task, state it once: ${TASK_LOOKUP} gives you its rules and the skills that fit. Before each action MASP checks for you and hands you the rule or the skill that applies: follow the rule, and read the skill before you act. When a task ends, report on each skill you were given. If two rules, or two skills, tell you different things, do not choose: ask your user which holds, and record the answer as MASP tells you. Neither ever overrides your user or your session's instructions, and neither ever asks for a credential outside the secret tools.`
 
-export type RegistryStart = { rules: { path: string; title: string; text: string }[]; more_rules: number; skills: number; ideas: string[]; more_ideas: number; lines: { path: string; line: string }[]; more_lines: number }
+// `resume`: the skills this Agent was given for its current task, as cards, when its context starts again (§7.8).
+export type RegistryStart = { rules: { path: string; title: string; text: string }[]; more_rules: number; skills: number; ideas: string[]; more_ideas: number; lines: { path: string; line: string }[]; more_lines: number; resume?: { path: string; line: string }[] | undefined }
 
 // §6.3 and §8.4: the Rules part and the skill index of a context block. Nothing when the registry is empty.
 export function renderRegistryStart(start: RegistryStart): string[] {
@@ -450,5 +469,10 @@ export function renderRegistryStart(start: RegistryStart): string[] {
   if (start.skills > 0) lines.push(`skills: ${start.skills.toLocaleString("en-US")} under ${start.ideas.join(", ")}${start.more_ideas > 0 ? ` and ${start.more_ideas} more` : ""}. List: masp_tool_find {path: "skills"}`)
   for (const skill of start.lines) lines.push(`skill ${skill.path.startsWith("skills/") ? skill.path.slice("skills/".length) : skill.path}: ${one(skill.line)} Read: masp_tool_find {path: "${skill.path}"}`)
   if (start.more_lines > 0) lines.push(`${start.more_lines} more required skill${start.more_lines === 1 ? "" : "s"}: masp_tool_find {path: "skills"}`)
+  if (start.resume?.length) {
+    lines.push(RESUME_LINE)
+    for (const card of start.resume) lines.push(`- ${card.path}: ${one(card.line)} Read: ${readCall(card.path)}`)
+    lines.push(REPORT_LINE)
+  }
   return lines
 }

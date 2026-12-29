@@ -24,6 +24,7 @@ export const ID_PREFIX = {
   skill: "skl_",
   skillRevision: "srv_",
   registryConflict: "cfl_",
+  skillReport: "srp_",
 } as const
 
 // UUIDv7: 48-bit unix ms timestamp, version nibble 7, 74 random bits. Sorts by creation time.

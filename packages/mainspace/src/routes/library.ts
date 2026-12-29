@@ -98,6 +98,11 @@ export function libraryRoutes(library: LibraryService, check: LibraryCheck, auth
   r.post("/rules/:id/unblock", (c) => guarded(c, () => ({ ok: true, state: library.setRuleState(c.req.param("id"), "active").state })))
   r.post("/rules/:id/retire", (c) => guarded(c, () => ({ ok: true, state: library.setRuleState(c.req.param("id"), "retired").state })))
 
+  // §7.8: what the agents reported about the skills they were given: per skill, and the newest reports with their reasons.
+  r.get("/skills/audit", (c) => {
+    const since = Number(c.req.query("since")), limit = Number(c.req.query("limit"))
+    return c.json(check.auditView({ skill_path: c.req.query("skill") || undefined, agent_id: c.req.query("agent")?.replace(/^@/, "") || undefined, since: Number.isFinite(since) && since > 0 ? since : undefined, limit: Number.isFinite(limit) && limit > 0 ? limit : undefined }))
+  })
   r.get("/skills/:id", (c) => guarded(c, () => ({ revisions: library.revisionsOf(c.req.param("id")), sources: library.sourcesOf(c.req.param("id")) })))
   r.post("/skills/:id/block", (c) => guarded(c, () => ({ ok: true, state: library.setSkillState(c.req.param("id"), "blocked").state })))
   r.post("/skills/:id/unblock", (c) => guarded(c, () => ({ ok: true, state: library.setSkillState(c.req.param("id"), "active").state })))

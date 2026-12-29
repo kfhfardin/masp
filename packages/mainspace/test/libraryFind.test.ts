@@ -20,7 +20,7 @@ function setup() {
   skill("release-npm", "release/npm", "# Release to npm\nThree steps.\n\n## Before you tag\n<!-- masp: when.tasks [\"release\"] -->\nThis follows `rule:release/owner-authorizes`. Then see `skill:release/npm/publishing`.\n\n## Publishing\nRun the dry run, then publish the package.")
   skill("aws-cdk", "cloud/aws/cdk", "# CDK\n\n## Bootstrapping\nBootstrap the environment before the first deploy.\n\n## Deploying\nDeploy the stack with the pipeline.")
   skill("aws-iam", "cloud/aws/iam", "# IAM\n\n## Roles\nCreate a role with a trust policy.")
-  return { find: (path: string, more: { task?: string; query?: string; keywords?: string[]; asks?: boolean } = {}, seen?: string[]) => new LibraryFind(library, repo).find("c:/app", { path, ...more }, seen ? { rules: new Set(seen), sections: new Set() } : undefined) }
+  return { find: (path: string, more: { task?: string; query?: string; keywords?: string[]; asks?: boolean; whole?: boolean; inUse?: Set<string> } = {}, seen?: string[]) => new LibraryFind(library, repo).find("c:/app", { path, ...more }, seen ? { rules: new Set(seen), sections: new Set() } : undefined) }
 }
 
 it("reads a rule by its path and lists a branch of rules, never the whole set", () => {
@@ -65,6 +65,19 @@ it("answers a task stated in one sentence with its rules, the section declared f
   // A task nothing is for: no rules, no section, no cards.
   const none = find("skills", { task: "migrate the database" })
   expect(none).toEqual({ kind: "task", task: "migrate the database", rules: [], rule_paths: [], skills: [] })
+})
+
+it("serves the skill the search is sure of whole to a session that reports, the rest as cards, and asks for the report", () => {
+  const { find } = setup()
+  const task = find("skills", { task: "Releasing the package to npm", keywords: ["publish", "dry run"], whole: true })
+  expect(task).toMatchObject({ kind: "task", whole: [{ path: "skills/release/npm", line: "About release-npm.", text: expect.stringContaining("Run the dry run, then publish the package.") }], skills: [], report: expect.stringContaining("report on each skill") })
+  // MASP's own markers are not in it, and its own section is in the whole text, so it is not given again.
+  expect(task.kind === "task" && task.whole![0]!.text).not.toContain("<!-- masp")
+  expect(task.kind === "task" && task.section).toBeUndefined()
+  // A skill the context already holds whole comes as a card.
+  expect(find("skills", { task: "Releasing the package to npm", keywords: ["publish", "dry run"], whole: true, inUse: new Set(["skills/release/npm"]) })).toMatchObject({ whole: [], skills: [{ path: "skills/release/npm" }] })
+  // A task nothing is for gets no report line.
+  expect(find("skills", { task: "migrate the database", whole: true })).toEqual({ kind: "task", task: "migrate the database", rules: [], rule_paths: [], whole: [], skills: [] })
 })
 
 it("gives a search's best section as text only when it clearly leads, and narrows to one idea when asked to", () => {

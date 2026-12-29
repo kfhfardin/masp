@@ -1,4 +1,5 @@
-import { KEYWORDS_TOOLS_CONTRACT, REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, TASK_CALL, TASK_STEP, TASK_TOOLS_CONTRACT, conflictLine, renderRegistryStart, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen, type UsageCondition } from "@masp/shared"
+import { KEYWORDS_TOOLS_CONTRACT, REGISTRY_LIMITS, REGISTRY_TOOLS_CONTRACT, REPORT_LINE, REPORT_REMIND, REPORT_TOOLS_CONTRACT, TASK_CALL, TASK_STEP, TASK_TOOLS_CONTRACT, conflictLine, renderRegistryStart, spaceOf, type CheckTexts, type CheckTextsRequest, type RegistryStart, type Seen, type SkillReport, type UsageCondition } from "@masp/shared"
+import type { SkillReportView } from "../db/library.js"
 import type { AgentRow, Repository } from "../db/repository.js"
 import type { FindRequest } from "./find.js"
 import type { LibraryService } from "./library.js"
@@ -12,12 +13,23 @@ import type { LibraryEmbed } from "./libraryEmbed.js"
 
 // `served`: the revision of each skill this context was last given a section of. What its Agent then writes, it wrote
 // from that revision (§9.3). `stated`: this context has stated a task (§8.1).
-type Held = { rules: Set<string>; sections: Set<string>; served: Map<string, string>; stated: boolean }
+// `skills`: the skills this context holds whole (§7.8), by their own path.
+type Held = { rules: Set<string>; sections: Set<string>; served: Map<string, string>; stated: boolean; skills: Set<string> }
+// §7.8: the skills an Agent was given for its current task, kept across its contexts until it reports or states a new
+// task, so a compaction gives them back as cards; whether the turn's end has asked for the report.
+type Given = { skills: Map<string, string>; reported: boolean; reminded: boolean; task?: string | undefined }
+const AUDIT = /^(skills\/.+)\/audit$/
+const AUDIT_ROWS = 10
+
+export type ReportAnswer = { kind: "report"; recorded: string; skills: string[]; next?: string[] }
+export type AuditAnswer = { kind: "audit"; skill: string; reports: ReturnType<typeof auditRow>[] }
+const auditRow = (r: SkillReportView) => ({ at: r.created_at, agent: r.handle ?? r.agent_id, platform: r.platform, task: r.task, skill: r.skill_path, read: r.read === 1, used: r.used, why: r.why, update: r.update_needed ? "needed" : "not_needed", ...(r.evidence ? { evidence: r.evidence } : {}), ...(r.revision_id ? { revision: r.revision_id } : {}) })
 
 export type LibraryChild = { path: string; kind: "rules" | "skills"; summary: string }
 
 export class LibraryCheck {
   private readonly contexts = new Map<string, Held>()
+  private readonly given = new Map<string, Given>()
   // LLD 17 §13: what MASP adds to a context is counted under its condition, in tokens of about four characters.
   private counter: ((agentID: string, condition: UsageCondition, tokens: number) => void) | undefined
   useCounter(count: NonNullable<LibraryCheck["counter"]>): void { this.counter = count }
@@ -31,7 +43,7 @@ export class LibraryCheck {
     let held = this.contexts.get(agentID)
     if (!held) {
       if (this.contexts.size > 5_000) this.contexts.clear()
-      held = { rules: new Set(), sections: new Set(), served: new Map(), stated: false }
+      held = { rules: new Set(), sections: new Set(), served: new Map(), stated: false, skills: new Set() }
       this.contexts.set(agentID, held)
     }
     return held
@@ -47,7 +59,19 @@ export class LibraryCheck {
       const rules = renderRegistryStart({ ...start, skills: 0, lines: [], more_lines: 0 }).join("\n"), index = renderRegistryStart({ ...start, rules: [], more_rules: 0 }).join("\n")
       if (rules) this.spent(agentID, "rule_always", rules)
       if (index) this.spent(agentID, "skill_index", index)
+      // §7.8: the cards of the task's skills, which the new context's block carries.
+      if (start.resume?.length) this.spent(agentID, "skill_resume", start.resume.map((c) => `- ${c.path}: ${c.line}`).join("\n"))
     })
+  }
+
+  // §7.8: the session's tool list takes `report`, so it is served skills whole and asked to report on them.
+  private reports(agentID: string): boolean { return (this.repo.getAgent(agentID)?.tools_contract ?? 0) >= REPORT_TOOLS_CONTRACT }
+
+  // A skill reached the Agent for its task: whole, as a card, or read by its host's own route.
+  private give(agentID: string, path: string, line: string): void {
+    let given = this.given.get(agentID)
+    if (!given) { if (this.given.size > 5_000) this.given.clear(); given = { skills: new Map(), reported: false, reminded: false }; this.given.set(agentID, given) }
+    if (!given.skills.has(path)) given.skills.set(path, line)
   }
 
   seenOf(agentID: string): Seen {
@@ -63,6 +87,17 @@ export class LibraryCheck {
   // Counters are best effort and never fail the answer.
   deliver(agentID: string, spaceKey: string, request: CheckTextsRequest): CheckTexts {
     const held = this.held(agentID)
+    const whole = this.reports(agentID)
+    // The skills this context held whole before this request; one this request serves still holds its call back.
+    const holding = new Set(held.skills)
+    // A skill the Agent read by its host's own route is in this context whole (§7.8).
+    for (const path of request.used ?? []) {
+      const found = this.library.wholeOf(spaceKey, path)
+      if (!found) continue
+      held.skills.add(found.path)
+      this.give(agentID, found.path, found.line)
+      this.count(() => { this.repo.bumpSkill(found.skill.id, "read") })
+    }
     const rules = (request.rules ?? []).slice(0, REGISTRY_LIMITS.textsPerRequest)
     const inject = (request.inject ?? []).slice(0, REGISTRY_LIMITS.textsPerRequest)
     const texts = this.library.texts(spaceKey, [...rules, ...inject])
@@ -78,13 +113,32 @@ export class LibraryCheck {
       if (texts[path] === undefined) continue
       held.sections.add(path)
       const skill = this.library.readSection(spaceKey, path)?.skill
+      // A section of a skill this context holds whole is in it already (§7.8).
+      if (skill && held.skills.has(`skills/${skill.path}`)) { delete texts[path]; read.push(path); continue }
       if (skill) this.count(() => { this.repo.bumpSkill(skill.id, "read") })
       this.spent(agentID, "skill_read", `[MASP skill] ${path}:\n${texts[path]}`)
     }
+    const wholes: Record<string, string> = {}
     for (const path of (request.sections ?? []).slice(0, REGISTRY_LIMITS.textsPerRequest)) {
       if (held.sections.has(path)) { read.push(path); continue }
       const found = this.library.readSection(spaceKey, path)
       if (!found) continue
+      // §7.8: a pointer through a key the skill declares serves the skill whole, once a context, one skill an action; a
+      // skill the context holds needs none. A derived key is MASP's guess from the skill's words, so it only points.
+      const own = `skills/${found.skill.path}`
+      if (held.skills.has(own)) { read.push(path); continue }
+      const all = whole && found.section.keys && !Object.keys(wholes).length ? this.library.wholeOf(spaceKey, path) : undefined
+      if (all) {
+        texts[path] = all.text
+        wholes[path] = all.path
+        held.skills.add(all.path)
+        held.sections.add(path)
+        this.give(agentID, all.path, all.line)
+        if (found.skill.current_revision) held.served.set(found.skill.id, found.skill.current_revision)
+        this.count(() => { this.repo.bumpSkill(found.skill.id, "read") })
+        this.spent(agentID, "skill_whole", `${all.text}\n${REPORT_LINE}`)
+        continue
+      }
       this.count(() => { this.repo.bumpSkill(found.skill.id, "hinted") })
       this.spent(agentID, (request.blocked ?? []).includes(path) ? "skill_block" : "skill_hint", `[MASP skill] ${path} applies to this action. Read it first: masp_tool_find {path: "${path}"}`)
       // A pointer through a derived key: one more that has not been followed by a read (§4.4).
@@ -102,6 +156,8 @@ export class LibraryCheck {
       for (const path of paths) {
         if (counter === "misses" && held.sections.has(path)) { read.push(path); continue }
         const skill = this.library.readSection(spaceKey, path)?.skill
+        // A section of a skill this context holds whole is not held back for, and acting on it is no miss (§7.8).
+        if (skill && holding.has(`skills/${skill.path}`)) { read.push(path); continue }
         if (skill) this.count(() => { this.repo.bumpSkill(skill.id, counter) })
       }
     }
@@ -114,7 +170,11 @@ export class LibraryCheck {
       const pair = this.library.conflictsView().find((c) => c.id === id)
       if (pair) this.spent(agentID, "registry_conflict", conflictLine("rules", pair.a, pair.b, claim.asker))
     }
-    return { texts, read: [...new Set(read)], ...(request.conflicts ? { conflicts } : {}), ...(stated !== undefined ? { stated } : {}) }
+    // §7.8: a turn's end asks once a task for the report, when skills were given for it and none came.
+    const given = request.ending && whole ? this.given.get(agentID) : undefined
+    const remind = given && given.skills.size > 0 && !given.reported && !given.reminded ? REPORT_REMIND : undefined
+    if (remind) { given!.reminded = true; this.spent(agentID, "skill_remind", remind) }
+    return { texts, read: [...new Set(read)], ...(request.conflicts ? { conflicts } : {}), ...(stated !== undefined ? { stated } : {}), ...(Object.keys(wholes).length ? { wholes } : {}), ...(remind ? { remind } : {}) }
   }
 
   // The owner's view of the check itself: how many checks each Agent's hooks ran, found something in, ran late or could
@@ -128,6 +188,10 @@ export class LibraryCheck {
     const agent = this.repo.getAgent(agentID)
     if (!agent || (agent.tools_contract ?? 0) < REGISTRY_TOOLS_CONTRACT) return undefined
     const start = this.library.startFor(spaceOf(agent.directory).key)
+    // §7.8: after a compaction, the skills given for the task that is still going on, as cards; nothing injected.
+    const given = this.given.get(agentID)
+    const resume = given && !given.reported && this.reports(agentID) ? [...given.skills].map(([path, line]) => ({ path, line })) : []
+    if (resume.length) start.resume = resume
     return start.rules.length || start.more_rules || start.skills ? start : undefined
   }
 
@@ -142,15 +206,31 @@ export class LibraryCheck {
   useEmbed(embed: LibraryEmbed): void { this.embed = embed; this.finder.useEmbed(embed) }
   async vectorOf(query: string): Promise<Float32Array | undefined> { return this.embed?.query(query) }
 
-  find(agent: AgentRow, request: FindRequest & { task?: string | undefined; vector?: Float32Array | undefined }): FindAnswer | { error: string; hint: string } {
+  find(agent: AgentRow, request: FindRequest & { task?: string | undefined; vector?: Float32Array | undefined; report?: SkillReport | undefined }): FindAnswer | ReportAnswer | AuditAnswer | { error: string; hint: string } {
     const spaceKey = spaceOf(agent.directory).key
     const held = this.held(agent.id)
+    if (request.report) return this.report(agent, spaceKey, request.report)
     const path = (request.path ?? "").replace(/^\/+|\/+$/g, "") || "skills"
-    const answer = this.finder.find(spaceKey, { path, task: request.task, query: request.query, keywords: request.keywords, vector: request.vector, asks: (agent.tools_contract ?? 0) >= KEYWORDS_TOOLS_CONTRACT }, held)
+    const audit = AUDIT.exec(path)
+    if (audit && !this.library.readSection(spaceKey, path) && this.library.wholeOf(spaceKey, audit[1]!)) return this.audit(spaceKey, audit[1]!)
+    const whole = this.reports(agent.id)
+    const answer = this.finder.find(spaceKey, { path, task: request.task, query: request.query, keywords: request.keywords, vector: request.vector, asks: (agent.tools_contract ?? 0) >= KEYWORDS_TOOLS_CONTRACT, whole, inUse: held.skills }, held)
     if (answer.kind === "none") return { error: "NOT_FOUND", hint: `Nothing at ${answer.path}. List what exists with masp_tool_find {path: "rules"} or {path: "skills"}, or search: {path: "skills", query: "<your task in one sentence>"}.` }
     const section = answer.kind === "section" || answer.kind === "task" || answer.kind === "search" ? answer.section : undefined
     // A task's answer: its rules and its cards. The section it serves is counted as every served section is, below.
-    if (answer.kind === "task") { held.stated = true; this.spent(agent.id, "task_find", JSON.stringify({ rules: answer.rules, rule_paths: answer.rule_paths, skills: answer.skills })) }
+    if (answer.kind === "task") {
+      held.stated = true
+      this.spent(agent.id, "task_find", JSON.stringify({ rules: answer.rules, rule_paths: answer.rule_paths, skills: answer.skills }))
+      // §7.8: a new task starts a new list of what it was given; the skills it got whole are in this context.
+      if (whole) {
+        this.given.delete(agent.id)
+        for (const w of answer.whole ?? []) { held.skills.add(w.path); this.give(agent.id, w.path, w.line); this.spent(agent.id, "skill_whole", w.text) }
+        for (const c of answer.skills) this.give(agent.id, c.path, c.line)
+        const given = this.given.get(agent.id)
+        if (given) given.task = answer.task
+        for (const w of answer.whole ?? []) { const s = this.library.wholeOf(spaceKey, w.path)?.skill; if (s) { if (s.current_revision) held.served.set(s.id, s.current_revision); this.count(() => { this.repo.bumpSkill(s.id, "read") }) } }
+      }
+    }
     const rules = answer.kind === "rule" ? [answer.rule] : answer.kind === "task" || answer.kind === "search" ? [...answer.rules, ...(section?.rules ?? [])] : section?.rules ?? []
     for (const rule of rules) held.rules.add(rule.path)
     // What a lookup paid into the context: the section's text, and the text of the rules it cites.
@@ -170,6 +250,29 @@ export class LibraryCheck {
       }
     }
     return answer
+  }
+
+  // §7.8: a report, kept as it was sent. The answer says what follows from it: for an update or a new skill, the user's
+  // yes first.
+  private report(agent: AgentRow, spaceKey: string, report: SkillReport): ReportAnswer | { error: string; hint: string } {
+    const kept = this.library.report(agent.id, spaceKey, agent.platform ?? null, this.given.get(agent.id)?.task ?? null, report)
+    if ("error" in kept) return { error: kept.error, hint: "A report describes the work and never holds a key or a secret. Send it again without that text." }
+    const given = this.given.get(agent.id)
+    if (given) given.reported = true
+    this.spent(agent.id, "skill_report", JSON.stringify(report))
+    const next = [...kept.updates.map((p) => `${p}: propose the change to your user with the exact text and your evidence; write it only on their yes, following the update rules MASP gives you at the write.`), ...(kept.new_skill ? ["A new skill: propose it to your user (where it goes, its name, its text, with a masp block in its front matter); write it only on their yes."] : [])]
+    return { kind: "report", recorded: kept.id, skills: kept.skills, ...(next.length ? { next } : {}) }
+  }
+
+  // §7.8: the last reports on one skill, so the next Agent sees what the last ones found.
+  private audit(spaceKey: string, skillPath: string): AuditAnswer {
+    const rows = this.repo.listSkillReports({ skill_path: skillPath, limit: AUDIT_ROWS })
+    return { kind: "audit", skill: skillPath, reports: rows.map((r) => auditRow(r)) }
+  }
+
+  // The owner's audit (§7.8): per skill, what the reports say, and the newest reports with their reasons and evidence.
+  auditView(filter: { skill_path?: string | undefined; agent_id?: string | undefined; since?: number | undefined; limit?: number | undefined }): { skills: ReturnType<Repository["skillReportCounts"]>; reports: ReturnType<typeof auditRow>[] } {
+    return { skills: this.repo.skillReportCounts(filter.since), reports: this.repo.listSkillReports({ ...filter, limit: Math.min(500, filter.limit ?? 50) }).map((r) => auditRow(r)) }
   }
 
   // The two branches as the top of the tree shows them, beside the connectors and the secrets.

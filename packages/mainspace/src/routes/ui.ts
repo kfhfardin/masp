@@ -431,6 +431,9 @@ const PAGE = `<!doctype html>
       <div id="registry-detail"></div>
       <h3>Conflicts and settlements</h3>
       <div class="tbl"><table><thead><tr><th>Between</th><th>And</th><th>Found</th><th>State</th><th>Asking</th><th>Settled by</th><th></th></tr></thead><tbody id="registry-conflicts"></tbody></table></div>
+      <h3>What the agents reported <span class="muted">per skill: given and reported on, read, used, in part, not used, updates asked and made</span></h3>
+      <div class="tbl"><table><thead><tr><th>Skill</th><th>Reports</th><th>Read</th><th>Used</th><th>In part</th><th>Not used</th><th>Updates asked</th><th>Made</th><th>Last</th></tr></thead><tbody id="registry-reports"></tbody></table></div>
+      <div id="registry-report-rows"></div>
       <h3>The check itself <span class="muted">per agent: checks its hooks ran, found something in, ran after the call, could not run</span></h3>
       <div class="tbl"><table><thead><tr><th>Agent</th><th>Host</th><th>Run</th><th>Found</th><th>Late</th><th>Skipped</th></tr></thead><tbody id="registry-checks"></tbody></table></div>
     </div>
@@ -547,6 +550,8 @@ function registryPanel(d) {
     skills: d.skills.map(s => "<tr><td><strong>skills/" + esc(s.path) + "</strong><div class='muted'>" + esc(s.description) + "</div></td>" + cell(scope(s)) + cell(s.absent ? "absent from every folder" : s.state) + cell(s.revisions) + cell(s.hinted) + cell(s.read) + cell(s.required_blocks) + cell(s.misses) + "<td>" + (s.held ? "A change waits for a permission: " + esc(s.held.reason) + " " + btn("skill:confirm:" + s.id + ":" + s.held.revision, "Allow it") : "") + (s.switched_off.length ? " Derived keys switched off: " + esc(s.switched_off.join(", ")) : "") + "</td><td>" + btn("skill:show:" + s.id, "Revisions") + (s.state === "retired" ? "" : " " + (s.state === "blocked" ? btn("skill:unblock:" + s.id, "Let back") : btn("skill:block:" + s.id, "Block")) + " " + btn("skill:retire:" + s.id, "Retire")) + "</td></tr>").join(""),
     conflicts: d.conflicts.map(c => "<tr>" + cell(c.a) + cell(c.b) + cell(c.found) + cell(c.state) + cell(c.asker) + cell(c.settlement) + "<td>" + (c.state !== "settled" && c.kind === "rules" ? btn("conflict:settle:" + c.id + ":" + c.a, "Let " + c.a + " hold") + " " + btn("conflict:settle:" + c.id + ":" + c.b, "Let " + c.b + " hold") : "") + "</td></tr>").join(""),
     checks: d.checks.map(a => "<tr>" + cell(a.handle || a.agent_id) + cell(a.platform) + cell(a.run) + cell(a.found) + cell(a.late) + cell(a.skipped) + "</tr>").join(""),
+    reports: (d.audit ? d.audit.skills : []).map(s => "<tr><td><strong>" + esc(s.skill_path) + "</strong></td>" + cell(s.reports) + cell(s.read) + cell(s.used) + cell(s.part) + cell(s.unused) + cell(s.update_needed) + cell(s.updated) + cell(full(s.last_at)) + "</tr>").join(""),
+    "report-rows": (d.audit ? d.audit.reports : []).slice(0, 20).map(r => '<div class="card"><strong>' + esc(r.skill) + "</strong> <span class='muted'>" + esc(r.agent) + " · " + esc(r.platform || "") + " · " + esc(full(r.at)) + "</span><div>read " + (r.read ? "yes" : "no") + ", used " + esc(r.used) + ", update " + esc(r.update === "needed" ? "needed" : "not needed") + (r.revision ? ", made " + esc(r.revision) : "") + "</div><div class='muted'>" + esc(r.why) + "</div>" + (r.evidence ? "<div class='muted'>evidence: " + esc(r.evidence) + "</div>" : "") + "</div>").join(""),
   };
 }
 function registryDetail(skill, d) {
@@ -568,10 +573,10 @@ let registryData;
 async function loadRegistry() {
   try {
     const get = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
-    const [rules, skills, conflicts, checks] = await Promise.all([get("/v1/rules"), get("/v1/skills"), get("/v1/conflicts"), get("/v1/rules/checks")]);
-    registryData = { rules: rules.rules, skills: skills.skills, conflicts: conflicts.conflicts, checks: checks.agents };
+    const [rules, skills, conflicts, checks, audit] = await Promise.all([get("/v1/rules"), get("/v1/skills"), get("/v1/conflicts"), get("/v1/rules/checks"), get("/v1/skills/audit").catch(() => undefined)]);
+    registryData = { rules: rules.rules, skills: skills.skills, conflicts: conflicts.conflicts, checks: checks.agents, audit };
     const p = registryPanel(registryData);
-    for (const part of ["carried", "proposals", "rules", "skills", "conflicts", "checks"]) $("registry-" + part).innerHTML = p[part];
+    for (const part of ["carried", "proposals", "rules", "skills", "conflicts", "checks", "reports", "report-rows"]) $("registry-" + part).innerHTML = p[part];
     $("nav-registry").textContent = p.nav || "";
     $("registry-empty").hidden = true;
   } catch { $("registry-empty").hidden = false; $("registry-empty").textContent = "Owner sign-in required, or MainSpace unavailable."; }

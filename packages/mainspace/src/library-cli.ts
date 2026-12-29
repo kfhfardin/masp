@@ -100,8 +100,39 @@ async function ruleCommand(server: string, argv: string[], out: Out): Promise<nu
   return 0
 }
 
+type AuditRow = { at: number; agent: string; platform: string | null; task: string | null; skill: string; read: boolean; used: string; why: string; update: string; evidence?: string; revision?: string }
+type AuditCounts = { skill_path: string; reports: number; read: number; used: number; part: number; unused: number; update_needed: number; updated: number; last_at: number }
+const SINCE = /^(\d+)([hd])$/
+
+// `masp skill audit [<skill>] [--agent <handle>] [--since 24h] [--json]` (§7.8): per skill, what the agents reported, then
+// the newest reports with their reasons and evidence.
+async function auditCommand(server: string, argv: string[], out: Out): Promise<number> {
+  const named = argv[1] && !argv[1].startsWith("--") ? argv[1] : undefined
+  const sinceArg = flag(argv, "--since"), m = sinceArg ? SINCE.exec(sinceArg) : null
+  if (sinceArg && !m) { console.error("usage: masp skill audit [<skill>] [--agent <handle>] [--since <n>h|<n>d] [--json]"); return 2 }
+  const q = new URLSearchParams()
+  if (named) q.set("skill", named.startsWith("skills/") ? named : `skills/${named}`)
+  if (flag(argv, "--agent")) q.set("agent", flag(argv, "--agent")!)
+  if (m) q.set("since", String(Date.now() - Number(m[1]) * (m[2] === "h" ? 3_600_000 : 86_400_000)))
+  const got = await json<{ skills: AuditCounts[]; reports: AuditRow[]; error?: string }>(`${server}/v1/skills/audit?${q}`)
+  if (got.status !== 200) return fail(got)
+  if (argv.includes("--json")) { out(JSON.stringify(got.body)); return 0 }
+  const counts = named ? got.body.skills.filter((s) => s.skill_path === q.get("skill") || s.skill_path.startsWith(`${q.get("skill")}/`)) : got.body.skills
+  if (!counts.length && !got.body.reports.length) { out("no reports"); return 0 }
+  for (const s of counts) out(`${s.skill_path.padEnd(44)}  reports ${s.reports}  read ${s.read}  used ${s.used}  in part ${s.part}  not used ${s.unused}  updates asked ${s.update_needed}, made ${s.updated}`)
+  if (got.body.reports.length) out("")
+  for (const r of got.body.reports) {
+    out(`${new Date(r.at).toISOString().slice(0, 16).replace("T", " ")}  ${r.agent} (${r.platform ?? "?"})  ${r.skill}  read ${r.read ? "yes" : "no"}, used ${r.used}, update ${r.update === "needed" ? "needed" : "not needed"}${r.revision ? `, made: ${r.revision}` : ""}`)
+    if (r.task) out(`  task: ${r.task}`)
+    out(`  why: ${r.why}`)
+    if (r.evidence) out(`  evidence: ${r.evidence}`)
+  }
+  return 0
+}
+
 async function skillCommand(server: string, argv: string[], out: Out): Promise<number> {
   const [sub, named, revision] = argv
+  if (sub === "audit") return auditCommand(server, argv, out)
   const listed = await json<{ skills: Skill[]; error?: string }>(`${server}/v1/skills`)
   if (listed.status !== 200) return fail(listed)
   const skills = listed.body.skills, space = flag(argv, "--space"), carried = flag(argv, "--carried-by")
@@ -111,7 +142,7 @@ async function skillCommand(server: string, argv: string[], out: Out): Promise<n
     for (const s of skills) out(`skills/${s.path.padEnd(36)}  ${(s.absent ? "absent" : s.state).padEnd(8)}  ${where(s)}  r${s.revisions}  pointed ${s.hinted}, read ${s.read}, held back ${s.required_blocks}, misses ${s.misses}${s.held ? "  (a change waits for a permission)" : ""}${s.switched_off.length ? `  (${s.switched_off.length} derived key${s.switched_off.length === 1 ? "" : "s"} switched off)` : ""}`)
     return 0
   }
-  if (!named || !sub || !["show", "confirm", "revert", "block", "unblock", "retire"].includes(sub)) { console.error("usage: masp skill list [--json] | show <skill> | confirm <skill> [--carried-by <agent id>] | revert <skill> <revision> | block|unblock|retire <skill>"); return 2 }
+  if (!named || !sub || !["show", "confirm", "revert", "block", "unblock", "retire"].includes(sub)) { console.error("usage: masp skill list [--json] | show <skill> | audit [<skill>] [--agent <handle>] [--since 24h] [--json] | confirm <skill> [--carried-by <agent id>] | revert <skill> <revision> | block|unblock|retire <skill>"); return 2 }
   const skill = pick(skills, "skills", named, space)
   if (typeof skill === "string") { console.error(skill); return 1 }
   if (sub === "show") {

@@ -12,7 +12,8 @@ import { PROJECT_SKILL_ROOTS, RULES_ROOT, USER_SKILL_ROOTS, joinsRegistry, manif
 // match. Nothing here ever stops work: when the keys or MainSpace cannot be reached, nothing is added and the action runs.
 
 // A tool call as a host reports it, reduced to what the check reads.
-export type ToolCall = { name: string; command?: string; paths: string[]; write: boolean }
+// `skill`: the skill a host's own skill tool loads, by its name; `read`: the files the call reads (§7.8).
+export type ToolCall = { name: string; command?: string; paths: string[]; write: boolean; skill?: string; read?: string[] }
 
 // What this context was handed, kept per session and cleared when its context starts anew (§10).
 export type CheckRecord = {
@@ -40,6 +41,8 @@ export type CheckRecord = {
   conflicts?: string[] | undefined
   // MainSpace was asked whether this context stated a task (§8.1): once, at its first edit or command.
   tasked?: boolean | undefined
+  // The skills MainSpace was told this context loaded by its host's own route (§7.8).
+  used?: string[] | undefined
   // The counts MainSpace was last told.
   sent?: { run: number; found: number; late: number; skipped: number } | undefined
 }
@@ -96,7 +99,17 @@ export function toolCallOf(name: string, input: unknown): ToolCall {
   const command = kind === "command" ? (Array.isArray(i.command) ? strings(i.command).join(" ") : strings(i.command)[0] ?? strings(i.cmd)[0]) : undefined
   const paths = kind === "edit" ? [...strings(i.file_path), ...strings(i.filePath), ...strings(i.path), ...strings(i.notebook_path)] : []
   if (kind === "edit") for (const text of [...strings(i.patch), ...strings(i.input), ...strings(i.command), ...strings(i.patchText)]) for (const m of text.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) paths.push(m[1]!.trim())
-  return { name, ...(command ? { command } : {}), paths: [...new Set(paths)], write: kind === "edit" }
+  // §7.8: a host's own skill tool (Claude Code's Skill, OpenCode's skill) and a file read, so a skill loaded that way counts.
+  const skill = /^skill$/i.test(name) ? strings(i.skill)[0] ?? strings(i.name)[0] : undefined
+  const read = kind === "read" ? [...strings(i.file_path), ...strings(i.filePath), ...strings(i.path)] : command ? [...command.matchAll(/[^\s"'`]*SKILL\.md/g)].map((m) => m[0]) : []
+  return { name, ...(command ? { command } : {}), paths: [...new Set(paths)], write: kind === "edit", ...(skill ? { skill } : {}), ...(read.length ? { read } : {}) }
+}
+
+// §7.8: the registry skills one call loads by the host's own route: a skill tool by name, or a read of a SKILL.md, by
+// the folder that holds it. Only skills the key table knows.
+export function skillsLoaded(call: ToolCall, table: KeyTable): string[] {
+  const names = [...(call.skill ? [call.skill.split(":").at(-1)!] : []), ...(call.read ?? []).filter((p) => /(^|[\\/])SKILL\.md$/i.test(p)).map((p) => p.replace(/\\/g, "/").split("/").at(-2) ?? "")]
+  return [...new Set(names.flatMap((n) => table.skills?.filter((s) => s.name === n).map((s) => s.path) ?? []))]
 }
 
 type Targets = { actions: RegistryAction[]; skills: string[]; ruleFiles: string[] }
@@ -269,14 +282,16 @@ export class LibraryHooks {
     const notes = record.notes
     const holds = table.rules.length > 0 || table.sections.length > 0 || (table.skills?.length ?? 0) > 0
     const askTask = holds && !record.tasked && (call.write || call.command !== undefined)
-    if (!rules.length && !sections.length && !named.length && !ruleWrites.length && !again.length && !notes.length && !askTask) { this.deps.state.set(key, record); return NOTHING }
+    const used = skillsLoaded(call, table).filter((p) => !(record.used ?? []).includes(p))
+    if (!rules.length && !sections.length && !named.length && !ruleWrites.length && !again.length && !notes.length && !askTask && !used.length) { this.deps.state.set(key, record); return NOTHING }
 
     const updating = skills.length > 0 && rules.length > 0
     const holdRules = canHold ? rules.filter((r) => (r.enforce || updating) && !record.held.includes(r.path)) : []
     let holdSections = canHold ? sections.filter((s) => s.required && !s.derived && !record.held.includes(s.path)) : []
-    const asked = rules.length || sections.length || again.length || askTask
+    const asked = rules.length || sections.length || again.length || askTask || used.length
     const texts = asked ? await this.deps.client.checkTexts(agentID, {
       ...(askTask ? { stated: true as const } : {}),
+      ...(used.length ? { used } : {}),
       ...(rules.length ? { rules: rules.map((r) => r.path) } : {}),
       ...(sections.some((s) => s.inject && !s.derived) ? { inject: sections.filter((s) => s.inject && !s.derived).map((s) => s.path) } : {}),
       ...(sections.some((s) => !(s.inject && !s.derived)) ? { sections: sections.filter((s) => !(s.inject && !s.derived)).map((s) => s.path) } : {}),
@@ -294,11 +309,11 @@ export class LibraryHooks {
     record.missed.push(...again.map((s) => s.path))
 
     const told = met.filter((c) => texts.conflicts?.[c.id])
-    const lines = [renderCheck({ rules, rulePaths: named, moreRules: more, sections, hold: false }, texts.texts), ...told.map((c) => conflictLine("rules", c.a, c.b, texts.conflicts![c.id]!.asker)), ...ruleWrites.map(ruleWriteLine), ...notes, texts.stated === false ? TASK_STEP : ""].filter(Boolean)
+    const lines = [renderCheck({ rules, rulePaths: named, moreRules: more, sections, hold: false }, texts.texts, texts.wholes), ...told.map((c) => conflictLine("rules", c.a, c.b, texts.conflicts![c.id]!.asker)), ...ruleWrites.map(ruleWriteLine), ...notes, texts.stated === false ? TASK_STEP : ""].filter(Boolean)
     const delivered = rules.filter((r) => texts.texts[r.path]).map((r) => r.path)
     const hold = canHold && (holdRules.some((r) => texts.texts[r.path]) || holdSections.length > 0 || ruleWrites.length > 0)
     this.deps.state.set(key, {
-      ...record, notes: [], found: record.found + (lines.length ? 1 : 0), conflicts: [...(record.conflicts ?? []), ...told.map((c) => c.id)], tasked: record.tasked || askTask,
+      ...record, notes: [], used: [...(record.used ?? []), ...used], found: record.found + (lines.length ? 1 : 0), conflicts: [...(record.conflicts ?? []), ...told.map((c) => c.id)], tasked: record.tasked || askTask,
       rules: [...record.rules, ...delivered], turn: [...record.turn, ...delivered], pointed: [...record.pointed, ...sections.map((s) => s.path)],
       held: [...record.held, ...(hold ? [...holdRules.map((r) => r.path), ...holdSections.map((s) => s.path), ...ruleWrites.map((p) => `rulefile:${p}`), ...(updating ? skills.map((s) => `update:${s}`) : [])] : [])],
     })
@@ -330,12 +345,12 @@ export class LibraryHooks {
     const sections = check.sections.filter((s) => !texts.read.includes(s.path)).map((s) => ({ ...s, inject: false }))
     const delivered = check.rules.filter((r) => texts.texts[r.path]).map((r) => r.path)
     this.deps.state.set(key, { ...record, notes: [], rules: [...record.rules, ...delivered], turn: delivered, pointed: [...record.pointed, ...check.sections.map((s) => s.path)] })
-    return [renderCheck({ ...check, sections }, texts.texts), ...notes].filter(Boolean).join("\n")
+    return [renderCheck({ ...check, sections }, texts.texts, texts.wholes), ...notes].filter(Boolean).join("\n")
   }
 
   // Before a turn ends (§6.5): what must be true of the work, for the rules whose case came up in it. Once per turn.
   // It is also when MainSpace is told how many checks ran since it was last told: one request a turn, and none when
-  // nothing was checked.
+  // nothing was checked. That request also asks whether the Agent owes a report on the skills of its task (§7.8).
   async end(key: string, agentID: string): Promise<string> {
     const record = this.record(key)
     const table = !record.asked && record.turn.length ? await this.table(agentID).catch(() => undefined) : undefined
@@ -344,9 +359,9 @@ export class LibraryHooks {
     const sent = record.sent ?? { run: 0, found: 0, late: 0, skipped: 0 }
     const counts = { run: record.run - sent.run, found: record.found - sent.found, late: record.late - sent.late, skipped: record.skipped - sent.skipped }
     const some = counts.run > 0 || counts.found > 0 || counts.late > 0 || counts.skipped > 0
-    const told = text || some ? await this.deps.client.checkTexts(agentID, { ...(text ? { verified: end.verify.map((v) => v.path) } : {}), ...(some ? { counts } : {}) }).catch(() => undefined) : undefined
+    const told = text || some ? await this.deps.client.checkTexts(agentID, { ending: true, ...(text ? { verified: end.verify.map((v) => v.path) } : {}), ...(some ? { counts } : {}) }).catch(() => undefined) : undefined
     this.deps.state.set(key, { ...record, asked: record.asked || Boolean(table), ...(told && some ? { sent: { run: record.run, found: record.found, late: record.late, skipped: record.skipped } } : {}) })
-    return text
+    return [text, told?.remind ?? ""].filter(Boolean).join("\n")
   }
 }
 
