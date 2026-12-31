@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, existsSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { NativeHost, codexBinary, type Json } from "../codex/native.js"
 import { waitFor } from "../helpers/server.js"
 import { installedCli, runNode } from "../helpers/universal.js"
@@ -94,6 +94,7 @@ class CodexRig implements Rig {
     await this.host.call("thread/resume", { threadId: this.native(s) })
     return this.host.tool(this.native(s), name, input)
   }
+  async watchFolders(serverUrl: string, seconds: number, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["folders", "--for", String(seconds), "--server", serverUrl], { ...this.host.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
   async portRound(serverUrl: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], { ...this.host.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
   portRuns(): { kind: "port" | "resume"; prompt: string; calls: { tool: string; args: Record<string, unknown> }[]; one_step?: boolean }[] { return this.host.portRuns }
   // Closed means no engine holds the thread: Codex itself refuses a second writer ("already has an active writer"), so the
@@ -126,6 +127,28 @@ class CodexRig implements Rig {
     const out = await this.event(s, "PostToolUse", { tool_name: "Bash", tool_input: { command: "echo step" }, tool_response: {} })
     const context = (out.hookSpecificOutput as Json | undefined)?.additionalContext
     return typeof context === "string" ? context : ""
+  }
+  // The rig drives MASP's hooks itself. A command is Codex's shell tool ("Bash" to a hook); an edit is `apply_patch`, whose
+  // patch text names the file. `preToolUseApproved = false` stands for a user who has not approved the new hook yet.
+  preToolUseApproved = true
+  async withoutCheckBefore(during: () => Promise<void>): Promise<void> {
+    this.preToolUseApproved = false
+    try { await during() } finally { this.preToolUseApproved = true }
+  }
+  async toolAttempt(s: HostSession, kind: "read" | "edit" | "command", target: string, content?: string): Promise<{ held: boolean; given: string }> {
+    const patch = ["*** Begin Patch", "*** Add File: " + target, ...(content ?? "").split("\n").map((l) => "+" + l), "*** End Patch"].join("\n")
+    const call = { tool_name: kind === "edit" ? "apply_patch" : kind === "command" ? "Bash" : "read_file", tool_input: kind === "edit" ? { command: patch } : kind === "command" ? { command: target } : { path: target }, tool_use_id: "call_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8) }
+    const context = (out: Json) => { const c = (out.hookSpecificOutput as Json | undefined)?.additionalContext; return typeof c === "string" ? c : "" }
+    let given = ""
+    if (this.preToolUseApproved) {
+      const before = await this.event(s, "PreToolUse", call)
+      const decided = before.hookSpecificOutput as Json | undefined
+      if (decided?.permissionDecision === "deny") return { held: true, given: String(decided.permissionDecisionReason ?? "") }
+      given = context(before)
+    }
+    if (kind === "edit" && content !== undefined) { const file = resolve(s.directory, target); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, content) }
+    const after = context(await this.event(s, "PostToolUse", { ...call, tool_response: {} }))
+    return { held: false, given: [given, after].filter(Boolean).join("\n\n") }
   }
   async pauseDelivery(): Promise<void> {}
   async allowAllTools(): Promise<void> {}

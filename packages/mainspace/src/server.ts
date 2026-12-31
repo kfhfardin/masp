@@ -29,6 +29,9 @@ import type { UsageService } from "./services/usage.js"
 import type { PortService } from "./services/port.js"
 import type { BoardService } from "./services/board.js"
 import { portRoutes } from "./routes/port.js"
+import { libraryRoutes } from "./routes/library.js"
+import type { LibraryService } from "./services/library.js"
+import type { LibraryCheck } from "./services/libraryCheck.js"
 
 export interface AppDeps {
   port?: PortService | undefined
@@ -46,6 +49,11 @@ export interface AppDeps {
   connectorCalls?: ConnectorCalls | undefined
   connectorFind?: ConnectorFind | undefined
   toolNotices?: ToolNotices | undefined
+  // LLD 17: the registry of rules and skills; absent in callers that do not serve it.
+  library?: LibraryService | undefined
+  libraryCheck?: LibraryCheck | undefined
+  // How rules and skills are searched now: by words, or by words and meaning when the embedding is installed.
+  librarySearch?: (() => "words" | "meaning") | undefined
   // LLD 15 §9: the global secrets; absent in callers that do not serve them.
   globalSecrets?: GlobalSecretService | undefined
   // LLD 15 §8.1: MASP_SHARE_NOTICE=off stops the user's local notice of shares.
@@ -62,18 +70,22 @@ export interface AppDeps {
 }
 
 export const MAX_BODY_BYTES = 256 * 1024
+// LLD 17 §9.1: one upload carries skill folders (a SKILL.md of up to 200,000 characters and its Markdown files).
+export const CATALOGUE_BODY_BYTES = 4 * 1024 * 1024
 // The hostname a request was addressed to, without port or IPv6 brackets.
 const hostnameOf = (host: string | undefined): string => {
   const bracketed = (host ?? "").match(/^\[([^\]]+)\](?::\d+)?$/)
   return (bracketed ? bracketed[1]! : (host ?? "").replace(/:\d+$/, "")).toLowerCase()
 }
 
-export function createApp({ port, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
+export function createApp({ port, board, registry, discovery, dispatch, subspaces, approvals, auth, usage, connectors, connectorCalls, connectorFind, toolNotices, globalSecrets, library, libraryCheck, librarySearch, shareNotices, version, log, mcp, dispatchWaitMaxS, allowRemote, roomWait }: AppDeps): Hono {
   const app = new Hono()
 
   // No valid request is near this size (a room message is at most 16,000 characters, a secret 8 KB), so a larger body
   // is refused before it is buffered and parsed.
-  app.use("*", bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413) }))
+  const tooLarge = (c: { json: (body: unknown, status: 413) => Response }) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413)
+  const small = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: tooLarge }), catalogue = bodyLimit({ maxSize: CATALOGUE_BODY_BYTES, onError: tooLarge })
+  app.use("*", (c, next) => (c.req.path === "/v1/catalogue/upload" ? catalogue(c, next) : small(c, next)))
 
   // Browser guard for every route. A page the user opens cannot reach MainSpace by rebinding a name to loopback
   // (the Host is not a loopback name), by a cross-site or other-port request (Sec-Fetch-Site, Origin), or by
@@ -106,6 +118,10 @@ export function createApp({ port, board, registry, discovery, dispatch, subspace
     // steps, and takes no dispatch.
     if (who?.kind === "agent" && who.via === "port" && !(path.startsWith("/v1/subspaces") || path === "/v1/directory" || path === "/v1/connectors/find" || path === "/v1/connectors/call")) throw new AuthError("FORBIDDEN", 403)
     if (path === "/v1/events" || path.startsWith("/v1/secrets")) auth.human(c.req.raw)
+    // LLD 17: an Agent's adapter sends the start catalogue, reads the keys of its Agent's set and fetches the texts of a
+    // match (routes/library.ts binds each to the adapter's Agent). Every other rule, skill and conflict route is the owner's.
+    const libraryPath = ["/v1/rules", "/v1/skills", "/v1/conflicts"].some((base) => path === base || path.startsWith(base + "/"))
+    if (libraryPath &&!((path === "/v1/rules" || path === "/v1/skills") && method === "GET") && !(path === "/v1/rules/texts" && method === "POST")) auth.human(c.req.raw)
     // LLD 15: the catalog is the owner's to read and control. The share route admits an Agent through its host's adapter
     // credential, or the owner (routes/connectors.ts).
     // The share notices: only a platform's own adapter credential, for that platform (as for invitations, LLD 10 §10).
@@ -200,17 +216,19 @@ export function createApp({ port, board, registry, discovery, dispatch, subspace
   app.route("/v1/agents", agentsRoutes(registry, discovery, dispatch, subspaces, auth, { compacted: usage ? (id) => usage.compacted(id) : undefined, ended: (id, at) => { usage?.sessionEnded(id, at); port?.sessionEnded(id, at) }, prompt: (id) => { roomWait?.userPrompt(id); subspaces.userPrompt(id); try { toolNotices?.forAgent(id) } catch { /* a notice is never worth failing a prompt */ } } }))
   app.route("/v1/dispatches", dispatchesRoutes(dispatch, dispatchWaitMaxS ?? 30, auth))
   if (port) app.route("/v1/port", portRoutes(port, auth, (id) => registry.get(id)?.platform, board))
-  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined, connectorFind ? (id) => connectorFind.contextFor(id) : undefined, Boolean(port), port ? (id) => port.midturnMark(id) : undefined))
+  app.route("/v1/roster", rosterRoutes(discovery, subspaces, auth, usage ? (id) => usage.workingRules(id) : undefined, connectorFind ? (id) => connectorFind.contextFor(id) : undefined, Boolean(port), port ? (id) => port.midturnMark(id) : undefined, libraryCheck ? (id) => libraryCheck.startFor(id) : undefined))
   app.route("/v1/subspaces", subspacesRoutes(subspaces, approvals, auth))
   app.route("/v1/invitations", invitationsRoutes(subspaces))
   app.route("/v1", approvalsRoutes(approvals, auth))
   if (usage) app.route("/v1", usageRoutes(usage, auth))
   if (connectors) app.route("/v1/connectors", connectorsRoutes(connectors, auth, connectorCalls, connectorFind, shareNotices ?? true, globalSecrets))
   if (globalSecrets) app.route("/v1/secrets", secretsRoutes(globalSecrets))
+  if (library && libraryCheck) app.route("/v1", libraryRoutes(library, libraryCheck, auth, (id) => registry.get(id)))
   app.route("/v1/directory", directoryRoutes(discovery, auth))
   app.route("/v1/events", eventsRoutes(registry))
   app.route("/v1/principal", principalRoutes(registry))
-  app.route("/healthz", healthRoutes(registry, version))
+  // LLD 17 §8.5: search runs on words alone until the owner installs the embedding (`masp embed install`); `doctor` says which.
+  app.route("/healthz", healthRoutes(registry, version, library ? librarySearch ?? (() => "words") : undefined))
   if (mcp) app.route("/mcp", mcp)
   app.route("/", uiRoutes())
 

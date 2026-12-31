@@ -6,7 +6,7 @@ The in-process OpenCode adapter: registration/backfill, activity, per-Agent cont
 Private build input (workspace name `@masp/host-opencode`, never published): its bundle ships inside `masp-adapter`, which installs it and passes an explicit `dataDir` option so credentials bind to the selected local installation without changing the host process environment.
 
 ## Layout
-- `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core.
+- `src/index.ts` — `Plugin.define({ id: "masp", setup })`: wires everything; drain → backfill → subscribe. Not core. Before a session's first context block it claims the session's tools (`RegistrationQueue.claimTools`), so a session that backfill or an earlier release registered gets the start rules of LLD 17.
 - `src/options.ts` — parses `ctx.options` (`server`, optional absolute installer `dataDir`, `requestTimeoutMs`). Not core.
 - `src/types.ts` — the slice of OpenCode's `Context`, `SessionInfo`, and events this plugin depends on. The only place OpenCode shapes are named.
 - `src/watcher.ts` — `SessionWatcher`: one `ctx.event.subscribe` for `session.created`, `session.renamed`, `session.compaction.ended` and the activity events in `ACTIVITY_EVENTS`; routes each to `onCreated`, `onRenamed`, `onCompacted` or `onActivity`, and step and compaction ends also to `onUsage` (LLD 11). Not core; one `for await`.
@@ -82,3 +82,9 @@ Observed on `@opencode/plugin`/CLI 2.2.0 and the desktop-bundled 2.0.28 CLI. Nat
 - `port.ts`: `portAllows` (**core**, `test/portAllows.test.ts`): what a Port session may do (LLD 16 §7.11): the MASP tools and reads inside the thread's directory. The plugin ends a Port session it cannot confine (no permission hook).
 - `deliver.ts`: a dispatch its Agent's Port has (`port: true`) is held, also an invitation, and is not steered into a running turn.
 - Host limit: OpenCode reports no session end to a plugin, so MainSpace never learns that an OpenCode session is closed. With OpenCode not running, a work order waits until it is opened again; the resume (`opencode run --session`) is exercised only by I99, where the test reports the end.
+
+## LLD 17: rules and skills
+
+- `src/library.ts`: `openCodeCall` (**core**, `test/openCodeCall.test.ts`): the tool call a permission step is about. Measured on OpenCode 2.2 (2026-12-24): the permission step is asked before every `shell` call (the command line in `resources`) and every `write` and `edit` (action `edit`, the file's path), the host waits for an asynchronous callback, and a `deny` reaches the model as "Permission denied" with no reason.
+- `index.ts`: the check runs in the permission step (`LibraryHooks.before`). What it hands over is steered into the running turn as its own message (`session.synthetic`, `steer`), and a call is refused only when that message was sent. The prompt hook adds the rules and pointers whose words the prompt says, after the user's words. The context hook runs the start catalogue before the block is first rendered and again after a compaction. A write into a rules or skill folder is catalogued 1.5 seconds after it was allowed.
+- Host limits: OpenCode has no hook that holds a turn's end back, so the verifications are queued as one message when the turn has ended and the session takes one more turn for them; the check's records live with the plugin's process, so after a restart a rule may be handed over once more. Proved by I113.

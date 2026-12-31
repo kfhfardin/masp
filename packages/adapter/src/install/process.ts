@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { delimiter, join } from "node:path"
+import { join, posix, win32 } from "node:path"
 
 // Windows PowerShell by its absolute path under the system root, never by a bare name that PATH or the current directory
 // would resolve: whatever is found there runs with the user's session. Undefined when the system root is unset or the
@@ -12,11 +12,15 @@ export function windowsPowerShell(env: NodeJS.ProcessEnv = process.env, exists: 
   return exists(file) ? file : undefined
 }
 
-export function findExecutable(name: string, explicit?: string): string | undefined {
-  if (explicit && existsSync(explicit)) return explicit
-  const suffixes = process.platform === "win32" ? [".exe", ".cmd", ""] : [""]
-  for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    for (const suffix of suffixes) { const file = join(dir, name + suffix); if (existsSync(file)) return file }
+// The first file on PATH this platform can start by name. On Windows that is one with an extension Windows runs, as
+// cmd.exe and PowerShell resolve it: an extensionless file there (a POSIX shell script, say) cannot be spawned, so the
+// lookup goes on to the next directory instead of returning a file that fails when it is run.
+export function findExecutable(name: string, explicit?: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exists: (path: string) => boolean = existsSync): string | undefined {
+  if (explicit && exists(explicit)) return explicit
+  const windows = platform === "win32", path = windows ? win32 : posix
+  const suffixes = windows ? [".exe", ".cmd", ".bat"] : [""]
+  for (const dir of (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean)) {
+    for (const suffix of suffixes) { const file = path.join(dir, name + suffix); if (exists(file)) return file }
   }
   return undefined
 }

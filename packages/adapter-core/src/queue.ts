@@ -1,5 +1,5 @@
 import { BACKOFF_BASE_MS, BACKOFF_MAX_MS } from "./defaults.js"
-import type { RegisterRequest } from "@masp/shared"
+import { TOOLS_CONTRACT, type RegisterRequest } from "@masp/shared"
 import type { RegisterClient } from "./client.js"
 import type { Logger } from "./log.js"
 import type { AdapterStore } from "./store.js"
@@ -68,16 +68,28 @@ export class RegistrationQueue {
     this.queue.length = 0
   }
 
+  // LLD 15 §6.1: MainSpace learns which tools a session has only from a live registration. A session this adapter already
+  // holds, registered by backfill or by an earlier release, says so once when it runs live with this release's tools: the
+  // Agent stays the same and only its tools are recorded (the start rules of LLD 17 depend on them).
+  async claimTools(req: RegisterRequest): Promise<void> {
+    const rec = await this.deps.store.getAgent(req.host_session_id)
+    if (!rec || req.origin !== "live" || Number(rec.meta?.toolsContract ?? 0) >= TOOLS_CONTRACT) return
+    if ((await this.deps.client.register(req)).kind !== "ok") return
+    const now = await this.deps.store.getAgent(req.host_session_id)
+    if (now) await this.deps.store.setAgent(req.host_session_id, { ...now, meta: { ...now.meta, toolsContract: TOOLS_CONTRACT } })
+  }
+
   // Exposed for the unit test; everything else goes through enqueue/drain.
   async attempt(req: RegisterRequest, n: number): Promise<void> {
     if (this.stopped) return
     const out = await this.deps.client.register(req)
     if (out.kind === "ok") {
       const existing = await this.deps.store.getAgent(req.host_session_id)
+      const meta = req.origin === "live" ? { ...existing?.meta, toolsContract: TOOLS_CONTRACT } : existing?.meta
       await this.deps.store.setAgent(req.host_session_id, {
         agentID: out.value.agent_id,
         registeredAt: this.now(),
-        ...(existing?.meta ? { meta: existing.meta } : {}),
+        ...(meta ? { meta } : {}),
       })
       await this.deps.store.removePending(req.host_session_id)
       if (n > 0) this.deps.log.info(`registered ${req.host_session_id} as ${out.value.agent_id} after ${n} retries`)

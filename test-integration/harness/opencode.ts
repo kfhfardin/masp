@@ -257,6 +257,7 @@ class OpenCodeRig implements Rig {
 
   // The worker starts `opencode run` with a private server of its own, so this rig's running OpenCode is not involved; both
   // reach the same loopback model through the same configuration.
+  async watchFolders(serverUrl: string, seconds: number, more: Record<string, string> = {}): Promise<{ code: number; out: string }> { const r = await runNode(installedCli(this.home), ["folders", "--for", String(seconds), "--server", serverUrl], { ...this.env, ...more }, this.home); return { code: r.code, out: r.out + r.err } }
   async portRound(serverUrl: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> {
     const env = { ...this.env, ...more, XDG_DATA_HOME: join(this.home, ".local", "share"), XDG_CACHE_HOME: join(this.home, ".cache"), XDG_STATE_HOME: join(this.home, ".local", "state"), MASP_PORT_OPENCODE_BIN: findOpenCode() }
     const r = await runNode(installedCli(this.home), ["port", "--server", serverUrl], env, this.home)
@@ -290,6 +291,34 @@ return await tools.masp.masp_whoami({});` } }] }, "Took the step."], true)
     const before = oc.modelRequests().length
     await this.prompt(s, marker)
     await waitFor(async () => oc.modelRequests().slice(before).filter((b) => b.includes(marker)).length >= 2, 30000, "OpenCode turn with a step")
+  }
+  // One real tool call in a real turn: the loopback model asks for `shell`, `write` or `read`, the host asks its permission
+  // step (where MASP's check runs) and the turn's next model request shows what happened: the tool's result, or the
+  // host's refusal, and whatever MASP steered into the turn.
+  async toolAttempt(s: HostSession, kind: "read" | "edit" | "command", target: string, content?: string): Promise<{ held: boolean; given: string }> {
+    const oc = await this.running()
+    await this.allowAllTools(s)
+    const marker = `attempt fixture ${Date.now()}${Math.random().toString(36).slice(2, 6)}`
+    const call = kind === "command" ? { name: "shell", args: { command: target } } : kind === "edit" ? { name: "write", args: { path: target, content: content ?? "" } } : { name: "read", args: { path: target } }
+    oc.script([marker], [{ tools: [call] }, "Took the step."], true)
+    const before = oc.modelRequests().length
+    await this.prompt(s, marker)
+    await waitFor(async () => oc.modelRequests().slice(before).filter((b) => b.includes(marker)).length >= 2, 30000, "OpenCode turn with a tool attempt")
+    await new Promise((r) => setTimeout(r, 500))
+    // The turn's own second request, right after the tool call: a later turn of the session repeats this one's history.
+    const body = JSON.parse(oc.modelRequests().slice(before).filter((b) => b.includes(marker))[1]!) as { messages: { role: string; content: unknown }[] }
+    const at = body.messages.findLastIndex((m) => m.role === "user" && JSON.stringify(m.content).includes(marker))
+    const text = (m: { content: unknown }) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? (m.content as { text?: unknown }[]).map((p) => typeof p.text === "string" ? p.text : "").join("\n") : ""
+    const after = body.messages.slice(at + 1)
+    // What MASP steered in: each message from its first MASP line on (an injected section is several lines).
+    const mine = (l: string) => /^\[MASP (rule|skill)\]/.test(l) || /^\[MASP\] (More rules apply|Before you finish|Also verify|Your change to|rules\/|At the start of a new task)/.test(l)
+    // On this host the step starts with a prompt of the harness's own; what MASP added to that prompt is part of the step.
+    const prompted = text(body.messages[at]!).split("\n").filter(mine).join("\n")
+    const given = [prompted, ...after.filter((m) => m.role !== "tool").map((m) => { const lines = text(m).split("\n"); const from = lines.findIndex(mine); return from < 0 ? "" : lines.slice(from).join("\n").trim() })].filter(Boolean)
+    const held = after.some((m) => m.role === "tool" && text(m).includes("permission.rejected"))
+    // The plugin catalogues a write a moment after the host made it: the next step is taken once that is done.
+    if (kind === "edit" && !held) await new Promise((r) => setTimeout(r, 3_000))
+    return { held, given: given.join("\n") }
   }
   // A real turn with its model request held open; the plugin steers what arrives into it, and the turn's next model
   // request holds what was steered.

@@ -27,6 +27,9 @@ export interface DispatchDeps {
   idle?: { idle(agentID: string): Promise<AgentIdle | undefined> } | undefined
   // LLD 13 §7.2 step 4: the Stop checkpoint, and the newest request's context read from the transcript's tail.
   checkpoint?: { client: CheckpointClient; context(transcriptPath: string): { context: number; window?: number | undefined } | undefined } | undefined
+  // LLD 17 §9.1: the start catalogue, after the session is registered and before its context block is built, so the
+  // block of a first session already holds what its folders bring.
+  onStart?: ((sessionID: string, input: SessionStartInput) => Promise<void>) | undefined
 }
 
 // What the hook prints for Claude Code, if anything: `additionalContext` reaches the model on the sync events.
@@ -60,6 +63,7 @@ export class HookDispatcher {
       case "SessionStart": {
         const start = input as SessionStartInput
         await this.sessionStart(start)
+        try { await this.deps.onStart?.(input.session_id, start) } catch (e) { this.deps.log.debug("start catalogue failed", e) }
         // On compaction the context was rebuilt: inject again regardless of the etag.
         const out = await this.context(input.session_id, { force: rebuildsContext(start.source) })
         const line = await this.coldResume(start)
@@ -179,6 +183,8 @@ export class HookDispatcher {
       await this.register(this.deps.builder.fromSession(input, { createdAt, updatedAt: this.now() }, title), input.session_id, title !== undefined)
       return
     }
+    // A session registered by backfill or by an earlier release says once that it has this release's tools.
+    await this.deps.queue.claimTools(this.deps.builder.fromSession(input, { createdAt: this.now(), updatedAt: this.now() }, undefined))
     if (source === "compact") {
       const rec = await this.deps.store.getAgent(input.session_id)
       if (rec?.meta && (rec.meta.checkpoint !== undefined || rec.meta.checkpointed !== undefined)) await this.deps.store.setAgent(input.session_id, { ...rec, meta: afterCompaction(rec.meta) })
@@ -187,7 +193,7 @@ export class HookDispatcher {
   }
 
   private async subagentStart(input: SubagentInput): Promise<void> {
-    if (await this.known(input.agent_id)) return
+    if (await this.known(input.agent_id)) { await this.deps.queue.claimTools(this.deps.builder.fromSubagent(input, this.now())); return }
     await this.register(this.deps.builder.fromSubagent(input, this.now()), input.agent_id, Boolean(input.agent_type))
   }
 

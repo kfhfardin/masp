@@ -11,6 +11,7 @@ Durable runtime staging, exclusive operations, journals, backup, server CLI coor
 - `planUsageHealth` (`usage-health.ts`) → `test/planUsageHealth.test.ts`: LLD 11, the `usage` section of `doctor` per host (`reporting`, `idle`, `silent`, `unavailable`) from `GET /v1/usage/status` and the records the host replaced (`replacedRecords` reads the Claude Code and Codex adapters' usage cursor files; data only). Report only: it never changes `ok`.
 
 - `windowsPowerShell` (`process.ts`) → `test/windowsPowerShell.test.ts`: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` when present, else undefined. `service.ts` throws on undefined (process identification before a kill trusts only the system's PowerShell); `notify/desktop.ts` skips the notice. Never a bare `powershell.exe` resolved through PATH or the current directory (R2-3).
+- `findExecutable` (`process.ts`) → `test/findExecutable.test.ts`: an explicit path that exists, else the first file on PATH the platform can start by name. On Windows only `.exe`, `.cmd` and `.bat`, tried in that order in each directory: an extensionless file (a POSIX shell script) cannot be spawned there, so it is passed over for the next directory's, as cmd.exe and PowerShell resolve it. Elsewhere the bare name.
 
 ## Boundaries
 - Never use npx cache paths as runtime launch targets, silently downgrade a server, discard state after a migration, or overwrite a changed config preimage.

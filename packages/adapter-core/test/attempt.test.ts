@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { RegisterRequest } from "@masp/shared"
+import { TOOLS_CONTRACT, type RegisterRequest } from "@masp/shared"
 import type { RegisterClient, RegisterOutcome } from "../src/client.js"
 import { silentLogger as silent } from "../src/log.js"
 import { RegistrationQueue, type RetryMode } from "../src/queue.js"
@@ -39,12 +39,12 @@ function setup(outcomes: RegisterOutcome[], retry: RetryMode = "timers") {
 }
 
 describe("RegistrationQueue.attempt", () => {
-  it("on success records agents/ (keeping any meta) and removes pending/", async () => {
+  it("on success records agents/ (keeping any meta, and a live session's tools) and removes pending/", async () => {
     const { store, queue } = setup([{ kind: "ok", value: { agent_id: "agt_1", agent_key: "mk_x", kind: "thread", parent_agent_id: null, created: true } }])
     await store.setPending("ses_1", req)
     await store.setAgent("ses_1", { agentID: "stale", registeredAt: 1, meta: { titled: true } })
     await queue.attempt(req, 0)
-    expect(await store.getAgent("ses_1")).toEqual({ agentID: "agt_1", registeredAt: 999, meta: { titled: true } })
+    expect(await store.getAgent("ses_1")).toEqual({ agentID: "agt_1", registeredAt: 999, meta: { titled: true, toolsContract: TOOLS_CONTRACT } })
     expect(await store.getPending("ses_1")).toBeUndefined()
   })
 
@@ -91,3 +91,22 @@ describe("RegistrationQueue.attempt", () => {
 function setupDeps() {
   return { client: { register: async (): Promise<RegisterOutcome> => ({ kind: "retryable", reason: "" }) }, store: memoryStore(), log: silent }
 }
+
+it("a held session registered by backfill or an earlier release claims this release's tools once, live only", async () => {
+  const sent: RegisterRequest[] = []
+  const store = memoryStore()
+  const client: RegisterClient = { register: async (r) => { sent.push(r); return { kind: "ok", value: { agent_id: "agt_1" } as never } } }
+  const queue = new RegistrationQueue({ client, store, log: silent, now: () => 999 })
+  await queue.claimTools(req)
+  expect(sent).toHaveLength(0)
+  await store.setAgent("ses_1", { agentID: "agt_1", registeredAt: 1, meta: { title: "t" } })
+  await queue.claimTools({ ...req, origin: "backfill" })
+  expect(sent).toHaveLength(0)
+  await queue.claimTools(req)
+  await queue.claimTools(req)
+  expect(sent).toHaveLength(1)
+  expect((await store.getAgent("ses_1"))?.meta).toMatchObject({ title: "t", toolsContract: expect.any(Number) })
+  await queue.attempt({ ...req, host_session_id: "ses_2" }, 0)
+  await queue.claimTools({ ...req, host_session_id: "ses_2" })
+  expect(sent).toHaveLength(2)
+})

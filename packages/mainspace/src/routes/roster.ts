@@ -6,7 +6,7 @@ import type { SubspaceService } from "../services/subspace.js"
 import { viewerOf } from "../services/viewer.js"
 
 // GET /v1/roster: the active table (LLD 05 §5.2). ETag so adapters poll cheaply. Titles go to agent-side callers only.
-export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceService, auth: AuthService, workingRules?: (agentID: string) => boolean, commonTools?: (agentID: string) => { names: string[]; more: number; categories: number } | undefined, ports = false, midturnMark?: (agentID: string) => string | undefined): Hono {
+export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceService, auth: AuthService, workingRules?: (agentID: string) => boolean, commonTools?: (agentID: string) => { names: string[]; more: number; categories: number } | undefined, ports = false, midturnMark?: (agentID: string) => string | undefined, registry?: (agentID: string) => object | undefined): Hono {
   const r = new Hono()
   r.get("/", (c) => {
     const q = c.req.query()
@@ -20,7 +20,7 @@ export function rosterRoutes(discovery: DiscoveryService, subspaces: SubspaceSer
     // LLD 12 §7.1: whether this Agent's block carries the working rules. Fixed per Agent, so the block never changes for it.
     // LLD 15 §6.5: the common tools, for a session given the three tools.
     const common = q.agent_id && commonTools ? commonTools(q.agent_id) : undefined
-    const section = q.agent_id ? { ...subspaces.contextFor(q.agent_id), ...(workingRules ? { working_rules: workingRules(q.agent_id) } : {}), ...(common ? { common_tools: common } : {}), ...(ports ? { ports: true } : {}), ...(midturnMark?.(q.agent_id) ? { midturn_mark: midturnMark(q.agent_id) } : {}) } : undefined
+    const section = q.agent_id ? { ...subspaces.contextFor(q.agent_id), ...(workingRules ? { working_rules: workingRules(q.agent_id) } : {}), ...(common ? { common_tools: common } : {}), ...(ports ? { ports: true } : {}), ...(midturnMark?.(q.agent_id) ? { midturn_mark: midturnMark(q.agent_id) } : {}), ...(registry?.(q.agent_id) ? { registry: registry(q.agent_id) } : {}) } : undefined
     const etag = section ? view.etag.replace(/"$/, "-" + fingerprint(section) + '"') : view.etag
     c.header("ETag", etag)
     c.header("Cache-Control", "no-cache")
