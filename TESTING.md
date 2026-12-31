@@ -50,6 +50,8 @@ Built on the owner's word of 2026-12-28 ("Implement on top of llld 17 all integr
 
 Codex didn't run here: the only engine on this machine is 0.146.0-alpha, which MASP marks incompatible, and the pinned 0.177.1 isn't installed; I125 to I127 on Codex timed out at 600 s without an assertion. CI runs the pinned engine.
 
+**Local deployment, 2026-12-31 (owner: "finally deploylocally").** `0.13.1-lld17.4` was built from this branch at `2c65021` (version set for the build only, not committed), packed and served from a loopback registry, and installed with `masp-adapter upgrade`: the operation committed, `/healthz` reports `0.13.1-lld17.4`, `masp doctor` and `masp-adapter doctor` pass, and Codex's check still waits for the owner's approval of MASP's hooks. Nothing was tagged or published. First the interrupted `0.13.1-lld17.3` operation was resumed and committed: its backup `npm pack` had failed because the installer's `findExecutable` (`packages/adapter/src/install/process.ts`) takes an extensionless `npm` found earlier on `PATH` on Windows, which Windows can't run, and the failed step left MainSpace stopped. Both runs put Node's own folder first on `PATH`; the lookup itself isn't changed yet.
+
 ### Soak fixes on 0.13.1-lld17.2, branch `feat/lld-17-rules-and-skills`, 2026-12-27. Not deployed
 
 Found in the soak and fixed on the branch; nothing is deployed or released.
