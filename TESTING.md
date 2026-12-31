@@ -54,6 +54,8 @@ Codex didn't run here: the only engine on this machine is 0.146.0-alpha, which M
 
 **Fix, 2026-12-31 (owner: "fix the bug").** `findExecutable` on Windows now takes only `.exe`, `.cmd` and `.bat`, in that order in each `PATH` directory, as cmd.exe and PowerShell resolve a name: an extensionless file can't be spawned there, so the lookup goes on to the next directory instead of returning a file that fails when it runs. A runnable `.cmd` in the earlier directory is still taken first. Other platforms are unchanged. The lookup now takes its environment, platform and file check as arguments, with today's values as defaults, so no caller changed. Test: `findExecutable.test.ts`.
 
+**Parity, 2026-12-31.** I102 and part of I107 pair two hosts (one finds or meets a conflict, another reads or meets it too), so the per-host parity runs skipped them and the gate, which takes a skip as a failure, failed on every head of this branch since `b8be9ba`. They now run in the all-hosts job beside I76 and I80, and are excluded from the per-host runs. I28, I44 and I52 now expect schema v15.
+
 ### Soak fixes on 0.13.1-lld17.2, branch `feat/lld-17-rules-and-skills`, 2026-12-27. Not deployed
 
 Found in the soak and fixed on the branch; nothing is deployed or released.
